@@ -24516,3 +24516,28 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - Other events take the waiting pieces with them into the log. Other option: they wait too. A Stop or a question
   would come a tenth of a second late.
 - Answers from the Grok CLI are not joined: it hands over its text in its own way, and that wasn't measured.
+
+## 2026-12-28 — TD-5575: a request can be read and answered on every phone (Class B)
+
+- The second press of a double press is held back only when it falls on the same spot, within half a second of an
+  answer, and another request came up there. No pause, and the keyboard is never held back. The price: who means to
+  approve two requests on one spot within half a second presses once more. Other option: every new card waits a
+  moment before it can be answered. That would slow down every answer.
+- The card counts the lines that were not in view and holds nothing back. Other option: Approve only after the end
+  was in view. That is a rule for the owner to make.
+- The notice of the system shows about a hundred characters. When the call is longer, or a key was taken out of it,
+  its button is "Open" and not "Approve"; "Deny" stays.
+- Where the cards do not fit, the window scrolls as a whole, and what is cut in the chat is cut at its top. Other
+  option: every card gets a share of the height. With five cards no share is large enough for a title, a command and
+  the answers.
+- On a phone only the answers stand still. The tick box "Always allow" and the note scroll with the card: with large
+  letters they took the height that the command needs.
+- With three or more waiting cards each is one line on a phone, and a name that is too long ends in dots on a small
+  one.
+- On a phone with the keyboard up and a window of 340 px, the title, the answers and the message box have room, the
+  command has not. It is scrolled to, and the card says how many lines there are.
+- Classic changed where it had a fault: one page at a time in a narrow pane, two rows of tabs in the right pane.
+  A rule of a component for Classic inside an `@media` was switched on for good by the switch that turns off the
+  sheets of the other looks; that switch leaves Classic's blocks alone now.
+- The phone app has a dark theme for the night, because the web view gives a page the colours of the app's theme and
+  not those of the phone. Other option: a `DayNight` parent, which the system's own themes have only from Android 10.

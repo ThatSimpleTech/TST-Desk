@@ -2782,8 +2782,9 @@
 		line-height: 20px;
 	}
 
-	/* What the bar of a plan says goes on below, before it is cut. */
-	:root[data-look="retro"] [data-part~="plan-review-head"] > [data-part~="hint"] {
+	/* What the bar of a plan or of a proposed job says goes on below, before it
+	   is cut. */
+	:root[data-look="retro"] :is([data-part~="plan-review-head"] > [data-part~="hint"], [data-part~="card-head"] > [data-part~="schedule-card-badge"]) {
 		flex: 0 1 auto;
 		min-width: 0;
 		white-space: normal;

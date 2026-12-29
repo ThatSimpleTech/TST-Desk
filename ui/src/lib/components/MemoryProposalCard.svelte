@@ -218,6 +218,8 @@
 
 	.editor-label {
 		display: flex;
+		flex-wrap: wrap;
+		overflow-wrap: anywhere;
 		align-items: baseline;
 		justify-content: space-between;
 		gap: var(--space-2);
@@ -251,6 +253,7 @@
 
 	.card-actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-2);
 	}

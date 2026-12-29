@@ -395,6 +395,11 @@
 		margin-inline: auto;
 	}
 
+	/* It has no place in the column: at its end it would add a line to scroll to. */
+	.column > .sr-only {
+		top: 0;
+	}
+
 	.empty {
 		flex: 1;
 		min-height: 0;

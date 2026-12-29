@@ -72,7 +72,7 @@
 					<dd>{nextRunsCopy(proposal).join(' · ')}</dd>
 				{/if}
 				<dt>Workspace</dt>
-				<dd class="path" data-part="schedule-card-path">{proposal.workspace}</dd>
+				<dd data-part="schedule-card-path">{proposal.workspace}</dd>
 			</dl>
 		{:else}
 			<label class="field" data-part="schedule-card-field form-field">
@@ -172,7 +172,7 @@
 
 	.facts {
 		display: grid;
-		grid-template-columns: auto 1fr;
+		grid-template-columns: auto minmax(0, 1fr);
 		gap: var(--space-1) var(--space-3);
 		margin: 0;
 		font-size: var(--text-xs);
@@ -185,9 +185,6 @@
 	.facts dd {
 		margin: 0;
 		color: var(--color-ink);
-	}
-
-	.path {
 		overflow-wrap: anywhere;
 	}
 
@@ -218,6 +215,7 @@
 
 	.card-actions {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
 

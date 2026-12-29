@@ -18344,3 +18344,26 @@ a second late.
 - [x] What happens during an answer (a message, Stop, a tool) stands in the log after the pieces that came before it
 
 **Size:** 5 · **Depends on:** TD-5411, TD-5568 · **Status:** In review
+
+### TD-5575 — A request can be read and answered on every phone, and small faults of the three looks go
+
+A double tap on Approve also approved the next request, which nobody had read. On a phone the cards that wait pushed
+the command, the message box or Stop out of the window, and a long command could be approved with its end unseen.
+
+- [x] The second press of a double press on the same spot does nothing when another request came up under it. A
+      proposal is answered once, however often its button is pressed
+- [x] The card says how many lines of a command or a change were not in view yet, and that a key was taken out of
+      the text. The system notice has "Approve" only when it shows the whole call, otherwise "Open"
+- [x] With one to seven waiting cards the title, the answers, the message box and Stop stay in view, with the
+      keyboard up and on its side too, and so do the first lines of the command where the window has room for them.
+      What does not fit is scrolled to
+- [x] With letters at 130 % and 200 % nothing in a request is wider than the phone, and only the answers stand still
+- [x] After an answer, a deletion or a "sure?" the keyboard's place is at what comes next, and Tab goes the way the
+      eye goes
+- [x] On a phone: the list of chats closes with its own button and with a tap on the open chat; Artifacts and
+      Scheduled show one page at a time in Classic too; what only the computer can do says so; a notice stands under
+      the last line of the chat in Modern; the app follows the phone's night
+- [x] Classic starts in the theme that was picked, marks what is chosen under a contrast theme, shows every tab of
+      the right pane, and an open microphone looks open with the mouse on it
+
+**Size:** 5 · **Depends on:** TD-5405, TD-5567, TD-5568 · **Status:** In review
