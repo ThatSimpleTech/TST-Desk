@@ -99,6 +99,14 @@ def test_a_folder_inside_the_brackets_ends_with_them() -> None:
         ("docker compose exec -T app sh -c 'cd api && npm test' | tail", "cd api npm test"),
         ("cd web && bash -c 'cd api && npm test' | tail", "cd web/api npm test"),
         ("""bash -c "sh -c 'npm test'" | tail""", "npm test"),
+        # A brace group in it ends where it ends, wherever the script runs.
+        ("docker exec web bash -c 'npm test || { cat t.log; exit 1; }'; ls", "npm test"),
+        ("docker compose exec -T app sh <<'SH'; ls\nnpm test || { exit 1; }\nSH", "npm test"),
+        ("timeout 60 bash -c 'npm test || { cat t.log; exit 1; }'; ls", "npm test"),
+        # The options of the shell in one word, with a value behind them.
+        ("bash -euo pipefail -c 'npm test; ls' | tail", "npm test"),
+        ("bash -O extglob -c 'npm test; ls'", "npm test"),
+        ("docker exec web bash -eo pipefail -c 'npm test; ls'; ls", "npm test"),
     ],
 )
 def test_a_script_given_to_a_shell_hides_its_tests_as_the_line_would(
@@ -120,6 +128,10 @@ def test_a_script_given_to_a_shell_hides_its_tests_as_the_line_would(
             "bash -c 'npm run build && npm test' && npm run lint",
             ["npm build", "npm lint", "npm test"],
         ),
+        ("bash -ec 'npm test; ls'", ["npm test"]),
+        ("set -e; sh -ec 'npm test; ls'", ["npm test"]),
+        ("docker exec web bash -euo pipefail -c 'npm test | tail; ls'", ["npm test"]),
+        ("set -o pipefail; bash -o pipefail -c 'npm test | tail'", ["npm test"]),
     ],
 )
 def test_a_script_that_ends_the_line_gives_its_code(command: str, checks: list[str]) -> None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from itertools import pairwise
 
 from .command_runners import bare
 from .plain_checks import INTERPRETERS
@@ -20,8 +21,8 @@ from .shell_parts import Part, parts
 _LEADS = frozenset({"if", "then", "elif", "else", "while", "until", "do"})
 #: Names for what a program is fed.
 _FED = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
-#: ``set -e; bash -c "npm test; ls"``: a shell of its own takes over none of it.
-_OWN_OPTIONS = Part(("set", "+eo", "pipefail"), "")
+#: Options of a shell with the ``o`` or ``O`` among them: ``-euo pipefail``.
+_TAKES_A_NAME = re.compile(r"^([-+])([A-Za-z]*)[oO]([A-Za-z]*)$")
 
 
 def with_scripts(found: Sequence[Part]) -> list[Part] | None:
@@ -30,10 +31,10 @@ def with_scripts(found: Sequence[Part]) -> list[Part] | None:
     opened: list[Part] = []
     strict = any(part.words[:1] == ("set",) for part in found)
     for part in found:
-        words = bare(part.words)
+        words = _options_apart(bare(part.words))
         script = _script(words)
         if script is None and _reads_its_script(words):
-            script = _fed_script(words, part.stdin) if program_name(words[0]) in SHELLS else None
+            script = (part.stdin or None) if program_name(words[0]) in SHELLS else None
             if part.source:  # `python3 < check.py` runs what `python3 check.py` does
                 kept = [word for word in part.words if word not in _FED]
                 part = replace(part, words=(*kept, part.source))
@@ -41,8 +42,9 @@ def with_scripts(found: Sequence[Part]) -> list[Part] | None:
         inner = with_scripts(cut) if cut is not None else None
         if inner is None:
             return None
-        if inner and strict and words[0] != "eval":
-            inner = [_OWN_OPTIONS, replace(inner[0], joint=";"), *inner[1:]]
+        if inner and words[0] != "eval" and ((own := _own_options(words)) or strict):
+            begins = Part(("set", "+eo", "pipefail", *own), "")
+            inner = [begins, replace(inner[0], joint=";"), *inner[1:]]
         opened += _in_place(part, inner) if inner else [part]
     return opened
 
@@ -61,14 +63,44 @@ def _reads_its_script(words: Sequence[str]) -> bool:
     ``bash run.sh <<EOF`` the text is for the script."""
     if not words or not INTERPRETERS.match(words[0]):
         return False
-    options = words[1:] if "-s" not in words else words[1 : words.index("-s")]
-    return all(word in _FED or re.match(r"[-+]", word) for word in options)
+    options = words if "-s" not in words else words[: words.index("-s")]
+    named = ("-o", "+o") if program_name(words[0]) in SHELLS else ()
+    return all(
+        word in _FED or before in named or re.match(r"[-+]", word)
+        for before, word in pairwise(options)
+    )
 
 
-def _fed_script(options: Sequence[str], text: str) -> str | None:
-    """*text*, which the line feeds a shell with these *options*: ``bash <<'EOF'``."""
-    strict = any(re.match(r"-[a-z]*e", word) for word in options)
-    return f"set -e\n{text}" if text and strict else text or None
+def _options_apart(words: Sequence[str]) -> list[str]:
+    """``bash -euo pipefail -c "…"`` as ``bash -eu -o pipefail -c "…"``: the word behind an
+    ``o`` is its value, wherever the ``o`` stands."""
+    if not words or program_name(words[0]) not in SHELLS:
+        return list(words)
+    apart, left = [words[0]], list(words[1:])
+    while left and left[0][:1] in ("-", "+") and left[0] not in ("-", "--"):
+        word = left.pop(0)
+        if named := _TAKES_A_NAME.match(word):
+            sign, before, after = named.groups()
+            apart += [f"{sign}{before}{after}"] if before or after else []
+            apart += [f"{sign}o", *left[:1]]
+            del left[:1]
+        else:
+            apart.append(word)
+    return apart + left
+
+
+def _own_options(words: Sequence[str]) -> list[str]:
+    """What the shell of a script is told of how it ends: ``-e`` and ``-o pipefail`` in
+    ``bash -eo pipefail -c "…"``. It takes over none of that from the line it stands in."""
+    own: list[str] = []
+    for word, value in pairwise([*words[1:], ""]):
+        if re.match(r"-[a-z]*e", word):
+            own.append("-e")
+        if re.match(r"-[a-z]*o", word) and value in ("errexit", "pipefail"):
+            own += ["-o", value]
+        if re.match(r"-[a-z]*c", word):
+            break  # the script comes next
+    return own
 
 
 def _in_place(shell: Part, inner: Sequence[Part]) -> list[Part]:

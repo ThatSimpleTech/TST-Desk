@@ -591,12 +591,20 @@ def signs_of(part: Part) -> Iterator[str]:
     """What *part* begins and ends, as it stands there: ``(``, ``if``, ``done``. The ``)``
     behind a pattern of a ``case`` is among it."""
     yield from part.opens
-    # `do { npm test; }`: only a brace that comes first stands among what it opens.
-    led = part.led[1:] if part.led[:1] == ("{",) else part.led
-    yield from (word for word in led if word in OPENS or word in CLOSES)
+    yield from (word for word in _led(part) if word in OPENS or word in CLOSES)
     if part.words[:1] in _LOOPS:
         yield part.words[0]
     yield from part.closes
+
+
+def _led(part: Part) -> tuple[str, ...]:
+    """The words in front of it, without a ``{`` that is among what it opens. In
+    ``do { npm test; }`` it is not, and in a script that ``docker`` runs, the word for that
+    place stands before it."""
+    if not part.opens.endswith("{") or "{" not in part.led:
+        return part.led
+    at = part.led.index("{")
+    return (*part.led[:at], *part.led[at + 1 :])
 
 
 def _assigns(part: Part) -> bool:
@@ -634,8 +642,7 @@ def line_tokens(found: Sequence[Part], span: range) -> list[str | int]:
         of_group, own = _turned(found, k)
         held = of_group and _alone(found, k)
         tokens += part.opens
-        # `do { npm test; }`: only a brace that comes first stands among what it opens.
-        led = part.led[1:] if part.led[:1] == ("{",) else part.led
+        led = _led(part)
         for n, word in enumerate(led):
             turns = word == "!" and (of_group if held or "{" in led[n:] else own)
             if word in KEYWORDS or word == "{" or turns:
