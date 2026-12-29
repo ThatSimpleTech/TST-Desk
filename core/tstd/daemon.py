@@ -5565,6 +5565,8 @@ class Daemon:
             reply: str | None = await preview_restore(session, msg)
         else:
             reply = await restore_files(session, msg)
+            # A list that was sent meanwhile calls the chat busy, and nothing else would send one.
+            self._announce_list()
         if reply is None or connection is None:
             return
         with contextlib.suppress(websockets.exceptions.ConnectionClosed):

@@ -122,6 +122,12 @@ IN_TEXT = (
         form=_some,
     ),
     MayDiffer(
+        "undo point",
+        r'(?<="undo_point":)\s*\d+',
+        "The number of a look at the project's files. The first one of a project is the clock's.",
+        paired=True,
+    ),
+    MayDiffer(
         "id",
         # A person's messages have ids the job gives; those are the same in every run.
         r"(?!0{8}-)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
@@ -185,6 +191,8 @@ FILES_LEFT_OUT = {
     "logs/": "The engine's log for its makers: ports, times, its own words for what it does.",
     "sessions.json.bak": "The list of chats one save earlier. Changes that come close together "
     "share a save, so the clock decides which list that is.",
+    "undo/": "How the project's files were, packed, with the times and numbers that the disk gave "
+    "them. What comes back from it is looked at by the jobs that take something back.",
 }
 
 #: JSON files of ``data/`` are compared by their content, and so is each line of a ``.jsonl``: the

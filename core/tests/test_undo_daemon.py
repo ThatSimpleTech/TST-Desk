@@ -19,7 +19,9 @@ from tests.undo_kit import Snapshot, snapshot_of
 from tstd import undo_keeper
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
-from tstd.protocol import UserTurn
+from tstd.protocol import RestoreFiles, UserTurn
+from tstd.rewind_handlers import restore_files
+from tstd.session import Session
 from tstd.undo_room import FOLDER_NAME
 
 #: A command that rewrites a file, removes one and makes one in a new folder.
@@ -237,3 +239,34 @@ async def test_old_points_go_in_a_quiet_moment(
     ended.set()
     await asyncio.wait_for(task, 5)
     await daemon._shutdown()
+
+
+async def test_the_list_of_chats_says_when_a_restore_is_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list that is sent meanwhile says that the chat is at work, so one has to follow."""
+    daemon = _daemon(tmp_path, _runs(CHANGES))
+    sid = await _open(daemon, _project(tmp_path))
+    told: list[bool] = []
+
+    async def push_rows(**_: Any) -> None:
+        listed = json.loads(await daemon._handle_list_sessions())
+        told.append(listed["sessions"][0]["busy"])
+
+    async def slowly(session: Session, msg: RestoreFiles) -> str | None:
+        session.folder_busy = "restoring files"
+        daemon._announce_list()
+        await eventually(lambda: told[-1:] == [True])
+        return await restore_files(session, msg)
+
+    try:
+        session = daemon.session_registry.get(sid)
+        assert session is not None
+        await _turn(daemon, session, "change it")
+        await eventually(lambda: daemon._list_push is None or daemon._list_push.done())
+        monkeypatch.setattr(daemon.hub, "push_rows", push_rows)
+        monkeypatch.setattr("tstd.daemon.restore_files", slowly)
+        await _back(daemon, sid, _turn_ids(daemon, sid)[0])
+        await eventually(lambda: told[-1:] == [False])
+    finally:
+        await _shutdown(daemon, sid)

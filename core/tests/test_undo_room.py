@@ -174,6 +174,9 @@ def test_only_the_person_can_read_it(project: Project) -> None:
     project.write(".env", "NAME=value\n")
     project.turn()
     assert stat.S_IMODE((project.data / "undo").stat().st_mode) == 0o700
+    files = [path for path in (project.data / "undo").rglob("*") if path.is_file()]
+    assert {path.suffix for path in files} >= {".db", ".db-wal"}
+    assert {path.name for path in files if path.stat().st_mode & 0o077} == set()
 
 
 def test_free_up_waits_for_a_look_and_the_look_loses_nothing(

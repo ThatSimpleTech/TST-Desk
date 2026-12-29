@@ -35,6 +35,8 @@ import zlib
 from collections.abc import Iterator
 from pathlib import Path
 
+from .undo_place import owner_only
+
 #: What stands for a content in the index: the first byte says what follows.
 SMALL, BIG, LINK, FOLDER, NOT_KEPT = b"s", b"b", b"l", b"d", b"x"
 #: The objects of a repository as a whole (:mod:`tstd.undo_objects`).
@@ -70,6 +72,9 @@ create table if not exists folders(name text primary key, path blob not null) wi
 
 def connect(path: Path) -> sqlite3.Connection:
     """A database for one owner at a time: the caller holds its own lock around it."""
+    # Made here and not by sqlite, which lets others read it. Its -wal and -shm get its rights.
+    with contextlib.suppress(FileExistsError):
+        os.close(owner_only(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
     db = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=10)
     try:
         db.execute("pragma journal_mode=wal")

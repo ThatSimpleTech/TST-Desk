@@ -18535,7 +18535,7 @@ the test of such a quit failed in 5 of 40 runs.
 
 "Restore files" knows the file tools only. What a command, an outside tool or a background program changed is gone,
 and so is everything in a folder without git. This is the store alone: it looks at the project before and after each
-call and keeps what is new. Nothing calls it yet; the calls and the dialog are the next story.
+call and keeps what is new. The calls and the dialog are its second part, at the end of this file.
 
 - [x] A point before and after a call: what `rm -rf`, `mv`, `sed -i`, a script or writing over in place did comes back
       byte for byte, with rights, links and empty folders, in folders with git and without
@@ -18884,3 +18884,32 @@ in the wrong moment was lost, and a cancelled turn read as cut off.
 - [x] Whole jobs for five faults that no job had noticed, and two tests that wait for the right moment
 
 **Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
+
+### TD-5585, second part — "Restore files" puts back what commands did
+
+The store of the first part gets its callers. Every message, and every call that can change files, has a look at the
+project before and after it: the file tools, commands, background programs, outside tools, and each turn of Grok.
+"Restore files" knows them all, says whose change each file is, and can itself be undone.
+
+- [x] A long chat of many commands goes back byte for byte, in a folder with git and in one without, after a restart too;
+      so do the undo of that and the undo of the undo (whole jobs `commands-are-put-back` and
+      `commands-are-put-back-with-git`)
+- [x] The dialog groups the files: "Changed while this chat worked" is ticked. What another chat or something else
+      changed, and what isn't certain, is named and not ticked. What can't come back is named with the reason
+- [x] A file that the person changed too is merged: their words stay, the agent's go. Where both changed the same line
+      it is left to the person
+- [x] Git's own state (branch, commits, what is staged) is a tick of its own, off, with what it would change
+- [x] "Not covered" says which folders, which size of file and which commands undo doesn't know
+- [x] Above 200 files the dialog shows folders, each with a tick for all of it
+- [x] A restore stands in the chat with "Undo", and in the activity too
+- [x] Of files that look like keys (`.env`) the window and the phone get the name, never the content
+- [x] When undo doesn't work (a full disk, a folder too large to look through) the chat says so once and work goes on
+- [x] A step that brought nothing closer to the goal is undone from the same store, what its commands did included
+- [x] "Restore files" works for an unattended run once the run is over, and for a chat with Grok
+- [x] What is older than 30 days goes, a project's part goes with its last chat, and "Free up" in Settings → About
+      empties all of it and says how much it was
+- [x] The copy of the data folder (TD-5399) leaves it out, and a support bundle has its number and size only
+- [ ] Programs that Grok, or a command in the foreground, leaves running are not known as this chat's afterwards
+- [ ] A chat in a worktree of its own can't put its commits back
+
+**Size:** 8 · **Depends on:** TD-5585 (first part), TD-5125, TD-5399 · **Status:** In review

@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from .undo_place import WINDOWS
+from .undo_place import WINDOWS, owner_only
 from .undo_scan import push_out
 
 if sys.platform != "win32":
@@ -114,7 +114,7 @@ def full_copy(
     fd = open_file(source)
     try:
         push_out(fd)
-        with open(target, "wb", buffering=0) as out:
+        with open(target, "wb", buffering=0, opener=owner_only) as out:
             while chunk := os.read(fd, _CHUNK):
                 if stopped():
                     break

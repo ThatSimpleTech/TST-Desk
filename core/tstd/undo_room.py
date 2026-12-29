@@ -32,6 +32,7 @@ from .undo_git import repository_of
 from .undo_index import Index, NewerIndex
 from .undo_objects import GitObjects
 from .undo_pack import BIG, SMALL, Pack, connect
+from .undo_place import write_own
 from .undo_who import Board
 
 log = get_logger(__name__)
@@ -183,7 +184,7 @@ class Room:
                 chosen = first.read_text(encoding="ascii")
         named.parent.mkdir(parents=True, exist_ok=True)
         half = named.with_suffix(".half")
-        half.write_text(chosen, encoding="ascii")
+        write_own(half, chosen.encode("ascii"))
         os.replace(half, named)
         return chosen
 

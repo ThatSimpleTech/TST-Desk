@@ -396,7 +396,7 @@ async def test_a_freed_up_undo_without_git_says_so(new_chat: NewChat) -> None:
     await chat.shell("rm b.txt")
     await chat.undo.settle()
     await asyncio.to_thread(chat.store.free_up)
-    assert (await chat.asks("first"))["code"] == "rewind_unavailable"
+    assert (await chat.asks("first"))["code"] == "restore_gone"
 
 
 async def test_an_unattended_run_once_it_is_over(new_chat: NewChat, project: Path) -> None:
@@ -410,7 +410,7 @@ async def test_an_unattended_run_once_it_is_over(new_chat: NewChat, project: Pat
     await chat.restores(await chat.asks("first"))
     assert (project / "b.txt").exists()
     await asyncio.to_thread(chat.store.free_up)
-    assert (await chat.asks("first"))["code"] == "rewind_run_unknown"
+    assert (await chat.asks("first"))["code"] == "restore_gone"
 
 
 async def test_a_grok_chat(new_chat: NewChat, project: Path) -> None:
@@ -423,7 +423,7 @@ async def test_a_grok_chat(new_chat: NewChat, project: Path) -> None:
     await chat.restores(await chat.asks("first"))
     assert (project / "b.txt").exists()
     await asyncio.to_thread(chat.store.free_up)
-    assert (await chat.asks("first"))["code"] == "rewind_grok"
+    assert (await chat.asks("first"))["code"] == "restore_gone"
 
 
 async def test_a_look_that_fails_is_told(

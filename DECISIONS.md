@@ -25157,3 +25157,59 @@ Left as it was:
 - Files kept as `.damaged-…` stay as they are when a chat is deleted, and the guide says that they can hold its title.
   Other option: delete them. They are the only copy of what was damaged.
 - The name of a usage export has microseconds, and the file is owner-only like the audit export.
+
+## 2026-12-29 — TD-5585, second part: "Restore files" puts back what commands did (Class B)
+
+Points:
+
+- A point at each message, and one before and one after each call that can change files: file tools, commands that are
+  not on the read-only list, outside tools that don't say they only read, `github_git`, and what can save a file by
+  hand on the desktop (click, type, keys, act, launch). Browser tools and the workers' own `delegate` call get none.
+  Other option: at messages only. Then nobody could say whose change a file is.
+- The look after a call runs beside the model's next answer, and only the next call that can change files waits for it.
+- The first look copies the project. The model answers meanwhile; the first call that changes files waits, and the
+  chat shows why after 1 s. Stop is heard there. Other option: go on without it. The first command is often the one
+  that is regretted.
+- A folder with a look over 3 s is "too large": commands are not covered there, file tools still are. The time to take
+  in new content doesn't count, and it is tried again at each start of the engine.
+- What Grok changed is one change for each of its turns: it runs its tools itself.
+- A chat that got its own copy of the project keeps the list of the real folders it worked in. After a merge back,
+  earlier messages stand for the project as it was before the merge.
+
+The dialog:
+
+- What another chat or something else changed, and what isn't certain, is named and not ticked. Other option: leave it
+  out. A person would think that it is covered, or gone.
+- Where the person changed a file too, only the agent's part is taken out, by git's three-way merge. Without git, or
+  when both changed the same line, the whole file is left to the person.
+- The tick for git's state shows when a branch or commit moved, or when this chat may have changed `.git`; not when git
+  only refreshed its own notes. Other option: always. It would be there after each `git status`.
+- Above 200 files it shows folders, and 200 rows of an open one with "Show more".
+- A file over 200,000 bytes has no lines in the shown diff, as large as the diff may be. It comes back all the same.
+- Names that look like keys (`.env`, `*.pem`, `id_rsa` and such, a fixed list) are shown without content.
+- An older message, from before this version or with its copies gone, goes back from the session branch, with the file
+  tools' edits only, and the dialog says so.
+- The answers to "what would change" and "put back" come beside the other messages of the connection. A large project
+  doesn't hold up the window meanwhile.
+
+Undo of a restore:
+
+- It is a restore of its own, to the point made just before. It stands in the chat as one line with "Undo", and the
+  model isn't told, as before.
+- "Undo is off" and "this folder is too large" are lines in the chat, not notices that go away. The first is said again
+  when undo had worked in between, the second once for each chat.
+
+The step that brought nothing closer (TD-5478):
+
+- It goes back from the store, so the copies that the file tools kept for it are gone, and what its commands did goes
+  too. Commits and branches stay as they are, and so does what a program writes that still runs. Other option: git's
+  state as well. A model that says "not closer" must not take commits away without the person.
+
+Room:
+
+- "Free up" stands in Settings → About and empties the store for all projects; it asks once more. It works on the
+  computer itself only. Other option: from a phone too. What it takes away can't be brought back from there.
+- What is older than 30 days goes once a day, when no turn runs.
+- A project's part goes with its last chat; archived chats count as chats.
+- The copy of the data folder leaves `undo/` out: it can be many times as large as the chats.
+- A data folder of a newer version is only read, so it gets no points.
