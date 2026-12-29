@@ -75,7 +75,7 @@ describe("Settings → About → Undo", () => {
 	it("frees it only after saying what goes with it", () => {
 		event({ type: "undo_size", seq: 1, size_bytes: 1.2 * GB, freed_bytes: null });
 		click("Free up…");
-		expect(text()).toContain("no chat can put back anything from before");
+		expect(text()).toContain("What changed until now can't be put back after this");
 		click("Cancel");
 		click("Free up…");
 		expect(mocks.sent).toHaveLength(1);
