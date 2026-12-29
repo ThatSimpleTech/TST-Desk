@@ -19134,3 +19134,27 @@ refused every merge from a chat's own copy.
 `docker run image sh -c '…'`, `python -c`): TD-5610.
 
 **Size:** 8 · **Depends on:** TD-5571, TD-5574, TD-5581, TD-5605 · **Status:** In review
+
+### TD-5610 — Five small things the builders had left open
+
+Each piece of the release left something open that was small once somebody had said how it should be: a rule that a
+script in the line slipped past, a job that went on working freely after a phone had changed it, an undo that gave up
+after one slow look, an agent that didn't know its files had been put back, and one that could take a rule back alone.
+
+- [x] A "never" and an "ask" rule also read the script that stands in the line: `echo '…' | bash`, `bash <(echo …)`,
+      `ssh host '…'`, `docker run image sh -c '…'`, `su -c`, `npx -c`, and `python -c` where it starts a program by
+      name. What a file, a variable or the network brings in stays unread, and the configuration page says so (TD-5608)
+- [x] A line that no rule means doesn't begin to ask: 8,243 recorded lines read as before
+- [x] Who may not skip approvals and gives a job that works freely another text or folder puts it back to asking. They
+      see that before they save. An edit by somebody who may changes nothing (TD-5586)
+- [x] One look at a folder of over 3 s takes commands out of the undo until the next message. After two such messages
+      in a row it holds until the engine starts anew. The chat says it once (TD-5585)
+- [x] After files were put back, the agent gets their names with the next message, once: up to 20, "and N more". The
+      chat doesn't show it, and it is none of the person's words (TD-5585)
+- [x] The agent takes a rule back only with words from a message that is newer than the rule. Else the rule stays, and
+      the tool's answer says so (TD-5597)
+
+**Still unread by the rules:** a program that `docker exec` or `uv run` starts without a shell (`docker exec web
+curl …`), `node -e`, `perl -e`, `tmux send-keys`, and a script that is decoded or changed on its way to the shell.
+
+**Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review
