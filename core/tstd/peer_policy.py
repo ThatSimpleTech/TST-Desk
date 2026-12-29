@@ -123,6 +123,11 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         # leaves a file changed by hand alone unless the person ticks it.
         "preview_restore_files",
         "restore_files",
+        # TD-5601: the end of a job shows its result. The one opens a file that
+        # this chat's own log names as a result, and no other; the other reads
+        # which files a turn changed, as the preview above does.
+        "open_result",
+        "show_turn_changes",
         "set_tier",
         "set_plan",
         "set_effort",
