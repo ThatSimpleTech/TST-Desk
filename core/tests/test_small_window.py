@@ -30,6 +30,7 @@ from tstd.model_setup import default_max_output
 from tstd.provider import ChatMessage
 from tstd.router import TierRouter
 from tstd.session import Session, SessionRunner
+from tstd.shell_sandbox import SandboxSection
 from tstd.small_window import (
     FOLDERS_WINDOW_PERCENT,
     PURPOSES,
@@ -38,6 +39,7 @@ from tstd.small_window import (
 )
 from tstd.todo_loop import worded_for
 from tstd.tools.registry import Tool
+from tstd.tools.shell_offer import shell_offered
 
 pytestmark = pytest.mark.core_tools
 
@@ -74,16 +76,27 @@ def large(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.mark.parametrize(("window", "most"), [(8_000, 90), (16_000, 50), (SMALL_WINDOW, 35)])
-def test_the_first_request_leaves_room_for_the_work(large: Path, window: int, most: int) -> None:
+@pytest.mark.parametrize("closed_space", [False, True])
+def test_the_first_request_leaves_room_for_the_work(
+    large: Path, window: int, most: int, closed_space: bool
+) -> None:
+    """Where commands run in a closed-off space, the shell tool says so: a bit more (TD-5592)."""
     config, tier, offer = load_config(), _tier(window), _offer()
     prompt = PromptAssembler(large, manifest_config=manifest_config_for_window(window))
-    offered = worded_for(offer(tier=tier), config.loop.enforcement, config.loop.review)
+    chat = Session(str(large))
+    chat.boundary_config.sandbox = SandboxSection(
+        enabled=closed_space, auto_allow=True, network="allowlist"
+    )
+    offered = shell_offered(
+        worded_for(offer(tier=tier), config.loop.enforcement, config.loop.review), chat
+    )
     messages = [
         ChatMessage(role="system", content=prompt.assemble_sync("brain").text),
         ChatMessage(role="user", content="hi"),
     ]
     tokens, _ = estimate_tokens(messages, HeuristicTokenCounter(), offered)
     share = 100 * tokens / budget_threshold(tier)
+    most += 4 * closed_space
     assert share < most, f"{tokens} tokens, {share:.0f} % of what a request may hold"
 
 

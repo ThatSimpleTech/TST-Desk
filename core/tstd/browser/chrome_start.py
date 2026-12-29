@@ -66,10 +66,11 @@ FLAGS: tuple[str, ...] = (
     f"--host-resolver-rules=MAP *.{SITES} ~NOTFOUND",
 )
 #: For a browser that reaches nothing (TD-5592). All it asks for, servers of this computer
-#: too, goes to a proxy whose name leads nowhere; so does every other name. What doesn't go by
-#: a proxy (a call's sound and picture, QUIC) is off.
+#: too, has to go by a proxy that isn't there. It isn't even looked for, since the rule for
+#: names counts for its number as well. What doesn't go by a proxy (a call's sound and
+#: picture, QUIC) is off.
 NO_NET: tuple[str, ...] = (
-    "--proxy-server=http://nowhere.invalid:1",
+    "--proxy-server=http://127.0.0.1:1",
     "--proxy-bypass-list=<-loopback>",
     "--host-resolver-rules=MAP * ~NOTFOUND",
     # Its name today, and what it was called before.

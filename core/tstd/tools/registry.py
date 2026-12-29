@@ -743,8 +743,7 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                     },
                     "outside": {
                         "type": "boolean",
-                        "description": "Run it on the computer instead of in the closed-off "
-                        "space; the user may be asked first",
+                        "description": "Run it on the computer, not in the closed-off space",
                     },
                 },
                 "required": ["command"],

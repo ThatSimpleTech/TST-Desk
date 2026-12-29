@@ -19,18 +19,16 @@ if TYPE_CHECKING:
 OUTSIDE = "outside"
 
 _IN_THE_SPACE = (
-    " Commands run in a closed-off space of this chat{unasked}: they may write in the "
-    "project and in /tmp (its own, kept between commands; caches and downloads belong there), "
-    "{network}. The home folder can be read, but not its keys and sign-ins, and git's "
-    "settings and hooks can't be changed. A server you start there answers the browser tools "
-    "at its usual localhost address."
+    " Commands run in this chat's closed-off space{unasked}: they write in the project and in "
+    "/tmp (its own, kept between commands), {network}. Keys and sign-ins can't be read there, "
+    "nor git's settings and hooks changed. A server there answers the browser tools at its "
+    "localhost address."
 )
-_WEBSITES = "and reach a list of websites with package registries on it"
-_NO_NETWORK = "but have no network"
+_WEBSITES = "and reach a list of websites, package registries among them"
+_NO_NETWORK = "with no network"
 _LEAVING = (
-    " Set outside: true for a command that needs more, for example another folder, another "
-    "website, docker, ssh, sudo, git config or a global install. That one runs on the "
-    "computer, and the user may be asked. git push always does."
+    " outside: true runs one on the computer instead, and the user may be asked: for another "
+    "folder or website, docker, ssh, sudo, git config, a global install. git push always does."
 )
 
 

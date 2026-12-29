@@ -142,7 +142,7 @@ class TestWhatItSays:
         assert approval_view(None, applies=True) is None
 
     def test_result_note_names_backend_and_level(self) -> None:
-        assert shell_sandbox.note(FULL).startswith("ran in the shell sandbox (bwrap, full)")
+        assert shell_sandbox.note(FULL).startswith("ran in the closed-off space (bwrap, full)")
         partial = shell_sandbox.note(PARTIAL)
         assert "(bwrap, partial)" in partial and "nested namespaces" in partial
 

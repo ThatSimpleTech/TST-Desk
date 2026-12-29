@@ -44,6 +44,7 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "attachment_extracted",
   "conversation_history",
   "folder_trust_local",
+  "server_reached", // TD-5592
   "session_job_source",
   "autonomy_start",
   "replay_done",
