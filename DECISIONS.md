@@ -24683,3 +24683,6 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The note for a cut command now says that it may still be running: a command outlives an engine that crashed, and
   the agent now reads the note within seconds.
 - `tst run` isn't taken up: the command that waited for its answer has ended with the engine.
+- After a restart the chat shows an open card at once, and the turn opens it a moment later. An answer that comes in
+  between is kept until then. Other option: the error "no pending approval", and the card again. Whoever pressed
+  Approve and went away would find the work standing still.

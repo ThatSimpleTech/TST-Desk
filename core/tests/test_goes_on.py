@@ -19,8 +19,7 @@ from typing import Any
 import pytest
 
 from tests.machine_helpers import loopback_serve
-from tests.test_dispatch import make_config
-from tests.test_dispatch import wait_for_turn as _ended
+from tests.test_dispatch import make_config, wait_for_turn
 from tests.test_server_wait import _call, _say, _turns, _until
 from tstd import plan_review, questions, session_persist
 from tstd.config import ModelConfig
@@ -42,12 +41,14 @@ from tstd.protocol import (
     SetPlan,
     ToolCall,
     ToolResult,
+    TurnComplete,
     TurnResumed,
     UserTurn,
 )
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
 from tstd.session_persist import SessionPersist
+from tstd.tools import ToolDispatcher
 from tstd.turn_seal import (
     CUT_BY_RESTART,
     CUT_CODE,
@@ -103,11 +104,12 @@ async def _daemon(
     daemon.config = config or quiet()
     task = asyncio.create_task(daemon.run())
     try:
-        await asyncio.wait_for(daemon._restore_done.wait(), 10)
+        # A busy disk can take seconds over the files of a new folder.
+        await asyncio.wait_for(daemon._restore_done.wait(), 60)
         yield daemon, mock
     finally:
         daemon._shutdown_event.set()
-        await asyncio.wait_for(task, 10)
+        await asyncio.wait_for(task, 60)
 
 
 async def _asked(
@@ -139,6 +141,11 @@ async def _place_gone(data: Path, session_id: str) -> None:
 
 async def _has(file: Path, text: str) -> None:
     await _until(lambda: file.exists() and file.read_text() == text, 20.0)
+
+
+async def _ended(session: Session, count: int) -> TurnComplete:
+    """The turn's end. A busy computer takes its time over a start and a turn."""
+    return await wait_for_turn(session, count, 30.0)
 
 
 def _of(session: Session, kind: type[Any]) -> list[Any]:
@@ -255,7 +262,7 @@ async def test_killed_at_every_write_the_work_is_done_once(
                 await chat.send_held(chat.held_messages[0].id)
             elif not chat.turn_in_flight and not _turns(chat):
                 await chat.add_user_message("Do the four steps.")  # it was never accepted
-            end = await _ended(chat, 1, 20.0)
+            end = await _ended(chat, 1)
             await _place_gone(copy / "d", sid)
             log = (work / "log.txt").read_text()
             ids = [e.tool_call_id for e in _of(chat, ToolResult)]
@@ -427,6 +434,88 @@ async def test_a_question_that_waited_is_asked_again(tmp_path: Path, work: Path)
         before, again = _of(session, QuestionRequest)
         assert (before.tool_call_id, before.questions) == (again.tool_call_id, again.questions)
         assert not _of(session, ToolResult), "nobody answered, so nothing says that it is over"
+
+
+class _Window:
+    """A connection, as far as an answer to a card needs one."""
+
+    def __init__(self) -> None:
+        self.got: list[dict[str, Any]] = []
+
+    async def send(self, frame: str) -> None:
+        self.got.append(json.loads(frame))
+
+
+_SHELL = _call("shell", command="echo once >> log.txt")
+_PLAN = _call("exit_plan_mode", plan="1. Paint it blue.")
+
+
+@pytest.mark.parametrize(
+    ("call", "card", "answer", "told"),
+    [
+        (_SHELL, ApprovalRequest, {"type": "approve"}, "exit code: 0"),
+        (_SHELL, ApprovalRequest, {"type": "deny", "reason": "not now"}, "not now"),
+        (_SHELL, ApprovalRequest, {"type": "stop_turn"}, None),
+        (
+            _ASK,
+            QuestionRequest,
+            {"type": "answer_question", "answers": [{"selected": ["Blue"], "text": ""}]},
+            "Blue",
+        ),
+        (_PLAN, PlanReview, {"type": "review_plan", "decision": "approve"}, "approved"),
+    ],
+    ids=["approve", "deny", "stop", "question", "plan"],
+)
+async def test_an_answer_counts_that_comes_before_the_card_is_open_again(
+    tmp_path: Path,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    call: Script,
+    card: type[Any],
+    answer: dict[str, Any],
+    told: str | None,
+) -> None:
+    """After a restart the chat shows the card at once, and the turn opens it a moment later."""
+    data, gate, window = tmp_path / "d", asyncio.Event(), _Window()
+    async with _daemon(data, [call], ask=True) as (daemon, _):
+        raw = await daemon._start_session(str(work))
+        first = _chat(daemon, str(json.loads(raw or "{}")["session_id"]))
+        if card is PlanReview:
+            await daemon._handle_set_plan(SetPlan(session_id=first.id, on=True))
+        await first.add_user_message("Go.")
+        await _until(lambda: bool(_of(first, card)))
+        ident = _of(first, card)[0].tool_call_id
+    run = ToolDispatcher.dispatch_many
+
+    async def later(self: ToolDispatcher, *args: Any, **more: Any) -> Any:
+        await gate.wait()
+        return await run(self, *args, **more)
+
+    monkeypatch.setattr(ToolDispatcher, "dispatch_many", later)
+    async with _daemon(data, [_say("Done.")], ask=True) as (daemon, _):
+        session = _chat(daemon, first.id)
+        says = {"tool_call_id": ident} if told is not None else {}
+        frame = json.dumps({"session_id": session.id, **says, **answer})
+        if told is None:  # an answer, and a Stop before the card is there
+            early = {"type": "approve", "session_id": session.id, "tool_call_id": ident}
+            assert await daemon._handle_message(json.dumps(early), window) is None
+        assert await daemon._handle_message(frame, window) is None
+        if told is not None:
+            await asyncio.sleep(0.1)
+            assert not _of(session, ToolResult) and not window.got
+        gate.set()
+        end = await _ended(session, 1)
+        if told is None:
+            assert end.error_code == "stopped" and not (work / "log.txt").exists()
+            await _until(lambda: [m["code"] for m in window.got] == ["no_pending_approval"])
+            return
+        assert not end.failed and not window.got
+        ((output, _code),) = _results(session)
+        assert told in output
+        assert (work / "log.txt").exists() == (answer["type"] == "approve")
+        # The next click on it finds nothing, as ever.
+        late = await daemon._handle_message(frame, window)
+        assert late is not None and json.loads(late)["code"].startswith("no_pending_")
 
 
 @pytest.fixture
@@ -673,7 +762,7 @@ async def test_ten_chats_at_once_go_on_each_with_its_own_work(tmp_path: Path, wo
     async with _daemon(copy, model) as (daemon, _):
         for number, sid in enumerate(ids):
             session = _chat(daemon, sid)
-            assert not (await _ended(session, 1, 20.0)).failed
+            assert not (await _ended(session, 1)).failed
             said = "".join(e.delta for e in _of(session, AssistantDelta))
             assert f"chat{number} is done." in said
             assert (work / f"chat{number}.txt").read_text() == f"chat{number}\n"

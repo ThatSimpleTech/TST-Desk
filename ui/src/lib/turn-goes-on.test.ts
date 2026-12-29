@@ -193,6 +193,22 @@ describe("a turn that a restart cut", () => {
   });
 });
 
+describe("a card that was open at the restart", () => {
+  it("is answered before the turn asks again, and does not come back for it", () => {
+    mounted.push(mount(ApprovalBar, { target: document.body }));
+    bindApprovals(`s${chats}`);
+    const cards = () => document.querySelectorAll('[data-part~="approval-approve"]');
+    show(asked(), ev(CARD), stopped(), resumed());
+    (cards()[0] as HTMLButtonElement).click();
+    show(ev(CARD));
+    expect(cards()).toHaveLength(0);
+    expect(mocks.sent.filter((msg) => msg.type === "approve")).toHaveLength(1);
+    // The same call id in a later answer is another call.
+    show(ev({ type: "tool_result", tool_call_id: "c1", status: "success", output: "ok" }), ev(CARD));
+    expect(cards()).toHaveLength(1);
+  });
+});
+
 describe("the activity of a turn that a restart cut", () => {
   it("has the turn open again, its card once, and what became of each call", () => {
     const timeline = new Timeline();

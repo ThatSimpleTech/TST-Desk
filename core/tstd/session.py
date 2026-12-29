@@ -1334,6 +1334,14 @@ class Session:
         if self.turn_place is not None:
             await self.turn_place.asks(tool_call_id)
 
+    def asks_again(self, tool_call_id: str) -> bool:
+        """The chat shows a card, a question or a plan of this call from before a restart, and
+        the turn that goes on has yet to open it again (TD-5587)."""
+        if self.turn_place is None or not self.turn_place.will_ask(tool_call_id):
+            return False
+        open_now = (self._pending_approvals, self.pending_questions, self.pending_plans)
+        return not any(tool_call_id in cards for cards in open_now)
+
     def said_before(self, kind: type[_Said], tool_call_id: str) -> _Said | None:
         """What the person had answered to this call when a restart cut the step it is in, or
         None: they are not asked twice (TD-5587)."""

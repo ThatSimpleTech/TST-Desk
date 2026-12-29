@@ -154,6 +154,9 @@ class TurnPlace:
         self.audit_key = str(self.file.spent.get("key") or "")
         #: What the loop has used and counted (``spent``).
         self.spending: Callable[[], dict[str, Any]] = dict
+        #: For the calls of the step that was cut: set once the card is open again, or the
+        #: call needs none any more.
+        self._settled: dict[str, asyncio.Event] = {}
 
     @property
     def kept(self) -> bool:
@@ -181,17 +184,20 @@ class TurnPlace:
             self.file.asks = []
             # The step that was cut is done.
             self.stood = None
+            self._settle()
             self._session.event_log.expect_again(())
         await self._write()
 
     async def asks(self, tool_call_id: str) -> None:
         """A card, a question or a plan of this call opens."""
+        self._settle(tool_call_id)
         if tool_call_id not in self.file.asks:
             self.file.asks.append(tool_call_id)
             await self._write()
 
     async def begins(self, tool_call_id: str, name: str, arguments: Mapping[str, Any]) -> None:
         """This call starts, and must not start again."""
+        self._settle(tool_call_id)
         if tool_call_id not in self.file.step.get("ids", ()):
             return
         self.file.asks = [ident for ident in self.file.asks if ident != tool_call_id]
@@ -200,6 +206,7 @@ class TurnPlace:
 
     def has_result(self, tool_call_id: str, code: str | None) -> None:
         """This call has ended, and its result is in the chat."""
+        self._settle(tool_call_id)
         self.file.asks = [ident for ident in self.file.asks if ident != tool_call_id]
         began = self.began(tool_call_id)
         if code != CUT_CODE and self.file.cuts and self.file.cuts.get("step") == began:
@@ -248,7 +255,31 @@ class TurnPlace:
         if self._over:
             return
         self._over = True
+        self._settle()
         await self._save(None)
+
+    # ── A card from before the restart ───────────────────────────────────
+
+    def will_ask(self, tool_call_id: str) -> bool:
+        """The turn has yet to come to this call of the step that was cut: the card that the
+        chat shows of it is from before the restart, and opens again."""
+        if self.stood is None or self._over or tool_call_id not in self.file.step.get("ids", ()):
+            return False
+        settled = self._settled.get(tool_call_id)
+        return self.began(tool_call_id) is None and (settled is None or not settled.is_set())
+
+    async def asked_again(self, tool_call_id: str) -> None:
+        """Until the card of this call is open again, or there will be none."""
+        if self.will_ask(tool_call_id):
+            await self._settled.setdefault(tool_call_id, asyncio.Event()).wait()
+
+    def _settle(self, tool_call_id: str | None = None) -> None:
+        """This call has its card or needs none; without a name, all of the step."""
+        if tool_call_id is not None:
+            self._settled.setdefault(tool_call_id, asyncio.Event()).set()
+            return
+        for settled in self._settled.values():
+            settled.set()
 
     async def _write(self, *, also_leaving: bool = False) -> None:
         session = self._session

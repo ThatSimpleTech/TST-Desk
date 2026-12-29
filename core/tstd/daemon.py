@@ -854,6 +854,8 @@ _INDEXED_KINDS = frozenset(
 
 # A chat in one of these cannot go on without the person (TD-5523).
 _WAITS_FOR_PERSON = frozenset({"awaiting_approval", "paused"})
+# What the person says to a card, a question or a plan.
+_CardAnswer = Approve | Deny | AlwaysAllow | AnswerQuestion | ReviewPlan
 # How an open turn goes on after a restart: its work, or its wait for the model server.
 GoesOn = Literal["works", "waits"]
 # Tools whose call lasts as long as the helpers it runs.
@@ -5499,8 +5501,28 @@ class Daemon:
             reply = await self._share_the_setup(reply)
         return _name_form(reply, msg.type) if msg.type in _FORMS else reply
 
-    async def _dispatch_parsed(self, msg: ClientMessageT, _connection: Any) -> str | None:
-        """Route one parsed message whose session is revived (TD-5508 split it off)."""
+    async def _answer_when_asked(
+        self, session: Session, msg: _CardAnswer, by: Approver, connection: Any
+    ) -> None:
+        """The person answered a card from before a restart, and the turn has yet to open it
+        again (TD-5587): the answer counts as soon as it is there."""
+        assert session.turn_place is not None
+        await session.turn_place.asked_again(msg.tool_call_id)
+        # Whoever sent it was let through already, and may have closed the window since.
+        reply = await self._dispatch_parsed(msg, None, by=by)
+        if reply is not None and connection is not None:
+            with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+                await connection.send(
+                    await self._scrub_reply(self.hub.finish(reply, connection), connection)
+                )
+
+    async def _dispatch_parsed(
+        self, msg: ClientMessageT, _connection: Any, *, by: Approver | None = None
+    ) -> str | None:
+        """Route one parsed message whose session is revived (TD-5508 split it off).
+
+        *by*: who answered a card, when that was settled before (:meth:`_answer_when_asked`).
+        """
         sid = getattr(msg, "session_id", None)
 
         # UPGRADE-02: a newer version's data folder is read-only here. What
@@ -6148,6 +6170,19 @@ class Daemon:
             )
             return None
 
+        if isinstance(msg, _CardAnswer) and by is None:
+            by = self._approver(_connection, getattr(msg, "via", None))
+            found = self.session_registry.get(msg.session_id)
+            if found is not None and found.asks_again(msg.tool_call_id):
+                # Beside this connection's other messages, a Stop among them.
+                self._tasks.append(
+                    asyncio.create_task(
+                        self._answer_when_asked(found, msg, by, _connection),
+                        name=f"answer:{msg.session_id[:8]}",
+                    )
+                )
+                return None
+
         if isinstance(msg, (Approve, Deny)):
             found = self.session_registry.get(msg.session_id)
             if found is None:
@@ -6161,7 +6196,7 @@ class Daemon:
             approved = isinstance(msg, Approve)
             detail = msg.reason if isinstance(msg, Deny) else None
             # TD-5421: who decided, from the connection it came on.
-            by = self._approver(_connection, msg.via)
+            assert by is not None
             if not found.resolve_approval(msg.tool_call_id, approved, detail, by=by):
                 return build_error(
                     "no_pending_approval",
@@ -6206,7 +6241,7 @@ class Daemon:
                     "no_pending_approval",
                     f"No pending approval {msg.tool_call_id!r} in session {msg.session_id!r}",
                 )
-            by = self._approver(_connection)
+            assert by is not None
             # TD-5471: a signed-in site's card saves the site to the global
             # list, not a workspace rule; the chat allows it too.
             site = found.browser_site_cards.get(msg.tool_call_id)
