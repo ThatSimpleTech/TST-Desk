@@ -24,6 +24,7 @@ OWN = {
     scripts.MATCHES_FN: "matches",
     scripts.FIND_FN: "find",
     scripts.FOCUSED_FN: "focused",
+    scripts.SHOWS_FN: "shows",
     SELECTOR_FN: "matches",
 }
 
@@ -125,6 +126,11 @@ class StandIn:
             frameId=frame,
             response={"status": 404 if "missing" in address else 200},
         )
+        if "breaks" in address:
+            wrong = {"type": "object", "subtype": "error", "description": "TypeError: no root"}
+            place = {"url": address, "lineNumber": 0, "columnNumber": 6}
+            thrown = {"exceptionId": 1, "text": "Uncaught", "exception": wrong, **place}
+            self.event(session, "Runtime.exceptionThrown", exceptionDetails=thrown)
         if "waits" in address:
             for number, kind, part in (("1", "Image", "pic.png"), ("2", "Fetch", "news.json")):
                 asked = {"url": f"{address}{part}"}
@@ -181,6 +187,8 @@ class StandIn:
             return {"url": self.address.get(session, "about:blank"), "title": "A page", **size}
         if name == "matches":
             return arg in self.plan.get("matches", [])
+        if name == "shows":
+            return self.plan.get("shows", True)
         if name == "find":
             spots = self.plan.get("find", {}).get(arg) or [{"found": 0, "known": ["Buy"]}]
             return spots.pop(0) if len(spots) > 1 else spots[0]

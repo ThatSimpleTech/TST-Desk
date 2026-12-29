@@ -107,6 +107,12 @@ describe("the words", () => {
 		expect(copy?.points.some((p) => p.includes("pause or delete"))).toBe(true);
 	});
 
+	it("the unattended-runs disclosure says what a phone can do with a free job (TD-5586)", () => {
+		// The engine lets it change and start one: whoever grants this must read that.
+		const points = permissionCopy("unattended_runs")?.points ?? [];
+		expect(points.some((p) => /"Work freely" asks nothing/.test(p) && /changes or starts/.test(p))).toBe(true);
+	});
+
 	it("lists exactly the permissions the daemon knows", () => {
 		expect(PHONE_PERMISSIONS.map((p) => p.capability)).toEqual([
 			"mcp_servers",

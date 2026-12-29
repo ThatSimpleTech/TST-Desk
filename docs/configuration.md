@@ -400,8 +400,10 @@ paths): a link that downloads saves the file to your Downloads folder.
 `browser_screenshot` saves an image of the page. `browser_navigate` opens any
 address the model gives: `http(s)://`, `file://`, `about:` and `data:`; a
 plain path such as `/Users/you/page.html` is opened as that file. Or it takes
-`go`: `back`, `forward` or `reload`. `browser_sign_in` types a saved login
-into the page's sign-in form (below). `browser_type` types
+`go`: `back`, `forward` or `reload`. On Windows and Linux the tools also say when
+the server answered 400 or higher, or when the page is blank because one of its
+scripts failed (`no_page`); that counts as no check of the work. `browser_sign_in`
+types a saved login into the page's sign-in form (below). `browser_type` types
 `text` at the focus and then presses an optional `key` (`Enter`, `Tab`,
 `Escape`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`,
 `PageDown`, `Space`); the typed text is never logged, only its length.
@@ -5026,7 +5028,8 @@ so prefer exact commands for `auto`, and use `never` for what must not run.
 
 **Dangerously skip permissions** (skip-all) is not a key in this file. Settings → Policy
 has a machine-wide toggle that lives in the user data dir as `approvals.yaml`, so a clone
-cannot carry it. While it is on, every `ask` runs as auto — including `shell` and Class C —
+cannot carry it. What a command or an editor writes into that file while TST Desk runs is put
+back. With the toggle on, every `ask` runs as auto — including `shell` and Class C —
 and caps do not pause. That includes writes to paths that run code later (§4.1, TD-5108):
 skip-all does not ask for them, as Claude Code's bypass mode does not. The daemon's own git
 still never runs a repo's fsmonitor command, a hook or a filter driver, but a `gpg.program`
@@ -5048,7 +5051,8 @@ start at "Ask me". The last choices are in `approvals.yaml` beside the machine-w
 that switch is on, both places say "Work freely (all chats)". A policy file that pins
 `policy.skip_all` to `false` (`docs/managed-policy.md`) keeps every chat and job asking.
 A phone needs the same permission as for the switch ("Skip approvals") to choose "Work freely";
-"Ask me" it may always choose. In a Grok chat the choice answers each question Grok asks, so
+"Ask me" it may always choose. A job that already works freely it may change and start with
+"Unattended runs" alone, and that run then asks nothing. In a Grok chat the choice answers each question Grok asks, so
 going back to "Ask me" counts at once. A Grok that was started while all chats worked freely
 asks nothing until it is started again.
 
