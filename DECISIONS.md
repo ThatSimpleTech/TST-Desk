@@ -25821,9 +25821,9 @@ Left as it was:
 
 ## 2026-12-29 — TD-5608: the program that a container starts without a shell (Class B)
 
-- The lead's answer to what the entry above left out: `docker exec`, `docker run`, `podman exec`, `podman run` and
-  `kubectl exec` are read with or without a shell. `uv run` stays as it is, and so do `docker compose exec`,
-  `nerdctl` and `oc`, which nobody named: there a shell's `-c` is read and nothing else.
+- The lead's answer to what the entry above left out: `docker exec` and `run`, `docker compose exec` and `run` (also as
+  `docker-compose`), `podman exec` and `run` and `kubectl exec` are read with or without a shell. `uv run`, `nerdctl`
+  and `oc` stay as they are: there a shell's `-c` is read and nothing else. So does podman's `--entrypoint` as a list.
 - `docker container exec` and `docker container run` are the same two commands under their longer names, so they count.
 - The engine knows the options that take no value and takes every other long one to have one. Docker has 14 of the
   first kind for `run` and 85 of the second, and a new one is more often of the second. An option it mistakes shifts
@@ -25844,4 +25844,14 @@ Left as it was:
 - The other ways of a phone: "Run now" carries no changes. There is no copy or import of jobs. A template and a draft
   from a chat hold neither field. Undo of a delete brings the job back as it was. A new job of the phone's own is the
   person's: it has no tick and follows the switch for all chats as their chats do.
-- Left as it is: a new text or folder from such a phone leaves a tick that somebody with the permission had set.
+- A new text or folder from such a phone takes the tick off, as it ends "Work freely": whoever set it did so for the
+  text and folder the job had then. The form says so before the save, also while the switch for all chats is off, and
+  the computer is told.
+
+## 2026-12-29 — TD-5607: a job's mail says nothing of the done-check (Class B)
+
+- "The done-check sent this text back (…):" and "Written after that:" are gone from the mail, from the
+  job's row and from what it sends to Slack, as "The done-check still fails: …" went before. A message holds the reply and the card; the reason
+  stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat shows
+  it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then stand
+  alone, without the report it belongs to.

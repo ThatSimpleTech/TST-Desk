@@ -2287,7 +2287,7 @@ Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `
 
 The time a run is for is written down before the run begins (TD-5579). When that cannot be saved, as on a full disk, the job does not run and says why once; it runs when there is room again. When TST Desk is killed or cannot save before a run ends, the job goes on to its next time instead of running again, and its card says `cut off`. Quitting TST Desk during a run leaves the job due at the next start.
 
-What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. A text that the done-check sent back says so (TD-5579), but not when the done-check still fails at the end: then the card says how the job ended, and the Plan pane why. Above the report stands the sentence of the card that the run ended with, and its title beside or above that (§2 `loop`, TD-5607). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
+What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. What the done-check thought of the report isn't in it: the card says how the job ended, and the Plan pane why. Above the report stands the sentence of the card that the run ended with, and its title beside or above that (§2 `loop`, TD-5607). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
 
 `tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. When it runs out the command fails with `timeout` and the turn goes on in its chat, unless its model server is failing just then: such a turn is stopped, so that nothing is done after the command gave up. The command does not wait for a model server that is down ("When the model server stays away"). The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 
@@ -5198,9 +5198,10 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
   `echo '…' | bash`, also from `printf`, `cat <<EOF` or a group; `bash <(echo '…')`, `source` of
   the same, and `bash -c "$(cat <<EOF …)"`; `ssh host '…'`, `su -c`, `script -c`, `npx -c`,
   `npm exec -c`, `tmux new '…'`, `at` and `make -f -`; a shell with `-c` that another program
-  runs, such as `docker compose exec web sh -c '…'`, `uv run` or `chroot`; the program that
-  `docker exec`, `docker run`, `podman exec`, `podman run` or `kubectl exec` starts in a
-  container, with a shell or without (`docker exec -it web curl x` is `curl x`); and in a
+  runs, such as `nerdctl exec web sh -c '…'`, `uv run` or `chroot`; the program that
+  `docker exec`, `docker run`, `docker compose exec`, `docker compose run` (also as
+  `docker-compose`), `podman exec`, `podman run` or `kubectl exec` starts in a container, with a
+  shell or without (`docker exec -it web curl x` is `curl x`); and in a
   `python -c` or `python <<EOF` the programs it starts by name (`os.system('…')`,
   `subprocess.run(['curl', …])`). Only these rules read them: no `auto` rule, no other question
   and no sandbox setting goes by it.
@@ -5208,9 +5209,10 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
   the `curl`), `python run.py`. So does what isn't written out in the line: a script or a program
   name kept in a variable (`$DIR`) or a shell function, text that another program changes first
   (`sed`, `base64 -d`), a script in another language (`node -e`, `perl -e`), a command that
-  another program than those five starts without a shell (`uv run curl x`,
-  `docker compose exec web curl x`), the program an image starts by itself, and what is typed
-  into a program (`tmux send-keys`).
+  another program than those above starts without a shell (`uv run curl x`,
+  `nerdctl exec web curl x`, `oc exec web -- curl x`), podman's `--entrypoint` when it is a list
+  (`'["curl","x"]'`), the program an image starts by itself, and what is typed into a program
+  (`tmux send-keys`).
 - A heredoc's body belongs to the command that opens it, so an `auto` rule must match the body
   too. A trailing `*` matches any body.
 - A line that can't be split with confidence never auto-runs, whatever the rules say. That is
@@ -5271,10 +5273,11 @@ text or the folder of such a job, the job goes back to "Ask me"; the form says s
 and the computer is told. A job's goal is its text. An edit at the computer, or by a phone with
 that permission, leaves the choice as it is. A job the agent proposed follows the switch for all
 chats by a tick of yours, "Work freely (all chats)" on its card ("Run without approval prompts" in
-older versions). A phone without "Skip approvals" can take that tick off and can't set it, and a
-proposal saved there starts without it. In a Grok chat the choice answers each question Grok asks,
-so going back to "Ask me" counts at once. A Grok that was started while all chats worked freely
-asks nothing until it is started again.
+older versions). A phone without "Skip approvals" can take that tick off and can't set it. A
+proposal saved there starts without it, and a job loses it when its text or folder is changed there;
+the form says so before the save. In a Grok chat the choice answers each question Grok asks, so
+going back to "Ask me" counts at once. A Grok that was started while all chats worked freely asks
+nothing until it is started again.
 
 **Ask me once, at the end** (TD-5593) is the third choice in both places. No card stops the
 work: a call that would ask is refused for now, the agent does what it can without it, and

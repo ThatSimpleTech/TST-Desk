@@ -19272,14 +19272,18 @@ after one slow look, an agent that didn't know its files had been put back, and 
 - [x] A "never" and an "ask" rule also read the script that stands in the line: `echo '…' | bash`, `bash <(echo …)`,
       `ssh host '…'`, `docker run image sh -c '…'`, `su -c`, `npx -c`, and `python -c` where it starts a program by
       name. What a file, a variable or the network brings in stays unread, and the configuration page says so (TD-5608)
-- [x] They also read the program that `docker exec`, `docker run`, `podman exec`, `podman run` or `kubectl exec` starts
-      without a shell, behind the tool's own options: `docker exec -it -e A=b web curl x` is `curl x` (TD-5608)
+- [x] They also read the program that `docker exec` or `run`, `docker compose exec` or `run`, `podman exec` or `run`, or
+      `kubectl exec` starts without a shell, behind the tool's own options: `docker exec -it -e A=b web curl x` is
+      `curl x` (TD-5608)
 - [x] A line that no rule means doesn't begin to ask: 8,243 recorded lines read as before
 - [x] Who may not skip approvals and gives a job that works freely another text or folder puts it back to asking. They
       see that before they save. An edit by somebody who may changes nothing (TD-5586)
 - [x] A phone without "Skip approvals" can't let a job the agent proposed follow the switch for all chats: not by the
       choice on its card, not in a save that pauses it, and not by saving the proposal. The window shows it off and says
-      why. Taking it off stays open (TD-5586)
+      why. Another text or folder from such a phone takes the leave off again, and the form says so before the save.
+      Taking it off stays open (TD-5586)
+- [x] A job's mail, and what it says on its row and to Slack, holds the reply and the card: also no "The done-check sent
+      this text back (...)". The reason stands in the Plan pane (TD-5607)
 - [x] One look at a folder of over 3 s takes commands out of the undo until the next message. After two such messages
       in a row it holds until the engine starts anew. The chat says it once (TD-5585)
 - [x] After files were put back, the agent gets their names with the next message, once: up to 20, "and N more". The
@@ -19287,7 +19291,8 @@ after one slow look, an agent that didn't know its files had been put back, and 
 - [x] The agent takes a rule back only with words from a message that is newer than the rule. Else the rule stays, and
       the tool's answer says so (TD-5597)
 
-**Still unread by the rules:** a program that `uv run`, `docker compose exec` or another wrapper starts without a shell,
-`node -e`, `perl -e`, `tmux send-keys`, and a script that is decoded or changed on its way to the shell.
+**Still unread by the rules:** a program that `uv run`, `nerdctl`, `oc` or another wrapper starts without a shell,
+podman's `--entrypoint` as a list, `node -e`, `perl -e`, `tmux send-keys`, and a script that is decoded or changed on
+its way to the shell.
 
 **Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review
