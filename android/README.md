@@ -39,7 +39,9 @@ the same words.
   the whole command stands there, with the buttons under it. Without the sandbox this is nearly every command, because
   "Runs on your computer, outside the sandbox" stands there too.
 - On a locked phone Approve asks for your finger, face or PIN. For Deny, Android decides.
-- Answered on the computer first, the alert leaves.
+- Answered on the computer first, the alert leaves. If you pressed something else at that moment, it says how it ended.
+- A question that is still open comes back when its notice went without you, such as with the switch off. One that you
+  wiped away doesn't.
 - A press goes out only on a connection that has just answered. "Not sent." means exactly that: it doesn't arrive
   later. "Not confirmed. It may still have counted." means that the computer said nothing back; the app then connects
   again and shows what is true.

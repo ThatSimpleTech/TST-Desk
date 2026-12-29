@@ -18647,7 +18647,13 @@ the chat and answer there. The phone app now has a connection of its own for thi
 - [x] A press goes out only on a line that has just answered. "Not sent." means that it never arrives later, "Not
       confirmed." that it may have counted, and then the phone looks again and says what is true
 - [x] Answered elsewhere, the alert leaves. Pressed here and ended otherwise, it says how it ended
-- [x] The phone looks at its line every 15 minutes, when the network changes and when the app opens, and dials again
+- [x] The phone looks at its line every 15 minutes, when the network changes and when the app opens, and dials again. A
+      press doesn't wait for such a look, and until it is out the last press counts
+- [x] Whatever takes a notice away but the person, an open question comes back: the switch off and on, or Android's own
+- [x] Approve pops up only under the command itself, never under a sentence such as "Not confirmed"
+- [x] A second tap on a question that is over does nothing, and one that came too late is told how it ended
+- [x] The notice names the chat; "Paused" leaves once the chat goes on; switched on again, the phone doesn't ring for what
+      ended meanwhile
 - [x] A tap opens the chat, also when the app was closed. A chat that is gone is said to be gone
 - [x] Paired anew, the alerts take the new key; "Forget this computer" and a removed phone end them; an older TST Desk
       on the computer is named as such

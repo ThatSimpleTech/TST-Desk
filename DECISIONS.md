@@ -24830,9 +24830,9 @@ Left as it was:
   sealed with the same key in the phone's key store. Other option: read the app's own store. Android doesn't promise
   that two processes see the same there.
 - The times that the plan left open: ten seconds to reach the computer; after a lost line new tries at once, then
-  after 2, 5, 15 and 60 seconds and each minute from there while the phone is awake. The phone is kept awake for at
-  most 15 of these seconds, and an alarm that finds no computer tries once. Other option: try on all night. A computer
-  that is off would empty the phone.
+  after 2, 5, 15 and 60 seconds, and after these five only with the next look: when the network changes, the app opens,
+  or the alarm comes, at most about 15 minutes later. For the waits up to 15 seconds the phone is kept awake, and an
+  alarm that finds no computer tries once. Other option: try on all night. A computer that is off would empty the phone.
 - "One row" is half of the smaller side of the screen, and Approve needs a command that fits in ten such rows. Android
   doesn't tell an app how wide a row of its notice is. Other option: guess closer. Then a cut command could pass as
   whole.
