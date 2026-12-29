@@ -10,7 +10,7 @@
 	import { sessionMachineUp } from '../../machines.svelte.js';
 	import { showRightPane } from '../../right-pane.svelte.js';
 	import { shellJobsFor } from '../../shell-jobs-store.svelte.js';
-	import { cardTitle, goOnByHand, hasMore, moreThings } from '../../turn-ending';
+	import { cardTitle, goesOnByItself, hasMore, moreThings } from '../../turn-ending';
 	import Icon from '../Icon.svelte';
 
 	let { ending, messageId }: { ending: TurnEnding; messageId: string } = $props();
@@ -38,7 +38,7 @@
 		{#if card.more > 0}
 			<button type="button" class="more" data-part="turn-ending-more" onclick={openPlan}>{moreThings(card.more)}</button>
 		{/if}
-		{#if newest && goOnByHand(card, shellJobsFor(chat.sessionId))}
+		{#if card.state === 'waiting' && newest && !goesOnByItself(card, shellJobsFor(chat.sessionId))}
 			<button type="button" class="go" data-part="turn-ending-go button" disabled={!sendable} onclick={continueTurn}>Go on now</button>
 		{/if}
 	</div>

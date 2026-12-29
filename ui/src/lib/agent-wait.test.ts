@@ -126,6 +126,14 @@ afterEach(() => {
 });
 
 describe("a turn that waits for a command or a time", () => {
+  it("the call itself stays folded: the card says it", async () => {
+    await open();
+    waits(JOB);
+    expect(words()).toContain("Waiting for job-2");
+    expect(document.body.textContent).toContain("wait_for");
+    expect(document.body.textContent).not.toContain('"job_id"');
+  });
+
   it("says what for, in place of the Working line, until something wakes the agent", async () => {
     await open();
     waits(JOB);

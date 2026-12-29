@@ -1026,9 +1026,15 @@ _RERUN = _call("shell", command=_AGAIN)
         ([_quick(0, cwd="gone")], "0", PUNCH_CHECKS_UNENDED.format(state=CHECK_NOT_RUN)),
         # Stopped at its time limit.
         (
-            [_call("shell", command=_SLOW, timeout_secs=1)],
+            [_call("shell", command=_SLOW, timeout_secs=1, on_timeout="kill")],
             "0",
             PUNCH_CHECKS_UNENDED.format(state=CHECK_NOT_RUN),
+        ),
+        # It goes on after its time (TD-5602), and nobody looked.
+        (
+            [_call("shell", command=_SLOW, timeout_secs=1)],
+            "0",
+            PUNCH_CHECKS_UNENDED.format(state=CHECK_STILL_RUNS),
         ),
         # Started in the background, and nobody looked.
         (
@@ -1045,7 +1051,14 @@ _RERUN = _call("shell", command=_AGAIN)
         # The last word on the work is that it fails.
         ([_RERUN, _RERUN], "0 5 0", _failed(_AGAIN, 5)),
     ],
-    ids=["no-such-folder", "timed-out", "still-running", "failed-in-background", "failed-last"],
+    ids=[
+        "no-such-folder",
+        "timed-out",
+        "outlived",
+        "still-running",
+        "failed-in-background",
+        "failed-last",
+    ],
 )
 async def test_punch_list_a_round_needs_a_check_that_passed(
     tmp_path: Path, checks: list[Script], codes: str, note: str
