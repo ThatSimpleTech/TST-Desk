@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..data_writes import write_off_loop
+from ..in_time import in_time
 from ..logging import get_logger
 from ..protocol import (
     ApprovalRequest,
@@ -111,7 +112,7 @@ async def await_turn_or_approval(session: Session, budget: float) -> bool:
             break
         remaining = deadline - time.monotonic()
         try:
-            seen = await asyncio.wait_for(
+            seen = await in_time(
                 session.event_log.wait_for_new_event(seen),
                 timeout=min(max(remaining, 0.0), 0.25),
             )

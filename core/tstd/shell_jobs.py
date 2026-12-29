@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .full_output import FullOutput
+from .in_time import in_time
 from .left_processes import LeftProcess, end_left
 from .logging import get_logger
 from .protocol import AssistantModel, DaemonEvent, ShellJobInfo, ShellJobStatus
@@ -179,7 +180,7 @@ class ShellJob:
             return
         self._changed.clear()
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self._changed.wait(), timeout=timeout)
+            await in_time(self._changed.wait(), timeout=timeout)
 
     def info(self) -> ShellJobInfo:
         return ShellJobInfo(
@@ -283,7 +284,7 @@ class ShellJobs:
         watcher = job.watcher
         if watcher is not None and not watcher.done():
             with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(asyncio.shield(watcher), timeout=_STOP_GRACE_SECS)
+                await in_time(asyncio.shield(watcher), timeout=_STOP_GRACE_SECS)
             if not watcher.done():
                 watcher.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

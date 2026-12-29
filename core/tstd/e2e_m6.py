@@ -33,6 +33,7 @@ from .desktop import DesktopDriver, MockDesktopDriver
 from .e2e_checks import HarnessResult, _check
 from .e2e_harness import _send, _wait_for_port_file
 from .e2e_m5 import _hello, _recv_event
+from .in_time import in_time
 from .mock import MockProvider, Script
 
 _STEERING = "# M6 harness\n\nKeep replies short.\n"
@@ -200,7 +201,7 @@ async def _run_session(
         if not daemon_task.done():
             daemon._shutdown_event.set()
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(daemon_task, timeout=10.0)
+                await in_time(daemon_task, timeout=10.0)
             if not daemon_task.done():
                 daemon_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

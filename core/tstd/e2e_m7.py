@@ -25,6 +25,7 @@ from .daemon import Daemon
 from .e2e_checks import HarnessResult, _check
 from .e2e_harness import _wait_for_port_file
 from .e2e_m5 import _hello
+from .in_time import in_time
 from .mock import MockProvider, Script
 from .scheduler.models import Job
 from .scheduler.store import jobs_path, list_jobs, save_job
@@ -132,7 +133,7 @@ async def _stop_daemon(daemon: Daemon, task: asyncio.Task[None]) -> None:
         return
     daemon._shutdown_event.set()
     with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(asyncio.shield(task), timeout=10.0)
+        await in_time(asyncio.shield(task), timeout=10.0)
     if not task.done():
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

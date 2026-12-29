@@ -75,6 +75,7 @@ from .. import shell_sandbox
 from ..autonomy.sandbox import WORKSPACE_DEST as _AUTONOMY_WORKSPACE
 from ..full_output import FullOutput
 from ..host_shell import host_shell
+from ..in_time import in_time
 from ..proc_lifecycle import (
     kill_left_leader_running,
     reap_subprocess,
@@ -879,12 +880,12 @@ async def _run_foreground(
             else:
                 header = f"timed out after {timeout_secs}s — {detail}"
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(work_task, timeout=_KILL_GRACE_SECS)
+                await in_time(work_task, timeout=_KILL_GRACE_SECS)
             # Reap the direct child even if drains are stuck on a pipe
             # held open by an escaped grandchild.
             if proc.returncode is None:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(proc.wait(), timeout=_KILL_GRACE_SECS)
+                    await in_time(proc.wait(), timeout=_KILL_GRACE_SECS)
     except asyncio.CancelledError:
         # SessionRunner.cancel() cancels the loop task; the group must
         # die with it. The ``finally`` below cancels the work task, and

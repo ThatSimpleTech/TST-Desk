@@ -7,6 +7,7 @@ import contextlib
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
+from ..in_time import in_time
 from ..late import httpx, httpx_sse
 from ..logging import get_logger
 from .answers import (
@@ -176,7 +177,7 @@ class HttpMcpClient:
             assert self.negotiated is not None
             wait = wait_seconds or self._timeout
             payload = self._payload(self._take_id(), method, self.negotiated.stamp(params))
-            answer = await asyncio.wait_for(self._post(payload, wait), timeout=wait)
+            answer = await in_time(self._post(payload, wait), timeout=wait)
         return checked_result(answer)
 
     async def list_tools(self) -> list[McpRemoteTool]:
@@ -273,9 +274,7 @@ class HttpMcpClient:
 
         async def post() -> None:
             with contextlib.suppress(McpError, TimeoutError):
-                await asyncio.wait_for(
-                    self._post(cancelled_notification(req_id, reason), 5.0), timeout=5.0
-                )
+                await in_time(self._post(cancelled_notification(req_id, reason), 5.0), timeout=5.0)
 
         task = asyncio.get_running_loop().create_task(post())
         self._pending.add(task)
@@ -339,7 +338,7 @@ class HttpMcpClient:
         """
         payload = self._payload(self._take_id(), method, params)
         try:
-            return await asyncio.wait_for(self._post(payload, wait), timeout=wait)
+            return await in_time(self._post(payload, wait), timeout=wait)
         except McpRpcError:
             raise
         except McpError as e:

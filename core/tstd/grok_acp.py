@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from .in_time import in_time
 from .logging import get_logger
 from .own_files import leave_out_of_commits
 from .proc_lifecycle import reap_subprocess
@@ -300,7 +301,7 @@ class AcpClient:
             with contextlib.suppress(ProcessLookupError, OSError):
                 proc.terminate()
             try:
-                await asyncio.wait_for(proc.wait(), timeout=2)
+                await in_time(proc.wait(), timeout=2)
             except TimeoutError:
                 await reap_subprocess(proc, timeout=2)
         await self._finish_pipe_tasks()
