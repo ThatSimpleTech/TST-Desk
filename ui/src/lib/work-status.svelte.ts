@@ -6,10 +6,11 @@
 import { chat } from "./chat-store.svelte.js";
 import { ws } from "./connection-status.svelte.js";
 import { session } from "./session-status.svelte.js";
+import { askedNow } from "./waiting-cards.svelte.js";
 import { workStatus, type WorkStatus } from "./work-status";
 
 export function chatStatus(): WorkStatus | null {
 	if (chat.sessionId === null || chat.sessionId !== session.sessionId) return null;
 	if (ws.state !== "connected") return null;
-	return workStatus(chat);
+	return workStatus(chat, askedNow());
 }
