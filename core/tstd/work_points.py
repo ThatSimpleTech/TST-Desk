@@ -348,15 +348,31 @@ class JobPoints(WorkPoints):
             return True
         return self.tried and bool(await self._of_the_work(changes))
 
+    async def changed_since(self, seq: int, now: str | None) -> list[str]:
+        """The files that the chat's calls changed from the person's message *seq* to the point
+        *now*, also those that git ignores. None of them when nobody can tell."""
+        undo = self._session.undo
+        anchor = await undo.anchor(seq) if undo is not None and not undo.closed and now else None
+        if undo is None or anchor is None or not now:
+            return []
+        folder = _read(now)[1]
+        if anchor.store is not undo.store_at(Folder(folder)):  # the chat has moved to another copy
+            return []
+        return self._own(await self.changed(f"{anchor.point}@{folder}", now) or ())
+
+    def _own(self, changes: Sequence[Change]) -> list[str]:
+        """The files among *changes* that this chat's calls changed, as far as anybody knows."""
+        others = ("hand", "other_chat", "running") if self.calls_are_booked else ()
+        return [change.path for change in changes if change.by not in others]
+
     async def _of_the_work(self, changes: Sequence[Change]) -> list[str]:
         """The files among *changes* that count."""
-        if self.calls_are_booked:
-            others = ("hand", "other_chat", "running")
-            changes = [change for change in changes if change.by not in others]
-        paths = [change.path for change in changes]
+        paths = self._own(changes)
         unnamed = [path for path in paths if not _below(path, self.named)]
         folder = self._session.workspace_path
-        ignored = await asyncio.to_thread(_ignored, unnamed, folder) if unnamed else frozenset()
+        ignored = (
+            await asyncio.to_thread(ignored_by_git, unnamed, folder) if unnamed else frozenset()
+        )
         return [path for path in paths if path not in ignored]
 
     # ── A job of one step ────────────────────────────────────────────────
@@ -392,7 +408,7 @@ class JobPoints(WorkPoints):
         if not changes:
             return changes is not None
         paths = [change.path for change in changes]
-        ignored = await asyncio.to_thread(_ignored, paths, self._session.workspace_path)
+        ignored = await asyncio.to_thread(ignored_by_git, paths, self._session.workspace_path)
         return ignored.issuperset(paths)
 
 
@@ -448,7 +464,7 @@ def _any_look(ran: Sequence[Ran], root: Path, since: float) -> bool:
     return False
 
 
-def _ignored(paths: Sequence[str], folder: str) -> frozenset[str]:
+def ignored_by_git(paths: Sequence[str], folder: str) -> frozenset[str]:
     """Those of *paths* that git is told to ignore."""
     from .tools.shell import sanitized_env
 
@@ -466,4 +482,4 @@ def _ignored(paths: Sequence[str], folder: str) -> frozenset[str]:
     return frozenset(names[name] for name in done.stdout.split(b"\0") if name in names)
 
 
-__all__ = ["LOOKED_AT", "SLOW_LOOK_S", "JobPoints", "Ran", "WorkPoints"]
+__all__ = ["LOOKED_AT", "SLOW_LOOK_S", "JobPoints", "Ran", "WorkPoints", "ignored_by_git"]
