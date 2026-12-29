@@ -127,6 +127,8 @@ class SessionRecord:
     # The same, kept after the chat was opened, until it runs again (TD-5522):
     # "failed", "cut_off", "needs_you" or "stopped". None: it ended well.
     ended: str | None = None
+    # The title of the card it ended with (TD-5607), as ``ended`` until it runs again.
+    card: str | None = None
     # The turn waits for its model server (ServerWait.kept), so a restart
     # goes on with it. None: it does not.
     server_wait: dict[str, Any] | None = None
@@ -233,6 +235,7 @@ class SessionStore:
             permissions=existing.permissions if existing else None,
             attention=existing.attention if existing else None,
             ended=existing.ended if existing else None,
+            card=existing.card if existing else None,
             server_wait=existing.server_wait if existing else None,
             goal_steps=existing.goal_steps if existing else None,
         )
@@ -399,12 +402,13 @@ class SessionStore:
         await self._persist()
         return True
 
-    async def set_ended(self, session_id: str, ended: str | None) -> bool:
-        """Record how the last turn ended (TD-5522); True when it changed."""
+    async def set_ended(self, session_id: str, ended: str | None, card: str | None = None) -> bool:
+        """Record how the last turn ended (TD-5522), and the title of its card (TD-5607);
+        True when it changed."""
         record = self._records.get(session_id)
-        if record is None or record.ended == ended:
+        if record is None or (record.ended, record.card) == (ended, card):
             return False
-        record.ended = ended
+        record.ended, record.card = ended, card
         await self._persist()
         return True
 

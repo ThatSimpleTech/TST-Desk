@@ -19,9 +19,9 @@ from tstd import task_list
 from tstd.goal_end import FORMS, NEEDS_USER_NOTE, asks_for_the_rest
 from tstd.last_ending import LastEnding
 from tstd.mock import Script
-from tstd.protocol import SteerPoint, TaskListItem, TurnComplete, TurnNeed, UserTurn
+from tstd.protocol import SteerPoint, TaskListItem, TurnComplete, UserTurn
 from tstd.task_list import set_task_list
-from tstd.turn_outcome import ending_of
+from tstd.turn_card import card_line_of
 
 __all__ = ["project"]
 
@@ -63,10 +63,7 @@ def _ended(ended: TurnComplete) -> tuple[str | None, list, list]:
 async def test_a_step_is_named_once(chat: Chat, restart: bool) -> None:
     ended = await chat.send(MAP, *_work("map.py"))
     assert _ended(ended) == ("checked", [], [OPEN, WAITS])
-    assert ending_of(ended) == (
-        f"Done and checked. From before: {FOOTER} is still open; "
-        f"{LOGIN} is blocked (only you have it)."
-    )
+    assert card_line_of(ended) == "Done"
     if restart:
         await chat.restart()
     ended = await chat.send(JOBS, *_work("jobs.py"))
@@ -843,15 +840,6 @@ def test_a_message_that_may_bring_what_a_step_waits_for(
     message: str, step: str, shares: bool
 ) -> None:
     assert task_list.shares_word(message, step) is shares
-
-
-def test_a_long_line_from_before_is_cut_like_the_rest() -> None:
-    before = [TurnNeed(kind="open", text=f"Step {n}") for n in range(7)]
-    ended = TurnComplete(
-        session_id="s", tokens=0, cost=0, tier="brain", duration=0, outcome="checked", seq=1
-    )
-    line = ending_of(ended.model_copy(update={"before": before}))
-    assert line is not None and line.endswith("Step 4 is still open; and 2 more.")
 
 
 # ── Named with the rest (TD-5605) ────────────────────────────────────────

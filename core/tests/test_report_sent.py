@@ -152,8 +152,9 @@ SHAPES: dict[str, tuple[list[Script], str]] = {
         f"{OLD}\n\n{NEW}",
     ),
 }
-#: What may stand above a report for the person: one line about how the job ended.
-ENDING = re.compile(r"(?:Done and checked|Done, not checked|Needs you: [^\n]+)?")
+#: What may stand above a report for the person: the card of its job (TD-5607), which is a
+#: title, and one sentence below it unless the job is done and checked. An answer has none.
+ENDING = re.compile(r"(?:Done|(?:Done, not checked|Not finished|Needs you)\n[^\n]+)?")
 Channel = Literal["slack", "email"]
 
 

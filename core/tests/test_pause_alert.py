@@ -51,6 +51,7 @@ from tstd.protocol import (
 )
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.session import Session
+from tstd.turn_card import make_card
 from tstd.turn_seal import LOOP_CRASHED
 
 REASON = "spend cap exceeded ($2.01 of $2.00)"
@@ -275,6 +276,7 @@ def _ended(session: Session, outcome: TurnOutcome) -> TurnComplete:
         duration=0.1,
         outcome=outcome,
         needs=needs if outcome != "checked" else [],
+        card=make_card(outcome, needs if outcome != "checked" else [], []),
         seq=1,
     )
 
@@ -288,7 +290,7 @@ async def test_a_chat_that_used_up_its_rounds_is_mailed_when_it_needs_the_person
     await session.event_log.add(_loop(session, "review_limit"))
     await session.event_log.add(_ended(session, "needs_you"))
     await _settle()
-    text = "Needs you: has not passed: npm test (exited with code 1)"
+    text = "Not finished: A test still fails, so it may not work."
     assert sent == [("email", text)]
     await _close(daemon, session)
 

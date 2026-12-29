@@ -403,6 +403,7 @@ from .protocol import (
     BrowserLoginsList,
     Cancel,
     CancelPairing,
+    CardState,
     CharterDocument,
     ChatPermissions,
     ChatPermissionsChanged,
@@ -1578,7 +1579,9 @@ def _turn_mark(event: TurnComplete) -> Literal["failed", "cut_off", "needs_you"]
     """What a turn that ended leaves on its chat's row until somebody opens it (TD-5523)."""
     if event.failed:
         return "cut_off" if event.error_code == INTERRUPTED_BY_RESTART else "failed"
-    return "needs_you" if event.outcome == "needs_you" else None
+    # Whatever its card calls it (TD-5607): work that is done stays quiet, the rest wants a look.
+    wants_a_look = event.card is not None and event.card.state not in ("unchecked", "done")
+    return "needs_you" if wants_a_look or event.outcome == "needs_you" else None
 
 
 def _turn_ending(event: TurnComplete) -> SessionEnding | None:
@@ -1612,6 +1615,7 @@ def _job_entry(job: Job, in_flight: InFlight) -> JobEntry:
         last_run=job.last_run,
         last_status=job.last_status,
         last_outcome=job.last_outcome,
+        last_card=job.last_card,
         last_summary=job.last_summary,
         last_session_id=job.last_session_id,
         email_to=job.email_to,
@@ -1636,6 +1640,7 @@ def _job_runs_event(job_id: str, runs: list[JobRun]) -> str:
                 trigger=run.trigger,
                 status=run.status,
                 outcome=run.outcome,
+                card=run.card,
                 summary=run.summary,
                 session_id=run.session_id,
                 attempt=run.attempt,
@@ -5205,9 +5210,11 @@ class Daemon:
         if await self._session_store.set_attention(session_id, attention):
             self._announce_list()
 
-    async def _keep_ending(self, session_id: str, ended: SessionEnding | None) -> None:
+    async def _keep_ending(
+        self, session_id: str, ended: SessionEnding | None, card: CardState | None = None
+    ) -> None:
         """Keep how the last turn ended, for after the mark is gone (TD-5522)."""
-        if await self._session_store.set_ended(session_id, ended):
+        if await self._session_store.set_ended(session_id, ended, card):
             self._announce_list()
 
     def _tell_work(self, sess: Session) -> None:
@@ -5338,7 +5345,8 @@ class Daemon:
                 self._distill_when_quiet(session_id)
             await self._apply_pending_preset(session_id)
             await self._mark(session_id, _turn_mark(event))
-            await self._keep_ending(session_id, _turn_ending(event))
+            card = event.card.state if event.card is not None else None
+            await self._keep_ending(session_id, _turn_ending(event), card)
             self._memory_back.soon()
         elif isinstance(event, UserTurn | TurnRetried):
             # A turn is use: the rail's newest-first order, quick entry and
@@ -9738,6 +9746,7 @@ class Daemon:
                     ),
                     attention=cast(Any, attention),
                     ended=cast(Any, "cut_off" if attention == "cut_off" else record.ended),
+                    card=cast(Any, None if attention == "cut_off" else record.card),
                 )
             )
         summaries.sort(key=lambda s: (s.starred, s.updated_at), reverse=True)

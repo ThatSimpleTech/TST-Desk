@@ -26,7 +26,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command l
 
 DONE = listed((STEP, "done"), goal=GOAL)
 BLOCKED = listed((STEP, "done"), ("Publish it", "blocked", "No login"), goal=GOAL)
-FAILS = "check still fails: npm test (exited with code 1)"
+FAILS = "Not finished: A test still fails, so it may not work."
 STOPS = [say("a"), say("b"), say("c")]
 
 
@@ -70,7 +70,7 @@ async def test_a_failed_check_in_a_round_that_changed_nothing_is_mailed(
     _failing(project)
     ended = await _run(tmp_path, project, DONE, say("Ok."), *review, *STOPS, rounds=rounds)
     assert ended.outcome == "needs_you"
-    assert sent == [("email", f"Needs you: {line}")]
+    assert sent == [("email", line)]
 
 
 async def test_a_check_never_run_again_in_the_last_round_is_mailed(
@@ -80,7 +80,7 @@ async def test_a_check_never_run_again_in_the_last_round_is_mailed(
     review = [shell(BUILD), *STOPS]
     ended = await _run(tmp_path, project, shell(TEST), DONE, say("Ok."), *review, rounds=1)
     assert (ended.outcome, named(ended)) == ("needs_you", [("unsettled", TEST)])
-    assert sent == [("email", "Needs you: has not passed: npm test (exited with code 1)")]
+    assert sent == [("email", FAILS)]
 
 
 async def test_a_blocked_step_after_a_round_without_a_check_is_mailed(
@@ -88,7 +88,7 @@ async def test_a_blocked_step_after_a_round_without_a_check_is_mailed(
 ) -> None:
     ended = await _run(tmp_path, project, BLOCKED, say("Ok."), *STOPS)
     assert ended.outcome == "needs_you"
-    assert sent == [("email", "Needs you: blocked: Publish it (No login)")]
+    assert sent == [("email", "Not finished: One part could not be done here.")]
 
 
 @pytest.mark.parametrize(

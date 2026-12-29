@@ -63,6 +63,13 @@ _MONTH = re.compile(
     r"(?:jan|feb|m\u00e4r|mar|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz]|ene|abr|ago|dic)\w*\b",
     re.IGNORECASE,
 )
+#: After a number and a full stop ("it says 14. Which one?") these begin a new sentence.
+_ASKS = re.compile(
+    r"[\u00bf\"'(]*(?:which|what|who|when|where|why|how|is|are|do|does|should|shall|can|may|will|"
+    r"welche\w*|was|wer|wann|wo|wie|soll\w*|ist|sind|darf|"
+    r"qu\u00e9|cu\u00e1l|qui\u00e9n|cu\u00e1ndo|d\u00f3nde|c\u00f3mo)\b",
+    re.IGNORECASE,
+)
 
 
 def _open(text: str) -> bool:
@@ -74,16 +81,22 @@ def _open(text: str) -> bool:
     )
 
 
-def sentences(line: str) -> list[str]:
+def sentences(line: str, *, for_card: bool = False) -> list[str]:
     """The sentences of one line, with nothing cut out. In doubt after a number one ends:
-    what is cut off there is shown."""
+    what is cut off there is shown. The card (*for_card*) shows one alone, so for it a number
+    ends one only before a question."""
     found: list[str] = []
     start = 0
     for gap in _SPACE.finditer(line):
         short = _NO_END.search(line[max(0, gap.start() - 12) : gap.start()])
         after = line[gap.end() :]
         if short is not None and not (
-            short.group()[0].isdigit() and not after[:1].islower() and not _MONTH.match(after)
+            short.group()[0].isdigit()
+            and (
+                _ASKS.match(after)
+                if for_card
+                else not after[:1].islower() and not _MONTH.match(after)
+            )
         ):
             continue
         if _open(line[: gap.end()]) or (

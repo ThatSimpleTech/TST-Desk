@@ -228,6 +228,7 @@ from .tools.dispatch import build_decision_request, canonicalize_path_fields
 from .tools.results import ToolResult as DispatchResult
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
+from .turn_card import goal_answer, make_card
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending
@@ -636,6 +637,10 @@ async def _emit_turn_complete(
     # TD-5476: thinking held for the running turn goes with it.
     session.reasoning_echo.end_turn()
     duration = time.time() - turn_start
+    card = None
+    if ending is not None:
+        goal = goal_answer(session.event_log.all_events)
+        card = make_card(ending.outcome, ending.needs, ending.before, goal, session.task_list)
     await session.event_log.add(
         TurnComplete(
             session_id=session.id,
@@ -648,6 +653,7 @@ async def _emit_turn_complete(
             outcome=ending.outcome if ending is not None else None,
             needs=ending.needs if ending is not None else [],
             before=ending.before if ending is not None else [],
+            card=card,
             not_loaded=session.not_loaded,
             not_run=not_run,
             failure=failure,

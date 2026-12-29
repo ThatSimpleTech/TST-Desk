@@ -25,13 +25,21 @@ from tstd.goal_end import says_go_on
 from tstd.mock import MockProvider, Script
 from tstd.plan_mode import PLAN_NOTE
 from tstd.plan_review import answer
-from tstd.protocol import PlanPinned, ReviewPlan, TaskList, TaskListItem, WorkGoal
+from tstd.protocol import (
+    PlanPinned,
+    ReviewPlan,
+    TaskList,
+    TaskListItem,
+    TurnCard,
+    TurnNeed,
+    WorkGoal,
+)
 from tstd.provider import ChatMessage, content_as_text
 from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.task_list import branch_task_list
 from tstd.todo_loop import FREE_CHANGES
-from tstd.turn_outcome import ending_line
+from tstd.turn_card import make_card
 
 # The goal gate runs here as it does in the app.
 pytestmark = pytest.mark.goal_gate
@@ -926,10 +934,9 @@ def test_a_full_list_makes_room_with_finished_steps_and_names_the_rest() -> None
     assert "The list is full (50 items), so these are not on it: Old 2" in merged_text(merged)
 
 
-def test_an_older_step_is_named_and_changes_no_ending() -> None:
-    need = {"kind": "open", "text": "Footer"}
-    line = "Done and checked. From before: Footer is still open."
-    assert ending_line("checked", [], [need]) == line
+def test_an_older_step_changes_no_ending_and_is_on_no_card() -> None:
+    need = TurnNeed(kind="open", text="Footer")
+    assert make_card("checked", [], [need]) == TurnCard(state="done")
 
 
 @pytest.mark.parametrize(

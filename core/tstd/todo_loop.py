@@ -2065,7 +2065,7 @@ class TurnTodoLoop:
         if await self._helped(messages):
             return True
         await self._put_needs(said, more=not self._blocked())
-        await self._record("needs_user", said.what)
+        await self._record("needs_user", said.what, waits=said.waits)
         return False
 
     async def _not_met(self, messages: list[ChatMessage], what: str) -> TodoEnd:
@@ -2192,8 +2192,11 @@ class TurnTodoLoop:
         await set_task_list(session, items, goal)
         return next(n for n, item in enumerate(items, 1) if item.content == content), content
 
-    async def _record(self, answer: GoalAnswer, reason: str | None, *, named: bool = False) -> None:
-        """Log the comparison's *answer*. *named*: the ending names each part of *reason*."""
+    async def _record(
+        self, answer: GoalAnswer, reason: str | None, *, named: bool = False, waits: bool = False
+    ) -> None:
+        """Log the comparison's *answer*. *named*: the ending names each part of *reason*.
+        *waits*: *reason* comes without the user."""
         self.goal_answer, self.reason_named = answer, named
         # A note named what the job this turn goes on with left; it says nothing of others'.
         mine = self.unclear is not None
@@ -2208,6 +2211,7 @@ class TurnTodoLoop:
                 answer=answer,
                 reason=reason or None,
                 left=left,
+                waits=waits,
                 seq=1,
             )
         )
