@@ -109,8 +109,10 @@
 		align-items: flex-start;
 		gap: var(--space-1);
 	}
+	/* One line stands level with its buttons; beside more lines they are at the first. */
 	.text {
 		flex: 1;
+		align-self: center;
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
@@ -170,6 +172,10 @@
 			min-height: 44px;
 			align-items: center;
 			justify-content: center;
+		}
+		.save,
+		.cancel {
+			min-height: 44px;
 		}
 	}
 </style>
