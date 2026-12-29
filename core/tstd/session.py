@@ -102,6 +102,7 @@ from .workspace_trust import TrustStore, WorkspaceConfigView
 from .worktree import SessionWorktree
 
 if TYPE_CHECKING:
+    from .closed_space import ClosedSpace
     from .compaction_model import CompactionSummarizer
     from .config import ModelConfig, SandboxDefaults
     from .context.memory_loader import MemoryLoad
@@ -906,6 +907,11 @@ class Session:
         self.trust_store: TrustStore | None = None
         # TD-5295: the user-level sandbox settings; None off the daemon.
         self.sandbox_defaults: SandboxDefaults | None = None
+        # TD-5592: the websites on the person's list for the closed-off space, and the space.
+        # A helper that works in its chat's folder works in its chat's space.
+        self.space_websites: tuple[str, ...] = ()
+        self.space_of: Session | None = None
+        self._space: ClosedSpace | None = None
         self.config_view: WorkspaceConfigView | None = None
         # TD-5139: the language-server problems this session's model was
         # last told, per (server, file), so a write reports only new ones.
@@ -1226,6 +1232,23 @@ class Session:
         return self.worktree.project if self.worktree is not None else self.workspace_path
 
     @property
+    def space(self) -> ClosedSpace:
+        """The closed-off space for its commands (TD-5592), made when first asked for: only
+        Linux has what it needs."""
+        if self.space_of is not None:
+            return self.space_of.space
+        if self._space is None:
+            from .closed_space import ClosedSpace
+
+            self._space = ClosedSpace(self)
+        return self._space
+
+    async def close_space(self) -> None:
+        """End the space, if it has one of its own, with everything that runs in it."""
+        if self._space is not None:
+            await self._space.close()
+
+    @property
     def scratch_id(self) -> str:
         """Whose scratch folder this is: a delegate worker uses its chat's (TD-5479)."""
         return self.parent_id or self.id
@@ -1350,6 +1373,7 @@ class Session:
         await self.close_cu_session()
         # The session ended, so its background jobs end with it (TD-5137).
         await self.shell_jobs.stop_all()
+        await self.close_space()
         quits = reason == SHUTDOWN_REASON
         await self.workers.stop_all("TST Desk quit" if quits else "the session was cancelled")
         # Wake a loop parked in wait_for_resume so it observes cancellation.
@@ -2980,6 +3004,7 @@ class SessionRegistry:
         # A session with no runner was never cancelled; its jobs still end.
         if session is not None:
             await session.shell_jobs.stop_all()
+            await session.close_space()
 
     async def list_sessions(self) -> list[Session]:
         """Return all registered sessions."""

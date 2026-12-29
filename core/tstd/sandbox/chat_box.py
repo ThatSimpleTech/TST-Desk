@@ -56,8 +56,6 @@ _KILLED = -9
 _REAP_SECS = 5.0
 # As ``egress`` asks again when the other side has not read yet.
 _RETRY_SECS = 0.01
-# In the box ``localhost`` is the box: nothing there is asked through the proxy.
-_OWN_HOSTS = "localhost,127.0.0.1,::1"
 
 
 class BoxEnded(OSError):
@@ -80,6 +78,8 @@ class ChatBox:
         self._closing = False
         self._plan: SandboxPlan | None = None
         self._laid_on: dict[str, tuple[int, int]] = {}
+        #: Why :meth:`fits` last said no: "settings", or the paths that are not what they were.
+        self.changed: str | list[str] = ""
         self._names: Names | None = None
         self._notes: list[str] = []
         self._last = 0  # the last command the runner was told of
@@ -232,6 +232,16 @@ class ChatBox:
     def _why(self) -> str:
         return self._ended or "the closed-off space has ended"
 
+    @property
+    def busy(self) -> bool:
+        """Whether something of a command may be alive in the box, or was when it ended."""
+        return self._busy or bool(self._codes)
+
+    @property
+    def channel(self) -> egress.Channel | None:
+        """Its way to the listed websites, if it has one."""
+        return self._channel
+
     # ── Commands ──────────────────────────────────────────────────────────
 
     def _environment(self, env: Mapping[str, str]) -> dict[str, str]:
@@ -240,7 +250,6 @@ class ChatBox:
         given = {k: v for k, v in env.items() if k not in self._plan.unset_env}
         if self._channel is not None:
             given |= self._channel.env
-            given |= {"NO_PROXY": _OWN_HOSTS, "no_proxy": _OWN_HOSTS}
         return given
 
     async def start(
@@ -372,6 +381,17 @@ class ChatBox:
             if passage is not None:
                 passage.close()
 
+    async def listens(self, port: int) -> bool:
+        """Whether something in the box answers at *port*.
+
+        Raises:
+            BoxEnded: The box is gone.
+        """
+        made = await self._dial(port)
+        if made is not None:
+            made.close()
+        return made is not None
+
     async def _dial(self, port: int) -> socket.socket | None:
         """A connection to *port* in the box; a server may listen on either address."""
         loop = asyncio.get_running_loop()
@@ -414,12 +434,17 @@ class ChatBox:
         """
         if self._ended is not None or self._plan is None:
             return False
-        # Without a Python for the bridge there is no channel, whatever is listed.
-        reached = frozenset(hosts if egress.bridge_python() is not None else ())
+        self.changed = "settings"
+        # Without a program for the bridge there is no channel, whatever is listed.
+        reached = frozenset(hosts if egress.bridge_program() is not None else ())
         if reached != (self._channel.hosts if self._channel is not None else frozenset()):
             return False
         now = self._planned(walls, self._fd)
-        return now.argv == self._plan.argv and places_of(now) == self._laid_on
+        places = places_of(now)
+        moved = [path for path, _ in places.items() ^ self._laid_on.items()]
+        if moved:
+            self.changed = sorted(set(moved))
+        return not moved and now.argv == self._plan.argv
 
     async def _watch(self, proc: Process) -> None:
         """Wait for the box to end, then finish what was going on in it."""

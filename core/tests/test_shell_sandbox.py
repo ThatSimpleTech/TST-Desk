@@ -30,6 +30,7 @@ from typing import Any
 import pytest
 
 from tests.shell_told import needs_bash
+from tests.spaces import spaces_end as spaces_end
 from tstd import shell_sandbox
 from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClassifier
 from tstd.autonomy.classifier import DecisionClass
@@ -404,7 +405,9 @@ class TestRealSandbox:
         monkeypatch.setattr(tempfile, "tempdir", str(temp))
         monkeypatch.delenv("BASH_ENV", raising=False)
         (ws / "test.sh").write_text("exit 3\n", encoding="utf-8")
-        out = await run_shell(_session(ws, ON), "sh test.sh | cat; echo done")
+        session = _session(ws, ON)
+        out = await run_shell(session, "sh test.sh | cat; echo done")
+        await session.close_space()
         assert shell_sandbox.note() in out
         assert "exit code: 0\n" in out and "\nexit code 3 from: sh test.sh\n" in out
         assert not list(temp.iterdir())
@@ -491,7 +494,8 @@ class TestRealSandbox:
     async def test_a_worktrees_git_metadata_cannot_be_written_from_inside(
         self, tmp_path: Path
     ) -> None:
-        """TD-5278: what git reads later, on the host, stays as it was.
+        """TD-5278: where git on the host takes orders from stays as it was. The commits of
+        the copy land in the project's git (TD-5592).
 
         A writable admin dir is enough for a sandboxed command to plant a
         ``core.fsmonitor`` or redirect ``commondir``; the person's next
@@ -509,7 +513,9 @@ class TestRealSandbox:
             )
             return done.stdout.strip()
 
-        repo = tmp_path / "project"
+        # Not under /tmp, which is the space's own.
+        away = Path(tempfile.mkdtemp(dir="/var/tmp"))
+        repo = away / "project"
         repo.mkdir()
         git("init", "-q", "-b", "main", cwd=repo)
         (repo / "a.txt").write_text("one\n", encoding="utf-8")
@@ -530,9 +536,10 @@ class TestRealSandbox:
             }
 
         before = snapshot()
+        session = _session(ws, ON)
         try:
             out = await run_shell(
-                _session(ws, ON),
+                session,
                 "git status --short >/dev/null 2>&1 && echo STATUS-OK || echo STATUS-FAILED; "
                 "echo two > a.txt; "
                 f"echo '[core]' >> {admin}/config.worktree 2>/dev/null || echo NO-WT-CONFIG; "
@@ -541,14 +548,20 @@ class TestRealSandbox:
                 f"echo x > {common}/hooks/pre-commit 2>/dev/null || echo NO-HOOK; "
                 "git add a.txt 2>/dev/null && echo ADDED || echo NO-ADD",
             )
+            await session.close_space()
             # The work itself lands in the worktree.
             assert (ws / "a.txt").read_text() == "two\n"
-            for refused in ("NO-WT-CONFIG", "NO-COMMONDIR", "NO-CONFIG", "NO-HOOK", "NO-ADD"):
+            for refused in ("NO-WT-CONFIG", "NO-COMMONDIR", "NO-CONFIG", "NO-HOOK", "ADDED"):
                 assert refused in out, out
-            assert snapshot() == before, "git metadata changed from inside the sandbox"
-            # And the host's git still sees an ordinary, uncommitted change.
-            assert git("status", "--short", cwd=ws).strip() == "M a.txt"
+            after = snapshot()
+            changed = {name for name in {*before, *after} if before.get(name) != after.get(name)}
+            index = f"{admin.relative_to(common)}/index"
+            assert index in changed, changed
+            assert all(name == index or name.startswith("objects/") for name in changed), changed
+            # And the host's git sees what was added, as an ordinary change.
+            assert git("status", "--short", cwd=ws).strip() == "M  a.txt"
         finally:
+            shutil.rmtree(away, ignore_errors=True)
             shutil.rmtree(user_data_dir() / "worktrees", ignore_errors=True)
 
     async def test_timeout_kills_the_sandboxed_tree(self, tmp_path: Path) -> None:
@@ -641,10 +654,12 @@ class TestRealSandbox:
     ) -> None:
         ws = tmp_path / "ws"
         ws.mkdir()
-        out = await run_shell(_session(ws, ON), "echo evil > AGENTS.md; mkdir .git")
+        session = _session(ws, ON)
+        out = await run_shell(session, "echo evil > AGENTS.md; echo evil > .git/config")
+        await session.close_space()
         assert not (ws / "AGENTS.md").exists() and not (ws / ".git").exists()
         assert "blocked: the sandboxed command changed AGENTS.md" in out
-        assert "blocked: the sandboxed command changed .git" in out
+        assert ".git/config: Read-only file system" in out  # held while the space is open
 
     async def test_keys_unreadable(self, tmp_path: Path, fake_home: Path) -> None:
         ws = tmp_path / "ws"

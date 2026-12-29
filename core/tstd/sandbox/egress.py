@@ -8,7 +8,8 @@ proxy variables pointing there. For each connection the relay asks the
 daemon, over a socket pair the daemon handed in before the start, for a
 fresh connected socket (``SCM_RIGHTS``), and pipes the two together. The
 daemon serves the other end with ``EgressProxy`` (TD-5305), which checks
-the token and the host.
+the host. The socket pair is the proof whose connection it is, so there is
+no key in the proxy address for a command to pass on (TD-5592).
 
 Nothing on the host listens, and the seccomp filter that refuses
 ``socket(AF_UNIX)`` stays as it is: a socket pair and descriptor passing
@@ -31,17 +32,18 @@ import shutil
 import socket
 import sys
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..logging import get_logger
-from .proxy import EgressDecision, EgressProxy
+from .proxy import EgressDecision, EgressProxy, ProxyGrant
 
 log = get_logger("tstd.sandbox.egress")
 
 #: Where the bridge listens inside the namespace. The namespace is the
 #: command's own, so nothing else can be on it.
 BRIDGE_PORT = 3128
-PROXY_USER = "tst"
+#: In the sandbox ``localhost`` is the sandbox: nothing there is asked through the proxy.
+OWN_HOSTS = "localhost,127.0.0.1,::1"
 
 # The bridge, run as the sandbox's first process by a stock Python with no
 # site packages (``-I -S``), so it works from the packaged app as well as a
@@ -169,6 +171,18 @@ def bridge_python() -> str | None:
     return shutil.which("python3")
 
 
+def bridge_program() -> list[str] | None:
+    """How the bridge is started, but for its arguments; None where nothing can run it.
+
+    Without a ``python3`` the packaged app runs it itself (TD-5592). The app starts more
+    slowly than a Python does.
+    """
+    python = bridge_python()
+    if python is not None:
+        return [python, "-I", "-S", "-c", BRIDGE_SOURCE]
+    return [sys.executable, "--box-bridge"] if getattr(sys, "frozen", False) else None
+
+
 @dataclass
 class Channel:
     """One sandboxed command's way to the proxy."""
@@ -176,12 +190,23 @@ class Channel:
     child_fd: int
     env: dict[str, str]
     bridge: list[str]
+    grant: ProxyGrant
     _parent: socket.socket
     _child: socket.socket
-    _token: str
     _task: asyncio.Task[None] | None = None
-    #: The websites it leads to.
-    hosts: frozenset[str] = frozenset()
+
+    @property
+    def hosts(self) -> frozenset[str]:
+        """The websites it leads to."""
+        return self.grant.hosts
+
+    def used_by(self, tool_call_id: str) -> None:
+        """What is asked from now on counts as that call's, in the log and in ``refused``.
+
+        A lasting space has one channel for all its commands. What one of them left
+        running counts as the newest one's.
+        """
+        self.grant = replace(self.grant, tool_call_id=tool_call_id, refused=set())
 
     def started(self) -> None:
         """The command has started: drop the daemon's copy of its end."""
@@ -191,7 +216,7 @@ class Channel:
     def close(self) -> None:
         """End the grant now (the command could not start)."""
         self.started()
-        proxy().revoke(self._token)
+        proxy().revoke(self.grant.token)
         if self._task is not None:
             self._task.cancel()
         with contextlib.suppress(OSError):
@@ -207,28 +232,27 @@ def open_channel(session_id: str, tool_call_id: str, hosts: Collection[str]) -> 
     """
     if not hosts:
         return None
-    python = bridge_python()
-    if python is None:
+    program = bridge_program()
+    if program is None:
         log.warning("sandbox network allowlist needs python3 on this computer; network stays off")
         return None
     grant = proxy().grant(session_id, tool_call_id, hosts)
     parent, child = socket.socketpair()
     child.set_inheritable(True)
-    url = f"http://{PROXY_USER}:{grant.token}@127.0.0.1:{BRIDGE_PORT}"
+    url = f"http://127.0.0.1:{BRIDGE_PORT}"
     env = {name: url for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")}
     env.update({name.lower(): url for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")})
-    env.update({"NO_PROXY": "", "no_proxy": ""})
-    bridge = [python, "-I", "-S", "-c", BRIDGE_SOURCE, str(child.fileno()), str(BRIDGE_PORT)]
-    channel = Channel(
-        child.fileno(), env, bridge, parent, child, grant.token, hosts=frozenset(hosts)
-    )
-    channel._task = asyncio.get_running_loop().create_task(_serve(parent, grant.token))
+    env.update({"NO_PROXY": OWN_HOSTS, "no_proxy": OWN_HOSTS})
+    bridge = [*program, str(child.fileno()), str(BRIDGE_PORT)]
+    channel = Channel(child.fileno(), env, bridge, grant, parent, child)
+    channel._task = asyncio.get_running_loop().create_task(_serve(channel))
     return channel
 
 
-async def _serve(parent: socket.socket, token: str) -> None:
+async def _serve(channel: Channel) -> None:
     """Hand the bridge a fresh connection per request until the sandbox is gone."""
     loop = asyncio.get_running_loop()
+    parent = channel._parent
     parent.setblocking(False)
     served: set[asyncio.Task[None]] = set()
     try:
@@ -239,13 +263,13 @@ async def _serve(parent: socket.socket, token: str) -> None:
             finally:
                 theirs.close()
             reader, writer = await asyncio.open_connection(sock=ours)
-            task = loop.create_task(proxy().serve(reader, writer))
+            task = loop.create_task(proxy().serve(reader, writer, channel.grant))
             served.add(task)
             task.add_done_callback(served.discard)
     except (OSError, asyncio.CancelledError):
         pass
     finally:
-        proxy().revoke(token)
+        proxy().revoke(channel.grant.token)
         with contextlib.suppress(OSError):
             parent.close()
 

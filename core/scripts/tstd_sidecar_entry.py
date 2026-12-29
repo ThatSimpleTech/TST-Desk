@@ -50,6 +50,12 @@ if __name__ == "__main__":
         from tstd.sandbox.box_runner import run
 
         raise SystemExit(run(int(sys.argv[2])))
+    if sys.argv[1:2] == ["--box-bridge"]:
+        # TD-5592: that space's way to the listed websites, where there is no python3.
+        from tstd.sandbox.egress import BRIDGE_SOURCE
+
+        del sys.argv[0]
+        exec(BRIDGE_SOURCE)
     from tstd.daemon import main
 
     main()

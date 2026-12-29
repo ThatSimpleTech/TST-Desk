@@ -51,6 +51,7 @@ from .host_shell import host_shell
 from .logging import user_data_dir
 from .policy_shell import split_command
 from .sandbox import BackendStatus, Enforcement, current_status
+from .sandbox.git_walls import git_walls
 
 if TYPE_CHECKING:
     from .autonomy.classifier import DecisionClass
@@ -73,6 +74,13 @@ DEFAULT_HIDDEN_HOME: tuple[str, ...] = (
     ".docker",
     ".kube",
     ".config/tst-secrets",
+    ".config/git/credentials",
+    ".config/containers/auth.json",
+    ".pypirc",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".gem/credentials",
+    ".local/share/gem/credentials",
 )
 # Workspace paths bound back read-only: steering files (prime directive 4),
 # TST Desk's own workspace config and state, and the whole git dir. Binding
@@ -97,14 +105,11 @@ MAX_EXCLUDES = 100
 MAX_HIDDEN = 100
 
 _WALLS = (
-    "writes reach only the workspace and a private /tmp, "
-    "no network or host sockets; .git and steering files are read-only"
+    "it can write to the project and its own /tmp, but not to steering files or git's "
+    "settings and hooks; "
 )
-_WALLS_NETWORK = (
-    "writes reach only the workspace and a private /tmp, network only to the hosts on "
-    "boundary.network through the sandbox proxy, no host sockets; .git and steering "
-    "files are read-only"
-)
+_NO_WEBSITES = "no network"
+_WEBSITES = "network only to the listed websites"
 AUTO_REASON = "runs inside the shell sandbox (sandbox.auto_allow)"
 
 
@@ -232,8 +237,8 @@ def network_allowed(section: SandboxSection) -> bool:
 def note(status: BackendStatus | None = None, *, network: bool = False) -> str:
     """The line a sandboxed result carries: what it ran in, and how strongly."""
     status = status or current_status()
-    walls = _WALLS_NETWORK if network else _WALLS
-    text = f"ran in the shell sandbox ({status.backend}, {status.enforcement.value}): {walls}"
+    text = f"ran in the closed-off space ({status.backend}, {status.enforcement.value}): {_WALLS}"
+    text += _WEBSITES if network else _NO_WEBSITES
     if status.gaps:
         text += f"; partial: {status.gap_text()}"
     return text
@@ -465,8 +470,8 @@ def guard_restore(workspace: str, before: dict[str, _Seen]) -> list[str]:
     return notes
 
 
-def _pins(real_ws: Path) -> list[Path]:
-    """The paths bound back read-only, each once.
+def _pins(real_ws: Path, git_open: bool = False) -> list[Path]:
+    """The paths bound back read-only, each once. With *git_open*, ``.git`` isn't one.
 
     A real guarded name is pinned where it stands (a mount point cannot be
     renamed). A symlink is pinned at its target. A ``.git`` file (a linked
@@ -481,7 +486,8 @@ def _pins(real_ws: Path) -> list[Path]:
 
     for name in GUARDED_NAMES:
         path = real_ws / name
-        add(path.resolve() if path.is_symlink() else path)
+        if not (git_open and name == ".git" and path.is_dir()):
+            add(path.resolve() if path.is_symlink() else path)
     gitfile = real_ws / ".git"
     if gitfile.is_file():
         with contextlib.suppress(OSError, UnicodeDecodeError):
@@ -515,6 +521,38 @@ def _writable_binds(real_ws: Path, folders: Sequence[Path]) -> list[Path]:
             out.append(path)
     return out
 
+
+def _git_binds(real_ws: Path) -> list[str] | None:
+    """The mounts that open the project's git but for its settings and hooks (TD-5592).
+
+    None: all of it stays read-only, where git isn't the project's own or something in it
+    could not be shut (:mod:`.sandbox.git_walls`).
+    """
+    walls = git_walls(real_ws)
+    if walls is None or not walls.ready:
+        return None
+    argv: list[str] = []
+    for path in walls.open:
+        argv += ["--bind", str(path), str(path)]
+    for path in walls.shut:
+        argv += ["--ro-bind", str(path), str(path)]
+    return argv
+
+
+@dataclass(frozen=True)
+class SpaceFolders:
+    """What a chat's lasting space keeps on the disk, outside the project (TD-5592)."""
+
+    #: Its ``/tmp``.
+    tmp: Path
+    #: What package managers download, for all chats of the project.
+    caches: Path
+    #: A copy of the person's ``.npmrc`` without its tokens, and the file it covers.
+    npmrc: tuple[Path, Path] | None = None
+
+
+#: Where a command in the lasting space finds :attr:`SpaceFolders.caches`.
+CACHES_AT = "/tmp/.tst-desk-cache"
 
 # The mode of a mask over a directory the workspace is inside (TD-5261):
 # search only, so the path to the workspace resolves and nothing is listed.
@@ -557,6 +595,7 @@ def build_plan(
     pass_fds: tuple[int, ...] = (),
     writable: Sequence[Path] = (),
     outside: Sequence[Path] = (),
+    lasting: SpaceFolders | None = None,
 ) -> SandboxPlan:
     """The ``bwrap`` argv that runs *command* in *workspace*.
 
@@ -575,7 +614,9 @@ def build_plan(
     *writable* names folders inside a pinned one that are bound back
     writable, the chat's scratch folder in ``.tst/`` (TD-5479); see
     :func:`_writable_binds`. *outside* names files of the app's own that the command's
-    shell writes to, wherever they are (TD-5590).
+    shell writes to, wherever they are (TD-5590). *lasting* are the folders of a chat's
+    lasting space: ``/tmp`` is one of them then, and ``.git`` is open but for its settings
+    and hooks (TD-5592).
     """
     real_ws = Path(workspace).resolve()
     filter_path = seccomp if seccomp is not None else seccomp_file()
@@ -605,14 +646,19 @@ def build_plan(
         "/dev",
         "--proc",
         "/proc",
-        "--tmpfs",
-        "/tmp",
     ]
+    if lasting is None:
+        argv += ["--tmpfs", "/tmp"]
+    else:
+        argv += ["--bind", str(lasting.tmp), "/tmp"]
+        argv += ["--bind", str(lasting.caches), CACHES_AT]
+    git = _git_binds(real_ws) if lasting is not None else None
     for path in around:
         argv += ["--perms", _PASS_THROUGH, "--tmpfs", str(path)]
     argv += ["--bind", str(real_ws), str(real_ws)]
-    for pin in _pins(real_ws):
+    for pin in _pins(real_ws, git_open=git is not None):
         argv += ["--ro-bind", str(pin), str(pin)]
+    argv += git or []
     for folder in _writable_binds(real_ws, writable):
         argv += ["--bind", str(folder), str(folder)]
     for file in outside:
@@ -621,8 +667,12 @@ def build_plan(
     # writes: nothing can be put beside the workspace or re-moded (TD-5278).
     for path in around:
         argv += ["--remount-ro", str(path)]
-    for path in hidden:
-        if path.resolve() in around:
+    if lasting is not None and lasting.npmrc is not None:
+        argv += ["--ro-bind", *map(str, lasting.npmrc)]
+    # The real path only: bubblewrap can't lay a mount on a link with an absolute target,
+    # and then no command would start (TD-5592). Through the link, too, one reads the mask.
+    for path in dict.fromkeys(path.resolve() for path in hidden):
+        if path in around:
             continue
         if path.is_dir():
             argv += ["--perms", "0000", "--tmpfs", str(path)]

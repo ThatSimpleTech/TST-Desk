@@ -149,9 +149,9 @@ async def test_plain_http_goes_upstream_without_the_token_and_closes(rig: Rig) -
 @pytest.mark.parametrize(
     ("target", "listed_as", "why"),
     [
-        ("elsewhere.test:443", "allowed.test", "not on this workspace's network allowlist"),
+        ("elsewhere.test:443", "allowed.test", "not on the list of websites"),
         ("allowed.test:8080", "allowed.test", "allowed.test:8080 is not on"),
-        ("203.0.113.9:443", "allowed.test", "not on this workspace's network allowlist"),
+        ("203.0.113.9:443", "allowed.test", "not on the list of websites"),
         ("127.0.0.1:443", "127.0.0.1", "loopback"),
         ("[::1]:443", "::1", "loopback"),
         ("rebind.test:443", "rebind.test", "loopback"),
