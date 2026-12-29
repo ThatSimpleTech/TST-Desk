@@ -16,6 +16,7 @@
 		setAutomaticUpdates,
 		update,
 	} from '../update.svelte';
+	import { actionLabel, bannerText } from '../update-status';
 	import { states } from '../looks/parts';
 	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
@@ -81,7 +82,7 @@
 
 {#if status?.detail}
 	<p class="status" data-part="settings-status" class:status--ok={status.phase === 'up_to_date'} class:status--error={status.phase === 'error'} data-state={states({ ok: status.phase === 'up_to_date', error: status.phase === 'error' })}>
-		{status.detail}
+		{bannerText(status, null)}
 		{#if status.latest}
 			<span class="latest" data-part="settings-latest">Latest published: {status.latest}</span>
 		{/if}
@@ -89,7 +90,7 @@
 {/if}
 
 {#if status?.phase === 'ready' && status.can_apply}
-	<button class="choice choice--active" data-part="settings-button button button-primary" type="button" onclick={restartToUpdate}>Restart to update</button>
+	<button class="choice choice--active" data-part="settings-button button button-primary" type="button" onclick={restartToUpdate}>{actionLabel(status.waiting ? 'restart_now' : 'restart')}</button>
 {/if}
 {#if status?.phase === 'ready' && status.can_open_installer}
 	<button class="choice choice--active" data-part="settings-button button button-primary" type="button" onclick={openUpdateInstaller}>Open installer</button>

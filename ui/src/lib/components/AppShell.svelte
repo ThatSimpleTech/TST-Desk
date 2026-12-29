@@ -62,7 +62,10 @@
 	import HeaderMore from './HeaderMore.svelte';
 	import NotificationBanner from '../NotificationBanner.svelte';
 	import UpdateBanner from '../UpdateBanner.svelte';
-	import { startUpdates } from '../update.svelte';
+	import AutostartQuestion from './AutostartQuestion.svelte';
+	import { startAutostart } from '../autostart.svelte';
+	import { startUpdates, update } from '../update.svelte';
+	import { bannerVisible } from '../update-status';
 	import ToastStack from '../ToastStack.svelte';
 	import WizardPane from './WizardPane.svelte';
 	import DoctorPane from './DoctorPane.svelte';
@@ -324,6 +327,10 @@
 		let offUpdates = () => {};
 		void startUpdates().then((off) => {
 			offUpdates = off;
+		});
+		let offAutostart = () => {};
+		void startAutostart().then((off) => {
+			offAutostart = off;
 		});
 		const offEscapeRepeats = swallowEscapeRepeats();
 		let offFieldUndo = () => {};
@@ -606,7 +613,11 @@
 </header>
 
 <NotificationBanner />
-<UpdateBanner />
+{#if bannerVisible(update.status, update.dismissed)}
+	<UpdateBanner />
+{:else}
+	<AutostartQuestion />
+{/if}
 
 <div
 	class="shell-body"

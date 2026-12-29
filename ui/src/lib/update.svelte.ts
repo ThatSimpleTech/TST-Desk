@@ -14,14 +14,17 @@ export const update = $state({
 
 function applyStatus(next: UpdateStatus): void {
 	const prev = update.status;
-	if (prev === null || prev.phase !== next.phase || prev.latest !== next.latest) {
+	const began = next.waiting && !prev?.waiting;
+	if (prev === null || prev.phase !== next.phase || prev.latest !== next.latest || began) {
 		update.dismissed = false;
 	}
 	update.status = next;
 }
 
-export function dismissUpdate(): void {
+/** "Later". The agents go on when the restart was waiting for them. */
+export async function dismissUpdate(): Promise<void> {
 	update.dismissed = true;
+	if (update.status?.waiting) await invokeStatus("update_later");
 }
 
 async function invokeStatus(command: string, args?: Record<string, unknown>): Promise<void> {

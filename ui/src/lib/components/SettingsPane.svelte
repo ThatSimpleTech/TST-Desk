@@ -38,6 +38,7 @@
 	import CuIndicatorToggles from './CuIndicatorToggles.svelte';
 	import DictationSwitch from './DictationSwitch.svelte';
 	import SettingsBackground from './SettingsBackground.svelte';
+	import StartAndStop from './StartAndStop.svelte';
 	import SettingsLook from './SettingsLook.svelte';
 	import CuPolicyPane from './CuPolicyPane.svelte';
 	import SettingsBrowserLogins from './SettingsBrowserLogins.svelte';
@@ -192,7 +193,8 @@
 							>{settings.coworkerEnabled ? 'On' : 'Off'}</button
 						>
 					</div>
-					<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Stay running when the window closes. Quit always exits.</p>
+					<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Stay running when the window closes. Quit ends TST Desk, and asks first while agents work.</p>
+						{#if onComputer}<StartAndStop />{/if}
 					<DictationSwitch />
 					</SheetGroup>
 					<SheetGroup title="Computer use">
