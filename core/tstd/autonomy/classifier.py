@@ -798,16 +798,29 @@ def _shell_target_paths(command: str, danger: Danger, boundary: Boundary) -> lis
     return _shell_places(tokens, boundary, boundary.workspace_root)
 
 
+def _walled(boundary: Boundary, path: Path, root: Path | None) -> bool:
+    """Whether the chat's closed-off space holds *path* itself (TD-5592): all outside the project,
+    and in it what is guarded by name at the top. The same names further down are not held."""
+    from ..shell_sandbox import GUARDED_NAMES  # local import: no cycle
+
+    if root is None or not is_in_workspace(boundary, path):
+        return True
+    return next(iter(relative_parts(path, root)), None) in GUARDED_NAMES
+
+
 def _rule_shell_steering_write(req: DecisionRequest, boundary: Boundary) -> bool:
     """A shell command writes or removes a steering file (TD-4805, TD-5579)."""
     command, root = _shell_command(req), boundary.workspace_root
-    if command is None or root is None or req.in_space:
+    if command is None or root is None:
         return False
     danger = _read_danger(command, root)
-    return any(
-        is_steering_write(boundary, t) for t in _shell_target_paths(command, danger, boundary)
-    ) or any(
-        _takes_steering_away(boundary, t) for t in _shell_places(danger.removed, boundary, root)
+    written = _shell_target_paths(command, danger, boundary)
+    removed = _shell_places(danger.removed, boundary, root)
+    if req.in_space:
+        written = [t for t in written if not _walled(boundary, t, root)]
+        removed = [t for t in removed if not _walled(boundary, t, root)]
+    return any(is_steering_write(boundary, t) for t in written) or any(
+        _takes_steering_away(boundary, t) for t in removed
     )
 
 
@@ -818,8 +831,8 @@ def _rule_shell_exec_later_write(req: DecisionRequest, boundary: Boundary) -> bo
         return False
     danger = _read_danger(command, boundary.workspace_root)
     places = _shell_target_paths(command, danger, boundary)
-    if req.in_space:  # git's hooks and settings, and all outside the project, are shut there
-        places = [t for t in places if is_in_workspace(boundary, t) and ".git" not in t.parts]
+    if req.in_space:
+        places = [t for t in places if not _walled(boundary, t, boundary.workspace_root)]
     return any(is_exec_later_write(boundary, t) for t in places)
 
 

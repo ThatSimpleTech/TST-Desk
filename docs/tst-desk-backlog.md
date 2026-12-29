@@ -19273,7 +19273,8 @@ start. The space of the first part is a third way: commands run without asking b
       walls no longer fit, and the agent is told what stopped with it. It closes with the chat, and after a turn when
       nothing runs in it
 - [x] Commands in there don't ask, also those that the walls stop anyway and those in `/tmp`, which is the chat's own.
-      Still asked: deleting the whole project, `git clean`, a file in the project that runs something outside later
+      Still asked: deleting the whole project, `git clean`, a file in the project that runs something outside later or
+      steers the agent from a subfolder
 - [x] What must leave asks: `outside: true` in the shell tool, offered only while the
       space is on, goes the way of any other command: a card, the list at the end, or no question in a free chat. A
       `git push` leaves by itself. Under `sandbox.default: require` nothing leaves

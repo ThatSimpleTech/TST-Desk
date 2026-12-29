@@ -236,6 +236,7 @@ def asks_always(project: Path, command: str, in_space: bool) -> bool:
         ("echo x >> ~/.bashrc", False, True),
         ("echo x > .git/hooks/pre-commit", False, True),
         ("echo x > AGENTS.md", False, True),
+        ("rm -rf .tst", False, True),
         ("sudo ls", False, True),
         ("cat ~/.ssh/id_rsa", False, True),
         ("rm -rf node_modules", False, False),
@@ -247,6 +248,10 @@ def asks_always(project: Path, command: str, in_space: bool) -> bool:
         ("git clean -fd", True, True),
         ("echo x > .envrc", True, True),
         ("git push --force", True, True),  # stays inside where nothing may leave
+        ("echo x > docs/AGENTS.md", True, True),
+        ("rm docs/CLAUDE.md", True, True),
+        ("echo x > vendor/lib/.git/hooks/pre-commit", True, True),
+        ("echo x > .husky/pre-commit", True, True),
     ],
 )
 def test_what_the_walls_hold_is_no_reason_to_ask(
