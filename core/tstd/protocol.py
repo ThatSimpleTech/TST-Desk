@@ -183,7 +183,9 @@ class Hello(ClientMessage):
     #: session_list also carries other computers' rows and it gets ``machine_list``.
     #: ``"history"`` (TD-5201) asks attach for ``conversation_history`` after
     #: ``log_trimmed``. ``"alerts"`` (TD-5599), from a paired phone: this connection
-    #: carries its alerts and nothing else. An older daemon ignores the field.
+    #: carries its alerts and nothing else. With ``"alerts_begin"`` as well: they were
+    #: switched off meanwhile, so the endings from before are not sent. An older daemon
+    #: ignores the field.
     features: list[Annotated[str, Field(max_length=32)]] = Field(default_factory=list, max_length=8)
 
 
@@ -7231,6 +7233,9 @@ class AlertCard(BaseModel):
     #: One sentence, or for an approval the call itself. Empty when the title says all.
     text: str = ""
     session_id: str
+    #: What the chat is called, for the small line beside the app's name. None: it has no
+    #: name yet.
+    chat_name: str | None = None
     #: The parked call it waits for (an approval, a question or a plan). None: it waits
     #: for nobody, as an ending.
     tool_call_id: str | None = None
@@ -7238,14 +7243,18 @@ class AlertCard(BaseModel):
     #: and never for a class C one.
     can_approve: bool = False
     can_deny: bool = False
+    #: It tells of what still is so: a parked call, a pause, a wait for the model server.
+    #: Each ``alerts`` names it, seen or not, so one that is missing there is over.
+    open: bool = False
 
 
 #: @window no
 #: @guide Everything that is open for a paired phone, on its alert connection only
-#: (TD-5599): the approvals, questions and plans that wait, and each chat's newest
-#: ending that this phone has not named in `alert_seen`. Sent once, as the first message
-#: after `hello_ack` and any `alert_over` the phone may have missed. An alert the phone
-#: shows and this list does not name is over.
+#: (TD-5599): the approvals, questions and plans that wait, the chats that are paused or
+#: wait for their model server, and each chat's newest ending that this phone has not
+#: named in `alert_seen`. Sent once, as the first message after `hello_ack` and any
+#: `alert_over` the phone may have missed. An alert with `open` that the phone shows and
+#: this list does not name is over. One without it is news, and the list ends none.
 class Alerts(DaemonEvent):
     """All open alerts, when a phone's alert connection begins (TD-5599)."""
 
@@ -7258,8 +7267,9 @@ class Alerts(DaemonEvent):
 #: @always text, can_approve, can_deny
 #: @guide One new alert, on a paired phone's alert connection only (TD-5599): `kind`
 #: (`needs_you`, `failed`, `ended`, `first_version`), the title and one sentence, the
-#: chat, the parked call it waits for, and whether Approve and Deny may stand on it. The
-#: phone answers with plain `approve` and `deny`, on the same connection.
+#: chat and its name, the parked call it waits for, whether Approve and Deny may stand on
+#: it, and whether it tells of something that still is so (`open`). The phone answers with
+#: plain `approve` and `deny`, on the same connection.
 class Alert(DaemonEvent):
     """One new alert for a phone (TD-5599). The fields are :class:`AlertCard`'s."""
 
@@ -7270,9 +7280,11 @@ class Alert(DaemonEvent):
     title: str
     text: str = ""
     session_id: str
+    chat_name: str | None = None
     tool_call_id: str | None = None
     can_approve: bool = False
     can_deny: bool = False
+    open: bool = False
 
 
 #: @window no

@@ -61,6 +61,9 @@ REPLAY_EVENTS_FEATURE = "replay_events"
 # TD-5599: a paired phone's connection for its alerts alone. It carries no broadcast
 # and no other push, so a phone that lies asleep is woken for nothing else.
 ALERTS_FEATURE = "alerts"
+# With it: the phone's alerts were off until now. Only the phone knows that. It asks for
+# this until it has the first list.
+ALERTS_BEGIN_FEATURE = "alerts_begin"
 # A client that applies Code feed deltas (TD-5442): its pushes carry only what changed.
 CODE_FEED_DELTA_FEATURE = "code_feed_delta"
 
@@ -265,6 +268,8 @@ class PeerView:
     feed_delta: bool = False
     # A paired phone's connection for its alerts alone (TD-5599).
     alerts: bool = False
+    # Those alerts were switched on just now.
+    alerts_begin: bool = False
 
     @property
     def loopback(self) -> bool:
@@ -300,6 +305,7 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
         replay_events=REPLAY_EVENTS_FEATURE in wanted and not machine,
         feed_delta=CODE_FEED_DELTA_FEATURE in wanted,
         alerts=alerts,
+        alerts_begin=alerts and ALERTS_BEGIN_FEATURE in wanted,
     )
 
 

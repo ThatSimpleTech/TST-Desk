@@ -18661,7 +18661,10 @@ one for each ended turn, so ten rounds of an unattended run sent ten. The comput
       it. Approve only where the text shows all that the call does, by the same rule as the computer's own notices
 - [x] A question stays until it is over, in whatever way: answered on any device, stopped, timed out, its chat closed.
       Every phone that was asked is told how, and so is one whose line was dead then
-- [x] Of each chat the newest ending stays until the phone says that it has shown it
+- [x] Of each chat the newest ending stays until the phone says that it has shown it. "Needs you" leaves once the
+      person has written in the chat, wherever that was
+- [x] A pause and a wait for the model server leave the phone when they are over, however long it was away
+- [x] An alert says which chat it is about
 - [x] A phone may answer without opening the chat. A second answer changes nothing and is told so
 - [x] A round of an unattended run that went well rings nobody, on any channel. One that failed does, and the end
 - [x] ntfy is told not to hand messages on through Google (`X-Firebase: no`)

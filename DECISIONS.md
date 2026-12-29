@@ -24853,10 +24853,19 @@ Left as it was:
 - Its ping comes every 240 seconds and has as long for an answer. A dead line is noticed up to 8 minutes late here;
   nothing is lost by it, because the engine sends again what the phone hasn't confirmed.
 - Open alerts are in memory only. An ending from before a restart of the engine is in the chat, and doesn't ring.
-- The end of a question is told once more to a phone that comes back within 20 minutes: its look comes every 15. Later
-  the question is simply no longer in the list, and the notice leaves without saying how it ended.
+- The end of an alert (a question, a pause, a wait for the model server) is told to a phone each time it connects,
+  until it was sent on a line that still stood 20 minutes later. A dead line is found in about 8, so by then the phone
+  has read it. Other option: tell it for 20 minutes and no longer, as at first. Then a phone that was away for a night
+  went on showing "Paused".
+- What still is so is named in each list, seen or not, and marked `open`. So a phone can take away what the list no
+  longer names, also after a restart of the engine, which knows nothing of the old alerts.
+- "Needs you" and "Unattended run stopped" leave with the chat's next turn: that is the answer. "Turn complete" and
+  "Turn failed" are news and stay until they were read or a newer ending comes.
 - A phone's first alert connection brings what waits now, not the endings before it. Other option: all of them. Nobody
-  who switches alerts on wants to hear of yesterday. That it had its first one is kept at the device's entry.
+  who switches alerts on wants to hear of yesterday. That it had its first one is kept at the device's entry. The same
+  holds after they were off for a while. Only the phone knows that, so it says so (`alerts_begin`).
+- An alert carries its chat's name, which the phone shows as the small line beside the app's name, under Android's own
+  setting for private notices on a locked screen.
 - An alert never gives the reason of a pause or a stop, and no figures. The chat has them.
 - An approval's own end is told by the chat where it lets go of it, not by the audit log's record: a chat that is
   closed never reaches that.

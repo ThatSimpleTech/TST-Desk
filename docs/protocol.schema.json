@@ -78,7 +78,7 @@
      "type": "integer"
     },
     "features": {
-     "description": "Opt-ins (TD-5015, max 8). `\"machines\"` makes this connection a viewer: its session_list also carries other computers' rows and it gets `machine_list`. `\"history\"` (TD-5201) asks attach for `conversation_history` after `log_trimmed`. `\"alerts\"` (TD-5599), from a paired phone: this connection carries its alerts and nothing else. An older daemon ignores the field.",
+     "description": "Opt-ins (TD-5015, max 8). `\"machines\"` makes this connection a viewer: its session_list also carries other computers' rows and it gets `machine_list`. `\"history\"` (TD-5201) asks attach for `conversation_history` after `log_trimmed`. `\"alerts\"` (TD-5599), from a paired phone: this connection carries its alerts and nothing else. With `\"alerts_begin\"` as well: they were switched off meanwhile, so the endings from before are not sent. An older daemon ignores the field.",
      "items": {
       "maxLength": 32,
       "type": "string"
@@ -14300,6 +14300,18 @@
     "session_id": {
      "type": "string"
     },
+    "chat_name": {
+     "description": "What the chat is called, for the small line beside the app's name. null: it has no name yet.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "tool_call_id": {
      "description": "The parked call it waits for (an approval, a question or a plan). null: it waits for nobody, as an ending.",
      "anyOf": [
@@ -14318,6 +14330,11 @@
      "type": "boolean"
     },
     "can_deny": {
+     "default": false,
+     "type": "boolean"
+    },
+    "open": {
+     "description": "It tells of what still is so: a parked call, a pause, a wait for the model server. Each `alerts` names it, seen or not, so one that is missing there is over.",
      "default": false,
      "type": "boolean"
     }
@@ -14414,6 +14431,17 @@
     "session_id": {
      "type": "string"
     },
+    "chat_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "tool_call_id": {
      "anyOf": [
       {
@@ -14430,6 +14458,10 @@
      "type": "boolean"
     },
     "can_deny": {
+     "default": false,
+     "type": "boolean"
+    },
+    "open": {
      "default": false,
      "type": "boolean"
     }

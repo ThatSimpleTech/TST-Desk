@@ -1933,7 +1933,7 @@ class Daemon:
         # TD-5441: full trust for a paired device, given at this computer.
         # Removing a device, from anywhere, takes its full trust with it.
         self.device_trust = DeviceTrustStore(self.data_dir, self.remote_devices)
-        self.remote_devices.on_removed = self.device_trust.forget
+        self.remote_devices.on_removed = self._device_removed
         self.pairing = PairingCodes()
         self.ws_server = WebSocketServer(
             self.data_dir,
@@ -1948,7 +1948,9 @@ class Daemon:
             on_device_presence=self._on_device_presence,
             on_handshake=self._on_handshake,
         )
-        self.phone_alerts = PhoneAlerts(self.ws_server.deliver, self.remote_devices.begins_alerts)
+        self.phone_alerts = PhoneAlerts(
+            self.ws_server.deliver, self.remote_devices.begins_alerts, self._chat_name
+        )
         # TD-5015: paired computers. Only the bridge's links dial, only to
         # paired Tailscale hosts (dial_policy is the tests' seam).
         # TD-5279: what a paired phone may change. Off unless the person at
@@ -10737,15 +10739,25 @@ class Daemon:
         open_ones = self.ws_server.viewer_connections()
         await self._note_told(shown=any(map(self._shows_recoveries, open_ones)))
 
+    def _chat_name(self, session_id: str) -> str | None:
+        """What the chats' list calls it. None: it has no name yet."""
+        record = self._session_store.get(session_id)
+        return (record.title or record.auto_title or None) if record is not None else None
+
+    def _device_removed(self, device_id: str) -> None:
+        self.device_trust.forget(device_id)
+        self.phone_alerts.removed(device_id)
+
     async def _on_handshake(self, connection: Any) -> None:
         device = self.ws_server.device_of(connection)
-        if device is not None and self.ws_server.peer_view(connection).alerts:
-            await self.phone_alerts.connected(connection, device)
+        peer = self.ws_server.peer_view(connection)
+        if device is not None and peer.alerts:
+            await self.phone_alerts.connected(connection, device, anew=peer.alerts_begin)
             self.awake.look()
             return
         await self.hub.on_handshake(connection)
         await self._tell_kept_files(exclude=connection)
-        if self.ws_server.peer_view(connection).loopback:
+        if peer.loopback:
             found = self._store_recoveries()
             for event in found:
                 with contextlib.suppress(Exception):

@@ -1355,10 +1355,14 @@ class Session:
 
     @property
     def server_down(self) -> ServerWait | None:
+        """:attr:`server_awaited` while the turn does nothing else for the person.
+        None in a chat that is paused, or where something asks."""
+        return self.server_awaited if self._state == "running" else None
+
+    @property
+    def server_awaited(self) -> ServerWait | None:
         """The wait for the model server the turn is in: its own, or that of a
-        helper it waits for. None otherwise, and in a chat that is paused."""
-        if self._state != "running":
-            return None
+        helper it waits for. None once the server answers, or the turn is over."""
         waits = [self.server_wait, *self.helper_waits]
         return next((wait for wait in waits if wait.code is not None), None)
 

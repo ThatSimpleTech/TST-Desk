@@ -55,7 +55,8 @@ export interface Hello extends ClientMessage {
    *  session_list also carries other computers' rows and it gets `machine_list`.
    *  `"history"` (TD-5201) asks attach for `conversation_history` after `log_trimmed`.
    *  `"alerts"` (TD-5599), from a paired phone: this connection carries its alerts and
-   *  nothing else. An older daemon ignores the field. */
+   *  nothing else. With `"alerts_begin"` as well: they were switched off meanwhile, so the
+   *  endings from before are not sent. An older daemon ignores the field. */
   features?: string[];
 }
 
@@ -5025,6 +5026,9 @@ export interface AlertCard {
   /** One sentence, or for an approval the call itself. Empty when the title says all. */
   text: string;
   session_id: string;
+  /** What the chat is called, for the small line beside the app's name. null: it has no
+   *  name yet. */
+  chat_name?: string | null;
   /** The parked call it waits for (an approval, a question or a plan). null: it waits for
    *  nobody, as an ending. */
   tool_call_id?: string | null;
@@ -5032,6 +5036,9 @@ export interface AlertCard {
    *  never for a class C one. */
   can_approve: boolean;
   can_deny: boolean;
+  /** It tells of what still is so: a parked call, a pause, a wait for the model server.
+   *  Each `alerts` names it, seen or not, so one that is missing there is over. */
+  open?: boolean;
 }
 
 /** All open alerts, when a phone's alert connection begins (TD-5599). */
@@ -5048,9 +5055,11 @@ export interface Alert extends DaemonEvent {
   title: string;
   text: string;
   session_id: string;
+  chat_name?: string | null;
   tool_call_id?: string | null;
   can_approve: boolean;
   can_deny: boolean;
+  open?: boolean;
 }
 
 /** An alert waits for nobody any more (TD-5599). */

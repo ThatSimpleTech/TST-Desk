@@ -747,8 +747,8 @@ the phone treats as "retry", not as a refusal; only `auth_failed` means the key 
 ### A phone's alerts
 
 A paired phone keeps one more connection, for its alerts alone (TD-5599). It says `hello` with the
-feature `alerts` and its own key, and gets `hello_ack`, an `alert_over` for each question that ended
-in the last 20 minutes and that it had been sent, and one `alerts` with everything that is open.
+feature `alerts` and its own key, and gets `hello_ack`, an `alert_over` for each alert it had been
+sent that is over and that it may not have read yet, and one `alerts` with everything that is open.
 From then on it gets an `alert` for each new one and an `alert_over` when one is over, and nothing
 else: no broadcast, no chat, no `ping`. The library's own ping comes every 240 seconds, and the
 phone has as long to answer. The connection does not count as "Connected" in Settings, and the
@@ -763,10 +763,19 @@ no buttons. `tstd/phone_alerts.py` keeps the alerts, in memory only:
 - An approval, a question or a plan stays until it is over, however that came about: answered on
   any device, stopped, timed out, or its chat closed. `alert_over` says how. A phone answers with
   plain `approve` and `deny` on the same connection; the audit log names it as any other phone.
+- So does a pause, and a wait for the model server, while the chat is in it. These three carry `open`
+  and are in every `alerts`, seen or not: one the phone shows and the list does not name is over,
+  also when a restart of the engine is why.
 - Of each chat the newest ending stays until the phone has named it in `alert_seen`, because a dead
-  line reports no error. An ending from before a restart of the engine is only in the chat.
+  line reports no error. One that needs the person ("Needs you", "Unattended run stopped") is over
+  with the chat's next turn. An ending from before a restart of the engine is only in the chat.
+- An `alert_over` is told again each time the phone connects, until it was sent on a line that still
+  stood 20 minutes later.
 - A phone's first alert connection gets what is open, not the endings from before it. That it has
-  had one stands as `alerts: true` at the device in `remote-devices.yaml`.
+  had one stands as `alerts: true` at the device in `remote-devices.yaml`. A phone whose alerts were
+  switched off for a while asks for the same with the feature `alerts_begin` beside `alerts`, until
+  it has its first list.
+- `chat_name` is what the chats' list calls the chat, for the small line beside the app's name.
 
 ### Sequence numbers and replay
 
@@ -1224,8 +1233,8 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `mcp_import_preview` | connection | Reply to `preview_mcp_import`: per server its proposed `id`, `transport`, `command` or `url`, `off_box`, `exists`, `refused` (why it cannot be imported), `not_imported` keys, `notes`, and per value its `name`, `target` and `disposition` (`keychain`, `literal`, `needs_input`). Never a value. `error` is set when the text could not be read, with a position and not the text (TD-5253). |
 | `machine_list` | connection | The paired computers: id, name, host, port, `status` (`connected`, `connecting`, `unreachable`, `refused`, `locked`, `outdated`), last seen, paired at, `same_computer` for a self-pair, and a `detail` line. Never a key. The reply to the four machine verbs, and pushed to viewers when one changes; never sent to a machine peer (TD-5015). |
 | `drain_result` | connection | Reply to `drain`, to that connection only: `drained` (no turn open at all), the session ids still `running`, `paused` for the person (the progress guard or a cap, TD-5155) or in `awaiting_approval` (ids only), and `hold_until` (null once released) (TD-5023). Only `running` turns can finish by themselves; `tst drain` exits 0 when none is left unless `--strict`. |
-| `alerts` | connection | Everything that is open for a paired phone, on its alert connection only (TD-5599): the approvals, questions and plans that wait, and each chat's newest ending that this phone has not named in `alert_seen`. Sent once, as the first message after `hello_ack` and any `alert_over` the phone may have missed. An alert the phone shows and this list does not name is over. |
-| `alert` | connection | One new alert, on a paired phone's alert connection only (TD-5599): `kind` (`needs_you`, `failed`, `ended`, `first_version`), the title and one sentence, the chat, the parked call it waits for, and whether Approve and Deny may stand on it. The phone answers with plain `approve` and `deny`, on the same connection. |
+| `alerts` | connection | Everything that is open for a paired phone, on its alert connection only (TD-5599): the approvals, questions and plans that wait, the chats that are paused or wait for their model server, and each chat's newest ending that this phone has not named in `alert_seen`. Sent once, as the first message after `hello_ack` and any `alert_over` the phone may have missed. An alert with `open` that the phone shows and this list does not name is over. One without it is news, and the list ends none. |
+| `alert` | connection | One new alert, on a paired phone's alert connection only (TD-5599): `kind` (`needs_you`, `failed`, `ended`, `first_version`), the title and one sentence, the chat and its name, the parked call it waits for, whether Approve and Deny may stand on it, and whether it tells of something that still is so (`open`). The phone answers with plain `approve` and `deny`, on the same connection. |
 | `alert_over` | connection | An alert is over, on a paired phone's alert connection only (TD-5599): `how` is `approved`, `denied`, or `over` for one that nobody answered (stopped, timed out, the chat is gone) or that waits no longer. `text` says it in one sentence, for a phone whose own press came too late. |
 | `api_key_validated` | connection | The result of a key probe. `credential` echoes the request's, so Settings → API keys shows the verdict on that key's row; null when the request named none (TD-5200). Sent within 20 s (`KEY_TEST_LIMIT_S`): a server that has not answered by then is reported as no answer. Replies come in request order, and the window ties each verdict to its request by that order, which also places an older daemon's unnamed verdict. Never carries the key. |
 | `endpoint_models` | connection | A server's model list for "Add a model", or why it could not be read. Never carries the key. |

@@ -6,12 +6,15 @@ dead reports no error, so the engine never learns that an alert was lost.
 
 - A question (an approval, an ``ask_user`` question, a plan) stays until it is
   over, whoever ended it and however. The phones are told how.
+- So does a pause, and a wait for the model server, while the chat is in it.
 - Of each chat the newest ending stays, for every phone that has not said
-  ``alert_seen``.
+  ``alert_seen``. One that needs the person leaves with the chat's next turn,
+  which is the answer.
 
-A phone that connects is sent all of that in one list. Nothing is written to
-disk: after a restart of the engine a question that still waits is asked again,
-and an ending from before it is only in the chat.
+A phone that connects is sent all of that in one list, after the ends of alerts
+that it may have missed. Nothing is written to disk: after a restart of the
+engine a question that still waits is asked again, an ending from before it is
+only in the chat, and a phone finds by ``open`` what the list no longer names.
 """
 
 from __future__ import annotations
@@ -38,6 +41,8 @@ from .protocol import (
     ProviderRetry,
     QuestionAnswered,
     TurnComplete,
+    TurnRetried,
+    UserTurn,
     scrub_wire_json,
 )
 from .protocol import SessionState as SessionStateEvent
@@ -47,9 +52,9 @@ if TYPE_CHECKING:
 
 log = get_logger("tstd.phone_alerts")
 
-#: How long the end of a question is told again to a phone that connects. A phone
-#: whose line broke while it answered dials again at once, or at its next look,
-#: which is 15 minutes away; it then reads how the question ended.
+#: The end of an alert is told again to a phone each time it connects, until it was sent
+#: on a line that still stands this long after: a line is found dead in about 8 minutes
+#: (``ws.ALERT_PING_SECONDS``), so that phone has read it.
 TELL_AGAIN_SECONDS = 20 * 60.0
 
 How = Literal["approved", "denied", "over"]
@@ -57,13 +62,15 @@ Deliver = Callable[[Iterable[tuple[Any, str]]], Awaitable[int]]
 
 _NOBODY_WAITS = "Nobody waits for this answer any more."
 _WENT_ON = "The chat went on."
+_NEWER = "The chat sent a newer alert."
+_STOPPED = "The work was stopped."
 _AT_WORK = ("running", "awaiting_approval")
 _QUESTION_ENDS: dict[str, tuple[How, str]] = {
     "answered": ("over", "Answered."),
     "declined": ("over", "Declined."),
     "approved": ("approved", "The plan is approved."),
     "rejected": ("denied", "The plan is rejected."),
-    "stopped": ("over", "The work was stopped."),
+    "stopped": ("over", _STOPPED),
     "timed_out": ("over", "The time to answer ran out."),
 }
 
@@ -105,7 +112,12 @@ class _Kept:
     sent: set[str] = field(default_factory=set)
     seen: set[str] = field(default_factory=set)
 
-    def card(self) -> dict[str, Any]:
+    @property
+    def open(self) -> bool:
+        """It tells of what still is so. Any other is news, and done with once it was read."""
+        return self.state is not None or self.said.tool_call_id is not None
+
+    def card(self, chat_name: str | None) -> dict[str, Any]:
         said = self.said
         return {
             "id": self.id,
@@ -113,19 +125,22 @@ class _Kept:
             "title": said.title,
             "text": said.text,
             "session_id": self.session_id,
+            "chat_name": chat_name,
             "tool_call_id": said.tool_call_id,
             "can_approve": said.can_approve,
             "can_deny": said.can_deny,
+            "open": self.open,
         }
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Over:
-    """A question that is over, for a phone that may have missed it."""
+    """The end of an alert, for each phone that had the alert until it has read this."""
 
     frame: str
-    at: float
-    sent: frozenset[str]
+    owed: set[str]
+    #: The lines it was sent on that still stand, and when.
+    told: dict[Any, float] = field(default_factory=dict)
 
 
 class PhoneAlerts:
@@ -135,11 +150,14 @@ class PhoneAlerts:
         self,
         deliver: Deliver,
         begins: Callable[[str], bool],
+        name: Callable[[str], str | None],
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._deliver = deliver
         #: Whether this is the phone's first alert connection since it was paired.
         self._begins = begins
+        #: What a chat is called now. It gets its name after its first alert may be out.
+        self._name = name
         self._clock = clock
         # What waits for an answer, by chat and call.
         self._questions: dict[tuple[str, str], _Kept] = {}
@@ -152,23 +170,28 @@ class PhoneAlerts:
 
     # ── the phones ───────────────────────────────────────────────────
 
-    async def connected(self, connection: Any, device_id: str) -> None:
-        """A phone's alert connection has begun: send it all that is open."""
-        if self._begins(device_id):
+    async def connected(self, connection: Any, device_id: str, *, anew: bool = False) -> None:
+        """A phone's alert connection has begun: send it all that is open.
+
+        *anew*: its alerts were switched off meanwhile, and it shows none any more.
+        """
+        self._forget_read()
+        if self._begins(device_id) or anew:
             # It rings for what comes now, not for every chat that ended today.
             for kept in self._chats.values():
-                if kept.state is None:
+                if not kept.open:
                     kept.seen.add(device_id)
+            self._owe_nothing(device_id)
         self._lines[connection] = device_id
-        self._forget_old()
-        frames = [over.frame for over in self._over if device_id in over.sent]
-        open_now = [
+        frames = [self._told(over, [connection]) for over in self._over if device_id in over.owed]
+        now = [
             *self._questions.values(),
-            *(kept for kept in self._chats.values() if device_id not in kept.seen),
+            *(kept for kept in self._chats.values() if kept.open or device_id not in kept.seen),
         ]
-        for kept in open_now:
+        for kept in now:
             kept.sent.add(device_id)
-        frames.append(_frame(Alerts(alerts=[AlertCard(**kept.card()) for kept in open_now])))
+        cards = [AlertCard(**kept.card(self._name(kept.session_id))) for kept in now]
+        frames.append(_frame(Alerts(alerts=cards)))
         await self._deliver([(connection, frame) for frame in frames])
 
     @property
@@ -177,10 +200,17 @@ class PhoneAlerts:
         return bool(self._lines)
 
     def closed(self, connection: Any) -> None:
+        self._forget_read()
         self._lines.pop(connection, None)
+        for over in self._over:
+            over.told.pop(connection, None)
+
+    def removed(self, device_id: str) -> None:
+        """The person took this phone off the list. It does not come back."""
+        self._owe_nothing(device_id)
 
     def seen(self, device_id: str | None, ids: Iterable[str]) -> None:
-        """The phone has shown these. A question stays: it still waits."""
+        """The phone has shown these. What is still so stays: the list names it each time."""
         if device_id is None:
             return
         named = set(ids)
@@ -206,7 +236,7 @@ class PhoneAlerts:
             self._drop_cut_questions(session)
         said = None if goes_on_unattended(event, charter=charter) else alert_for(event)
         if said is None:
-            self._state_over(session)
+            self._chat_over(session, event)
             return
         kept = _Kept(f"al_{secrets.token_hex(8)}", session.id, said)
         kept.approval = isinstance(event, ApprovalRequest)
@@ -218,24 +248,28 @@ class PhoneAlerts:
             elif isinstance(event, ProviderRetry):
                 kept.state = "server_down"
             before = self._chats.pop(session.id, None)
-            if before is not None and before.state is not None:
-                self._end(before, "over", _WENT_ON)
+            if before is not None and before.open:
+                self._end(before, "over", _NEWER)
             self._chats[session.id] = kept
         kept.sent.update(self._lines.values())
-        frame = _frame(Alert(**kept.card()))
+        frame = _frame(Alert(**kept.card(self._name(session.id))))
         self._send([(connection, frame) for connection in self._lines])
 
-    def _state_over(self, session: Session) -> None:
-        """Take a pause, or a wait for the model server, away once it is over."""
+    def _chat_over(self, session: Session, event: DaemonEvent) -> None:
+        """Take the alert about the chat away once it needs nobody, or is so no longer."""
         kept = self._chats.get(session.id)
-        if kept is None or kept.state is None:
+        if kept is None:
             return
-        if kept.state == "paused" and session.state == "paused":
-            return
-        if kept.state == "server_down" and session.server_down is not None:
-            return
-        del self._chats[session.id]
-        self._end(kept, "over", _WENT_ON)
+        if kept.state == "paused":
+            over = session.state != "paused"
+        elif kept.state == "server_down":
+            over = session.server_awaited is None
+        else:
+            over = kept.said.kind == "needs_you" and isinstance(event, UserTurn | TurnRetried)
+        if over:
+            del self._chats[session.id]
+            stopped = session.stop_turn_requested or session.cancel_requested
+            self._end(kept, "over", _STOPPED if stopped else _WENT_ON)
 
     def _drop_cut_questions(self, session: Session) -> None:
         """A question whose turn was cut off under it never says that it ended."""
@@ -269,14 +303,28 @@ class PhoneAlerts:
     def _end(self, kept: _Kept | None, how: How, text: str) -> None:
         if kept is None or not kept.sent:
             return
-        frame = _frame(AlertOver(id=kept.id, how=how, text=text))
-        self._forget_old()
-        self._over.append(_Over(frame, self._clock(), frozenset(kept.sent)))
-        self._send([(conn, frame) for conn, dev in self._lines.items() if dev in kept.sent])
+        self._forget_read()
+        over = _Over(_frame(AlertOver(id=kept.id, how=how, text=text)), set(kept.sent))
+        self._over.append(over)
+        lines = [line for line, device in self._lines.items() if device in over.owed]
+        frame = self._told(over, lines)
+        self._send([(line, frame) for line in lines])
 
-    def _forget_old(self) -> None:
+    def _told(self, over: _Over, lines: Iterable[Any]) -> str:
+        """The frame that goes out on *lines* now."""
+        over.told.update(dict.fromkeys(lines, self._clock()))
+        return over.frame
+
+    def _forget_read(self) -> None:
         since = self._clock() - TELL_AGAIN_SECONDS
-        self._over = [over for over in self._over if over.at >= since]
+        for over in self._over:
+            over.owed -= {self._lines[line] for line, at in over.told.items() if at < since}
+        self._over = [over for over in self._over if over.owed]
+
+    def _owe_nothing(self, device_id: str) -> None:
+        for over in self._over:
+            over.owed.discard(device_id)
+        self._forget_read()
 
     def _send(self, frames: list[tuple[Any, str]]) -> None:
         """Send without waiting: a phone that reads slowly holds no chat up."""

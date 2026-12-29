@@ -3431,9 +3431,11 @@
         "title": "Approve?",
         "text": "npm publish",
         "session_id": "s1",
+        "chat_name": null,
         "tool_call_id": "tc-1",
         "can_approve": true,
-        "can_deny": true
+        "can_deny": true,
+        "open": false
       },
       {
         "id": "al_1123456789abcdef",
@@ -3441,9 +3443,11 @@
         "title": "Done and checked",
         "text": "",
         "session_id": "s2",
+        "chat_name": null,
         "tool_call_id": null,
         "can_approve": false,
-        "can_deny": false
+        "can_deny": false,
+        "open": false
       }
     ]
   },
@@ -3455,9 +3459,11 @@
     "title": "Has a question",
     "text": "Which branch?",
     "session_id": "s1",
+    "chat_name": null,
     "tool_call_id": "tc-2",
     "can_approve": false,
-    "can_deny": false
+    "can_deny": false,
+    "open": false
   },
   "alert_over": {
     "type": "alert_over",
