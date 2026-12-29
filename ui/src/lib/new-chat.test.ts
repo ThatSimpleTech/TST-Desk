@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, tick, unmount } from "svelte";
+import ApprovalBar from "./components/ApprovalBar.svelte";
 import ChatPane from "./components/chat/ChatPane.svelte";
 import SessionRail from "./components/SessionRail.svelte";
 import { chat } from "./chat-store.svelte.js";
@@ -18,6 +19,7 @@ import { grok, resetGrok } from "./grok.svelte.js";
 import { openRecent } from "./workspaces.svelte.js";
 import { resolveShortcut, type ShortcutContext } from "./shortcuts";
 import { narrowMediaQuery } from "./layout-mode";
+import fixtures from "./protocol-fixtures.json";
 import { watchModals } from "./modal-open.svelte.js";
 
 class FakeSocket {
@@ -48,7 +50,7 @@ class FakeSocket {
 }
 
 const apps: ReturnType<typeof mount>[] = [];
-const show = (component: typeof ChatPane | typeof SessionRail | typeof CommandPalette): void => {
+const show = (component: typeof ApprovalBar | typeof ChatPane | typeof SessionRail | typeof CommandPalette): void => {
   apps.push(mount(component, { target: document.body }));
   flushSync();
 };
@@ -553,5 +555,52 @@ describe("the key", () => {
     expect(
       resolveShortcut({ key: "n", metaKey: true, ctrlKey: false }, { ...HOME, modalOpen: true }),
     ).toBeNull();
+  });
+});
+
+describe("a key that takes the cursor to the message box (TD-5605)", () => {
+  const DRAFT = "please do not yet del";
+  /** Enter where the focus is, as a browser gives it: on a button it is a click too. */
+  const enterHere = async (more: KeyboardEventInit = {}): Promise<void> => {
+    const at = document.activeElement as HTMLElement;
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...more });
+    // jsdom counts an event's time from another moment than the page's clock.
+    Object.defineProperty(event, "timeStamp", { value: performance.now() });
+    if (at.dispatchEvent(event) && at instanceof HTMLButtonElement) at.click();
+    await settled();
+  };
+
+  beforeEach(() => type(DRAFT));
+
+  it("does not send the words there when it is held down or pressed twice on Approve", async () => {
+    show(ApprovalBar);
+    serve(running("aaaa1111-old"), replayed("aaaa1111-old"), { ...fixtures.approval_request, session_id: "aaaa1111-old", tool_call_id: "tc-9", decision_class: "B", seq: 2 });
+    document.querySelector<HTMLElement>('[data-part~="approval-approve"]')!.focus();
+    await enterHere();
+    expect(FakeSocket.last.sent.map((m) => m.type)).toContain("approve");
+    expect(document.activeElement).toBe(box());
+    await enterHere();
+    await enterHere({ repeat: true });
+    expect(messages()).toEqual([]);
+    expect(box().value).toBe(DRAFT);
+    // Who goes on writing sends as ever.
+    type(`${DRAFT}ete it`);
+    await enterHere();
+    expect(messages()).toEqual([["aaaa1111-old", `${DRAFT}ete it`]]);
+  });
+
+  it("nor on a chat in the list, whose words those are", async () => {
+    serve(list(row("bbbb2222-other", "Another chat", 2), row("aaaa1111-old", "The old chat", 1)));
+    selectRow("bbbb2222-other");
+    await settled();
+    const line = [...document.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent?.includes("The old chat"))!;
+    line.focus();
+    await enterHere();
+    expect(box().value).toBe(DRAFT);
+    expect(document.activeElement).toBe(box());
+    await enterHere();
+    await enterHere({ repeat: true });
+    expect(messages()).toEqual([]);
+    expect(box().value).toBe(DRAFT);
   });
 });

@@ -24,8 +24,9 @@ import { bindApprovals } from "./approval-store.svelte.js";
 import type { ApprovalRequest } from "./protocol";
 
 const LINE = 16;
-/** Pixels of a code box, of the bar over it, and where the answers begin. */
-const page = { box: 4 * LINE, bar: 400, foot: 380, parts: false };
+/** Pixels of a code box, of the bar over it, where the answers begin, how far
+ *  the bar is scrolled, and the lines the title takes. */
+const page = { box: 4 * LINE, bar: 400, foot: 380, parts: false, up: 0, title: 0 };
 /** How far the box is scrolled. */
 let scrolled = 0;
 
@@ -33,22 +34,25 @@ const isCode = (element: Element): boolean => element.matches("pre");
 
 beforeEach(() => {
   connection.sent.length = 0;
-  Object.assign(page, { box: 4 * LINE, bar: 400, foot: 380, parts: false });
+  Object.assign(page, { box: 4 * LINE, bar: 400, foot: 380, parts: false, up: 0, title: 0 });
   scrolled = 0;
   // The page as a browser lays it out: jsdom has no sizes of its own.
   vi.spyOn(window, "getComputedStyle").mockImplementation(
     (element) => ({ lineHeight: `${LINE}px`, paddingBottom: "0px", display: page.parts && element.matches(".actions") ? "contents" : "flex", overflowY: element.tagName === "FOOTER" && element.classList.contains("approval-bar") ? "auto" : "visible" }) as CSSStyleDeclaration,
   );
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    if (this.matches(".title")) return page.title * LINE;
     return isCode(this) ? (this.textContent ?? "").trimEnd().split("\n").length * LINE : 0;
   });
   vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+    if (this.matches(".title")) return this.scrollHeight;
     return isCode(this) ? Math.min(page.box, this.scrollHeight) : 0;
   });
   vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) {
     return isCode(this) ? scrolled : 0;
   });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this.matches(".title")) return new DOMRect(0, 28 - page.up, 300, this.clientHeight);
     if (isCode(this)) return new DOMRect(0, 100, 300, this.clientHeight);
     if (this.matches(".approval-bar")) return new DOMRect(0, 0, 300, page.bar);
     // In a low window the foot is no box of its own: its parts are.
@@ -139,6 +143,42 @@ describe("a long command", () => {
     target.remove();
     ask({ command: lines(4) });
     expect(more()).toBeNull();
+  });
+});
+
+describe("a call that stands in the title alone (TD-5605)", () => {
+  const mail = { to: "everyone@example.com", body: lines(45) };
+  const call = { tool_name: "mcp__mail__send", summary: `Call mcp__mail__send(${JSON.stringify(mail)})` };
+
+  it("says how many lines of it are still to come, until its end was in view", () => {
+    page.title = 46;
+    ask(mail, call);
+    expect(words()).toBe("24 more lines to scroll to");
+    page.up = 20 * LINE;
+    target.querySelector(".approval-bar")!.dispatchEvent(new Event("scroll"));
+    flushSync();
+    expect(words()).toBe("4 more lines to scroll to");
+    page.up = 30 * LINE;
+    target.querySelector(".approval-bar")!.dispatchEvent(new Event("scroll"));
+    flushSync();
+    expect(more()?.dataset.state).toBe("seen");
+  });
+
+  it("counts them with those of the text under it", () => {
+    page.title = 25;
+    ask({ ...mail, query: lines(6) }, call);
+    expect(words()).toBe("5 more lines to scroll to");
+  });
+
+  it("says nothing of a short one, and counts a command once", () => {
+    page.title = 2;
+    ask({ to: "me@example.com" }, call);
+    expect(more()).toBeNull();
+    void unmount(component!);
+    target.remove();
+    page.title = 30;
+    ask({ command: lines(30) }, { summary: `Run \`${lines(30)}\`` });
+    expect(words()).toBe("26 more lines to scroll to");
   });
 });
 

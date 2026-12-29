@@ -26,7 +26,7 @@
 // Classic shows every card whole, as ever. A double press counts once there too.
 
 import { onDestroy, tick } from "svelte";
-import { focusComposer } from "./composer-focus";
+import { DOUBLE_PRESS_MS, focusComposer, moveFocus } from "./composer-focus";
 import { look } from "./looks/store.svelte.js";
 
 const ORDER = ["approval", "question", "plan", "proposal"] as const;
@@ -48,10 +48,9 @@ let waiting = $state.raw<readonly Place[]>([]);
 /** The one the person opened, or was in when another came. */
 let picked = $state<string | null>(null);
 
-/** A desktop's time for a double click; two taps of a finger are closer. */
-const DOUBLE_PRESS_MS = 500;
-/** How far apart a finger and a mouse put them. */
-const SAME_SPOT_PX = { finger: 40, mouse: 8 };
+/** How far apart a finger and a mouse put a double press. A hand slips further
+ *  than a system's own few px, and the next line down is further still. */
+const SAME_SPOT_PX = { finger: 40, mouse: 24 };
 
 /** The last press: when and where, whether it was in a card or on the line of
  *  one, and the open card it was in. */
@@ -115,14 +114,19 @@ function onResize(): void {
 	if (field?.matches("input, textarea") && cardOf(field) !== null) field.scrollIntoView?.({ block: "nearest" });
 }
 
-/** *place* went from the page. When a key answered it and nothing else waits, the
- *  focus, which went with it, goes to the message box: a keyboard would start at
- *  the top of the page again. With another card on the page the next Tab is in it. */
+/** *place* went from the page. When a key answered it, the focus, which went with
+ *  it, goes to the card that is open now, or with none left to the message box: a
+ *  keyboard would start at the top of the page again. That key itself, held down or
+ *  pressed twice, does nothing there: see `moveFocus`. */
 function giveBackFocus(place: Place): void {
 	const mine = focused === place && answering;
 	if (focused === place) focused = null;
 	const free = document.activeElement === null || document.activeElement === document.body;
-	if (mine && free && waiting.length === 0) focusComposer();
+	if (!mine || !free) return;
+	const id = openId();
+	const next = waiting.find((other) => other.id === id);
+	if (next === undefined) focusComposer();
+	else moveFocus(next.card);
 }
 
 /** Do what may open another card, and note when it did. */
