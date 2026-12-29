@@ -2238,7 +2238,8 @@
     "card": {
       "state": "needs_you",
       "line": "Which login is for the host?",
-      "more": 1
+      "more": 1,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2267,7 +2268,8 @@
     "card": {
       "state": "not_finished",
       "line": "A test still fails, so it may not work.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2296,7 +2298,8 @@
     "card": {
       "state": "done",
       "line": "One part was left out.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2330,7 +2333,8 @@
     "card": {
       "state": "not_finished",
       "line": "Some of it is left. Write \"continue\" to go on.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2359,7 +2363,8 @@
     "card": {
       "state": "not_finished",
       "line": "Some of it is left. Write \"continue\" to go on.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2388,7 +2393,8 @@
     "card": {
       "state": "unchecked",
       "line": "CHANGELOG.md was changed after the last test.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2422,7 +2428,8 @@
     "card": {
       "state": "done",
       "line": "An older test still fails.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,

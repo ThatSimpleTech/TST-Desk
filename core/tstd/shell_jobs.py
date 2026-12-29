@@ -303,17 +303,18 @@ class ShellJobs:
         """Whether a command runs that the chat goes on after, with no turn open."""
         return any(job.awaited and job.status == "running" for job in self.list())
 
-    async def leave(self, named: str) -> Sequence[ShellJob]:
-        """The turn ends, and the chat waits for what *named* says. The commands among it:
-        those it names, else those that are to end by themselves."""
+    def waited_for(self, named: str) -> Sequence[ShellJob]:
+        """The commands among what *named* says the chat waits for: those it names, else
+        those that are to end by themselves. The end of one starts a turn."""
         running = [job for job in self.list() if job.status == "running"]
         by_name = [j for j in running if re.search(rf"\b{re.escape(j.job_id)}\b", named)]
-        waits = by_name or [job for job in running if job.expected]
-        for job in waits:
+        return by_name or [job for job in running if job.expected]
+
+    async def leave(self, jobs: Sequence[ShellJob]) -> None:
+        """The turn ends, and the chat waits for *jobs*."""
+        for job in jobs:
             job.awaited = True
-        if waits:
-            await self._changed()
-        return waits
+        await self._changed()
 
     async def stop_running(
         self, *, of_turn: bool = False, status: ShellJobStatus = "stopped"

@@ -1609,6 +1609,8 @@ def _turn_mark(event: TurnComplete) -> Literal["failed", "cut_off", "needs_you"]
     """What a turn that ended leaves on its chat's row until somebody opens it (TD-5523)."""
     if event.failed:
         return "cut_off" if event.error_code == INTERRUPTED_BY_RESTART else "failed"
+    if event.card is not None and event.card.wakes:
+        return None  # it goes on by itself (TD-5602)
     # Whatever its card calls it (TD-5607): work that is done stays quiet, the rest wants a look.
     wants_a_look = event.card is not None and event.card.state not in ("unchecked", "done")
     return "needs_you" if wants_a_look or event.outcome == "needs_you" else None

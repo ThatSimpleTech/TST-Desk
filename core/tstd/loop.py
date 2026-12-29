@@ -231,7 +231,7 @@ from .tools.pictures import with_compact_pictures
 from .tools.results import ToolResult as DispatchResult
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
-from .turn_card import goal_answer, make_card
+from .turn_card import goal_answer, make_card, waiting_words
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending, waits_for_answer
@@ -620,6 +620,7 @@ async def _emit_turn_complete(
     card = None
     if ending is not None:
         goal = goal_answer(session.event_log.all_events)
+        waits = session.shell_jobs.waited_for(waiting_words(goal, session.task_list))
         card = make_card(
             ending.outcome,
             ending.needs,
@@ -627,7 +628,10 @@ async def _emit_turn_complete(
             goal,
             session.task_list,
             held=session.asks.waiting,
+            wakes=bool(waits),
         )
+        if card is not None and card.wakes:
+            await session.shell_jobs.leave(waits)
     await session.event_log.add(
         TurnComplete(
             session_id=session.id,

@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from tests.chat_turns import GOAL
 from tests.machine_helpers import loopback_serve
 from tests.test_goes_on import _asked, _chat, _crash, _of, _place, _results, quiet
 from tests.test_goes_on import _daemon as _any_daemon
@@ -34,6 +35,7 @@ from tstd.protocol import (
     AssistantModel,
     ShellJobInfo,
     ShellJobs,
+    TurnCard,
     TurnWait,
     UserTurn,
 )
@@ -356,6 +358,34 @@ async def test_an_ended_turn_is_followed_by_one_of_the_apps(tmp_path: Path, work
         assert not (tmp_path / "d/sessions" / chat.id / "queued.json").exists()
 
 
+async def test_a_turn_that_ends_waiting_is_woken_and_asks_for_no_look(
+    tmp_path: Path, work: Path
+) -> None:
+    """Its card says what comes, its row says that it is at work, and has no mark."""
+
+    async def row() -> dict[str, Any]:
+        rows = json.loads(await daemon._handle_list_sessions())["sessions"]
+        return next(one for one in rows if one["session_id"] == chat.id)
+
+    step = {"content": "Look at the build", "status": "blocked", "note": "It is not built yet"}
+    waits = _call("task_list", tasks=[{**step, "waits_for": "The build is running"}], goal=GOAL)
+    script = [_long(), waits, _say("I look at it once it is built."), _say("It is built.")]
+    async with _daemon(tmp_path / "d", script) as (daemon, _):
+        chat = await _asked(daemon, work, "Build it.")
+        ended = await _ended(chat, 1)
+        assert ended.card == TurnCard(state="waiting", line="The build is running.", wakes=True)
+        kept = daemon._session_store.get(chat.id)
+        assert kept is not None
+        await _until(lambda: kept.card is not None and not chat.turn_in_flight)
+        shown = await row()
+        assert (shown["busy"], shown["card"], shown["attention"]) == (True, "waiting", None)
+        (work / "go").touch()
+        await _ended(chat, 2)
+        assert _of(chat, UserTurn)[-1].from_app
+        await _until(lambda: not chat.turn_in_flight)
+        assert not (await row())["busy"]
+
+
 async def test_nothing_wakes_a_chat_for_a_command_that_was_stopped(
     tmp_path: Path, work: Path
 ) -> None:
@@ -460,9 +490,11 @@ async def test_a_command_the_chat_waits_for_is_work(tmp_path: Path) -> None:
     await run_shell(chat, "sleep 60", background=True)
     await run_shell(chat, "sleep 60", timeout_secs=1)
     assert not chat.at_work
-    assert [job.job_id for job in await chat.shell_jobs.leave("the build")] == ["job-2"]
+    server, build = chat.shell_jobs.waited_for("job-1, job-2")
+    assert chat.shell_jobs.waited_for("job-1 to end") == [server]
+    assert chat.shell_jobs.waited_for("the build") == [build]
+    await chat.shell_jobs.leave([build])
     assert chat.at_work and [j.awaited for j in _of(chat, ShellJobs)[-1].jobs] == [False, True]
-    assert [job.job_id for job in await chat.shell_jobs.leave("job-1 to end")] == ["job-1"]
     await chat.shell_jobs.begin_turn()
     assert not chat.at_work
     await chat.shell_jobs.stop_all()
@@ -502,7 +534,7 @@ async def test_only_a_chat_that_waited_is_woken_by_a_restart(tmp_path: Path, wor
             chat = await _asked(daemon, work, "Start it.")
             await _ended(chat, 1)
             if awaited:
-                await chat.shell_jobs.leave("job-1")
+                await chat.shell_jobs.leave(chat.shell_jobs.waited_for("job-1"))
         async with _daemon(data, [_say("It is gone.")]) as (daemon, _):
             assert (daemon.session_registry.get(chat.id) is not None) is awaited
             await daemon._ensure_restored(chat.id)

@@ -3598,12 +3598,15 @@ export type CardState = "needs_you" | "not_finished" | "waiting" | "unchecked" |
  *  Every place that tells the person how a turn ended shows this, and none has words of its
  *  own: `state` is the title and `line` the one plain sentence below it, null when the
  *  title says all. `needs_you` asks them something and `waiting` says what comes without
- *  them, both in the agent's words. `more` counts what else is asked of them. */
+ *  them, both in the agent's words. `more` counts what else is asked of them. `wakes`: the
+ *  app goes on by itself once that has come (TD-5602). A `waiting` without it asks them to
+ *  write. */
 export interface TurnCard {
   state: CardState;
   line: string | null;
   /** How many more things there are of the kind ("2 more things"). */
   more: number;
+  wakes?: boolean;
 }
 
 /** What went wrong at the model's provider, for the window's card (TD-5530).

@@ -15,6 +15,7 @@ from wholejobs import (
     holds,
     job,
     say,
+    todo,
     true,
     wait,
 )
@@ -23,6 +24,7 @@ from wholejobs import (
 BUILD = "echo pid $$; while [ ! -e go ]; do sleep 0.1; done; echo built; [ -e none ]"
 #: What each job begins with: the time limit is over long before the command is.
 MOVED = "still running after 1s"
+LOOK, RUNS = "Look at the build", "The build is running."
 
 
 def _build() -> Answer:
@@ -212,6 +214,41 @@ async def ends_while_the_person_writes(j: Job) -> None:
     await window.sees("The logo is blue.")
     news = [r for r in j.model.calls if "exited with code 1" in r.text]
     equal(news[-1].text.count("job-1: exited with code 1"), 1, "how often the agent reads of it")
+
+
+@job("A turn ends while a build runs: its card says that, and the build's end wakes the agent.")
+async def ends_waiting(j: Job) -> None:
+    async def row() -> tuple[object, ...]:
+        listed = await window.ask("list_sessions", "session_list")
+        chat = next(one for one in listed["sessions"] if one["session_id"] == window.chat)
+        return chat["card"], chat["attention"], chat["busy"]
+
+    step = {"content": LOOK, "status": "blocked", "note": "it still runs"}
+    goal = {"request": "Build it", "quality": "It is built", "check": "Look"}
+    j.model.will(
+        _build(),
+        call("task_list", tasks=[{**step, "waits_for": RUNS}], goal=goal, asked=MOVED),
+        say("I look at it once it is built."),
+        say(f"Goal: waiting, {RUNS}", asked="of these lines"),
+    )
+    window = await j.open_chat()
+    end = await window.say("Build it.", approving=True)
+    card = {"state": "waiting", "line": RUNS, "more": 0, "wakes": True}
+    equal(end["card"], card, "the card")
+    equal(await row(), ("waiting", None, True), "the chat in the list")
+    j.model.will(
+        todo((LOOK, "done", "it failed"), asked="exited with code 1"),
+        say("The build failed."),
+        say("Yes, I read how it ended.", asked="You marked"),
+        say("Goal: met", asked="of these lines"),
+        say("Goal: met", asked="This review round ran no checks"),
+    )
+    j.put("go", "")
+    await window.sees("The build failed.")
+    end = await window.end()
+    equal(end["card"]["wakes"], False, "whether something more is to come")
+    woke = [m["content"] for m in window.all("user_turn") if m.get("from_app")]
+    equal(len(woke), 1, "turns that the app began")
 
 
 @job("A command that ends while the person's next message is being answered is told in that turn.")

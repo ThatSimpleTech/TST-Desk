@@ -727,8 +727,7 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                     },
                     "timeout_secs": {
                         "type": "integer",
-                        "description": "How long to wait for it, in seconds. A command that "
-                        "takes longer goes on as a background job",
+                        "description": "After this many seconds it goes on as a background job",
                         "default": 120,
                     },
                     "background": {
@@ -739,8 +738,7 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                     "on_timeout": {
                         "type": "string",
                         "enum": ["kill", "background"],
-                        "description": "After timeout_secs: background (default) lets it go "
-                        "on as a job, kill ends it",
+                        "description": "kill ends it after timeout_secs instead",
                     },
                 },
                 "required": ["command"],

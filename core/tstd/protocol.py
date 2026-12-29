@@ -5360,12 +5360,15 @@ class TurnCard(BaseModel):
     its own: ``state`` is the title and ``line`` the one plain sentence below it, null when
     the title says all. ``needs_you`` asks them something and ``waiting`` says what comes
     without them, both in the agent's words. ``more`` counts what else is asked of them.
+    ``wakes``: the app goes on by itself once that has come (TD-5602). A ``waiting`` without
+    it asks them to write.
     """
 
     state: CardState
     line: str | None = None
     #: How many more things there are of the kind ("2 more things").
     more: int = Field(default=0, ge=0)
+    wakes: bool = False
 
 
 #: @always raw, model, host, credential

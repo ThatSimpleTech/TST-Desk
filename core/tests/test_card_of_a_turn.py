@@ -16,6 +16,7 @@ from tests.chat_turns import GOAL, Chat, call, listed, met, say, shell, write
 from tests.test_ending_table import LINT, TEST, project
 from tests.test_last_ending import _set
 from tests.test_unmerged import _two_versions
+from tstd.goal_end import WRITE_WHEN_READY
 from tstd.mock import Script
 from tstd.protocol import DaemonEvent, TurnCard, TurnComplete
 from tstd.session_persist import SessionPersist
@@ -70,14 +71,26 @@ async def test_what_comes_by_itself_waits(chat: Chat) -> None:
     ended = await chat.send("Do it.", *BEGUN, _blocked(**comes), *_ends("Goal: waiting, the list"))
     # Who gets a mail is still decided by the outcome.
     assert ended.outcome == "needs_you"
-    assert _card(ended) == ("waiting", "The bank's list comes on Friday.", 0)
+    assert _card(ended) == ("waiting", WRITE_WHEN_READY, 0)
+    # What it waits for stands on the list.
+    assert chat.session.task_list[-1].waits_for == comes["waits_for"]
 
 
 @pytest.mark.parametrize("step", [None, _blocked()], ids=["alone", "beside a step"])
 async def test_the_goal_line_alone_says_that_it_waits(chat: Chat, step: Script | None) -> None:
     line = "Goal: waiting, the third measurement ends at about 3 AM"
     ended = await chat.send("Do it.", *BEGUN, step or DONE, *_ends(line))
-    assert _card(ended) == ("waiting", "The third measurement ends at about 3 AM.", 0)
+    assert _card(ended) == ("waiting", WRITE_WHEN_READY, 0)
+
+
+async def test_a_command_that_runs_on_wakes_the_chat(chat: Chat) -> None:
+    long = call("shell", command="sleep 60", timeout_secs=1)
+    waits = _blocked(waits_for="The build is running")
+    ended = await chat.send("Do it.", *BEGUN, long, waits, *_ends("Goal: waiting, the build"))
+    assert _card(ended) == ("waiting", "The build is running.", 0)
+    assert ended.card is not None and ended.card.wakes and chat.session.at_work
+    await chat.session.shell_jobs.stop_all()
+    assert not chat.session.at_work
 
 
 async def test_what_the_agent_says_is_missing_is_the_card(chat: Chat) -> None:

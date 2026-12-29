@@ -9216,7 +9216,7 @@
    ]
   },
   "TurnCard": {
-   "description": "The card that ends a turn, made by the engine alone (TD-5607).\n\nEvery place that tells the person how a turn ended shows this, and none has words of its own: `state` is the title and `line` the one plain sentence below it, null when the title says all. `needs_you` asks them something and `waiting` says what comes without them, both in the agent's words. `more` counts what else is asked of them.",
+   "description": "The card that ends a turn, made by the engine alone (TD-5607).\n\nEvery place that tells the person how a turn ended shows this, and none has words of its own: `state` is the title and `line` the one plain sentence below it, null when the title says all. `needs_you` asks them something and `waiting` says what comes without them, both in the agent's words. `more` counts what else is asked of them. `wakes`: the app goes on by itself once that has come (TD-5602). A `waiting` without it asks them to write.",
    "type": "object",
    "properties": {
     "state": {
@@ -9238,6 +9238,10 @@
      "default": 0,
      "minimum": 0,
      "type": "integer"
+    },
+    "wakes": {
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [

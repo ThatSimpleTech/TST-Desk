@@ -2872,7 +2872,9 @@ class SessionRunner:
             await self.session.set_state("running")
             await self._loop_factory(self.session)
             # An unattended run is over (TD-5602): nobody would read or stop its commands.
-            await self.session.shell_jobs.stop_running()
+            # Whoever cancels the session ends them, and says how.
+            if not self.session.cancel_requested:
+                await self.session.shell_jobs.stop_running()
             # If the loop exited normally (not cancelled), check if complete
             if not self.session.cancel_requested and self.session.state == "running":
                 await self.session.set_state("complete")

@@ -1454,9 +1454,11 @@ asked not to.
   same step gets a place of its own on the list, and so does one whose step is finished. What only stands before a
   colon ("Review: prices", "Review: contact page") does not make two steps the same.
 - `Goal: waiting, <what>`: nothing is left to do now, and what is missing comes without you, such as a letter. The
-  job ends in the same way. Nothing in the app wakes the agent for it, so the card "Waiting" has "Go on now".
+  job ends in the same way. Nothing in the app wakes the agent for it, so the card "Waiting" says "Write to me when
+  it is finished." and has "Go on now". Only a background command that the chat waits for wakes it (`wait_for`).
 - A blocked step has its reason in `note` and one sentence to you: `ask` says what you are to decide, give or do,
-  `waits_for` what else it waits for. The card says that sentence.
+  `waits_for` what else it waits for. The card says that sentence, and that of `waits_for` only when the app wakes
+  the agent for it.
 - An item that stayed done though it fell short (see `goal_check`) is named in that question with its
   reason. `Goal: met` settles it; without that, the job's ending names it as "Left as done".
 - No such line: the agent is asked for it twice (once in a turn without a list). Then the job ends at
@@ -1525,7 +1527,7 @@ plan with no step on the list is named as "Left open" too.
 |---|---|---|
 | Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more |
 | Not finished | the goal is not met, a check fails, a file has two versions, a file was never written, or steps are open | what is missing in the agent's words, or one of the app's own, such as "A test still fails, so it may not work." |
-| Waiting | what is missing comes without you (`waits_for`) | what it waits for, with "Go on now", because nothing wakes the agent |
+| Waiting | what is missing comes without you (`waits_for`) | what it waits for, when a background command wakes the agent for it; else "Write to me when it is finished.", with "Go on now" |
 | Done, not checked | nothing shows that the result is right | why, such as "notes.md was changed after the last test." |
 | Done | a check passed after the last change | none, or "One part was left out." or "An older test still fails." |
 
@@ -5109,6 +5111,9 @@ same time. A command that ends by itself while the agent does something else is 
 its next step. When the turn is over by then, the app starts one with the exit code and the last
 lines, so that the agent goes on with what waited for it: not after Stop, a turn that failed or a cap,
 where the agent reads it with your next message, and not for a command that you or the agent stopped.
+A chat whose turn ended with the card "Waiting" and that a command will wake has no mark in the list of
+chats and is not under "Needs attention", and TST Desk asks before it quits, since the command would end
+with it. One that nothing will wake is there, and its card says "Write to me when it is finished."
 
 <!-- verify: workspace -->
 ```yaml

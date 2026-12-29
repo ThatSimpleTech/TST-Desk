@@ -59,17 +59,18 @@ async def card_asks(j: Job) -> None:
     window = await j.open_chat()
     end = await window.say(PLEASE, approving=True)
     equal(end["outcome"], "needs_you", "how the turn ended")
-    await _shown(window, end, {"state": "needs_you", "line": ask, "more": 0})
+    await _shown(window, end, {"state": "needs_you", "line": ask, "more": 0, "wakes": False})
 
 
-@job("What comes by itself is no question: the card says that it waits, and for what.")
+@job("What comes by itself is no question: the card says that it waits, and who writes then.")
 async def card_waits(j: Job) -> None:
     comes = "The web address is being set up until Friday."
     _writes(j, _blocked(waits_for=comes))
     j.model.will(say(f"Goal: waiting, {comes}", asked="exit code: 0"))
     window = await j.open_chat()
     end = await window.say(PLEASE, approving=True)
-    await _shown(window, end, {"state": "waiting", "line": comes, "more": 0})
+    line = "Write to me when it is finished."
+    await _shown(window, end, {"state": "waiting", "line": line, "more": 0, "wakes": False})
 
 
 @job("A check that fails to the end makes it not finished, whatever the model says.")
@@ -89,7 +90,7 @@ async def card_of_a_failed_check(j: Job) -> None:
     window = await j.open_chat()
     end = await window.say(PLEASE, approving=True)
     line = "A test still fails, so it may not work."
-    await _shown(window, end, {"state": "not_finished", "line": line, "more": 0})
+    await _shown(window, end, {"state": "not_finished", "line": line, "more": 0, "wakes": False})
 
 
 @job("A file changed after the last test is named on the card, and the job is not called checked.")
@@ -104,7 +105,7 @@ async def card_of_a_change_after_the_check(j: Job) -> None:
     window = await j.open_chat()
     end = await window.say(PLEASE, approving=True)
     line = "notes.md was changed after the last test."
-    await _shown(window, end, {"state": "unchecked", "line": line, "more": 0})
+    await _shown(window, end, {"state": "unchecked", "line": line, "more": 0, "wakes": False})
 
 
 @job("A job that is done and checked has the title alone, and a plain answer has no card.")
@@ -113,6 +114,6 @@ async def card_of_a_good_end(j: Job) -> None:
     j.model.will(say("Goal: met", asked="exit code: 0"), say("At nine.", asked="open"))
     window = await j.open_chat()
     end = await window.say(PLEASE, approving=True)
-    await _shown(window, end, {"state": "done", "line": None, "more": 0})
+    await _shown(window, end, {"state": "done", "line": None, "more": 0, "wakes": False})
     end = await window.say("When does the shop open?")
     equal(end["card"], None, "the card of a plain answer")
