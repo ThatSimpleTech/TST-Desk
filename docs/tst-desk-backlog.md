@@ -19261,3 +19261,35 @@ that sends, so 13 people got a second invitation.
       after its tests goes back
 
 **Size:** 5 · **Depends on:** TD-5481, TD-5502, TD-5580 · **Status:** In review
+
+### TD-5602 — Long commands go on, and the agent waits for them and is woken
+
+A build that took longer than its two minutes was killed, and the work with it. A server or a build in the background
+was not allowed in a scheduled job, in an unattended run or in a helper. No agent was told when such a command ended,
+so it asked again and again, or ended its turn with a promise that nothing kept.
+
+- [x] A command that reaches its time limit goes on in the background, in every kind of chat and also when eight run
+      already. The limit of eight is for those that the agent starts there itself. `on_timeout: "kill"` still ends it
+- [x] The agent waits with `wait_for`, for a command, for a time or for the first of the two. The turn stays open and
+      makes no model call. The chat says "Waiting for job-1" or "Until 14:20", with **Go on now** and **Stop**
+- [x] A message ends the wait and joins the turn, also one that was in the queue. **Go on now** ends it and leaves the
+      command running. **Stop** ends the turn and the command it waited for
+- [x] A restart goes on waiting until the same time. The command does not outlive it, and the agent reads that at once
+- [x] A command that ends while the agent does something else is told before its next step, with the exit code and the
+      last lines. When the turn is over, the app starts one, and the chat shows one quiet line for it. Not after Stop,
+      a failed turn or a cap, and not for a command that the person or the agent stopped
+- [x] The card "Waiting" says for what only when a command will wake the agent. Such a chat has no "Go on now" and no
+      mark, and is not under "Needs attention". Else the card says "Write to me when it is finished."
+- [x] Quitting asks first when a chat waits for a command. A server that nobody waits for doesn't count
+- [x] A scheduled run, `tst run`, an unattended run and a helper leave no command running when they end
+- [x] After a crash the next start ends the commands that were left, by process id and start time, so that none of
+      them holds a port
+- [x] A model with a small window gets `wait_for` with the other two tools for background commands, once one runs
+- [x] Whole jobs: a command that outlives its time and is waited for, the same with the engine killed and with a quit
+      in between, Stop while it waits, a command that ends while the person writes, a turn that ends waiting, and a
+      scheduled run that starts a server
+
+**Still open:** a background command does not outlive a restart of the engine itself. After a crash, a command whose
+first process is gone while its children live on is not found. In a container the kill is still the plain one.
+
+**Size:** 13 · **Depends on:** TD-5137, TD-5574, TD-5587, TD-5603, TD-5607 · **Status:** In review

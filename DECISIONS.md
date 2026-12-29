@@ -25729,3 +25729,27 @@ Left as it was:
   Until then its notices stay as they are. Other option: send an empty list at once. The phone would take the question
   away and ring for it a second later.
 - A stop of the engine is no end of a question that is asked again after it, so the phone isn't told of one.
+
+## 2026-12-29 — TD-5602: long commands go on, and the agent waits for them (Class B)
+
+- The default of `on_timeout` is `background`. Other option: a longer time limit. Any limit is wrong for some build, and
+  a command that hangs is seen in the chat's list, where the person or the agent stops it.
+- `wait_for` is a call that takes long and not an end of the turn. The list, the goal and the review stay as they are,
+  and nothing has to be taken up again. A restart in the middle of a wait is no crash of the turn.
+- Stop while the agent waits also ends the command it waits for, because that is what the chat shows as running. The
+  other commands go on.
+- What the app writes to the agent about a command is a message of its own kind (`from_app`). It is not taken for the
+  person's words: not by the goal, the search, or the rules that the person gave. The chat shows one sentence of it.
+- The app starts a turn by itself only when the last one ended by itself. After Stop, a failure or a cap the next step
+  is the person's, and the news waits for their message. After a restart only a chat that waited for the command is
+  woken.
+- The agent reads the last 20 lines or 2,000 characters of a command that ended, and the rest with `shell_job_output`.
+- The time spent waiting does not count toward `caps.wall_clock_hours`, except in an unattended run, whose hours are
+  the person's limit for the whole of it.
+- What a chat waits for at the end of a turn are the commands named in the agent's sentence, or else those that outlived
+  their time or were waited for before. A server that was started in the background is neither.
+- A card that waits and that nothing will wake says "Write to me when it is finished." What the agent waits for then
+  stands with the step in the Plan pane. If the person stops the command that would have woken the chat, "Go on now" is
+  back.
+- A chat that a command will wake reads "Waiting" in the list, without a mark. It is at work for the question before a
+  quit.
