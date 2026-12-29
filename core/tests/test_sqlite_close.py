@@ -123,9 +123,14 @@ async def test_a_quit_waits_for_the_disk_as_little_with_many_chats(
             message = {"type": "user_message", "session_id": chats[0], "content": "hello"}
             await ws.send(json.dumps(message))
             await recv_until(ws, lambda f: f.get("type") == "turn_complete")
-        store, writes = daemon._session_store, []
-        write = store._persist_sync
-        monkeypatch.setattr(store, "_persist_sync", lambda rows: (writes.append(1), write(rows)))
+        writes: list[int] = []
+        write = daemon._session_store._persist_sync
+
+        def counted(rows: list[dict[str, object]]) -> None:
+            writes.append(len(rows))
+            write(rows)
+
+        monkeypatch.setattr(daemon._session_store, "_persist_sync", counted)
         await fleet.stop(daemon)
         assert 1 <= len(writes) <= 2
         logs = {p.name for p in (tmp_path / "d").glob("*.db-wal") if p.stat().st_size}

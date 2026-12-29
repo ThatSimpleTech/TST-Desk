@@ -308,6 +308,40 @@ def test_a_close_that_has_no_time_leaves_the_words_to_the_next_start(
         again.close()
 
 
+@pytest.mark.parametrize("late_after", ["_bring_up", None])
+def test_the_words_go_with_one_wait_for_the_disk_and_none_when_it_is_late(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late_after: str | None
+) -> None:
+    """TD-5603: SQLite waited after each step, and a quit with a busy disk was cut off."""
+    waits: list[Path] = []
+    to_disk = session_index._to_disk
+
+    def waited(new: Path) -> None:
+        waits.append(new)
+        to_disk(new)
+
+    monkeypatch.setattr(session_index, "_to_disk", waited)
+    index = SessionIndex(tmp_path)
+    _fill(index)
+    index.forget("gone")
+    if late_after is not None:
+        step = getattr(session_index, late_after)
+
+        def slow(*args: object) -> None:
+            step(*args)
+            index._clear_until = 0.0  # the disk took all the time there was
+
+        monkeypatch.setattr(session_index, late_after, slow)
+    index.close(within=60, at_quit=True)
+    assert len(waits) == (1 if late_after is None else 0)
+    again = SessionIndex(tmp_path)
+    try:
+        assert again.words_left() is (late_after is not None)
+        assert _hits(again, "hedgehog39") == {("kept", 39)}
+    finally:
+        again.close()
+
+
 # ── The engine ───────────────────────────────────────────────────────
 
 
