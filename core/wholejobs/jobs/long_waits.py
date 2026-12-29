@@ -25,11 +25,12 @@ async def a_long_wait_keeps_the_memory(j: Job) -> None:
     window = await j.open_chat()
     # As a person may do for a server of their own, whose memory they know: one more line.
     shown = await window.ask("get_config_editor", "config_editor")
+    after = len(shown["values"]["keep_prompt_warm"])
     rule = {"host": "127.0.0.1", "models": ["stand-in-*"], "seconds": 5}
     await window.ask(
         "set_config_value",
         "config_editor",
-        path=["keep_prompt_warm", 1],
+        path=["keep_prompt_warm", after],
         value=rule,
         version=shown["version"],
     )
