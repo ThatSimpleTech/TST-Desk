@@ -18,7 +18,7 @@ from tests.test_worktree import git, make_repo
 from tstd.app_goal import own_words
 from tstd.approval_record import ApprovalDecision
 from tstd.autonomy.classifier import DecisionClass
-from tstd.goal_end import says_go_on
+from tstd.goal_end import asks_for_goal, says_go_on
 from tstd.held_asks import ANSWER_NOTE_PREFIX, GO_ON, call_key
 from tstd.mock import MockProvider, Script
 from tstd.peer_policy import APPROVAL_VERBS, MACHINE_PEER_VERBS
@@ -38,6 +38,7 @@ from tstd.provider import ChatCompletionRequest, StreamChunk, content_as_text
 from tstd.session import Session
 from tstd.session_persist import SessionPersist
 from tstd.tools import Tool
+from tstd.undo_store import UndoStore
 
 __all__ = ["lines"]
 
@@ -60,7 +61,7 @@ class Scripted(MockProvider):
     ) -> AsyncIterator[StreamChunk]:
         texts = [content_as_text(m.content) for m in request.messages if m.role != "system"]
         self.read.append("\n".join(texts))
-        if texts[-1].endswith("cannot be done and why>"):
+        if asks_for_goal(texts[-1]):
             step: Says = say("Goal: met")  # the question at the end of a job
         else:
             steps = self.helper if "HELPER" in texts[0] else self.steps
@@ -173,6 +174,36 @@ async def test_the_work_goes_on_and_one_yes_does_the_rest(tmp_path: Path, folder
             "Not allowed: Run `touch two.txt`",
         ]
         assert ANSWER_NOTE_PREFIX in model.read[-1]
+
+
+async def test_only_a_call_that_ran_has_a_point_to_go_back_to(
+    tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The undo of TD-5585: a call that waits for the end changed nothing, nor did one that
+    was refused."""
+    points: list[str] = []
+    point = UndoStore.point
+
+    def noted(self: UndoStore, chat: str, seq: int, kind: str, call: str, *more: Any) -> Any:
+        if call:
+            points.append(kind)
+        return point(self, chat, seq, kind, call, *more)
+
+    monkeypatch.setattr(UndoStore, "point", noted)
+    touch = run("touch one.txt")
+    model = Scripted(touch, say("Waits."), touch, say("I left it."), touch, say("."), touch)
+    async with at_end(tmp_path / "data", folder, model) as (d, chat):
+        for turn, said in enumerate(("deny", "", "allow", ""), 1):
+            if turn in (1, 3):
+                await chat.add_user_message("Make it.")
+            await ended(chat, turn)
+            assert chat.undo is not None
+            await chat.undo.settle()
+            assert points == (["before", "after"] if turn == 4 else [])
+            if said:
+                await answer(d, chat, **{said: [listed(chat)[0].id]})
+        assert codes(chat) == ["ask_held", "approval_denied", "ask_held", None]
+        assert made(folder) == [folder / "one.txt"]
 
 
 async def test_a_yes_is_for_that_call_once(tmp_path: Path, folder: Path) -> None:
