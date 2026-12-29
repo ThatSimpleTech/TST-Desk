@@ -99,6 +99,7 @@ def test_the_direct_error_is_what_its_model_says() -> None:
         "session_id": "s1",
         "machine": "mch_0123456789ab",
         "in_reply_to": "save_job",
+        "tool_call_id": "c1",
         "proposal_id": "p1",
         "comment_ids": ["c1"],
         "fields": {"name": "It is empty."},

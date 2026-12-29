@@ -3761,8 +3761,8 @@ class PairOk(BaseModel):
 
 
 #: @reply
-#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields, files,
-#: check_lacks
+#: @omits session_id, machine, in_reply_to, tool_call_id, proposal_id, comment_ids,
+#: message_id, fields, files, check_lacks
 class ErrorReply(BaseModel):
     """An ``error`` sent straight to one client, such as a refused message or handshake.
 
