@@ -51,17 +51,18 @@ import { isBridged, machineOf } from "./bridged-id";
 import { sessionOrderAcross } from "./machines";
 import { machines, sessionMachineUp } from "./machines.svelte.js";
 import { focusComposer } from "./composer-focus";
-import { openNewChatBox, setBoxText, takeNewChatBox } from "./new-chat-box.svelte.js";
+import { keepForNextChat, openNewChatBox, setBoxText, takeNewChatBox } from "./new-chat-box.svelte.js";
 import { claimInline } from "./inline-errors";
+import { notify } from "./notifications.svelte.js";
 import {
-	answersPendingNew,
-	failsPendingNew,
 	newChatPending,
 	pendingFolder,
 	pendingNewAnchor,
 	setPendingFolder,
 	setPendingNew,
+	takeAnswer,
 	takeCarried,
+	takeRefusal,
 } from "./pending-new-session";
 import {
 	applySearchResults,
@@ -384,21 +385,19 @@ function reduce(event: DaemonEventUnion): void {
 		sessions.moveFor = null;
 		return;
 	}
-	if (event.type === "error" && failsPendingNew(event)) {
-		setPendingNew(null);
-		return;
-	}
+	if (event.type === "error" && takeRefusal(event)) return;
 	if (applyTurnEvidence(event)) return;
 	if (event.type !== "session_state") return;
 
 	// The new_session reply arrives as the fresh session's first
 	// session_state — before the refreshed list names it. Focus immediately.
-	if (event.session_id !== chat.sessionId && answersPendingNew(event.session_id)) {
-		const anchor = pendingNewAnchor();
-		const folder = pendingFolder();
+	const answered = event.session_id === chat.sessionId ? null : takeAnswer(event.session_id);
+	// The chat of a place that was left again before it opened: the list has it.
+	if (answered === "passed") return refresh();
+	if (answered !== null) {
+		const { anchor, folder } = answered;
 		const carried = takeCarried();
 		const typed = takeNewChatBox();
-		setPendingNew(null);
 		// The new session shares the anchor's workspace by definition; the
 		// anchor's row is the authoritative path, session-status the fallback.
 		const workspacePath =
@@ -585,7 +584,11 @@ export function boundTurn(): BoundTurn {
  *  anchor on, so the wired directory picker runs instead of silently
  *  no-op'ing — the chosen path goes through new_session_in_workspace. */
 export function newSession(preset?: string): boolean {
-	if (newChatPending()) return false;
+	if (newChatPending()) {
+		// A folder brings a new chat itself. It said nothing for up to 15 s (TD-5605).
+		if (preset === undefined && pendingFolder() !== null) sayFolderOpens();
+		return false;
+	}
 	// A bound session on another computer grows there; unbound, the fallback
 	// anchor is this computer's own newest row (TD-5015).
 	const anchor = chat.sessionId ?? sessions.rows.find((r) => !isBridged(r.sessionId))?.sessionId ?? null;
@@ -606,28 +609,43 @@ export function newSession(preset?: string): boolean {
 	return true;
 }
 
+/** New chat was asked for while a folder opens. */
+function sayFolderOpens(): void {
+	showHome();
+	focusComposer();
+	notify("folder-opens", {
+		severity: "toast",
+		title: "The folder is still opening",
+		body: "A new chat comes with it. What you write now goes into that chat.",
+	});
+}
+
 /** A new_session for *anchor* went out: its chat opens with the answer, and
  *  what is typed until then is for it. */
 function awaitNewChat(anchor: string): void {
+	const instead = newChatPending();
 	setPendingNew(
 		anchor,
 		sessions.rows.map((r) => r.sessionId),
 	);
 	openNewChatBox();
+	if (instead) keepForNextChat();
 	showHome();
 	focusComposer();
 }
 
 /** An open_workspace for *path* went out (TD-5547): the engine answers with a
  *  chat in that folder, as it does to New chat, and until then what is typed
- *  is for that chat. With another chat still on its way, that one has the box. */
+ *  is for that chat. The last one asked for has the box: a wrong folder and
+ *  the right one after it sent the words to the wrong one (TD-5605). */
 function awaitFolderChat(path: string): void {
-	if (newChatPending()) return;
+	const instead = newChatPending() && pendingFolder() !== path;
 	setPendingFolder(
 		path,
 		sessions.rows.map((r) => r.sessionId),
 	);
 	openNewChatBox();
+	if (instead) keepForNextChat();
 	showHome();
 	cursorToFolderChat();
 }
@@ -741,7 +759,7 @@ export function newSessionInWorkspace(workspacePath: string): boolean {
 		showHome();
 		return true;
 	}
-	if (newChatPending()) return false;
+	if (pendingNewAnchor() === anchor.sessionId) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchor.sessionId })) return false;
 	awaitNewChat(anchor.sessionId);
 	return true;
@@ -751,7 +769,7 @@ export function newSessionInWorkspace(workspacePath: string): boolean {
  *  in the workspace `anchorId` lives in, on that computer. The hub forwards
  *  new_session with the anchor's raw id; the reply is focused on sight. */
 export function newSessionFrom(anchorId: string): boolean {
-	if (newChatPending()) return false;
+	if (pendingNewAnchor() === anchorId) return false;
 	if (!sessions.rows.some((r) => r.sessionId === anchorId)) return false;
 	if (!sessionMachineUp(anchorId)) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchorId })) return false;

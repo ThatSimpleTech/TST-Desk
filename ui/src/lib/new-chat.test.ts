@@ -15,6 +15,8 @@ import { closePalette, openPalette, paletteEntries, runPaletteEntry } from "./pa
 import CommandPalette from "./components/CommandPalette.svelte";
 import { newSession, newSessionInWorkspace, resetSessions, selectRow, startSessions } from "./sessions.svelte.js";
 import { session } from "./session-status.svelte.js";
+import { clearNotifications, toasts } from "./notifications.svelte.js";
+import { projects, showProjects } from "./projects.svelte.js";
 import { grok, resetGrok } from "./grok.svelte.js";
 import { openRecent } from "./workspaces.svelte.js";
 import { resolveShortcut, type ShortcutContext } from "./shortcuts";
@@ -350,6 +352,90 @@ describe("while a folder opens (TD-5547)", () => {
     await settled();
     expect(chat.sessionId).toBe("aaaa1111-old");
     expect(box().value).toBe("half a thought\n\nlook around");
+  });
+
+  /** The chat of another folder, which only the list shows. */
+  const passedBy = () => serve(running("bbbb2222-wrong"), list(row("bbbb2222-wrong", null, 2), row("aaaa1111-old", "The old chat", 1)));
+
+  it("goes to the folder picked last, with everything that was written (TD-5605)", async () => {
+    type("half a thought");
+    openRecent("/work/wrong");
+    await settled();
+    await stage("notes.txt");
+    type("sent too early");
+    enter();
+    type("and more");
+    openRecent("/work/other");
+    await settled();
+    // Nothing went anywhere, and all of it is there to see.
+    expect(box().value).toBe("sent too early\n\nand more");
+    expect(staged()).toEqual(["notes.txt"]);
+    enter();
+    passedBy();
+    await settled();
+    expect(chat.sessionId).toBe("aaaa1111-old");
+    expect(messages()).toEqual([]);
+    type("and then");
+    await folderOpened();
+    expect(chat.sessionId).toBe("cccc3333-folder");
+    expect(session.workspacePath).toBe("/work/other");
+    expect(messages()).toEqual([["cccc3333-folder", "sent too early\n\nand more", "notes.txt"]]);
+    expect(box().value).toBe("and then");
+    selectRow("aaaa1111-old");
+    await settled();
+    expect(box().value).toBe("half a thought");
+  });
+
+  it("goes there too when New chat was pressed first, or the first folder is gone (TD-5605)", async () => {
+    newSession();
+    openRecent("/work/other");
+    type("look around");
+    passedBy();
+    // That chat goes on: it is not the answer to the second ask either.
+    serve({ ...running("bbbb2222-wrong"), state: "idle", seq: 2 });
+    await folderOpened();
+    expect([chat.sessionId, box().value]).toEqual(["cccc3333-folder", "look around"]);
+
+    openRecent("/work/gone");
+    openRecent("/work/fourth");
+    type("still here");
+    serve({ type: "error", seq: 1, code: "workspace_not_found", in_reply_to: "open_workspace", message: "No such folder." });
+    await settled();
+    expect(box().value).toBe("still here");
+    serve(running("dddd4444-fourth"));
+    await settled();
+    expect([chat.sessionId, box().value]).toEqual(["dddd4444-fourth", "still here"]);
+  });
+
+  it("opens the first of two chats when the same folder is pressed twice", async () => {
+    openRecent("/work/other");
+    openRecent("/work/other");
+    type("look around");
+    await folderOpened();
+    expect([chat.sessionId, box().value]).toEqual(["cccc3333-folder", "look around"]);
+    // The second one is no answer to what is asked next.
+    openRecent("/work/fourth");
+    serve(running("bbbb2222-twice"), running("dddd4444-fourth"));
+    await settled();
+    expect(chat.sessionId).toBe("dddd4444-fourth");
+  });
+
+  it("New chat says that one is coming with the folder, and shows its box (TD-5605)", async () => {
+    openRecent("/work/other");
+    showProjects();
+    flushSync();
+    expect(newSession()).toBe(false);
+    await settled();
+    expect(projects.surface).toBe("home");
+    expect(document.activeElement).toBe(box());
+    expect(toasts.map((toast) => toast.title)).toEqual(["The folder is still opening"]);
+    // It is one press on New chat, so there is one new chat.
+    expect(FakeSocket.last.sent.filter((m) => m.type === "new_session")).toEqual([]);
+    clearNotifications();
+    // Pressed twice for itself there is nothing to say: its box is there.
+    await folderOpened();
+    expect([newSession(), newSession()]).toEqual([true, false]);
+    expect(toasts).toHaveLength(0);
   });
 
   it("leaves the cursor in an open dialog, such as the first steps", async () => {

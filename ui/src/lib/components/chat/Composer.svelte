@@ -215,7 +215,12 @@
 		pastedPicture = null;
 		await forThisBox(async (box) => {
 			const read: { name: string; bytes: Uint8Array }[] = [];
-			for (const file of files) read.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+			for (const file of files) {
+				const bytes = await file.arrayBuffer().catch(() => null);
+				// Gone, or not ours to read. Without a word the message went without it.
+				if (bytes === null) return refuse(box, { name: file.name, code: "attachment_unreadable", message: `${file.name} could not be read.` });
+				read.push({ name: file.name, bytes: new Uint8Array(bytes) });
+			}
 			addBytes(read, box);
 		});
 	}
@@ -248,7 +253,16 @@
 		if (here) {
 			attachments = staged;
 			refusal = refused;
-		} else stagedByChat.set(box.id, { files: staged, refusal: refused });
+			if (refused !== null) onTheWay = null;
+		} else stagedByChat.set(box.id, { files: staged, refusal: refused, offer: stagedByChat.get(box.id)?.offer ?? null });
+	}
+
+	/** No file from *box*'s pick: said there, and a message that waits for it stays. */
+	function refuse(box: StagingBox, refused: AttachmentRefusal): void {
+		if (box.id === stagedFor) {
+			refusal = refused;
+			onTheWay = null;
+		} else stagedByChat.set(box.id, { files: [], offer: null, ...stagedByChat.get(box.id), refusal: refused });
 	}
 
 	// The daemon's answer for a staged document (TD-5131), matched by the
@@ -283,8 +297,14 @@
 	// model is never sent to the next chat, which may be a hosted one.
 	// While a new chat opens the box is that chat's (TD-5527): what is staged
 	// then goes where its words go, to the new chat or back to the box in view.
-	const stagedByChat = new Map<string | null, { files: AttachmentDraft[]; refusal: AttachmentRefusal | null }>();
-	let stagedFor: string | null = untrack(() => session.sessionId);
+	// So does the picture beside a pasted text that is only offered (TD-5605).
+	interface Staged {
+		files: AttachmentDraft[];
+		refusal: AttachmentRefusal | null;
+		offer: File[] | null;
+	}
+	const stagedByChat = new Map<string | null, Staged>();
+	let stagedFor: string | null = $state(untrack(() => session.sessionId));
 
 	/** The box a file was picked in, a photo taken in or words spoken in, held
 	    until they are there (TD-5552): another chat may be in view by then. */
@@ -294,43 +314,53 @@
 		caps: { limits: AttachmentLimits; allowImages: boolean; imagesSource: VisionSource };
 	}
 	const awaited = new Set<StagingBox>();
+	/** Those of them that wait for a file or a photo. */
+	let reading: StagingBox[] = $state.raw([]);
 	function thisBox(): StagingBox {
 		return { id: stagedFor, caps: { limits, allowImages, imagesSource } };
 	}
 	async function forThisBox(work: (box: StagingBox) => Promise<void>): Promise<void> {
 		const box = thisBox();
 		awaited.add(box);
+		reading = [...reading, box];
 		try {
 			await work(box);
 		} finally {
 			awaited.delete(box);
+			reading = reading.filter((one) => one !== box);
 		}
 	}
-	function unpark(id: string | null): { files: AttachmentDraft[]; refusal: AttachmentRefusal | null } {
+	function unpark(id: string | null): Staged {
 		const back = stagedByChat.get(id);
 		stagedByChat.delete(id);
 		// An answer to a read sent from the other chat may have been missed.
 		const files = back?.files ?? [];
-		return { files: unmeasurePending(files) ?? files, refusal: back?.refusal ?? null };
+		return { files: unmeasurePending(files) ?? files, refusal: back?.refusal ?? null, offer: back?.offer ?? null };
 	}
 	$effect(() => {
 		const id = isNewChatBox() ? NEW_CHAT : session.sessionId;
 		const opens = newChatOpens();
 		untrack(() => {
 			if (id !== stagedFor) {
-				if (attachments.length > 0 || refusal !== null) {
-					stagedByChat.set(stagedFor, { files: attachments, refusal });
+				if (attachments.length > 0 || refusal !== null || pastedPicture !== null) {
+					stagedByChat.set(stagedFor, { files: attachments, refusal, offer: pastedPicture });
 				}
-				({ files: attachments, refusal } = unpark(id));
+				({ files: attachments, refusal, offer: pastedPicture } = unpark(id));
+				// Sent into a chat that was still opening: it goes on in that chat, and
+				// not in the one before it when none came.
+				const came = stagedFor === NEW_CHAT && !opens && session.sessionId !== onTheWay?.over;
+				if (onTheWay !== null) onTheWay = came ? { ...onTheWay, box: id } : null;
 				stagedFor = id;
 			}
 			if (opens) return;
 			// The new chat's box is this one now, or it gave everything to it.
 			for (const box of awaited) if (box.id === NEW_CHAT) box.id = id;
+			reading = [...reading];
 			if (!stagedByChat.has(NEW_CHAT)) return;
 			const late = unpark(NEW_CHAT);
 			attachments = [...attachments, ...late.files];
 			refusal = late.refusal ?? refusal;
+			pastedPicture = late.offer ?? pastedPicture;
 		});
 	});
 
@@ -450,9 +480,9 @@
 			...picks.drafts.map((d, i) => ({ ...d, id: `d${i}` })),
 		];
 		// TD-1709: attached files alone are a message worth sending.
-		if ((text === "" && outgoing.length === 0) || disabled || held !== null) return;
-		if (commandsWait && text.startsWith("/")) {
-			commandOnTheWay = { text, box: stagedFor };
+		if ((text === "" && outgoing.length === 0 && !fileOnTheWay) || disabled || held !== null) return;
+		if (fileOnTheWay || (commandsWait && text.startsWith("/"))) {
+			onTheWay = { text, box: stagedFor, over: session.sessionId };
 			return;
 		}
 		pastedPicture = null;
@@ -464,15 +494,20 @@
 		refusal = null;
 	}
 
-	/** A command given before its chat said which engine reads it. It stays in
-	    the box with its files and goes out by itself, unless it is changed or
-	    the chat is left meanwhile. */
-	let commandOnTheWay: { text: string; box: string | null } | null = $state(null);
+	/** A file or a photo for the box in view is still being read. */
+	const fileOnTheWay = $derived(reading.some((box) => box.id === stagedFor));
+
+	/** A command given before its chat said which engine reads it, or a message
+	    whose file is still being read: it went without the file, which then lay
+	    in the empty box (TD-5605). It stays in the box with its files and goes
+	    out by itself, unless it is changed, its file is refused or the chat is
+	    left meanwhile. `over` is the chat in view when it was sent. */
+	let onTheWay: { text: string; box: string | null; over: string | null } | null = $state.raw(null);
 	$effect(() => {
-		if (commandOnTheWay === null) return;
-		if (value.trim() !== commandOnTheWay.text || session.sessionId !== commandOnTheWay.box) commandOnTheWay = null;
-		else if (!commandsWait) {
-			commandOnTheWay = null;
+		if (onTheWay === null) return;
+		if (value.trim() !== onTheWay.text || (isNewChatBox() ? NEW_CHAT : session.sessionId) !== onTheWay.box) onTheWay = null;
+		else if (!fileOnTheWay && !(commandsWait && onTheWay.text.startsWith("/"))) {
+			onTheWay = null;
 			untrack(submit);
 		}
 	});
@@ -759,6 +794,9 @@
 			</div>
 		</div>
 	</div>
+	{#if onTheWay !== null && fileOnTheWay}
+		<p class="offer" data-part="composer-offer" role="status">The message goes out as soon as its file is read.</p>
+	{/if}
 	{#if pastedPicture !== null}
 		<p class="offer" data-part="composer-offer">
 			<button type="button" data-part="composer-offer-attach link-button" onclick={() => void addFiles(pastedPicture ?? [])}>
@@ -1034,6 +1072,7 @@
 	.offer {
 		margin: 0;
 		padding-top: var(--space-2);
+		font-size: var(--text-xs);
 		text-align: center;
 	}
 
