@@ -186,8 +186,9 @@ class AlertLink(
     /** For good, at once, from any thread: the switch is off, or the service ends. */
     fun stop() {
         stopped = true
-        line?.socket?.drop()
+        // First, or the end of the line would have it dialled once more.
         desk.shutdownNow()
+        line?.socket?.drop()
     }
 
     // ── The line ─────────────────────────────────────────────────────────
@@ -278,6 +279,11 @@ class AlertLink(
             socket.stay()
             val now = Line(socket, target)
             line = now
+            // In between, and it hasn't seen this line.
+            if (stopped) {
+                socket.drop()
+                return false
+            }
             place.diary("connected")
             state(LinkState.ON)
             Thread({ read(now) }, "alerts-line").apply { isDaemon = true }.start()

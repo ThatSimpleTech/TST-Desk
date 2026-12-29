@@ -520,6 +520,7 @@ class AlertLinkTest {
 
     @Test
     fun denyDoesNotWaitForAnApproveThatWaitsForTheUnlock() {
+        link = AlertLink(phone, quick.copy(press = 20_000, unlock = 10_000))
         computer.open = listOf(question("a1"))
         val line = looked()
         phone.locked = true
