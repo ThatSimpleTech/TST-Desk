@@ -216,6 +216,29 @@ def _holds_objects(rel: bytes, names: set[bytes]) -> bool:
     return b"HEAD" in names
 
 
+def _open(path: bytes, folder: int | None) -> int:
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_BINARY", 0)
+    try:
+        return os.open(path, flags, dir_fd=folder)
+    except FileNotFoundError:
+        raise
+    except OSError as e:
+        raise Unreadable("read") from e
+
+
+def read_piece(path: bytes, at: int, size: int, folder: int | None = None) -> bytes:
+    """Up to *size* bytes of a file from *at* on. *path* as in :func:`read_whole`."""
+    fd = _open(path, folder)
+    try:
+        os.lseek(fd, at, os.SEEK_SET)
+        return os.read(fd, size)
+    except OSError as e:
+        raise Unreadable("read") from e
+    finally:
+        os.close(fd)
+
+
 def read_whole(
     path: bytes, limit: int, folder: int | None = None
 ) -> tuple[bytes, os.stat_result, bool]:
@@ -228,14 +251,7 @@ def read_whole(
     A file that has grown to *limit* or more meanwhile comes back cut there;
     the caller sees that by its size.
     """
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-    flags |= getattr(os, "O_BINARY", 0)
-    try:
-        fd = os.open(path, flags, dir_fd=folder)
-    except FileNotFoundError:
-        raise
-    except OSError as e:
-        raise Unreadable("read") from e
+    fd = _open(path, folder)
     try:
         for _ in range(_READ_TRIES):
             began = time.time_ns()
@@ -322,6 +338,7 @@ __all__ = [
     "online_only",
     "push_out",
     "racy",
+    "read_piece",
     "read_whole",
     "stamp_of",
 ]

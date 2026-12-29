@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.undo_kit import Project
-from tstd import undo_big
+from tstd import undo_big, undo_clone
 from tstd.undo_big import clone
 from tstd.undo_store import close_all
 
@@ -127,14 +127,14 @@ def test_written_over_after_its_copy_comes_back(project: Project) -> None:
 def test_a_file_that_changes_during_its_copy(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    copy, film = undo_big._copy, project.top / "film.mp4"
+    copy, film = undo_big.full_copy, project.top / "film.mp4"
 
     def meanwhile(source: bytes, target: Path, st: os.stat_result, stopped: object) -> object:
         with open(film, "r+b") as handle:
             handle.write(b"other")
         return copy(source, target, st, lambda: False)
 
-    monkeypatch.setattr(undo_big, "_copy", meanwhile)
+    monkeypatch.setattr(undo_big, "full_copy", meanwhile)
     start = project.turn()
     settle(project)
     end = project.call(lambda: None)
@@ -227,7 +227,7 @@ def test_a_growing_file_becomes_big(project: Project) -> None:
 def test_closing_waits_for_a_copy_and_leaves_no_half(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(undo_big, "_CHUNK", 1000)
+    monkeypatch.setattr(undo_clone, "_CHUNK", 1000)
     project.turn()
     folder = bigs(project)[0].parent
     close_all(project.data)
@@ -240,7 +240,7 @@ def test_closing_waits_for_a_copy_and_leaves_no_half(
 def test_freeing_up_stops_the_copy_of_what_goes(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    copy, begun, go_on, ended = undo_big._copy, threading.Event(), threading.Event(), []
+    copy, begun, go_on, ended = undo_big.full_copy, threading.Event(), threading.Event(), []
 
     def slow(
         source: bytes, target: Path, st: os.stat_result, stopped: Callable[[], bool]
@@ -253,7 +253,7 @@ def test_freeing_up_stops_the_copy_of_what_goes(
         ended.append(copy(source, target, st, in_the_middle))
         return ended[-1]
 
-    monkeypatch.setattr(undo_big, "_copy", slow)
+    monkeypatch.setattr(undo_big, "full_copy", slow)
     project.turn()
     assert begun.wait(10)
     project.store.free_up()

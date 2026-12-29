@@ -241,6 +241,23 @@ class Room:
             with held.git_lock:
                 held.git.drop(min(oldest, default=None))
 
+    def drop_big(self, held: Held, numbers: set[int]) -> None:
+        """Drop these big files of *held*, but for one that a folder's index names after all."""
+        with held.gate.tidying():
+            rows = held.pack.db.execute("select name from folders").fetchall()
+            for (key,) in rows:
+                if not self.has_index(key):
+                    continue
+                try:
+                    index = Index(self.index_folder(key) / "index.db")
+                except (sqlite3.Error, OSError, NewerIndex):
+                    return
+                try:
+                    numbers = {n for n in numbers if not index.names(BIG + str(n).encode())}
+                finally:
+                    index.close()
+            held.big.forget(numbers)
+
     def close(self) -> None:
         with self.lock:
             for pack in list(self._packs):

@@ -1,13 +1,17 @@
-"""Single files for the undo store: a clone, a second name, and which file it is (TD-5585)."""
+"""Single files for the undo store: a clone, a second name, a copy, and which it is (TD-5585)."""
 
 from __future__ import annotations
 
 import contextlib
 import ctypes
+import hashlib
 import os
 import sys
+from collections.abc import Callable
+from pathlib import Path
 
 from .undo_place import WINDOWS
+from .undo_scan import push_out
 
 if sys.platform != "win32":
     import fcntl
@@ -16,6 +20,8 @@ if sys.platform != "win32":
 _FICLONE = 0x40049409
 #: Linux ``FS_IOC_GETVERSION``: which file it is that has this number now.
 _GETVERSION = 0x80087601
+
+_CHUNK = 1 << 20
 
 
 def clone(source: bytes, target: bytes) -> bool:
@@ -85,4 +91,61 @@ def sure_at(path: bytes) -> str:
         os.close(fd)
 
 
-__all__ = ["clone", "ino_of", "open_file", "second_name", "sure_at", "sure_of"]
+def equal(a: Path, b: Path) -> bool:
+    with open(a, "rb") as one, open(b, "rb") as two:
+        while (piece := one.read(_CHUNK)) == two.read(_CHUNK):
+            if not piece:
+                return True
+    return False
+
+
+def same_state(a: os.stat_result, b: os.stat_result) -> bool:
+    return (a.st_size, a.st_mtime_ns) == (b.st_size, b.st_mtime_ns)
+
+
+def full_copy(
+    source: bytes, target: Path, st: os.stat_result, stopped: Callable[[], bool]
+) -> bytes | None:
+    """Copy *source* byte for byte and return the hash; None when it isn't *st* any more.
+
+    Nothing is left of a copy that failed or was stopped.
+    """
+    hashed = hashlib.blake2b(digest_size=20)
+    fd = open_file(source)
+    try:
+        push_out(fd)
+        with open(target, "wb", buffering=0) as out:
+            while chunk := os.read(fd, _CHUNK):
+                if stopped():
+                    break
+                hashed.update(chunk)
+                view = memoryview(chunk)
+                while view:
+                    view = view[out.write(view) :]
+            else:
+                if same_state(os.fstat(fd), st):
+                    os.chmod(target, 0o600)
+                    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+                    return hashed.digest()
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(target)
+        raise
+    finally:
+        os.close(fd)
+    with contextlib.suppress(OSError):
+        os.unlink(target)
+    return None
+
+
+__all__ = [
+    "clone",
+    "equal",
+    "full_copy",
+    "ino_of",
+    "open_file",
+    "same_state",
+    "second_name",
+    "sure_at",
+    "sure_of",
+]

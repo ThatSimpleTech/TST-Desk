@@ -13,11 +13,13 @@ import shutil
 import sqlite3
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from .logging import get_logger
+from .undo_between import drop_between
 from .undo_index import Index, NewerIndex
 from .undo_look import Look
+from .undo_pack import SMALL
 from .undo_paths import below
 from .undo_place import reach, split
 from .undo_room import Held, Off, Room, key_of, real
@@ -31,6 +33,10 @@ _GOES_ON, _TURN = "background", "turn"
 PUT_BACK, PUT_BACK_DONE = "put_back", "put_back_done"
 
 _FULL = "the disk is full"
+
+#: A folder that takes longer than this to look through is not looked through
+#: for each command: only what the file tools name is covered there.
+SLOW_LOOK_S = 3.0
 
 #: What ends a point without ending the work.
 FAILS = (OSError, sqlite3.Error, Off, NewerIndex)
@@ -52,6 +58,7 @@ class Points:
         self._why_off: str | None = None
         self._free = 0  # room on the disk before the last look
         self._too_little: int | None = None  # the same, before one that filled the disk
+        self.slow = False  # the last look at everything took longer than SLOW_LOOK_S
         self._stop = threading.Event()
 
     # ── Opening and closing ──────────────────────────────────────────────
@@ -109,6 +116,7 @@ class Points:
         self._stop.set()
         with self.lock:
             self._stop.clear()
+            self.slow = False
             self._let_go()
 
     def why_off(self) -> str | None:
@@ -160,11 +168,16 @@ class Points:
         kind: str,
         call_id: str,
         paths: Sequence[str | os.PathLike[str]] | None = None,
+        wrote: Mapping[str, bytes] | None = None,
     ) -> int | None:
         """Look at the project and keep what is new. The point's number, or None: ``why_off``.
 
         *paths* are for a file tool, which knows what it writes: only those are
-        looked at then. Give them before and after it.
+        looked at then. Give them before and after it. *wrote* gives the
+        :func:`~tstd.undo_pack.digest` of what it wrote into each, after it.
+
+        In a folder that is ``slow`` a call without paths gets a point at which
+        nothing was looked at: what it did is not covered.
         """
         arrived = time.time_ns()
         call = self._returned(session_id, call_id, kind, arrived)
@@ -176,8 +189,12 @@ class Points:
                 call = Call(session_id, call_id, named, ended=arrived, cut=True, top=self.top)
                 self._announce(call)
             try:
-                number = self._look(session_id, seq, kind, call_id, call, named)
+                number = self._look(
+                    session_id, seq, kind, call_id, call, named, self._digests(wrote)
+                )
                 self._why_off = self._too_little = None
+                if call is not None and kind == _BEGINS:
+                    call.point = number
             except FAILS as e:
                 number = None
                 self._failed(e)
@@ -185,6 +202,12 @@ class Points:
                     call.cut = True
             self._book(kind, call)
             return number
+
+    def _digests(self, wrote: Mapping[str, bytes] | None) -> dict[bytes, bytes]:
+        found = {}
+        for path, digest in (wrote or {}).items():
+            found.update(dict.fromkeys(below(self.top, [path]) or (), SMALL + digest))
+        return found
 
     def _returned(self, session: str, call_id: str, kind: str, now: int) -> Call | None:
         """The call this point belongs to. When it returned is noted before any waiting."""
@@ -231,12 +254,18 @@ class Points:
         call_id: str,
         call: Call | None,
         named: frozenset[bytes] | None,
+        wrote: Mapping[bytes, bytes] | None = None,
     ) -> int:
         index, held = self._open()
         self._check_room(kind)
         if call is not None and kind != _BEGINS:
             named = self._paths_of(call, named)
         ended = call if kind in _ENDS and named is not None else None
+        was_slow = self.slow
+        if named is None and was_slow:
+            named = frozenset()
+        sure = (ended, wrote) if ended is not None and wrote and not ended.cut else None
+        between: set[int] = set()
         with held.gate.looking():
             began = time.time_ns()
             look = self._find(index, held, named, ended is not None)
@@ -252,11 +281,18 @@ class Points:
                         lambda chat: index.by_hand_since(index.last_turn(chat), booking(())),
                         putting_back,
                         gap=self.watch.gap and ended is None,
+                        unseen=ended is None and (was_slow or (whole and index.get("slow") == "")),
+                        wrote=sure,
                     )
                 index.enter(look.took, look.gone, look.left, changes)
+                if sure is not None:
+                    for path, obj in sure[1].items():
+                        index.rebook(sure[0].point, path, obj, booking([sure[0]]))
+                between = drop_between(index, held, point, changes)
                 index.enter_lost(point, look.lost)
                 if whole:
                     index.note("looked", "1")
+                    self._note_slow(index, point)
                     index.note("dropped", str(held.git.dropped()))
                     for cut in self._cut_off:
                         index.close_call(*cut)
@@ -279,8 +315,20 @@ class Points:
                     self.watch.seen(ended)
             if putting_back:
                 self._sweep(look.halves)
+        if between:
+            self.room.drop_big(held, between)
         self.room.copier.add(held.big)
         return point
+
+    def _note_slow(self, index: Index, point: int) -> None:
+        """Whether commands are covered, for :meth:`UndoStore.not_covered`.
+
+        Empty: they aren't. A number: they weren't up to that point.
+        """
+        if self.slow:
+            index.note("slow", "")
+        elif index.get("slow") == "":
+            index.note("slow", str(point))
 
     def _find(
         self, index: Index, held: Held, named: frozenset[bytes] | None, after_a_tool: bool
@@ -288,6 +336,7 @@ class Points:
         """Look at the disk, and have every new content in the pack before the index names it."""
         look = Look(self.top, held, self._stop)
         first = index.get("looked") is None
+        began = time.monotonic()
         try:
             if named is None or first:
                 look.whole(
@@ -297,6 +346,7 @@ class Points:
                     self._not_into(),
                     index.get("dropped") != str(held.git.dropped()),
                 )
+                self.slow = time.monotonic() - began - look.taking > SLOW_LOOK_S
             else:
                 look.named(named, index.now_at, {} if after_a_tool else index.left_out())
             held.pack.flush()

@@ -18,7 +18,9 @@ Against a call speaks
 A file tool names its paths, and may have changed those only. It counts for them
 from its start until a look has seen what it did: when another call's look comes
 first, both may have done it. And a command of another chat that ran at the same
-time may have written into the same file, so then it isn't certain either.
+time may have written into the same file, so then it isn't certain either. But
+the tool also says what it wrote: a file that holds just that is its doing,
+whoever else was at work.
 
 What nobody can see from outside: that a person saves a file which a command,
 running at that moment, had nothing to do with. If nothing above speaks for
@@ -56,6 +58,7 @@ class Call:
     look_began: int = 0  # when the look before it began, by this computer's clock
     began: int = 0  # when that look was done, and the call could begin
     ended: int | None = None  # when it returned, before the look after it
+    point: int = 0  # the point before it
     cut: bool = False  # no look before it, or the engine ended while it ran
     top: bytes = b""  # the folder that ``paths`` are below
 
@@ -68,7 +71,9 @@ class Call:
 
     @property
     def token(self) -> str:
-        return f"{'j' if self.running else 'c'}:{self.session}"
+        """``j``: a program that goes on, ``f``: a file tool, ``c``: any other call."""
+        kind = "j" if self.running else "c" if self.paths is None else "f"
+        return f"{kind}:{self.session}"
 
 
 def _joined(top: bytes, path: bytes) -> bytes:
@@ -166,11 +171,15 @@ class Watch:
         return [tool, *(c for c in calls if c is not tool and c.ran_since(tool.look_began))]
 
 
-def booking(calls: Iterable[Call], doubt: bool = False) -> str:
-    """The suspects as the index keeps them: the same ones always give the same text."""
+def booking(calls: Iterable[Call], doubt: bool = False, unseen: bool = False) -> str:
+    """The suspects as the index keeps them: the same ones always give the same text.
+
+    *unseen*: calls ran that no look stood beside, so without a suspect it
+    needn't be the person either.
+    """
     calls = list(calls)
     tokens = {c.token for c in calls}
-    if tokens and (doubt or any(c.cut for c in calls)):
+    if unseen or (tokens and (doubt or any(c.cut for c in calls))):
         tokens.add(DOUBT)
     return json.dumps(sorted(tokens))
 
@@ -182,7 +191,7 @@ def by(booked: str, chat: str) -> By:
     tokens.discard(DOUBT)
     mine = {t for t in tokens if t[2:] == chat}
     if not tokens:
-        return "hand"
+        return "unsure" if doubt else "hand"
     if not mine:
         return "other_chat"
     if mine != tokens:
@@ -190,6 +199,16 @@ def by(booked: str, chat: str) -> By:
     if mine == {f"j:{chat}"}:
         return "running"
     return "unsure" if doubt else "this"
+
+
+def chats_of(booked: str) -> set[str]:
+    """Every chat that may have had a part."""
+    return {t[2:] for t in json.loads(booked) if t != DOUBT}
+
+
+def by_command(booked: str) -> bool:
+    """Whether something else than a file tool may have made the change."""
+    return any(not t.startswith("f:") for t in json.loads(booked))
 
 
 def together(parts: Iterable[By]) -> By:
@@ -246,4 +265,15 @@ def _overlap(a: bytes, b: bytes) -> bool:
     return (a + b"/").startswith(b + b"/") or (b + b"/").startswith(a + b"/")
 
 
-__all__ = ["DOUBT", "Board", "By", "Call", "Watch", "booking", "by", "together"]
+__all__ = [
+    "DOUBT",
+    "Board",
+    "By",
+    "Call",
+    "Watch",
+    "booking",
+    "by",
+    "by_command",
+    "chats_of",
+    "together",
+]

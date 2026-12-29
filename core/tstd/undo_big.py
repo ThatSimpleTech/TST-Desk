@@ -15,6 +15,9 @@ command. So a file of :data:`BIG_BYTES` or more is
 A link that was written over before its copy was done holds the new content.
 Its size or time tells, and the content counts as lost: named, never put back.
 
+A photo or an archive of :data:`PLAIN_BYTES` or more goes the same way: packing
+takes nothing off it. It is copied however full the disk is, as the pack would.
+
 A file that is put back is never made one with another file of the project: the
 kept file is linked only while nobody else has a name for it, else copied.
 """
@@ -23,7 +26,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import hashlib
 import os
 import shutil
 import threading
@@ -31,7 +33,17 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .logging import get_logger
-from .undo_clone import clone, ino_of, open_file, second_name, sure_at, sure_of
+from .undo_clone import (
+    clone,
+    equal,
+    full_copy,
+    ino_of,
+    open_file,
+    same_state,
+    second_name,
+    sure_at,
+    sure_of,
+)
 from .undo_pack import BIG, Pack, writing
 from .undo_scan import Unreadable, push_out
 
@@ -39,16 +51,20 @@ log = get_logger(__name__)
 
 #: From here on a file is not packed.
 BIG_BYTES = 16 * 1024 * 1024
+#: From here on one that packing would not make smaller isn't either.
+PLAIN_BYTES = 1024 * 1024
 #: Full copies are made only while this part of the disk stays free.
 KEEP_FREE = 0.1
-
-_CHUNK = 1 << 20
 
 
 def room_for(folder: Path, size: int) -> bool:
     """Whether a tenth of the disk is still free with *size* bytes more on it."""
     usage = shutil.disk_usage(folder)
     return usage.free - size >= usage.total * KEEP_FREE
+
+
+def _fits(folder: Path, size: int) -> bool:
+    return size < BIG_BYTES or room_for(folder, size)
 
 
 class BigFiles:
@@ -147,7 +163,7 @@ class BigFiles:
         try:
             if clone(full, os.fsencode(target)):
                 now = os.lstat(full)
-                if not _same(now, st):  # written to since the look: the next one takes it anew
+                if not same_state(now, st):  # written to since the look: the next one takes it anew
                     raise Unreadable("changing")
                 return "whole", None, now
         except FileNotFoundError:
@@ -163,9 +179,9 @@ class BigFiles:
             raise
         except (OSError, NotImplementedError):
             pass  # another disk, a file of somebody else's, a disk without links
-        if not room_for(self.folder, st.st_size):
+        if not _fits(self.folder, st.st_size):
             raise Unreadable("room")
-        hashed = _copy(full, target, st, stopped)
+        hashed = full_copy(full, target, st, stopped)
         if hashed is None:
             raise Unreadable("changing")
         return "whole", hashed, st
@@ -208,6 +224,26 @@ class BigFiles:
             row = self._row(number)
         return row[2] if row else 0
 
+    def mark(self, number: int) -> str:
+        """Size and time, as they stand for a content that isn't kept."""
+        with self.pack.lock:
+            row = self._row(number)
+        return f"{row[2]}:{row[3]}" if row else "0:0"
+
+    def same(self, a: int, b: int) -> bool:
+        """Whether two contents are equal: a file that was made anew has a new number."""
+        with self.pack.lock:
+            one, two = self._row(a), self._row(b)
+            if one is None or two is None or one[2] != two[2]:
+                return False
+            if one[0] == two[0]:
+                return True
+            if one[4] is not None and two[4] is not None:
+                return one[4] == two[4]
+            if self.why_lost(a) or self.why_lost(b):
+                return False
+            return equal(self._file(one[0]), self._file(two[0]))
+
     def read(self, number: int) -> bytes | None:
         """The whole content in memory: look at :meth:`size` first."""
         with self.pack.lock:
@@ -232,7 +268,7 @@ class BigFiles:
             source = self._file(file)
             if not (clone(os.fsencode(source), target) or self._link(file, state, target)):
                 st = os.stat(source)
-                made = _copy(os.fsencode(source), Path(os.fsdecode(target)), st, lambda: False)
+                made = full_copy(os.fsencode(source), Path(os.fsdecode(target)), st, lambda: False)
                 if made is None:
                     return False
                 if hashed is not None and made != hashed:
@@ -291,7 +327,7 @@ class BigFiles:
                 return "lost"
             if (st.st_size, st.st_mtime_ns) != row:
                 return "lost"
-        if not room_for(self.folder, st.st_size):
+        if not _fits(self.folder, st.st_size):
             return "room"
         half = self.folder / f"{file}.half"
         self._copying = file
@@ -300,7 +336,7 @@ class BigFiles:
             return stopped() or self._copying is None
 
         try:
-            hashed = _copy(os.fsencode(source), half, st, over)
+            hashed = full_copy(os.fsencode(source), half, st, over)
             original = open_file(os.fsencode(source)) if hashed is not None else None
         except OSError as e:
             return "room" if e.errno == errno.ENOSPC else "lost"
@@ -346,53 +382,24 @@ class BigFiles:
         """Keep the big files in *live* only."""
         with self.pack.lock:
             rows = self.pack.db.execute("select id from big").fetchall()
+            self.forget({n for (n,) in rows} - live)
+
+    def forget(self, numbers: set[int]) -> None:
+        with self.pack.lock:
             with writing(self.pack.db):
-                self.pack.db.executemany(
-                    "delete from big where id=?", [(n,) for (n,) in rows if n not in live]
-                )
+                self.pack.db.executemany("delete from big where id=?", [(n,) for n in numbers])
                 self.pack.db.execute("delete from put_back where id not in (select id from big)")
             if self._copying not in self.links():
                 self._copying = None  # it ends at its next piece, and leaves nothing
             self._sweep()
 
 
-def _same(a: os.stat_result, b: os.stat_result) -> bool:
-    return (a.st_size, a.st_mtime_ns) == (b.st_size, b.st_mtime_ns)
-
-
-def _copy(
-    source: bytes, target: Path, st: os.stat_result, stopped: Callable[[], bool]
-) -> bytes | None:
-    """Copy *source* byte for byte and return the hash; None when it isn't *st* any more.
-
-    Nothing is left of a copy that failed or was stopped.
-    """
-    hashed = hashlib.blake2b(digest_size=20)
-    fd = open_file(source)
-    try:
-        push_out(fd)
-        with open(target, "wb", buffering=0) as out:
-            while chunk := os.read(fd, _CHUNK):
-                if stopped():
-                    break
-                hashed.update(chunk)
-                view = memoryview(chunk)
-                while view:
-                    view = view[out.write(view) :]
-            else:
-                if _same(os.fstat(fd), st):
-                    os.chmod(target, 0o600)
-                    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
-                    return hashed.digest()
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(target)
-        raise
-    finally:
-        os.close(fd)
-    with contextlib.suppress(OSError):
-        os.unlink(target)
-    return None
-
-
-__all__ = ["BIG_BYTES", "KEEP_FREE", "BigFiles", "clone", "room_for", "second_name"]
+__all__ = [
+    "BIG_BYTES",
+    "KEEP_FREE",
+    "PLAIN_BYTES",
+    "BigFiles",
+    "clone",
+    "room_for",
+    "second_name",
+]

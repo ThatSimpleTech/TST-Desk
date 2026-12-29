@@ -13,7 +13,7 @@ from .undo_pack import BIG, FOLDER, LINK, NOT_KEPT, SMALL
 from .undo_paths import shown
 from .undo_room import Held
 from .undo_scan import in_git
-from .undo_who import By, by, together
+from .undo_who import By, by, by_command, chats_of, together
 
 How = Literal["added", "changed", "removed"]
 
@@ -29,7 +29,9 @@ class Change:
     ``by`` is one word for all that happened to it in between, ``parts`` the
     word of each change, oldest first. ``lost`` says why the older state can't
     be given back (``overwritten``, ``room``, ``read``, ``online``,
-    ``changing``, ``gone``), or is None. "." is the project's own folder.
+    ``changing``, ``between``, ``gone``), or is None. "." is the project's own
+    folder. ``command`` says that something else than a file tool may have had
+    a part in it, and ``chats`` which other chats.
     """
 
     path: str
@@ -37,6 +39,8 @@ class Change:
     by: By
     parts: tuple[By, ...] = ()
     lost: str | None = None
+    command: bool = False
+    chats: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -125,13 +129,27 @@ class View:
             if not (_is_folder(before) and _is_folder(after)):  # else its rights may differ
                 rows = [r._replace(before=as_file(r.before), after=as_file(r.after)) for r in rows]
                 before, after = rows[0].before, rows[-1].after
-            if before == after:
+            if before == after or self._same_big(before, after):
                 continue
-            parts = tuple(by(r.booked, chat) for r in rows if r.before != r.after)
+            rows = [r for r in rows if r.before != r.after]
+            parts = tuple(by(r.booked, chat) for r in rows)
             how: How = "added" if before is None else "removed" if after is None else "changed"
             how = how if path else "changed"  # the project's own folder: a link lies there now
-            found.append(Change(shown(path), how, together(parts), parts, self.why_lost(before)))
+            others = {c for r in rows for c in chats_of(r.booked)} - {chat}
+            found.append(
+                Change(
+                    *(shown(path), how, together(parts), parts, self.why_lost(before)),
+                    command=any(by_command(r.booked) for r in rows),
+                    chats=tuple(sorted(others)),
+                )
+            )
         return found
+
+    def _same_big(self, a: State | None, b: State | None) -> bool:
+        """A big file that was made anew with the same content is no other file."""
+        if a is None or b is None or not a.obj[:1] == b.obj[:1] == BIG or a.mode != b.mode:
+            return False
+        return self.held.big.same(int(a.obj[1:]), int(b.obj[1:]))
 
     def read(self, point: int, path: str) -> bytes | None:
         self.chat_of(point)

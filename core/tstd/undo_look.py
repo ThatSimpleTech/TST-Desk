@@ -17,7 +17,16 @@ from dataclasses import dataclass, field
 
 from . import undo_big
 from .undo_index import Known, Row, State
-from .undo_pack import BIG, FOLDER, LINK, NOT_KEPT, OBJECTS, SMALL
+from .undo_pack import (
+    BIG,
+    FOLDER,
+    LINK,
+    NOT_KEPT,
+    OBJECTS,
+    SAMPLE_BYTES,
+    SMALL,
+    shrinks,
+)
 from .undo_place import WINDOWS, Place, look_at, reach, split
 from .undo_room import Held, Off
 from .undo_scan import (
@@ -27,6 +36,7 @@ from .undo_scan import (
     Walk,
     changed_at,
     online_only,
+    read_piece,
     read_whole,
     stamp_of,
 )
@@ -67,6 +77,7 @@ class Look:
     lost: dict[bytes, str] = field(default_factory=dict)  # left out last time, and gone now
     halves: list[bytes] = field(default_factory=list)
     changes: list[_Found] = field(default_factory=list)
+    taking: float = 0.0  # seconds spent on taking contents in, and not on looking
     _place: Place | None = None  # the folder that the path in hand lies in, when it is open
 
     # ── Finding ──────────────────────────────────────────────────────────
@@ -94,7 +105,10 @@ class Look:
             self._place = walk.place
             self._compare(path, old, st, first or (old is None and hides(left_out, path)))
         self._place = None
+        began = time.monotonic()
         self._objects(walk, now, first or rebased)
+        if first or rebased:  # all of them were taken in now
+            self.taking += time.monotonic() - began
         for path, old in now.items():
             if not under(walk.left, path):
                 self._compare(path, old, None, first)
@@ -163,7 +177,9 @@ class Look:
     ) -> None:
         if self.stop.is_set():
             raise Off("the app is closing")
+        began = time.monotonic()
         new = None if st is None else self._take(path, st)
+        self.taking += time.monotonic() - began
         if new is not None and st is not None and old is not None and _only_shut(old, new, st):
             new = Known(UNSURE + _stamp(st), new.mode, old.obj)
         self._enter(path, old, new, first, st)
@@ -247,7 +263,7 @@ class Look:
         try:
             if online_only(st):
                 raise Unreadable("online")
-            if st.st_size < undo_big.BIG_BYTES:
+            if st.st_size < undo_big.BIG_BYTES and not self._as_big(place, name, st):
                 data, now, sure = read_whole(place.at(name), undo_big.BIG_BYTES, place.fd)
                 if len(data) < undo_big.BIG_BYTES:
                     stamp = _stamp(now) if sure else UNSURE + _stamp(now)
@@ -261,6 +277,13 @@ class Look:
                 raise _Turned from e
             return _not_kept(e.why, st)
 
+    @staticmethod
+    def _as_big(place: Place, name: bytes, st: os.stat_result) -> bool:
+        """Whether a file that isn't big goes the big ones' way: packing takes nothing off it."""
+        if st.st_size < undo_big.PLAIN_BYTES:
+            return False
+        return not shrinks(read_piece(place.at(name), st.st_size // 2, SAMPLE_BYTES, place.fd))
+
     # ── Booking ──────────────────────────────────────────────────────────
 
     def rows(
@@ -270,13 +293,16 @@ class Look:
         typed: Callable[[str], set[bytes]],
         putting_back: dict[bytes, tuple[State | None, str]],
         gap: bool,
+        unseen: bool = False,
+        wrote: tuple[Call, Mapping[bytes, bytes]] | None = None,
     ) -> list[Row]:
         """The changes with those who may have made them (see :mod:`tstd.undo_who`).
 
         *typed* gives the paths that the person changed since a chat's last
         message; *putting_back* what a putting back that has just ended, or
         that a kill cut off, wanted; *gap* says that some time went by of which
-        nobody knows anything.
+        nobody knows anything, and *unseen* that calls ran in it which no look
+        stood beside. *wrote* is a file tool with what it says it wrote.
         """
         # A disk elsewhere may have a clock of its own. One that is ahead
         # shows itself here, and then says nothing about when a call ended.
@@ -290,6 +316,8 @@ class Look:
                 _folder(change) or (wanted is not None and _as_wanted(wanted[0], change.after))
             ):
                 calls, doubt = [Call(putting, "")], False
+            elif wrote is not None and _holds(change.after, wrote[1].get(change.path)):
+                calls, doubt = [wrote[0]], False
             else:
                 calls = suspects(change.path)
                 doubt = gap or (not ahead and _outside(change.at, calls))
@@ -298,9 +326,8 @@ class Look:
                     if chat not in by_hand:
                         by_hand[chat] = typed(chat)
                     doubt = change.path in by_hand[chat]
-            found.append(
-                Row(point, change.path, change.before, change.after, booking(calls, doubt))
-            )
+            booked = booking(calls, doubt, unseen)
+            found.append(Row(point, change.path, change.before, change.after, booked))
         return found
 
 
@@ -329,6 +356,10 @@ def _as_wanted(wanted: State | None, now: State | None) -> bool:
     if wanted is None or now is None:
         return wanted is now
     return wanted == now or wanted.obj[:1] == now.obj[:1] == OBJECTS
+
+
+def _holds(now: State | None, obj: bytes | None) -> bool:
+    return now is not None and obj is not None and now.obj == obj
 
 
 def _folder(change: _Found) -> bool:

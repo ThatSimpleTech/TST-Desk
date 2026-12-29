@@ -95,7 +95,7 @@ def test_a_full_disk_stops_nothing_and_loses_nothing(project: Project) -> None:
     was = small.stat().st_size
     soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
     before = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-    project.write("b.bin", os.urandom(3_000_000))
+    project.write("b.bin", os.urandom(1_500_000).hex())  # packed, and too long all the same
     resource.setrlimit(resource.RLIMIT_FSIZE, (1_000_000, hard))
     try:
         assert project.store.point("A", 2, "before", "c") is None
@@ -142,7 +142,7 @@ def test_the_disk_gets_full_at_each_place(
             patch.setattr(os, "link", full)
             patch.setattr(undo_big, "room_for", lambda folder, size: where == "copy")
             if where == "copy":
-                patch.setattr(undo_big, "_copy", full)
+                patch.setattr(undo_big, "full_copy", full)
         project.store.point("A", 2, "before", "c")
         work()
         after = project.store.point("A", 3, "after", "c")
