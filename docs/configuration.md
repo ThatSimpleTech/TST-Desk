@@ -3548,10 +3548,23 @@ who asked for it, the token counts before and after, and the guidance. Grok sess
 own slash commands and don't show the gauge.
 
 **The task list outlives compaction (TD-5122).** On the native engine the agent can keep a task
-list with its `task_list` tool: each call sends the whole list, every item `pending`,
-`in_progress` or `done`, and replaces the last one. An item's text longer than fits (200
+list with its `task_list` tool: the first call sends the whole list, every item `pending`,
+`in_progress`, `done`, `blocked` or `dropped`. An item's text longer than fits (200
 characters, 300 for its check, 500 for its note) is saved cut, and the reply names it, so the
-status changes in the call are kept (TD-5498). Every compaction, by the budget or by any of
+status changes in the call are kept (TD-5498).
+
+Later calls send only what is new (TD-5589): each item by its number `n` on the list at the end of
+the request, with the fields that change, and `n: 0` for a new item. What a call does not name
+stays as it is, and a finished step gives way only when a new one finds the list full (50 items).
+The reply is one line, "Saved: 21 of 30 done. Next: 22. …". In the list at the end of a request an
+open step has its check and its note, a finished one its number and its name; the notes of a review
+bring the whole list. A call in which no item has a number is a whole list and replaces the last
+one, except for the steps it leaves out unfinished; so a model that writes its list anew each time
+works as before. Once a call of a turn had a number, all later ones of that turn are changes. With
+`enforcement: remind` or `off`, and in a helper, no request ends with the list: there the tool asks
+for the whole list each time and the reply has it.
+
+Every compaction, by the budget or by any of
 the three ways above, ends its summary with the list as it stands, under
 `[Kept across compaction]`, so the plan stays in front of the model after the turns that made it
 are summarized. A later compaction carries only the newest list. The Plan pane shows the list,

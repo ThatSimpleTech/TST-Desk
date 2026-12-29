@@ -24660,3 +24660,34 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The name of the time zone on Windows comes from the ICU library that is part of it since version 1903 of Windows 10.
   Other option: a table of names. It would have to be kept up to date. An older Windows has the distance from UTC, as
   before.
+
+## 2026-12-28 — TD-5589: the to-do list is changed, not written anew (Class B)
+
+- One tool with two ways to call it: with a number on at least one item a call is changes, without any it is the whole
+  list. Other option: a second tool for changes. Its description would ride in every request, and small models mix up
+  tools that look alike.
+- A new item in a call of changes has `n: 0`. Other option: no number at all. A call that only adds an item would then be
+  a whole list of one item, and the finished steps would go.
+- Once a call of a turn had a number, later ones of that turn without one are changes too. A model that has begun with
+  changes and forgets the number means a change. The next message begins anew.
+- A text comes before a number. Models number lists of their own; a step that is named by its text is that step whatever
+  number stands beside it. A number with a new text renames the step when the two share a word; else it is a new item,
+  and the answer says so.
+- A number that no item has: the rest of the call is saved, the answer names the number and brings the whole list. A call
+  of nothing but such numbers is refused. Other option: refuse each call with one. The changes beside it would be lost.
+- A list of the job before, and none of its steps named: a call with numbers is a new list. Small models number the first
+  list of a job from 1 on.
+- A new item without a status is pending, in a call of changes. A whole list still needs both, so that half a call never
+  takes the place of a list.
+- A goal with an empty `tasks` changes the goal alone, where the chat has a list of this job. An empty `tasks` without a
+  goal clears the list, as before.
+- A list holds 50 items, as before. New ones take the place of the oldest finished ones, and the answer says that the
+  numbers are new. Open steps never go; new ones without room are named.
+- Finished steps stay on the list until then. An agent that wrote its list anew left many of them out, so a pinned list
+  can now have more lines, each of a number and a name.
+- "Saved:" begins the answer to changes, "Task list saved:" the one to a whole list: a chat that is read back without its
+  log knows from it how the call was read.
+- The question after "done" no longer lists the kinds of checks and no longer says that a "no" does not reopen a step
+  twice when nothing changed in between. Both hold as before; the refusal of a "yes" without a check names the kinds.
+- During a review and the comparison at the end the fold's note keeps the whole list: the note that brought the finished
+  steps' checks may be folded itself.

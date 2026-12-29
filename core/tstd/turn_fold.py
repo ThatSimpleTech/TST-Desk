@@ -10,10 +10,10 @@ than under 200K.
 Past the fold point (``compaction.fold_at_tokens``, default 200,000, or
 half the compaction budget when that is lower), the turn's older steps
 become one system note after the user's message. It keeps what the model
-needs to carry on: its task list (``task_list.fold_summary``), the plan
-the user approved, what the model wrote along the way (cut to fit), and
-the files the folded steps read or changed, by path. The latest steps
-stay word for word. A message the person sent mid-turn (TD-5112) is never
+needs to carry on: its goal, its task list where the request does not end
+with it (``task_list.fold_summary``), the plan the user approved, what the
+model wrote along the way (cut to fit), and the files the folded steps
+read or changed, by path. The latest steps stay word for word. A message the person sent mid-turn (TD-5112) is never
 folded: it moves up, in order, between the request and the note, because
 chat history and "edit a message" number the person's messages. A fold
 rewrites the prompt once, so the host reads it once more in full; every
