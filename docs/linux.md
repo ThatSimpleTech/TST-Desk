@@ -112,7 +112,17 @@ Closing the window is not quitting the app (TD-2902).
 
 - **Close** (title-bar X) hides the window. `tstd` keeps running.
 - **Quit** (menu / palette **Quit TST Desk**) sends `shutdown` and reaps the
-  process group.
+  process group. While agents work it asks first (TD-5603): **Keep working**
+  closes the windows and quits when they are done, **Stop everything and quit**
+  ends them.
+- **Start with the computer** (Settings → Appearance → Options) writes
+  `~/.config/autostart/com.thatsimpletech.tstdesk.desktop`. TST Desk then
+  starts without a window (`--background`). The desktop's own settings can
+  switch the entry off, too.
+
+GNOME shows no tray icons without an extension. **Keep working** then
+minimises the windows instead of hiding them, and a second launch shows the
+window of an app that was started without one.
 
 The host signals that group (SIGTERM, then SIGKILL past the grace) with the
 `kill` system call, not the `kill` command. The procps `kill` in Ubuntu 24.04

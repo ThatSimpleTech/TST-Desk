@@ -24821,3 +24821,34 @@ Left as it was:
 - Files kept as `.damaged-…` stay as they are when a chat is deleted, and the guide says that they can hold its title.
   Other option: delete them. They are the only copy of what was damaged.
 - The name of a usage export has microseconds, and the file is owner-only like the audit export.
+
+## 2026-12-29 — TD-5603: agents go on when the window is gone, the outer app (Class B)
+
+- Whose engine it is, a lock on `window.lock` says. Other option: the window's process id in a file. The system gives
+  a lock back when a window crashes; an id can belong to another program by then.
+- A window that finds an engine takes it over when the lock was free three times, 2 s apart. Another window may just be
+  starting again.
+- An engine that ends with exit status 2 doesn't know `--outlive` and is started again without it. Other option: ask it
+  for its version first. That would start it twice each time, not only the older ones.
+- An engine that names its version and isn't of this one is held between two steps and replaced. One without a version
+  is replaced when nothing ran twice, 5 s apart. Other option: replace at once. That cuts work off.
+- "Keep working" quits when nothing ran three times in a row, 3 s apart. An unattended run begins its next turn a moment
+  after the last one. An engine that doesn't answer counts as working.
+- Showing a window while the agents finish keeps the app open. Other option: quit all the same. A window that closes by
+  itself in front of a person is a surprise.
+- On Linux the desktop is asked whether something shows tray icons (`IsStatusNotifierHostRegistered`). Without that the
+  windows are minimised. Hidden windows would leave no way back.
+- "Stop everything and quit" in the tray asks nothing: its words say what it does, and the person chose "Keep working"
+  before.
+- The log-out of the system asks nothing and stops as before.
+- The update's helper script waits up to 10 s for the engine to end by itself, asks it once more, and kills it 10 s
+  later; on Windows, which has no such request, it kills it after 20 s. It does so only while the process with that
+  number is an engine.
+- "Start with the computer" writes the system's own entry, without a new library. That entry decides whether it is on,
+  because the person can switch it off there; `autostart.yaml` only says that they were asked. An entry that was removed
+  there doesn't come back.
+- It is not offered in a build from the source, nor when macOS runs the app from its download folder: both places change.
+- The question about it stands in the strip under the title bar, where the update card is; that one goes first. Other
+  option: a step in the setup. The people who have the app already never see that again.
+- The copy of the engine on Windows is made again when size or date differ. Other option: compare the content at each
+  start. The file is large.

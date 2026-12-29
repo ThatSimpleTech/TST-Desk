@@ -150,13 +150,28 @@ says so and offers "Start the engine again" (`start_engine_again`). Closing the 
 leaves `tstd` running; Quit shuts down the daemon this host started and reaps the process group, also
 while it is still starting. A host that only attached closes its own connection and leaves the daemon
 to its owner: it has no such button either, and its window says whose engine it is (`shared` in
-`daemon-status`, TD-5605). Quit and
-"Restart to update" ask first while turns are open. The host also exposes the
+`daemon-status`, TD-5605).
+
+A daemon can outlive its host (TD-5603). The host starts it with `--outlive`; one that does not know
+the option ends with exit status 2 and is started without it. When the host is gone, such a daemon
+goes on until its open turns end. The next host finds it by `port.json`. Whose daemon it is, the lock
+on `window.lock` says: the host that holds it looks after the daemon, restarts it and stops it on
+Quit, and the system gives the lock back when that host dies. A daemon of another version, told by
+`engine_version` in `hello_ack`, is replaced: `drain` with `between_steps` holds it between two steps,
+then it gets `shutdown` and the new one starts. One that names no version is replaced once nothing
+runs. A daemon that a living host has is left alone.
+
+While turns are open, Quit offers three answers. "Keep working" hides the windows, or minimises them
+where nothing shows a tray icon, and quits when no turn has been open for three looks, 3 s apart.
+"Stop everything and quit" sends `shutdown` with `stop_work`. The question names the scheduled jobs.
+"Restart to update" waits for the step that runs, or asks first with a daemon that can't stop between
+two steps. `--background` starts the host with its windows hidden; "Start with the computer" writes the
+system's own login entry with it. The host also exposes the
 daemon's port and token to the webview through a Tauri command, so the window never reads the
 port file itself. AGENTS.md §6
 states the rule plainly: *"Keep it thin. … Business logic belongs in Python."* The host never
-parses a protocol message beyond checking for `hello_ack` and, before Quit, counting the busy rows
-of one `session_list`. When you find yourself wanting to add
+parses a protocol message beyond `hello_ack`, `drain_result` and, before Quit, the busy rows of one
+`session_list` and the names in one `job_list`. When you find yourself wanting to add
 a decision to the Rust side, that is the signal that it belongs in `tstd` instead.
 
 One correction to the layout you may have read elsewhere: **the keychain is not in the host.**

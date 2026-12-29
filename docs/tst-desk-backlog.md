@@ -18633,3 +18633,29 @@ in the wrong moment was lost, and a cancelled turn read as cut off.
 - [x] Whole jobs for five faults that no job had noticed, and two tests that wait for the right moment
 
 **Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
+
+### TD-5603 — Agents go on when the window is gone (the outer app)
+
+Quit stopped the agents or stopped nobody: there was no "finish first". A crash of the window took the engine and its
+work along, and an update cut off whatever ran. This story is the outer app's half; the engine's half (`--outlive`,
+`engine_version`, `stop_work`, `between_steps`) follows. With an engine that doesn't have it, the app behaves as before.
+
+- [x] Quit while agents work has three answers: **Keep working** closes the windows and quits when they are done,
+      **Stop everything and quit** ends them, **Cancel** changes nothing. It names the scheduled jobs that won't run
+      meanwhile
+- [x] While they finish, the tray says "Working: 2 chats. Stop everything and quit". Showing a window keeps the app
+      open. Where nothing shows a tray icon, the windows are minimised
+- [x] An engine outlives a window that crashed. The next start finds it, looks after it and restarts it when it dies
+- [x] An engine of another version is replaced between two steps, and one that can't stop there when nothing runs. One
+      that another open window has is left alone
+- [x] **Restart to update** waits for the step that runs and names it. **Restart now** cuts it off, **Later** lets the
+      agents go on
+- [x] The installer waits until the old engine has ended, and opens the new version without a window if none was open
+- [x] **Start with the computer** on Linux, macOS and Windows, asked once after the setup and in Settings. It starts
+      without a window
+- [x] **Stop everything and quit** in Settings
+- [x] On Windows the engine runs from a copy, so that an installer started by hand can replace the app
+- [ ] The engine's half, and both together
+- [ ] Tried on macOS and Windows, and at a real login
+
+**Size:** 13 · **Depends on:** TD-5583, TD-5605 · **Status:** In review

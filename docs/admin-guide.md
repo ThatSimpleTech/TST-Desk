@@ -135,7 +135,10 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | `audit.jsonl`, `audit.jsonl.1` | Only with `audit.forward: jsonl` (§8). |
 | `data_version.json` | The version and data format that last ran on the folder ([upgrade-rollback.md](upgrade-rollback.md)). |
 | `update.yaml` | `automatic: true` or `false`: the person's **Check online in the background** switch. |
+| `autostart.yaml` | That the person was asked about **Start with the computer**, and the answer. The system's own login entry decides ([linux.md](linux.md#5-close-vs-quit), [windows.md](windows.md#6-close-vs-quit); on macOS `~/Library/LaunchAgents/com.thatsimpletech.tstdesk.plist`). |
 | `port.json` | The loopback port and its auth token, while the daemon runs. |
+| `window.lock` | Held by the window that looks after the daemon. Empty. |
+| `engine/<version>/` | Only on Windows: the copy of the daemon that runs. |
 | `remote-token`, `remote-attach.yaml`, `remote-devices.yaml`, `device-trust.yaml`, `phone-permissions.yaml`, `computers.yaml`, `machine-id` | Remote attach, paired phones and paired computers. |
 | `scheduler/jobs.json` | Scheduled jobs. |
 | `logs/` | `tstd.log`, `tstd.stderr.log`, `host.log` (§8). |
@@ -187,7 +190,8 @@ write. Rolling back from that copy is in [upgrade-rollback.md](upgrade-rollback.
 
 ## 5. Uninstall and full removal
 
-**Remove the app:**
+**Remove the app.** Switch **Start with the computer** off first (Settings → Appearance → Options),
+or delete its login entry (`autostart.yaml` in §3 says where). An entry that is left does nothing.
 
 - **macOS:** quit TST Desk and delete `/Applications/TST Desk.app`.
 - **AppImage:** quit TST Desk and delete the file.
@@ -261,8 +265,12 @@ installs depends on the package:
 | Run from a source checkout | Reports the release; never replaces itself. |
 
 When an install fails after the app has quit, the app opens again in the version from before and
-says why. Until then the reason stands in `updates/failed.txt`. While agents work, **Restart to
-update** and **Quit TST Desk** ask first.
+says why. Until then the reason stands in `updates/failed.txt`.
+
+While agents work, **Restart to update** waits until each is between two steps, and they go on after
+the restart. **Restart now** cuts the step off. The installer waits until the old daemon has ended,
+too, and the new version opens without a window if none was open. **Quit TST Desk** asks first
+([linux.md, Close vs Quit](linux.md#5-close-vs-quit)).
 
 Downloads are staged in `updates/stage-<process id>/` in the data folder, one folder per open
 window, and the installer's output is appended to `updates/apply.log`. When a window opens,
