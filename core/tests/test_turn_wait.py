@@ -323,9 +323,11 @@ def test_a_number_that_another_process_has_now_is_let_be() -> None:
 async def test_a_turn_that_works_hears_of_it_before_its_next_step(
     tmp_path: Path, work: Path
 ) -> None:
+    # The first one ends while the second runs, however slow the computer is.
+    first = "until [ -e go ]; do sleep 0.1; done; echo oh; touch over; exit 4"
     script = [
-        _call("shell", command="sleep 0.2; echo oh; exit 4", background=True),
-        _call("shell", command="sleep 1"),
+        _call("shell", command=first, background=True),
+        _call("shell", command="touch go; until [ -e over ]; do sleep 0.1; done; sleep 2"),
         _say("The other one failed."),
     ]
     async with _daemon(tmp_path / "d", script) as (daemon, _):
@@ -333,7 +335,7 @@ async def test_a_turn_that_works_hears_of_it_before_its_next_step(
         await _ended(chat, 1)
         note = _read(chat)[-1]
         assert sent_by_app(note) and not is_window_turn(chat.conversation[-2])
-        assert "job-1: exited with code 4 (sleep 0.2; echo oh; exit 4)" in note
+        assert f"job-1: exited with code 4 ({first})" in note
         assert "── its last lines ──\noh" in note
         assert [w.woken_by for w in _waits(chat)] == ["job"] and len(_of(chat, UserTurn)) == 1
 
