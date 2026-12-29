@@ -46,6 +46,7 @@ from pydantic import ValidationError
 
 from .config import ConfigError
 from .hooks_config import AfterWriteHook, HooksConfig
+from .in_time import in_time
 from .logging import get_logger
 from .proc_lifecycle import (
     kill_left_leader_running,
@@ -180,7 +181,7 @@ async def _communicate(proc: asyncio.subprocess.Process, timeout: float) -> byte
     from .tools.shell import _kill_process_group, _kill_process_group_offloaded
 
     try:
-        out, _err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        out, _err = await in_time(proc.communicate(), timeout=timeout)
         return out
     except TimeoutError:
         note = await _kill_process_group_offloaded(proc)
