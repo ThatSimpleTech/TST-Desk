@@ -243,7 +243,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   chat and saves nothing; only your Save creates it, in that chat's own project. A job saved this
   way is marked "Proposed by the agent" and does not run under Skip all approvals unless you tick
   that on the job. A delegated task or an unattended run cannot propose one, and the agent can list
-  only the current workspace's jobs (`schedule_list`).
+  only the current workspace's jobs (`schedule_list`). It can propose a change to one of those, or its
+  pause: the card shows the job as it is and as it would be, and only your click changes it.
 - **The audit log shows tampering; it does not prevent it.** Every row of `audit.db` (in the
   data folder, owner-only with its `-wal` and `-shm` files) carries the hash of the row before
   it, its own hash (over its row number and its values), and an HMAC made with an integrity key

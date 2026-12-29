@@ -1,24 +1,30 @@
-"""``schedule_propose`` and ``schedule_list`` (TD-5263).
+"""``schedule_propose`` and ``schedule_list`` (TD-5263, TD-5602).
 
-The agent can draft a scheduled job and can read this workspace's jobs. It
-cannot create, change or delete one: ``schedule_propose`` writes nothing,
-and the person's Save on the card is the only thing that does.
+The agent can draft a scheduled job, or a change to one of this workspace's,
+and can read those. It cannot create, change or delete one:
+``schedule_propose`` writes nothing, and the person's Save on the card is the
+only thing that does.
 """
 
 from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal
 
+if TYPE_CHECKING:
+    from ..scheduler.models import Job
+
 SCHEDULE_PROPOSE_TOOL = Tool(
     name="schedule_propose",
     description=(
-        "Propose a scheduled job in this workspace. Saves nothing: the user sees a card "
-        "and only their Save creates the job. Use only when the user asked for something "
-        "to run later or repeatedly. Don't retry or ask again while they decide."
+        "Propose a scheduled job in this workspace, or with job_id a change to one. Saves "
+        "nothing: the user sees a card and only their Save creates or changes the job. Use "
+        "only when the user asked for something to run later or repeatedly, or for another "
+        "time, other work or a stop of what does. Don't retry or ask again while they decide."
     ),
     parameters={
         "type": "object",
@@ -29,7 +35,7 @@ SCHEDULE_PROPOSE_TOOL = Tool(
                 "maxLength": 4000,
                 "description": (
                     "What the scheduled run should do, written so it makes sense with no "
-                    "chat history."
+                    "chat history. Required for a new job."
                 ),
             },
             "cadence": {
@@ -53,8 +59,17 @@ SCHEDULE_PROPOSE_TOOL = Tool(
                     "their message was sent from."
                 ),
             },
+            "job_id": {
+                "type": "string",
+                "description": (
+                    "The id of a job from schedule_list, to change it. Give only what changes."
+                ),
+            },
+            "stop": {
+                "type": "boolean",
+                "description": "With job_id alone: pause that job. The user can resume it.",
+            },
         },
-        "required": ["instruction"],
         "additionalProperties": False,
     },
     side_effect_class="auto",
@@ -88,48 +103,81 @@ async def schedule_propose(
     *,
     session: object,
     tool_call_id: str = "",
-    instruction: str,
+    instruction: str = "",
     cadence: str | None = None,
     run_at: str | None = None,
     timezone: str | None = None,
+    job_id: str = "",
+    stop: bool = False,
+    data_dir: object = None,
 ) -> str:
     """Park a draft and emit ``schedule_proposal``. Writes nothing."""
     # Imported here: scheduler.proposals -> session -> tools would cycle.
-    from ..scheduler.proposals import ScheduleRefusal, draft_from, propose
+    from ..scheduler.proposals import ScheduleRefusal, change_from, draft_from, propose
     from ..session import Session
 
     if not isinstance(session, Session) or not session.workspace_path:
         raise HandlerRefusal("schedule_unavailable", _UNAVAILABLE)
     try:
-        parked = draft_from(
-            session,
-            instruction=instruction,
-            cadence=cadence,
-            run_at=run_at,
-            timezone=timezone,
-            tool_call_id=tool_call_id,
-        )
+        if job_id:
+            if not isinstance(data_dir, Path):
+                raise HandlerRefusal("schedule_unavailable", _UNAVAILABLE)
+            found = await asyncio.to_thread(_jobs_of, data_dir, session.project_path)
+            job = next((j for j in found if j.id == job_id), None)
+            if job is None:
+                raise HandlerRefusal(
+                    "job_not_found",
+                    f"No job {job_id} in this workspace. schedule_list shows them with their ids.",
+                )
+            parked = change_from(
+                session,
+                job,
+                instruction=instruction,
+                cadence=cadence,
+                run_at=run_at,
+                timezone=timezone,
+                stop=stop,
+                tool_call_id=tool_call_id,
+            )
+        elif stop:
+            raise HandlerRefusal("bad_request", "Give the job_id of the job to stop.")
+        else:
+            parked = draft_from(
+                session,
+                instruction=instruction,
+                cadence=cadence,
+                run_at=run_at,
+                timezone=timezone,
+                tool_call_id=tool_call_id,
+            )
     except ScheduleRefusal as refusal:
         raise HandlerRefusal(refusal.code, refusal.message) from None
     await propose(session, parked)
+    so_far = f"Job {job_id} is as it was" if job_id else "Nothing was scheduled"
     return (
-        f"Proposed (proposal {parked.proposal_id}). Nothing was scheduled. The user saves "
+        f"Proposed (proposal {parked.proposal_id}). {so_far}. The user saves "
         "or dismisses it on the card. Carry on."
     )
 
 
-def _rows(data_dir: Path, project: str) -> list[str]:
+def _jobs_of(data_dir: Path, project: str) -> list[Job]:
+    """The jobs of this project; never another's."""
     from ..scheduler.store import list_jobs
 
     here = Path(project).resolve()
-    rows: list[str] = []
-    for job in list_jobs(data_dir):
+
+    def same(job: Job) -> bool:
         try:
-            same = Path(job.workspace).resolve() == here
+            return Path(job.workspace).resolve() == here
         except OSError:
-            same = False
-        if not same:
-            continue
+            return False
+
+    return [job for job in list_jobs(data_dir) if same(job)]
+
+
+def _rows(data_dir: Path, project: str) -> list[str]:
+    rows: list[str] = []
+    for job in _jobs_of(data_dir, project):
         when = job.cadence or (f"once at {job.next_run}" if job.next_run else "not set")
         text = " ".join(job.instruction.split())
         if len(text) > _INSTRUCTION_SHOWN:

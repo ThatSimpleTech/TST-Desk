@@ -2267,11 +2267,16 @@ is back (TD-5587). The chat says "TST Desk restarted. The agent goes on." with
 - Helpers and background commands do not outlive the restart. The agent reads
   that.
 - A turn that waited with `wait_for` goes on waiting until the same time.
-- A message that waited in the queue still waits for **Send**.
+- What waited in the queue follows when the turn is over, pictures too. After a
+  Stop, a pause or a second crash it waits for **Send** or **Resume**.
+- An unattended run goes on, with its hours, calls and turns as they were. Its
+  container is looked for again: without one the run ends and says so.
+- A scheduled run goes on and has one receipt. Its time limit counts the time it
+  worked. One that waits for your approval waits on, with its card. After a second
+  crash the job waits for you, as with an open card.
 
-These end instead, as they did before: a chat on the Grok engine, a scheduled
-run, an autonomous run, `tst run`, and a chat whose folder is gone. **Continue**
-in the chat goes on with the first and the last.
+These end instead, as they did before: a chat on the Grok engine, `tst run`, and
+a chat whose folder is gone. **Continue** in the chat goes on.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|

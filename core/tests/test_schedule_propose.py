@@ -457,3 +457,191 @@ async def test_skip_all_is_not_in_force_for_a_session_that_ignores_it(
             assert asked == [] and (ws / "out.txt").exists()
     finally:
         await _shutdown(daemon, sid)
+
+
+# ── A change to a job there is, or its pause (TD-5602) ─────────────────
+
+
+def _one_off(data: Path, workspace: Path, **over: Any) -> Any:
+    return _job(data, workspace, "Send the numbers.", cadence=None, **over)
+
+
+async def test_a_proposed_change_shows_thebefore_and_after(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    job = _job(env.data, env.ws, "Check the mail.", cadence="0 7 * * *", timezone="Europe/London")
+    result = await env.call(job_id=job.id, cadence="weekdays at 8:00")
+    assert result.status == "success", result.output
+    assert result.decision_class is DecisionClass.A and env.approvals == []
+    assert f"Job {job.id} is as it was" in result.output
+    [card] = env.cards()
+    assert (card.job_id, card.stop, card.paused, card.asks_again) == (job.id, False, False, False)
+    assert (card.instruction, card.cadence) == ("Check the mail.", "0 8 * * 1-5")
+    assert card.timezone == "Europe/London" and len(card.next_runs) == 3
+    assert card.was is not None
+    assert (card.was.instruction, card.was.cadence) == ("Check the mail.", "0 7 * * *")
+    assert list_jobs(env.data) == [job]
+
+
+async def test_a_proposed_pause_changes_nothing_else(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    job = _job(env.data, env.ws, "Check the mail.")
+    assert (await env.call(job_id=job.id, stop=True)).status == "success"
+    [card] = env.cards()
+    # Without an instruction a window that knows no pause shows no card, not a wrong one.
+    assert (card.instruction, card.stop, card.paused) == ("", True, True)
+    assert card.was is not None and card.was.instruction == "Check the mail."
+    assert card.next_runs == [] and list_jobs(env.data) == [job]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [
+        ({"stop": True}, "bad_request"),
+        ({"job_id": "nope", "stop": True}, "job_not_found"),
+        ({"job_id": "THEIRS", "stop": True}, "job_not_found"),
+        ({"job_id": "MINE"}, "bad_request"),
+        ({"job_id": "MINE", "instruction": "Check the mail."}, "bad_request"),
+        ({"job_id": "MINE", "stop": True, "instruction": "Other work."}, "bad_request"),
+        ({"job_id": "MINE", "cadence": "whenever"}, "bad_request"),
+        (
+            {"job_id": "MINE", "cadence": "every 2 hours", "run_at": "2030-01-02T09:00:00Z"},
+            "bad_request",
+        ),
+        ({"job_id": "PAUSED", "stop": True}, "bad_request"),
+    ],
+)
+async def test_what_a_change_refuses(tmp_path: Path, arguments: dict[str, Any], code: str) -> None:
+    env = _env(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    ids = {
+        "MINE": _job(env.data, env.ws, "Check the mail.").id,
+        "THEIRS": _job(env.data, other, "Of another project.").id,
+        "PAUSED": _job(env.data, env.ws, "Sleeps.", paused=True).id,
+    }
+    before = list_jobs(env.data)
+    named = arguments.get("job_id")
+    result = await env.call(**{**arguments, **({"job_id": ids.get(named, named)} if named else {})})
+    assert result.status != "success" and result.error_code == code, result.output
+    assert env.cards() == [] and list_jobs(env.data) == before
+
+
+async def test_a_one_off_that_is_over_runs_again_at_the_new_time(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    job = _one_off(env.data, env.ws, next_run="2026-01-05T09:00:00Z")
+    over = job.model_copy(
+        update={"next_run": None, "paused": True, "last_run": "2026-01-05T09:00:01Z"}
+    )
+    save_job(env.data, over)
+    assert (await env.call(job_id=job.id, run_at="2030-01-02T09:00:00Z")).status == "success"
+    [card] = env.cards()
+    assert (card.next_run, card.paused) == ("2030-01-02T09:00:00+00:00", False)
+
+
+async def test_a_paused_job_stays_paused(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    job = _job(env.data, env.ws, "Check the mail.", paused=True)
+    assert (await env.call(job_id=job.id, cadence="every 3 hours")).status == "success"
+    [card] = env.cards()
+    assert card.paused and card.next_runs == []
+
+
+async def _changing(
+    tmp_path: Path, job: dict[str, Any], change: dict[str, Any]
+) -> tuple[Any, Any, Any, Any, str, Any]:
+    """A daemon, a job of the open project, and the agent's open proposal to change it."""
+    daemon, task, ws, sess, first = await _proposing_daemon(tmp_path)
+    await settle(sess, first, "dismissed")
+    saved = _job(daemon.data_dir, Path(sess.project_path), "Check the mail.")
+    saved = save_job(daemon.data_dir, saved.model_copy(update=job))
+    result = await sess_dispatcher_call(daemon, sess)(
+        "schedule_propose", {"job_id": saved.id, **change}
+    )
+    assert result.status == "success", result.output
+    [proposal_id] = list(sess.schedule_proposals)
+    return daemon, task, ws, sess, proposal_id, saved
+
+
+async def test_only_save_changes_the_job_and_only_what_was_proposed(tmp_path: Path) -> None:
+    from tests.test_add_model import _ask, _stop
+
+    kept = {"grace": 900, "retries": 2, "retry_delay": 60, "last_summary": "All read."}
+    change = {"cadence": "every 3 hours"}
+    daemon, task, ws, sess, proposal_id, job = await _changing(tmp_path, kept, change)
+    try:
+        assert list_jobs(daemon.data_dir) == [job]
+        # Meanwhile the person gives it other work in the Scheduled pane.
+        words = {"type": "save_job", "id": job.id, "instruction": "Check both mailboxes."}
+        await _ask(ws, words, "job_list")
+        shown = {"instruction": "Check the mail.", "cadence": "every 3 hours"}
+        listed = await _ask(ws, _save(sess, proposal_id, **shown), "job_list")
+        assert listed["type"] == "job_list", listed
+        [after] = list_jobs(daemon.data_dir)
+        assert (after.id, after.cadence) == (job.id, "every 3 hours")
+        assert after.instruction == "Check both mailboxes."
+        assert (after.grace, after.retries, after.last_summary) == (900, 2, "All read.")
+        assert after.origin == "user" and sess.schedule_proposals == {}
+        said = [e for e in sess.event_log.all_events if isinstance(e, ScheduleProposalDecision)]
+        assert (said[-1].decision, said[-1].job_id) == ("saved", job.id)
+    finally:
+        await _stop(task, ws)
+
+
+async def test_what_the_person_edits_on_the_card_is_what_is_saved(tmp_path: Path) -> None:
+    from tests.test_add_model import _ask, _stop
+
+    change = {"instruction": "Check the mail and the calendar."}
+    daemon, task, ws, sess, proposal_id, before = await _changing(tmp_path, {}, change)
+    try:
+        wrong = _save(sess, proposal_id, instruction="Check it.", cadence="whenever")
+        refused = await _ask(ws, wrong, "job_list")
+        assert (refused["type"], refused["code"]) == ("error", "job_invalid")
+        assert list_jobs(daemon.data_dir) == [before]
+        edited = {"instruction": "Check the calendar.", "cadence": "every 4 hours"}
+        await _ask(ws, _save(sess, proposal_id, **edited), "job_list")
+        [after] = list_jobs(daemon.data_dir)
+        assert (after.instruction, after.cadence) == ("Check the calendar.", "every 4 hours")
+    finally:
+        await _stop(task, ws)
+
+
+@pytest.mark.parametrize(
+    ("change", "permissions"),
+    [
+        ({"instruction": "Pay the bills."}, "ask"),
+        ({"cadence": "every 3 hours"}, "free"),
+        ({"stop": True}, "free"),
+    ],
+)
+async def test_a_job_that_worked_freely_asks_again_for_the_agents_words(
+    tmp_path: Path, change: dict[str, Any], permissions: str
+) -> None:
+    from tests.test_add_model import _ask, _stop
+
+    free = {"permissions": "free"}
+    daemon, task, ws, sess, proposal_id, _ = await _changing(tmp_path, free, change)
+    try:
+        cards = [e for e in sess.event_log.all_events if isinstance(e, ScheduleProposal)]
+        assert cards[-1].asks_again is (permissions == "ask")
+        shown = {"instruction": cards[-1].instruction, "cadence": cards[-1].cadence}
+        await _ask(ws, _save(sess, proposal_id, **shown), "job_list")
+        [after] = list_jobs(daemon.data_dir)
+        assert after.permissions == permissions
+        assert after.paused is bool(change.get("stop"))
+        assert after.instruction == change.get("instruction", "Check the mail.")
+    finally:
+        await _stop(task, ws)
+
+
+async def test_a_change_to_a_job_that_was_deleted_says_so(tmp_path: Path) -> None:
+    from tests.test_add_model import _ask, _stop
+
+    daemon, task, ws, sess, proposal_id, job = await _changing(tmp_path, {}, {"stop": True})
+    try:
+        await _ask(ws, {"type": "delete_job", "job_id": job.id}, "job_list")
+        refused = await _ask(ws, _save(sess, proposal_id), "job_list")
+        assert (refused["type"], refused["code"]) == ("error", "job_invalid")
+        assert "deleted" in refused["message"]
+        assert list_jobs(daemon.data_dir) == []
+    finally:
+        await _stop(task, ws)

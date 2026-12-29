@@ -12038,6 +12038,51 @@
     "diff"
    ]
   },
+  "JobAsItIs": {
+   "description": "A scheduled job before a change that the agent proposes (TD-5602).",
+   "type": "object",
+   "properties": {
+    "instruction": {
+     "type": "string"
+    },
+    "cadence": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "next_run": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "timezone": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "instruction"
+   ]
+  },
   "ScheduleProposal": {
    "description": "The agent proposed a scheduled job; nothing is scheduled yet (TD-5263).\n\nThe card shows `instruction` whole, when it would run and the `workspace`, which is the proposing session's project and never the model's choice. Only the person's Save creates the job, by sending `save_job` with this `proposal_id`. `next_runs` are the next few times it would run, UTC.",
    "type": "object",
@@ -12117,6 +12162,40 @@
      },
      "type": "array",
      "default": []
+    },
+    "job_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "stop": {
+     "default": false,
+     "type": "boolean"
+    },
+    "paused": {
+     "default": false,
+     "type": "boolean"
+    },
+    "asks_again": {
+     "default": false,
+     "type": "boolean"
+    },
+    "was": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/JobAsItIs"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [

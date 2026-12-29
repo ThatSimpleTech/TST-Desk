@@ -761,6 +761,7 @@ from .scheduler.models import (
 )
 from .scheduler.park import drop_parked, follow_parked, revive_parked
 from .scheduler.pin import ScheduledPin, pinned_engine, require_known_preset
+from .scheduler.proposals import JobChange
 from .scheduler.proposals import expire_restored as expire_restored_schedule
 from .scheduler.proposals import settle as settle_schedule
 from .scheduler.runner import (
@@ -10606,8 +10607,12 @@ class Daemon:
                     "That proposal is no longer open. Nothing was scheduled.",
                     in_reply_to=msg.type,
                 )
+        parked = proposer.schedule_proposals[msg.proposal_id or ""] if proposer else None
         try:
-            job = await asyncio.to_thread(self._save_job_record, msg, proposer)
+            if parked is not None and parked.change is not None:
+                job = await asyncio.to_thread(self._save_job_change, parked.change, msg)
+            else:
+                job = await asyncio.to_thread(self._save_job_record, msg, proposer)
         except JobValidationError as exc:
             return build_error("job_invalid", str(exc), fields=exc.fields)
         if proposer is not None and msg.proposal_id is not None:
@@ -11248,6 +11253,13 @@ class Daemon:
         if msg.allow_skip_all is not None:
             job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
         return save_job(self.data_dir, self._job_permissions(job, msg))
+
+    def _save_job_change(self, change: JobChange, msg: SaveJob) -> Job:
+        """Save what the agent proposed to change, on the job as it is by now (TD-5602)."""
+        job = get_job(self.data_dir, change.job.id)
+        if job is None:
+            raise JobValidationError("That job was deleted. Nothing was changed.")
+        return save_job(self.data_dir, change.saved_as(msg.instruction, msg.cadence).on(job))
 
     def _job_permissions(self, job: Job, msg: SaveJob) -> Job:
         """*job* with the choice of *msg*, which must fit the engine it names (TD-5593)."""
