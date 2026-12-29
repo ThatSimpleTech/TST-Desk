@@ -121,6 +121,9 @@ HIDING = [
     'run() { "$@" | cat; }\nrun npm test && ls',
     "inner() { npm test; ls; }; outer() { inner && pytest; }; outer",
     "check() { npm test; }; ls",
+    # Without the file there is no such function, and the line goes on.
+    "ls gone && fail() { exit 1; }; npm test || fail; pytest || fail; ls",
+    'if ls gone; then run() { "$@" || exit 1; }; fi; run npm test; ls',
     "bash -c 'run() { \"$@\"; }; run npm test; run pytest'",
     'run() { eval "$1"; }; run "npm test | cat"',
     'each() { for i in 1 2; do "$@"; ls; done; }; each npm test',

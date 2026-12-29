@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from .line_ends import CLOSES, KEYWORDS, OPENS, inner_of, signs_of
 from .shell_parts import Part, parts
@@ -22,7 +22,14 @@ _ONE = re.compile(r"\$(?:([1-9])|\{([1-9])\})")
 #: More commands than this are not read one by one: functions that call each other.
 _MOST_COMMANDS = 2000
 
-Body = tuple[Part, ...]
+
+@dataclass(frozen=True)
+class _Function:
+    """What a call runs."""
+
+    body: tuple[Part, ...]
+    #: It is there whatever happened before: ``cd web && f() { … }`` may not have come to it.
+    sure: bool = True
 
 
 def with_functions(
@@ -30,7 +37,7 @@ def with_functions(
 ) -> list[Part]:
     """*found*, the parts of *command*, with the commands of its functions in the place of
     each call whose commands *decide* something for the reader."""
-    bodies: dict[str, Body] = {}
+    functions: dict[str, _Function] = {}
     left: list[Part] = []
     k = 0
     while k < len(found):
@@ -39,14 +46,16 @@ def with_functions(
             left.append(found[k])
             k += 1
             continue
-        name, bodies[name], stands, k = cut
+        name, body, stands, k = cut
+        open_now = sum((s in OPENS) - (s in CLOSES) for part in left for s in signs_of(part))
+        functions[name] = _Function(body, not open_now and stands.joint not in ("&&", "||"))
         while left and left[-1].depth > stands.depth:
             left.pop()  # `function f { x=$(npm test); }`: they are the function's
         left.append(stands)
-    if not bodies:
+    if not functions:
         return list(found)
     try:
-        opened = _called(left, bodies, decide, [_MOST_COMMANDS])
+        opened = _called(left, functions, decide, [_MOST_COMMANDS])
     except _TooManyError:
         return list(found)
     return list(found) if opened == left else opened
@@ -56,7 +65,9 @@ class _TooManyError(Exception):
     """The functions run more commands than are read."""
 
 
-def _definition(found: Sequence[Part], k: int, command: str) -> tuple[str, Body, Part, int] | None:
+def _definition(
+    found: Sequence[Part], k: int, command: str
+) -> tuple[str, tuple[Part, ...], Part, int] | None:
     """The function that is written down at command *k*: its name, its commands, the command
     that stands for it, and the place after it."""
     part, start = found[k], k + 1
@@ -90,7 +101,7 @@ def _definition(found: Sequence[Part], k: int, command: str) -> tuple[str, Body,
     return name, body, stands, start - len(inner) + len(body)
 
 
-def _body(found: Sequence[Part]) -> tuple[Body, str] | None:
+def _body(found: Sequence[Part]) -> tuple[tuple[Part, ...], str] | None:
     """The commands up to the ``}`` that ends the function, and what else ends there."""
     open_now = 0
     for n, part in enumerate(found):
@@ -108,7 +119,7 @@ def _body(found: Sequence[Part]) -> tuple[Body, str] | None:
 
 def _called(
     found: Sequence[Part],
-    bodies: Mapping[str, Body],
+    functions: Mapping[str, _Function],
     decide: Callable[[Sequence[Part]], bool],
     left: list[int],
 ) -> list[Part]:
@@ -116,20 +127,21 @@ def _called(
     opened: list[Part] = []
     for part in found:
         name = part.words[0] if part.words else ""
-        if name not in bodies:
+        function = functions.get(name)
+        if function is None:
             opened.append(part)
             continue
-        inner = _filled(bodies[name], part.words[1:])
+        inner = _filled(function.body, part.words[1:])
         left[0] -= len(inner)
         if left[0] < 0:
             raise _TooManyError
-        others = {other: body for other, body in bodies.items() if other != name}
+        others = {other: known for other, known in functions.items() if other != name}
         inner = _called(inner, others, decide, left)
-        opened += _in_place(part, inner) if decide(inner) else [part]
+        opened += _in_place(part, inner, function.sure) if decide(inner) else [part]
     return opened
 
 
-def _filled(body: Body, words: Sequence[str]) -> list[Part]:
+def _filled(body: Sequence[Part], words: Sequence[str]) -> list[Part]:
     """The commands of a function with the *words* of its call in them."""
     filled: list[Part] = []
     for part in body:
@@ -154,10 +166,12 @@ def _with_words(part: Part, words: Sequence[str]) -> Part:
     return replace(part, words=tuple(own))
 
 
-def _in_place(call: Part, inner: Sequence[Part]) -> list[Part]:
+def _in_place(call: Part, inner: Sequence[Part], sure: bool) -> list[Part]:
     """*inner* as a group where the *call* stood. A ``return`` leaves the function, as an
-    ``exit`` leaves a subshell; without one, an ``exit`` or a ``cd`` in it is the line's."""
-    begins, ends = "()" if any(part.words[:1] == ("return",) for part in inner) else "{}"
+    ``exit`` leaves a subshell; without one, an ``exit`` or a ``cd`` in it is the line's,
+    when it is *sure* that the function was there."""
+    returns = any(part.words[:1] == ("return",) for part in inner)
+    begins, ends = "()" if returns or not sure else "{}"
     group = [
         replace(
             part,
