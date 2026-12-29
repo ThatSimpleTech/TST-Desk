@@ -24867,6 +24867,8 @@ Left as it was:
 - An alert carries its chat's name, which the phone shows as the small line beside the app's name, under Android's own
   setting for private notices on a locked screen.
 - An alert never gives the reason of a pause or a stop, and no figures. The chat has them.
+- The texts by Slack, ntfy, Discord, Telegram and email name a spend cap, as before, and nothing about how the work
+  gets on: a pause for that says "The chat is waiting for you", and an unattended run that stopped for it the same.
 - An approval's own end is told by the chat where it lets go of it, not by the audit log's record: a chat that is
   closed never reaches that.
 - `Approve` stands only on a text of at most 100 characters that shows every argument, the rule of the computer's own

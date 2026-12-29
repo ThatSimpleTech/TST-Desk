@@ -666,9 +666,10 @@ file, never the audit log. `host` is the only host a notifier may reach;
 the keychain URL's host must match it or the send is dropped.
 
 What each channel sends comes from one table, `tstd/alert_text.py`
-(TD-5507): a chat that pauses until you lift it (a spend cap, repeated
-calls) sends one alert that starts with `Paused:` and gives
-the reason, on every channel that is on. An approval, a question, a plan to
+(TD-5507): a chat that pauses until you lift it sends one alert that starts
+with `Paused:`, on every channel that is on. It names a spend cap. Of a pause
+for repeated calls it says only that the chat is waiting for you: no message
+tells how the work gets on (TD-5599). An approval, a question, a plan to
 review and a finished or failed turn send as before. A turn that starts to
 wait for its model server sends one alert per outage (`Waiting for the model
 server:`), whose end is the turn's own alert. A turn you stopped

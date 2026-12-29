@@ -18667,6 +18667,7 @@ one for each ended turn, so ten rounds of an unattended run sent ten. The comput
 - [x] An alert says which chat it is about
 - [x] A phone may answer without opening the chat. A second answer changes nothing and is told so
 - [x] A round of an unattended run that went well rings nobody, on any channel. One that failed does, and the end
+- [x] No text by Slack, ntfy, Discord, Telegram or email says how the work gets on: a pause says that the chat waits
 - [x] ntfy is told not to hand messages on through Google (`X-Firebase: no`)
 - [x] Whole jobs `answered-from-the-pocket` and `rounds-do-not-ring`
 - [ ] The alert's sentence about an ending is the one of the ending card, once that card is there: until then the

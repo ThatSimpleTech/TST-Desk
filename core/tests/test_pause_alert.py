@@ -2,8 +2,9 @@
 
 The four webhook channels and email read one mapping. A pause a person
 must lift is one alert that carries the reason; a Stop they clicked is
-none. ``setup_state`` names the channels an alert would go out on, so the
-window can say when there is none.
+none. Whether the work gets on is no news to anybody outside: a pause for that
+says that the chat waits, and not why. ``setup_state`` names the channels an
+alert would go out on, so the window can say when there is none.
 """
 
 from __future__ import annotations
@@ -165,9 +166,11 @@ async def test_a_pause_sends_one_alert_on_every_channel(tmp_path: Path, sent: Se
     await session.resume()
     await _settle()
     assert len(sent) == 5
-    await session.pause_at_cap("progress guard: the same tool call repeated 6 times")
+    sent.clear()
+    await session.pause_at_cap("progress guard: the same tool call repeated 6 times", stuck=True)
     await _settle()
-    assert len(sent) == 10
+    assert sorted(name for name, _ in sent) == sorted([*WEBHOOKS, "email"])
+    assert {text for _, text in sent} == {"Paused: The chat is waiting for you"}
     await _close(daemon, session)
 
 
