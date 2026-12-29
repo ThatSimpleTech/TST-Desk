@@ -36,13 +36,13 @@ from .autonomy.dod import (
     JUDGED_CHARS,
     DodItemResult,
     DodPoll,
+    command_met,
     dispatch_check_command,
     dod_worker_prompt,
     judged_part,
     last_assistant_text,
     parse_dod_verdict,
     poll_definition_of_done,
-    shell_exit_zero,
 )
 from .hooks import MAX_STOP_BLOCKS
 from .logging import get_logger
@@ -336,7 +336,8 @@ class TurnStopCheck:
         # start. That says nothing about the work.
         if result.status != "success":
             return None, result.output
-        return shell_exit_zero(result.output), result.output
+        met = command_met(command, result.output, session.workspace_path)
+        return met, result.output
 
     async def _event_class(
         self, dispatcher: ToolDispatcher, arguments: dict[str, object]

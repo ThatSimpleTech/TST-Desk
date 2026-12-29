@@ -52,6 +52,7 @@ from .check_commands import (
     holds_a_plain_check,
     read_line,
 )
+from .command_runners import bare
 from .host_shell import host_shell
 from .line_ends import CLOSES, KEYWORDS, OPENS, closed, inner_of, line_tokens
 from .policy_shell_words import program_name
@@ -507,6 +508,8 @@ def _places(found: Sequence[Part], root: Path | None) -> dict[tuple[str, ...], l
         for n, k in enumerate(pipe.stands):
             if isinstance(k, str) or not holds_a_plain_check(found[k]):
                 continue
+            if bare(found[k].words)[:1] == ["eval"]:
+                continue  # its own commands come after it, not its code (TD-5608)
             before, after = tuple(stands[:n]), tuple(stands[n + 1 :])
             place = _Place(found[k], before, after, beyond, folders[k], pipe.background)
             places.setdefault(_of(found[k]), []).append(place)

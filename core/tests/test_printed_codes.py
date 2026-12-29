@@ -90,7 +90,7 @@ def test_two_checks_in_one_line_are_known_by_their_own_codes(tmp_path: Path) -> 
     assert (said.passed, said.failed, said.hidden) == ({LINT}, {NPM}, frozenset())
     assert said.codes == {NPM: 1}
     assert said.failed_with(0) == 1
-    assert said.passed_since == {NPM}
+    assert not said.passed_instead
 
 
 @pytest.mark.parametrize(
@@ -152,13 +152,12 @@ def test_a_check_that_failed_in_the_middle_of_a_line_is_left(tmp_path: Path) -> 
     assert checks.last == "passed"
 
 
-def test_one_that_passed_after_it_leaves_the_failure_open(tmp_path: Path) -> None:
-    """As two calls would: nobody has run the tests since."""
+def test_one_that_passed_after_it_says_nothing_of_the_failure(tmp_path: Path) -> None:
+    """As in ``npm test; npm run lint``, which prints no code (TD-5608)."""
     checks = JobChecks(Session(str(tmp_path)))
     command = 'npm test; echo "t=$?"; npm run lint; echo "l=$?"'
     _ran(checks, tmp_path, command, _output("t=1\nl=0"))
-    assert not checks.failing
-    assert [left.names for left in checks.unsettled] == [{NPM}]
+    assert [left.names for left in checks.failing] == [{NPM}]
     _ran(checks, tmp_path, command, _output("t=0\nl=1"))
     assert [left.names for left in checks.failing] == [{LINT}]
 

@@ -94,6 +94,11 @@ class Part:
     #: The commands of the ``$( … )`` in the texts it is fed, which the shell runs before it
     #: (TD-5605). They are in none of the :func:`parts`: what they print is only text.
     in_text: tuple[str, ...] = ()
+    #: It is a command of a function: a ``return`` there leaves the function (TD-5608).
+    in_function: bool = False
+    #: Nobody can tell from the line what the shell does here: it is an ``eval``, or the
+    #: call of a function whose end can't be told (TD-5608).
+    unclear: bool = False
 
     @property
     def writes(self) -> bool:
@@ -132,6 +137,10 @@ def parts(command: str) -> list[Part] | None:
         if found and not part.words and (first == ["}"] or behind_group):
             # The end of a group, `}` or the `2>&1` after a `)`, is no command.
             last, ends = found[-1], ("}" if first == ["}"] else "") + _brackets(")", gap)
+            if joint == "&" and last.background and first == ["}"]:
+                # `{ npm test & }`: the tests were left running, and not the group (TD-5608).
+                last = Part((), "&", depth=last.depth)
+                found.append(last)
             found[-1] = replace(
                 last,
                 closes=last.closes + ends,

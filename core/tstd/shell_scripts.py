@@ -44,6 +44,8 @@ def with_scripts(found: Sequence[Part]) -> list[Part] | None:
     for part in found:
         words = bare(part.words)
         script = _script(words)
+        if words[:1] == ["eval"]:  # what it runs, runs in this shell, and nobody sees it end
+            part = replace(part, unclear=True)
         if script is None and _reads_its_script(words):
             script = (part.stdin or None) if program_name(words[0]) in SHELLS else None
             if part.source:  # `python3 < check.py` runs what `python3 check.py` does
@@ -104,6 +106,7 @@ def _in_place(shell: Part, inner: Sequence[Part]) -> list[Part]:
             led=limit + place + part.led,
             depth=shell.depth + part.depth,
             background=part.background or shell.background,
+            unclear=part.unclear or shell.unclear,
         )
         for part in inner
     ]

@@ -131,7 +131,7 @@ def line_end(
         # The line went on after the check that failed, and says no more of the rest.
         unread = every - way.did.keys() if way is not None and code else frozenset[int]()
     else:
-        kept, whole_pipe = _with_the_saved_code(found)
+        kept, whole_pipe = _with_the_saved_code(found, every)
         ends = walk(kept, whole_pipe)
         way = ends.zero if code == 0 else ends.fail
         unread = every - {k for k, part in enumerate(kept) if k in every and part is found[k]}
@@ -146,6 +146,15 @@ def line_end(
         unsure=frozenset(k for k in failed if way.other and _PASSED in did.get(k, ())),
         surely=frozenset(k for k, what in did.items() if what == {_FAILED}) - failed,
     )
+
+
+def may_run(
+    found: Sequence[Part], checks: Collection[int], known: Mapping[int, bool]
+) -> frozenset[int]:
+    """Those of *checks* that the line can have come to, with what is *known* of others."""
+    ends = _Walk(found, checks, (), known, whole_pipe=False).line().shut
+    ways = [way for way in (ends.zero, ends.fail) if way is not None]
+    return frozenset(k for way in ways for k, did in way.did.items() if did != {_SKIPPED})
 
 
 def _with_the_collected_code(found: Sequence[Part]) -> list[Part] | None:
@@ -183,7 +192,9 @@ def _sets(word: str, name: str) -> bool:
     return word.partition("=")[0] == name and "=" in word
 
 
-def _with_the_saved_code(found: Sequence[Part]) -> tuple[Sequence[Part], bool]:
+def _with_the_saved_code(
+    found: Sequence[Part], checks: Collection[int]
+) -> tuple[Sequence[Part], bool]:
     """``npm test > log; rc=$?; tail log; exit $rc`` as ``npm test > log; exit $?``.
 
     And whether the code is that of a pipe's first command, not of its last. Where a code
@@ -207,6 +218,11 @@ def _with_the_saved_code(found: Sequence[Part]) -> tuple[Sequence[Part], bool]:
             if not _LAST_CODE.match(value):  # `rc=$?; rc=0` leaves with another code
                 return kept, False
             inside = {n: arm for n, arm in arms[k].items() if n not in arms[-1]}
+            if None in inside.values() and (
+                found[k].joint == "&&"
+                or any(arms[m].get(n, arm) != arm for n, arm in inside.items() for m in checks)
+            ):
+                return found, False  # the last time round may have kept nothing (TD-5608)
             always = not any(inside.values()) and found[k].joint not in ("&&", "||")
             if None in inside.values() or always:
                 if left:
@@ -299,6 +315,26 @@ def _reaches(setter: Sequence[tuple[int, str]], reader: Sequence[tuple[int, str]
     return all(sign != "[" for _, sign in reader[len(setter) :])
 
 
+def into_a_pipe(found: Sequence[Part]) -> frozenset[int]:
+    """The commands that stand in front of a ``|``, by themselves or in a group that does:
+    the line has no code of theirs (TD-5608)."""
+    into: set[int] = set()
+    open_now: list[tuple[str, int]] = []
+    #: Where that began which ended with the command before, for each depth.
+    began: dict[int, int] = {}
+    for k, part in enumerate(found):
+        if part.joint == "|" and part.depth in began:
+            into.update(range(began[part.depth], inner_of(found, k).start))
+        start = k
+        for sign in signs_of(part):
+            if sign in OPENS:
+                open_now.append((sign, k))
+            elif open_now and not (sign == ")" and open_now[-1][0] == "case"):
+                start = min(start, open_now.pop()[1])
+        began[part.depth] = start
+    return frozenset(into)
+
+
 class _Walk:
     """Reads the parts of a line as the shell's own grammar puts them together.
 
@@ -350,7 +386,10 @@ class _Walk:
             if before is not None and (asks := self._asks()) and self._asked < _ASKED_AT_ONCE:
                 if asks == "pipe":
                     behind, self._at, self._by_first = self._at, at, True
-                    ends = self._after(*before, self._chain())
+                    first = self._chain()
+                    if not self._whole_pipe:  # the code that `set -e` sees is the last one's
+                        first = replace(first, fail=None, soft=first.failed)
+                    ends = self._after(*before, first)
                     self._at, self._by_first = behind, False
                 return self._knowing(ends, stops, until)
             before, at = (ends, stops), self._at
@@ -526,8 +565,10 @@ class _Walk:
             self._skip("fi")
             return _join(ran, _follow(None, asked.failed, other))
         # `if [ -f package.json ]; then npm test; fi` is read as having run it, unless it
-        # is known that the question came false.
-        may = then.zero.did if then.zero and asked.zero else ()
+        # is known that the question came false, or it is a check itself (TD-5608).
+        asks = _either(asked.zero, asked.failed) or _Way()  # `if ! npm test`: its 0 has the code
+        checks = any(plainly_a_check(bare(self._found[k].words)) for k in asks.codes)
+        may = then.zero.did if then.zero and asked.zero and not checks else ()
         assumed = _Way({k: frozenset({_PASSED}) for k in may})
         return _join(ran, _follow(None, asked.failed, _Ends(zero=assumed)))
 

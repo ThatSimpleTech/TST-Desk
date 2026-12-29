@@ -76,6 +76,7 @@ _FOR_A_FILE = (("-d",), ("-e",), ("-f",), ("-r",), ("-s",), ("-x",))
 UNREAD_NAME = re.compile(r"[$`*?[~]")
 #: Where the commands of a line that cannot be cut may begin.
 _PIECES = re.compile(r"[;&|\n(){}]+|\b(?:do|then|else)\b")
+_LEAVES_WITH_0 = re.compile(r"\bexit\s+0\b")
 _SHELL_SCRIPT = re.compile(r"\s-\w*c\s+['\"]")
 
 #: The signals that stop a program from outside. Another one is a crash.
@@ -108,9 +109,9 @@ class Reading:
     #: What failed is a guess: the code came from a question on the line.
     guessed: bool = False
     #: The codes of those of *failed* that are known one by one, the first one first, and
-    #: those of them after which another check of the line passed.
+    #: those of them in whose place another check of the line passed.
     codes: Mapping[CheckName, int] = field(default_factory=dict)
-    passed_since: frozenset[CheckName] = frozenset()
+    passed_instead: frozenset[CheckName] = frozenset()
 
     def failed_with(self, code: int) -> int:
         """The code to name for what failed on a line that ended with *code*."""
@@ -126,8 +127,8 @@ class Told:
     failed: Mapping[CheckName, int] = field(default_factory=dict)
     #: These never ran to an end of their own, and why.
     unended: Mapping[CheckName, str] = field(default_factory=dict)
-    #: Those of *failed* after which another check passed.
-    passed_since: frozenset[CheckName] = frozenset()
+    #: Those of *failed* in whose place another check passed: ``npm test || pytest``.
+    passed_instead: frozenset[CheckName] = frozenset()
     #: These never began: the line's code says nothing of them, and they are open only if
     #: nobody knows why the line went past them.
     never: frozenset[CheckName] = frozenset()
@@ -152,7 +153,7 @@ class Told:
             why=whys[0] if unended else said.why,
             guessed=said.guessed and not self.failed,
             codes=self.failed,
-            passed_since=self.passed_since,
+            passed_instead=self.passed_instead,
         )
 
 
@@ -192,6 +193,12 @@ class CheckLine:
     def read(self, code: int | None) -> Reading:
         """What *code* says; None is a run that has not ended."""
         said = self._read(code)
+        if self._unclear():
+            # (What bash makes of the `return` has a code too, so a failure is nobody's.)
+            failed = frozenset[CheckName]() if self._returns() else said.failed
+            hidden = self.names - failed - said.unended
+            guessed = said.guessed and bool(failed)
+            said = replace(said, passed=frozenset(), failed=failed, hidden=hidden, guessed=guessed)
         if self.told is None:
             return said
         said = self.told.over(said)
@@ -243,6 +250,19 @@ class CheckLine:
     def _questions(self, places: Collection[int]) -> frozenset[int]:
         """Those of *places* that only ask: ``[ -f x ]``."""
         return frozenset(k for k in places if (bare(self.found[k].words) or [""])[0] in _QUESTIONS)
+
+    def _unclear(self) -> bool:
+        """Whether nobody can tell from the line what its code speaks for (TD-5608): it has an
+        ``eval``, a ``return`` that no function has, a function whose end can't be told, or a
+        ``trap`` that leaves with 0. Then that code says of none of its checks that it passed."""
+        traps = [" ".join(part.words) for part in self.found if part.words[:1] == ("trap",)]
+        leaves = any(part.words[:2] == ("exit", "0") for part in self.found)
+        trapped = traps and (leaves or any(map(_LEAVES_WITH_0.search, traps)))
+        return bool(trapped) or self._returns() or any(part.unclear for part in self.found)
+
+    def _returns(self) -> bool:
+        """Whether it has a ``return`` outside a function, where bash knows none."""
+        return any(p.words[:1] == ("return",) and not p.in_function for p in self.found)
 
     def _leaves_by_itself(self) -> bool:
         """Whether the line can end with a code that is not one of its commands'."""

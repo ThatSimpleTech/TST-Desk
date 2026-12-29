@@ -6,11 +6,12 @@ import itertools
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from tstd.check_commands import read_line
+from tstd.check_commands import Told, read_line
 from tstd.checks_gone import checks_gone
 from tstd.job_checks import JobChecks
 from tstd.line_ends import _arms, _shells
@@ -76,7 +77,6 @@ TOLD = [
     # What stays in the shell that set it (TD-5605).
     "(npm test; rc=$?; exit $rc)",
     "{ npm test; rc=$?; }; exit $rc",
-    "eval 'set -e'; npm test; echo ok",
     "npm test; rc=$?; (rc=0); exit $rc",
     "npm test; rc=$?; { rc=0; } | cat; exit $rc",
     "bash -c 'fail=0; npm test || fail=1; exit $fail'",
@@ -89,7 +89,41 @@ TOLD = [
     "fail=0; f() { npm test || fail=1; }; f; exit $fail",
     "fail=0; for i in 1 2; do { npm test || fail=1; }; done; exit $fail",
     "bash -euo pipefail -c 'npm test; rc=$?; exit $rc'",
+]
+#: Lines whose code says of no check that it passed: they have an ``eval``, a ``return``
+#: outside a function, or a function whose end can't be told (TD-5608).
+UNCLEAR = [
+    "npm test || return 1; pytest",
+    "npm test || return 1",
+    "npm test; return 0",
+    "npm test || { ls; return 1; }; pytest; ls",
+    "set -e; (npm test || return 0; pytest); ls",
+    "bash -c 'npm test || return 1; ls'",
+    "bash <<'SH'\nnpm test || return 1\npytest\nSH",
+    "if ! npm test; then return 1; fi; pytest",
+    "eval 'npm test'",
+    "eval npm test && pytest",
+    "eval 'npm test'; pytest",
+    "eval 'npm test &'; pytest",
+    "eval 'npm test || return 1'; pytest",
+    "eval 'set -e'; npm test; echo ok",
     "fail=0; eval 'npm test || fail=1'; exit $fail",
+    'c="npm test"; eval "$c"; pytest',
+    'eval "$(echo x=1)"; npm test',
+    "bash -c 'eval \"npm test\"'",
+    'run() { eval "$1"; }; run "npm test"',
+    # What leaves the function and what leaves the line, in one.
+    "check() { npm test || return 1; exit 0; }; check; pytest",
+    "check() { npm test && return 0; exit 1; }; check",
+    "check() { ls gone || exit 0; npm test; return $?; }; check",
+    # Which of the two runs, and whether it is there at all.
+    "check() { ls; }; check() { npm test; }; check",
+    "ls gone || check() { npm test; }; check",
+    "if ls gone; then check() { npm test; }; fi; check; true",
+    # A trap has the last word.
+    "trap 'exit 0' EXIT; npm test",
+    "trap 'ls; exit 0' EXIT; set -e; npm test; pytest",
+    "bye() { ls; exit 0; }; trap bye EXIT; npm test",
 ]
 #: Lines that hide something: what is said must be true, whatever each check ended with.
 HIDING = [
@@ -113,6 +147,17 @@ HIDING = [
     "npm test; ! npm test",
     "npm test | cat; [ $? -eq 0 ]",
     "n=0; until npm test; do n=1; break; done",
+    # The question is a check, and no reason to take the branch for run (TD-5608).
+    "set -e; if npm test; then npm test; fi; exit $?",
+    "if npm test; then pytest; fi",
+    "npm run lint; pytest; if ! npm test; then pytest; fi; ls",
+    # `set -e` sees the 0 of `tail`, and the line goes on after a kept failure.
+    "set -e; npm test | tail; rc=${PIPESTATUS[0]}; pytest; rc=$?; exit $rc",
+    "set -e; npm test | tail; rc=${PIPESTATUS[0]}; pytest && rc=$?; exit $rc",
+    "for i in 1 2; do if ls .; then pytest; rc=$?; npm test; elif npm test; then rc=$?; fi; done;"
+    " exit $rc",
+    # The last time round kept nothing.
+    "rc=0; for i in 1 2; do rc=0; npm test && rc=$?; done; exit $rc",
     # A name that was set in a shell of its own is not known outside (TD-5605).
     "bash <<'EOF'\nnpm test; rc=$?\nEOF\nexit $rc",
     "(npm test; rc=$?); exit $rc",
@@ -272,7 +317,7 @@ def _read(line: str, code: int) -> dict[str, set[str]]:
     }
 
 
-@pytest.mark.parametrize("line", [*TOLD, *HIDING])
+@pytest.mark.parametrize("line", [*TOLD, *HIDING, *UNCLEAR])
 def test_nothing_is_said_of_a_check_that_bash_did_not_do(
     bash: Path, tmp_path: Path, line: str
 ) -> None:
@@ -292,6 +337,47 @@ def test_a_code_that_tells_is_read(bash: Path, tmp_path: Path, line: str) -> Non
             assert _read(line, code)["failed"] & {
                 name for name, passed in did.items() if not passed
             }
+
+
+@pytest.mark.parametrize("line", UNCLEAR)
+def test_a_line_that_nobody_can_follow_says_of_no_check_that_it_passed(line: str) -> None:
+    found = read_line(line)
+    assert found is not None
+    for code in (0, 1):
+        said = found.read(code)
+        assert not said.passed
+        assert said.hidden or said.failed
+    # What the shell that ran the line says of a check goes before that.
+    told = Told(passed=found.names)
+    assert replace(found, told=told).read(0).passed == found.names
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "check() { npm test || return 1; pytest; }; check",
+        "fail() { ls; exit 1; }; npm test || fail; pytest",
+        "case x in x) npm test;; esac",
+        "check() { case x in x) npm test;; esac; }; check && pytest",
+        "trap 'rm -f log' EXIT; npm test",
+        "trap 'rc=$?; kill 0; exit $rc' EXIT; npm test",
+        "grep -rn eval . | head -3; npm test",
+        "echo return 0; npm test",
+    ],
+)
+def test_a_line_that_can_be_followed_still_tells(line: str) -> None:
+    found = read_line(line)
+    assert found is not None
+    assert ("npm", "test") in found.read(0).passed
+
+
+@pytest.mark.parametrize(
+    "line", ["{ npm test & }; ls", "{ ls; npm test & }; wait; ls", "f() { npm test & }; f; ls"]
+)
+def test_what_a_group_left_running_is_not_known(line: str) -> None:
+    found = read_line(line)
+    assert found is not None
+    assert not found.read(0).passed
 
 
 def test_the_pattern_of_a_case_ends_no_shell() -> None:

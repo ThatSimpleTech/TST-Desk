@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from ..goal_end import only_met
@@ -105,6 +106,16 @@ def shell_exit_code(output: str) -> int | None:
 def shell_exit_zero(output: str) -> bool:
     """True only when the shell result reports exit code 0 as its own line."""
     return shell_exit_code(output) == 0
+
+
+def command_met(command: str, output: str, workspace: str | None) -> bool:
+    """Whether a ``$`` command says that its item is met: it ended with 0, and no check that
+    a pipe took the code of failed in it (TD-5608)."""
+    if not shell_exit_zero(output):
+        return False
+    from ..line_codes import failed_into_a_pipe  # its imports lead back here
+
+    return not failed_into_a_pipe(command, 0, output, Path(workspace) if workspace else None)
 
 
 #: A runner's verdict on one item: green, red, or ``None`` when it could
@@ -230,7 +241,8 @@ def make_dod_poller(
         ran.append(("shell", {"command": command}, result))
         if result.status != "success":
             return None, result.output[:_DETAIL_CHARS]
-        return shell_exit_zero(result.output), result.output[:_DETAIL_CHARS]
+        met = command_met(command, result.output, session.workspace_path)
+        return met, result.output[:_DETAIL_CHARS]
 
     async def _ask_worker(item: str) -> tuple[bool | None, str]:
         if ask_worker is None:
