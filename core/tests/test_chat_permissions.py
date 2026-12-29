@@ -238,3 +238,20 @@ async def test_an_unknown_chat_is_an_error(tmp_path: Path) -> None:
         await d.ws.send(json.dumps(frame))
         told = await ask(d.ws, frame, "chat_permissions")
         assert told["code"] == "session_not_found"
+
+
+async def test_a_window_that_opens_a_long_chat_still_hears_it(tmp_path: Path) -> None:
+    """The log keeps the newest events only; the choice may have been long ago."""
+    async with desk(tmp_path / "data") as d:
+        chat = await d.chat(_folder(tmp_path))
+        await d.set(chat, "free")
+        kept = [e for e in chat.event_log.all_events if e.type != "chat_permissions"]
+        chat.event_log._events[:] = kept
+        async with window(d.daemon, ["machines"]) as other:
+            told = await ask(
+                other, {"type": "attach", "session_id": chat.id, "from_seq": 1}, "chat_permissions"
+            )
+        assert told["permissions"] == "free"
+        # Said once: the next window finds it in the log.
+        await d.reopen(chat.id)
+        assert said(chat) == ["free"]

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 
 from .policy import change_approvals, load_approvals
-from .protocol import ChatPermissions, build_error
+from .protocol import ChatPermissions, ChatPermissionsChanged, build_error
 from .workspace_trust import workspace_key
 
 if TYPE_CHECKING:
@@ -83,6 +83,21 @@ def refusal(session: Session, chosen: ChatPermissions, config: ModelConfig) -> s
     else:
         return None
     return build_error(code, why, session_id=session.id, in_reply_to="set_permissions")
+
+
+async def keep_permissions_visible(session: Session) -> None:
+    """Log the choice again when the log window no longer has it, as the goal's is.
+
+    Called as a window attaches: one that finds nothing shows "Ask me", which a
+    long chat that works freely would then say of itself.
+    """
+    if session.permissions == ASK:
+        return
+    if any(isinstance(e, ChatPermissionsChanged) for e in session.event_log.all_events):
+        return
+    await session.event_log.add(
+        ChatPermissionsChanged(session_id=session.id, permissions=session.permissions, seq=1)
+    )
 
 
 def last_choice(data_dir: Path, project: str) -> ChatPermissions:

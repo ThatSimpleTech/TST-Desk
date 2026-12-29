@@ -18,15 +18,19 @@
 	} from '../approval-arming';
 	import Icon from './Icon.svelte';
 	import {
+		ALLOW_TOOL_OFFER,
 		alwaysAllowLabel,
 		alwaysAllowOffer,
 		diffHeadline,
 		isAlwaysAllowable,
 		isDangerous,
+		isToolAllowable,
 		workerLine
 	} from '../approval';
-	import { alwaysAllow, approve, canDecide, deny } from '../approval-store.svelte.js';
+	import { isBridged } from '../bridged-id';
+	import { alwaysAllow, alwaysAllowTool, approve, canDecide, deny } from '../approval-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
+	import { above } from '../chat-permissions.svelte.js';
 	import { machineNameFor } from '../machines.svelte.js';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import type { PendingApproval } from '../approval';
@@ -53,14 +57,19 @@
 
 	let dangerous = $derived(isDangerous(approval));
 	let alwaysAllowable = $derived(isAlwaysAllowable(approval));
+	// TD-5586: from a phone only with the computer's permission, as for the
+	// switch, and never for another computer's chat: neither engine takes it.
+	let toolAllowable = $derived(isToolAllowable(approval) && above().mayFree && !isBridged(approval.sessionId));
 	let ruleLabel = $derived(alwaysAllowLabel(approval));
-	let offer = $derived(alwaysAllowOffer(approval));
+	let offer = $derived(alwaysAllowOffer(approval, toolAllowable));
 	// TD-5015: another computer's call waits for that computer to be reachable.
 	let waiting = $derived(canDecide(approval) ? null : approvalWaitCopy(machineNameFor(approval.sessionId) ?? ''));
 	let note = $state('');
 	// "Always allow" is a scope on the approval, not a third verb: ticking it
-	// turns Approve into the rule-writing form of itself.
-	let remember = $state(false);
+	// turns Approve into the rule-writing form of itself. A tool from outside
+	// has two scopes, this call and the whole tool (TD-5586); one holds.
+	let scope = $state<'call' | 'tool' | null>(null);
+	let remember = $derived((scope === 'call' && alwaysAllowable) || (scope === 'tool' && toolAllowable));
 	let cardEl: HTMLElement | undefined;
 	let arming = $state(newArming());
 	const keys = new KeyHints();
@@ -150,7 +159,8 @@
 	const unseen = new UnseenLines();
 
 	function decide(): void {
-		if (remember && alwaysAllowable) alwaysAllow(approval);
+		if (scope === 'tool' && toolAllowable) alwaysAllowTool(approval);
+		else if (scope === 'call' && alwaysAllowable) alwaysAllow(approval);
 		else approve(approval);
 	}
 
@@ -271,12 +281,24 @@
 					<input
 						data-part="checkbox"
 						type="checkbox"
-						bind:checked={remember}
+						checked={scope === 'call'}
+						onchange={(e) => (scope = e.currentTarget.checked ? 'call' : null)}
 						aria-label={approval.alwaysAllowText ?? `Always allow in this workspace: ${ruleLabel}`}
 					/>
 					<!-- TD-5281: never on a child's card; the daemon proposes no rule for one.
 					     TD-5471: a signed-in site's offer is the daemon's own words. -->
 					<span>{offer}</span>
+				</label>
+			{/if}
+			{#if toolAllowable}
+				<label class="remember" data-part="approval-remember approval-remember-tool check-label" title={`In this workspace: ${approval.toolName}(**) → auto`}>
+					<input
+						data-part="checkbox"
+						type="checkbox"
+						checked={scope === 'tool'}
+						onchange={(e) => (scope = e.currentTarget.checked ? 'tool' : null)}
+					/>
+					<span>{ALLOW_TOOL_OFFER}</span>
 				</label>
 			{/if}
 			<div class="decide" data-part="approval-decide">
@@ -314,7 +336,7 @@
 						onpointerdown={press}
 						onclick={(e) => clicked(e, decide)}
 					>
-						{remember && alwaysAllowable ? 'Always allow' : 'Approve'} {#if keys.named}<kbd data-part="kbd" aria-hidden="true">{chord}</kbd>{/if}
+						{remember ? 'Always allow' : 'Approve'} {#if keys.named}<kbd data-part="kbd" aria-hidden="true">{chord}</kbd>{/if}
 					</button>
 				</div>
 			</div>

@@ -63,6 +63,7 @@
 	import DictationButton from "./DictationButton.svelte";
 	import ModelControls from "./ModelControls.svelte";
 	import SlashPalette from "./SlashPalette.svelte";
+	import WorkFreelyNote from "./WorkFreelyNote.svelte";
 
 	let {
 		disabled = false,
@@ -759,6 +760,7 @@
 			</div>
 		</div>
 	</div>
+	<WorkFreelyNote />
 	{#if pastedPicture !== null}
 		<p class="offer" data-part="composer-offer">
 			<button type="button" data-part="composer-offer-attach link-button" onclick={() => void addFiles(pastedPicture ?? [])}>

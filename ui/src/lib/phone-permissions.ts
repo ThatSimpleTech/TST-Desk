@@ -40,7 +40,7 @@ export const PHONE_PERMISSIONS: PhonePermissionCopy[] = [
 		capability: "approval_switches",
 		title: "Skip approvals",
 		lead:
-			"Allows a paired phone to disable approval prompts for all sessions on this computer.",
+			"Allows a paired phone to disable approval prompts: for all sessions on this computer, for one chat or scheduled job, or for one outside tool.",
 		points: [
 			"Stays on until turned back off, even if the phone is removed.",
 			"Phones can always re-enable approvals without this permission.",

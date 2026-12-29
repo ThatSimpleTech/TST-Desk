@@ -102,6 +102,7 @@ from .chat_permissions import (
     NOT_YET,
     NOT_YET_CODE,
     keep_last_choice,
+    keep_permissions_visible,
     last_choice,
     may_work_freely,
     read_permissions,
@@ -9136,6 +9137,8 @@ class Daemon:
         await keep_goal_visible(session)
         # TD-5123: and the pinned plan, which it shows too.
         await keep_pinned_plan_visible(session)
+        # TD-5586: and that it works freely.
+        await keep_permissions_visible(session)
         # TD-5169: another computer gets the events without service hosts.
         peer = self.ws_server.peer_view(connection)
         hosts = service_hosts(self.config.model_dump()) if peer.machine else frozenset()
