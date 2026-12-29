@@ -13,6 +13,8 @@ Baselines are re-recorded deliberately, never by this suite:
 from __future__ import annotations
 
 import json
+import os
+import runpy
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,7 @@ import pytest
 from tstd import benchmarks
 
 BASELINE_PATH = Path(__file__).parent / "perf_baselines.json"
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "benchmarks.py"
 
 REGRESSION_FACTOR = 3.0
 REGRESSION_SLACK_S = 0.25
@@ -65,3 +68,17 @@ def test_ui_measured_metrics_have_baselines() -> None:
     for metric in benchmarks.UI_MEASURED:
         value = payload["metrics"].get(metric)
         assert isinstance(value, (int, float)), f"{metric} missing — run the UI bench to record"
+
+
+@pytest.mark.shipped_config
+def test_the_script_runs_by_itself_and_leaves_the_persons_folder_alone(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """TD-5605: with no model set up it ended in an error; with one it used the person's."""
+    one = {"first_token_latency": benchmarks.first_token_latency}
+    monkeypatch.setattr(benchmarks, "MEASURERS", one)
+    before = dict(os.environ)
+    assert runpy.run_path(str(SCRIPT))["main"]([]) == 0
+    assert "first_token_latency" in capsys.readouterr().out
+    assert dict(os.environ) == before
+    assert not list(Path(before["HOME"]).iterdir())

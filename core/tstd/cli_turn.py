@@ -52,6 +52,7 @@ from .cli import (
     config_trust_notice,
     fallback_notice,
     folder_trust_notice,
+    gap,
     retract_notice,
     steering_written_notice,
     stop_check_notice,
@@ -209,6 +210,8 @@ class _TurnReader:
     live: LiveText = field(default_factory=LiveText)
     live_response: Any = None
     shown: str = ""
+    # A reply begins: a gap stands between it and the text on the open line (TD-5605).
+    apart: bool = False
     # What the agent said since the app asked whether the message wants the
     # older work, or to do now what it only promised: "Not asked for" and
     # "Nothing to do now" are withdrawn, anything else is a reply.
@@ -250,6 +253,9 @@ class _TurnReader:
     def write(self, text: str) -> None:
         """Reply text for a person or a pipe (text mode)."""
         if text:
+            if self.apart and self.line_open:
+                text = gap(self.shown, text) + text
+            self.apart = False
             sys.stdout.write(text)
             sys.stdout.flush()
             self.line_open = True
@@ -267,6 +273,7 @@ class _TurnReader:
             # The app asks about a step only after a call.
             self.write(self.live.close(asked=bool(self.tool_names)))
             self.live_response = response
+            self.apart = not self.report.continues
         self.write(self.live.feed(str(event.get("delta") or "")))
 
     def release(self) -> None:
@@ -369,6 +376,7 @@ class _TurnReader:
             return None
         if typ == "tool_call":
             self.release()
+            self.apart = True
             self.tool_names[str(event.get("tool_call_id"))] = str(event.get("name") or "tool")
             return None
         if typ == "tool_result":

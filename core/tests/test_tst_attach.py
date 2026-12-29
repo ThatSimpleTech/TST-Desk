@@ -317,3 +317,29 @@ async def test_a_hole_in_the_messages_is_named(capsys: pytest.CaptureFixture[str
         cli.MESSAGES_MISSING,
         "Last.",
     ]
+
+
+async def test_replies_of_one_turn_stand_apart(capsys: pytest.CaptureFixture[str]) -> None:
+    """TD-5605: "Let me look.The total is right." The next one is set below the last."""
+
+    def says(text: str, response: str | None) -> dict[str, Any]:
+        event = {"type": "assistant_delta", "session_id": "s", "delta": text}
+        return {**event, "response_id": response}
+
+    def model(response: str, *, on: bool = False) -> dict[str, Any]:
+        event = {"type": "assistant_model", "session_id": "s", "response_id": response}
+        return {**event, "continues": on}
+
+    call = {"type": "tool_call", "session_id": "s", "tool_call_id": "c", "name": "shell"}
+    ws = _Frames(
+        [
+            *[model("r1"), says("Let me", "r1"), says(" look.", "r1"), call],
+            *[model("r2"), says("The to", "r2"), model("r3", on=True), says("tal is ", "r3")],
+            *[says("right.", "r3"), model("r4"), says("\nGoal: met", "r4")],
+            # An engine that names no responses.
+            *[call, says("One.", None), call, says("Two.", None)],
+        ]
+    )
+    assert await cli._stream_attached(ws, "s") == 0
+    said = "Let me look.\n\nThe total is right.\nGoal: met\n\nOne.\n\nTwo.\n"
+    assert capsys.readouterr().out == said

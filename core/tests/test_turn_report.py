@@ -597,6 +597,32 @@ async def test_the_json_reply_is_the_report(
             [_say("I'll fix it."), _note("promise_asked"), *EDIT, _say(" Fixed.")],
             "I'll fix it. Fixed.\n",
         ),
+        # TD-5605: replies stood against each other without a gap.
+        ([_say("Let me look."), *CHECK, _say(REPORT)], f"Let me look.\n\n{REPORT}\n"),
+        (
+            [_say("Wrote it."), _note("sent_back"), _say("Step 2 too.")],
+            "Wrote it.\n\nStep 2 too.\n",
+        ),
+        (
+            [
+                _say("I'll fix it."),
+                _note("promise_asked"),
+                _say("It is right."),
+                *EDIT,
+                _say("So."),
+            ],
+            "I'll fix it.\n\nIt is.\n\nSo.\n",
+        ),
+        ([_say("One", "r1"), *CHECK, _say("Two", "r1")], "One\n\nTwo\n"),
+        # The second goes on from the first, which was cut at the output cap.
+        (
+            [
+                *[{"type": "assistant_model", "response_id": "r1"}, _say("Top thr", "r1")],
+                {"type": "assistant_model", "response_id": "r2", "continues": True},
+                _say("ee sellers.", "r2"),
+            ],
+            "Top three sellers.\n",
+        ),
     ],
 )
 async def test_text_output_is_the_report(

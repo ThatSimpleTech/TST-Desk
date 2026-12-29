@@ -2,9 +2,14 @@
 
 import asyncio
 import contextlib
+import fcntl
 import json
+import socket
+import termios
+from array import array
+from pathlib import Path
 
-from websockets.asyncio.client import connect
+from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
 from wholejobs import (
@@ -99,6 +104,38 @@ async def hears_that_the_line_is_there(window: Window) -> None:
         await window.until(lambda n=times: heard(n), what, seconds=30, errors=False)  # type: ignore[misc]
 
 
+#: Room for a window that reads nothing, in the kernel. Without a size of its own that room
+#: grows while the window still reads, on some computers to 32 MB: then all that is sent to it
+#: fits in there now and then, and the engine rightly never cuts it off (TD-5605).
+ROOM = 256 * 1024
+
+
+async def asleep_line(port: int) -> ClientConnection:
+    """The line of a window that will read its hello and nothing more."""
+    end = socket.socket()
+    end.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, ROOM)
+    end.setblocking(False)
+    await asyncio.get_running_loop().sock_connect(end, ("127.0.0.1", port))
+    address = f"ws://127.0.0.1:{port}"
+    return await connect(address, sock=end, compression=None, max_size=None, max_queue=1)
+
+
+def where_it_waits(line: ClientConnection) -> str:
+    """For a red job: where what was sent to *line*, which reads nothing, is now."""
+    end = line.transport.get_extra_info("socket")
+    if end is None or end.fileno() < 0:
+        return "its line is closed"
+    unread, own = array("i", [0]), end.getsockname()[1]
+    fcntl.ioctl(end.fileno(), termios.FIONREAD, unread)
+    room = end.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+    said = f"{unread[0]} bytes in its socket, which has room for {room}"
+    for row in Path("/proc/net/tcp").read_text(encoding="ascii").splitlines()[1:]:
+        columns = row.split()
+        if int(columns[2].rpartition(":")[2], 16) == own:  # the engine's end of the line
+            said += f", {int(columns[4].partition(':')[0], 16)} in the engine's socket"
+    return f"{len(line.recv_messages.frames)} messages in the window, {said}"
+
+
 @job(
     "A window that stops reading holds up nobody; when it reads again it has every message.",
     long=True,
@@ -125,27 +162,29 @@ async def window_that_stops_reading(j: Job) -> None:
     # What is sent to all windows does not wait for one that reads nothing. When too much has
     # gathered for it, it is cut off and told to come again. How much of it still came through
     # depends on the computer, so this line is none of the job's windows and not recorded.
-    address = f"ws://127.0.0.1:{j.engine.port}"
-    async with connect(address, compression=None, max_size=None, max_queue=1) as asleep:
+    async with await asleep_line(j.engine.port) as asleep:
         await asleep.send(json.dumps({"type": "hello", "token": j.engine.token, "version": 1}))
         await asleep.recv()
         await window.ask("set_workspace_pin", "setup_state", path="/" + "z" * 2**21, pinned=True)
-        # The first 4 to 10 MB wait where the engine does not see them, in the kernel, so there has
-        # to be much more than the engine lets wait itself.
+        # Up to 4 MB wait in the window and about as many in the kernel, where the engine does not
+        # see them, so there has to be much more than the engine lets wait itself.
         for i in range(20):
             on = i % 2 == 0
             await window.ask("set_skip_all_approvals", "setup_state", enabled=on)
         await window.ask("set_workspace_pin", "setup_state", path="/" + "z" * 2**21, pinned=False)
+        waits = where_it_waits(asleep)
         with contextlib.suppress(ConnectionClosed, TimeoutError):
             async with asyncio.timeout(20):
                 async for _ in asleep:
                     pass
         # 1013 is said to it; one that does not even hear that within a second is just cut off.
-        true(asleep.close_code in (1013, 1006), "a window that reads nothing is never cut off")
+        ended = f"it ended with {asleep.close_code}, and before it was read there were {waits}"
+        cut_off = asleep.close_code in (1013, 1006)
+        true(cut_off, f"a window that reads nothing is never cut off: {ended}")
     await pings
     # Nor does such a window hold up the end: the engine has five seconds for all of it, and gives
     # back something else than 0 when it needs more.
-    async with connect(address, compression=None, max_size=None, max_queue=1) as asleep:
+    async with await asleep_line(j.engine.port) as asleep:
         await asleep.send(json.dumps({"type": "hello", "token": j.engine.token, "version": 1}))
         await asleep.recv()
         for on in (True, False):

@@ -72,7 +72,8 @@ class TurnReport:
         self._promised: _Reply | None = None
         self._speaking = False
         self._response: str | None = None
-        self._continues = False
+        #: This response goes on from one that was cut at the output cap.
+        self.continues = False
         self._unrun = False  # a call came back for want of a goal
 
     def begin_again(self) -> None:
@@ -89,8 +90,8 @@ class TurnReport:
         if kind == "assistant_delta":
             self._say(get("response_id"), str(get("delta") or ""))
         elif kind == "assistant_model":
-            self._continues = bool(get("continues"))
-            if not self._continues:
+            self.continues = bool(get("continues"))
+            if not self.continues:
                 self._message = None
         elif kind == "assistant_retract":
             self._withdraw(str(get("response_id")), again=get("reason") == "nothing_new")
@@ -122,12 +123,12 @@ class TurnReport:
         """Text ends a reply where another response begins, unless that one goes on
         from a reply cut at the output cap. A line of the daemon's own has no id."""
         other = response is not None and response != self._response
-        if not self._speaking and not self._continues:
+        if not self._speaking and not self.continues:
             self._run = len(self._replies)
         if (
             self._message is None
-            or not (self._speaking or self._continues)
-            or (other and not self._continues)
+            or not (self._speaking or self.continues)
+            or (other and not self.continues)
         ):
             self._message = _Reply(self.noted, self._goal_asked)
             self._replies.append(self._message)

@@ -318,9 +318,7 @@ from .model_vision import (
 from .net_log import name_hosts as name_log_hosts
 from .notify.discord import schedule as schedule_discord_notify
 from .notify.ntfy import schedule as schedule_ntfy_notify
-from .notify.ntfy import send as send_ntfy_notify
 from .notify.slack import schedule as schedule_slack_notify
-from .notify.slack import send as send_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
 from .ollama import OllamaServer, Settled, settle_window, tier_changes
 from .own_files import leave_out_old_log
@@ -5153,18 +5151,6 @@ class Daemon:
             await self._settle_worktree(result.session_id)
         return result
 
-    async def _send_scheduled_notify(self, channel: DeliverTo, summary: str) -> None:
-        """Deliver a scheduled summary to slack or ntfy (TD-3807).
-
-        Both modules are already no-ops when their channel is disabled or
-        its secret is missing, and neither raises, so this does not guard
-        again — it only routes.
-        """
-        if channel == "slack":
-            await send_slack_notify(self.config, summary)
-        elif channel == "ntfy":
-            await send_ntfy_notify(self.config, summary)
-
     async def _deliver_to_window(self, summary: str) -> None:
         """Window delivery: the run receipt is the delivery (TD-3807).
 
@@ -5208,6 +5194,11 @@ class Daemon:
         live = self.session_registry.get(session_id) if isinstance(session_id, str) else None
         told: str | None = None
         to_summarize = False
+        # Read before the write below too: a job's run is over for its runner as soon as
+        # the turn is, and an ending that its report tells was mailed as well (TD-5605).
+        charter = live is not None and live.autonomy
+        unattended = charter or (live is not None and live.scheduled_run)
+        quiet_round_open = live is not None and live.quiet_round_open
         if live is not None and isinstance(event, TurnComplete):
             # Before the write below: the turn counts as over already, and who
             # waited for it goes on during the write.
@@ -5314,12 +5305,12 @@ class Daemon:
         task = schedule_email_alert(
             self.config,
             event,
-            unattended=waiting is not None and (waiting.scheduled_run or waiting.autonomy),
-            charter=waiting is not None and waiting.autonomy,
+            unattended=unattended,
+            charter=charter,
             log=waiting.event_log.all_events
             if waiting is not None and isinstance(event, TurnComplete)
             else (),
-            quiet_round_open=waiting is not None and waiting.quiet_round_open,
+            quiet_round_open=quiet_round_open,
         )
         if task is not None:
             self._tasks.append(task)
