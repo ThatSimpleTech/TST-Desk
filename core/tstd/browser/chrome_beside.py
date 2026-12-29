@@ -11,6 +11,7 @@ import contextlib
 from typing import TYPE_CHECKING, Any
 
 from .chrome_downloads import downloads_folder, keep_download
+from .chrome_errors import TEXT_CAP
 
 if TYPE_CHECKING:
     from .chrome_page import ChromePage
@@ -21,6 +22,8 @@ SAVE_BEGINS_S = 0.5
 POPUP_ADDRESS_LOOKS = 10
 #: Downloads one page lists, as TST Desk's own browser.
 DOWNLOADS_KEPT = 20
+#: Different notes kept between two calls; a page can show a dialog every second.
+NOTES_KEPT = 20
 #: The address of a tab that has none yet.
 NOWHERE = ("", "about:blank")
 
@@ -30,17 +33,29 @@ class Beside:
 
     def __init__(self, page: ChromePage) -> None:
         self._page = page
-        self.notes: list[str] = []
+        #: What there is to tell, and how often it happened.
+        self._notes: dict[str, int] = {}
+        self._left_out = 0
         self.downloads: list[str] = []
         #: How many files it has begun to save.
         self.begun = 0
         self._saving: dict[str, str] = {}
         self._popups: dict[str, str] = {}
 
+    def note(self, text: str) -> None:
+        """Keep *text* for the next answer; the same once more is only counted."""
+        if text not in self._notes and len(self._notes) >= NOTES_KEPT:
+            self._left_out += 1
+        else:
+            self._notes[text] = self._notes.get(text, 0) + 1
+
     def take_notes(self) -> list[str]:
         """What there is to tell since the last time."""
-        notes, self.notes = self.notes, []
-        return notes
+        told = [f"{text} ({n} times)" if n > 1 else text for text, n in self._notes.items()]
+        if self._left_out:
+            told.append(f"{self._left_out} more notes of this kind were left out.")
+        self._notes, self._left_out = {}, 0
+        return told
 
     # -- dialogs -----------------------------------------------------------
 
@@ -51,7 +66,7 @@ class Beside:
         self._page.post("Page.handleJavaScriptDialog", {"accept": agree})
         if kind != "beforeunload":
             done = "It was closed." if agree else "It was answered with Cancel."
-            self.notes.append(f"The page showed a dialog ({kind}): {params.get('message')} {done}")
+            self.note(f"The page showed a dialog ({kind}): {_cut(params.get('message'))} {done}")
 
     # -- files -------------------------------------------------------------
 
@@ -66,7 +81,7 @@ class Beside:
             return
         name = self._saving[number]
         if state == "canceled":
-            self._saved(number, f"The page began to save a file and broke off: {name}")
+            self._saved(number, f"The page began to save a file and broke off: {_cut(name)}")
             return
 
         run = self._page.run
@@ -77,7 +92,8 @@ class Beside:
                 folder = await asyncio.to_thread(downloads_folder)
                 kept = await asyncio.to_thread(keep_download, saved, name, folder)
             except OSError as exc:
-                self._saved(number, f"The page saved {name}, which was not kept: {exc.strerror}")
+                why = f"which was not kept: {exc.strerror}"
+                self._saved(number, f"The page saved {_cut(name)}, {why}")
                 return
             self.downloads = [*self.downloads, str(kept)][-DOWNLOADS_KEPT:]
             self._saved(number, f"The page saved a file: {kept}")
@@ -86,7 +102,7 @@ class Beside:
 
     def _saved(self, number: str, note: str) -> None:
         del self._saving[number]
-        self.notes.append(note)
+        self.note(note)
         self._page.changed.set()
 
     async def saves_instead(self, begun: int) -> bool:
@@ -118,9 +134,15 @@ class Beside:
         pipe.post("Target.closeTarget", {"targetId": target})
         pipe.post("Target.activateTarget", {"targetId": self._page.front})
         if address in NOWHERE:
-            self.notes.append("The page opened another, empty window, which was closed.")
+            self.note("The page opened another, empty window, which was closed.")
             return
-        self.notes.append(
-            f"The page opened another tab, which was closed: {self._page.short(address)}. "
+        self.note(
+            f"The page opened another tab, which was closed: {_cut(self._page.short(address))}. "
             "Open that address to look at it."
         )
+
+
+def _cut(text: object) -> str:
+    """What a page wrote, as much of it as a note holds."""
+    whole = str(text)
+    return whole if len(whole) <= TEXT_CAP else f"{whole[:TEXT_CAP]}\u2026 ({len(whole)} letters)"

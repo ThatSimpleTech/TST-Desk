@@ -56,6 +56,9 @@ class PageErrors:
         self.dropped = 0
         #: The window size the page has now, for the entries to come.
         self.size = ""
+        #: The address the page itself was asked for last. Where none came, Chrome
+        #: shows a page of its own and gives that one's address instead.
+        self.document = ""
 
     def take(self) -> tuple[list[PageError], int]:
         """All since the last time, and how many more different ones there were."""
@@ -116,6 +119,8 @@ class PageErrors:
         if entry.get("source") != "network":
             self.add("other", text, self._place(entry))
             return
+        if address.startswith("chrome-error:"):
+            address = self.document or address
         if address.split("?")[0].endswith("/favicon.ico"):
             return  # Chrome asks for it by itself; no page needs one
         status = _STATUS.search(text)
@@ -143,6 +148,10 @@ def exception_text(details: dict[str, Any]) -> str:
     """The first line of a mistake: "TypeError: x is not a function"."""
     thrown = details.get("exception") or {}
     said = thrown.get("description") or thrown.get("value")
+    if not said and thrown.get("type") in ("undefined", "object", "string"):
+        # What was thrown is all there is to tell: it carries no message.
+        what = {"undefined": "undefined", "object": "null", "string": "an empty text"}
+        said = f"{what[thrown['type']]} was thrown"
     text = str(said if said is not None else details.get("text") or "an error").split("\n")[0]
     # "Uncaught (in promise)" says that nobody waited for it, which is news.
     return f"{text} (in a promise)" if "in promise" in str(details.get("text")) else text

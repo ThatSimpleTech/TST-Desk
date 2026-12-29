@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
@@ -403,11 +404,15 @@ async def test_two_folders_of_one_name_have_two_addresses(
         (tmp_path / part / "site" / "index.html").write_text("x")
         await tab.check(f"{tmp_path / part / 'site' / 'index.html'}?level=2#top")
     assert bench.opened() == [
-        "http://site.localhost/index.html?level=2#top",
-        "http://site-2.localhost/index.html?level=2#top",
+        "http://site.tst-desk.localhost/index.html?level=2#top",
+        "http://site-2.tst-desk.localhost/index.html?level=2#top",
     ]
     patterns = {p["urlPattern"] for p in bench.asked("Fetch.enable")[-1]["patterns"]}
-    assert patterns == {"http://site.localhost/*", "http://site-2.localhost/*", "file:*"}
+    assert patterns == {
+        "http://site.tst-desk.localhost/*",
+        "http://site-2.tst-desk.localhost/*",
+        "file:*",
+    }
 
 
 # -- when it goes wrong --------------------------------------------------------
@@ -444,6 +449,160 @@ async def test_a_page_that_never_loads(tab: ChromeTab) -> None:
     )
     assert result.broke_off == "The time was up (0.3 s) while opening the page at 390x844."
     assert "Not looked at: 390x844, 800x600." in result.notes
+
+
+async def test_a_part_that_never_comes_doesnt_hold_up_the_rest(tab: ChromeTab) -> None:
+    await look(tab)  # the start of the browser isn't part of the time below
+    result = await tab.check(
+        "http://waits.test/",
+        steps=[step_from({"run": "1"}), step_from({"picture": True})],
+        sizes=[size_from("390x844"), size_from("800x600")],
+        timeout_s=3,
+    )
+    assert result.ok, result
+    assert [len(seen.pictures) for seen in result.sizes] == [1, 1]
+    for note in result.notes:
+        assert note.startswith("The page had not finished loading after ")
+        # What a page fetches by itself doesn't keep it from being loaded.
+        assert "Still missing: http://waits.test/pic.png." in note
+    assert result.notes
+    # Known by now: the next call doesn't wait for it once more.
+    again = await tab.check(None, steps=[step_from({"run": "1"})] * 3, timeout_s=3)
+    assert again.ok and again.notes == []
+
+
+async def test_nothing_new_for_a_while_is_enough(
+    tab: ChromeTab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tstd.browser.chrome_page.QUIET_S", 0.2, raising=False)
+    began = time.monotonic()
+    assert (await tab.check("http://waits.test/", timeout_s=30)).ok
+    assert time.monotonic() - began < 10
+
+
+async def test_a_page_that_no_longer_answers_is_closed(
+    bench: Bench, tab: ChromeTab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chrome_check, "LAST_PICTURE_S", 0.2)
+    other = tab._browser.tab("chat-2")
+    await look(other)
+    result = await look(tab, {"run": "deaf()"}, timeout_s=1)
+    assert "The page no longer answered and was closed." in result.notes
+    await until(lambda: len(bench.asked("Target.disposeBrowserContext")) == 1)
+    with pytest.raises(BrowserError, match="no page open"):
+        await tab.check(None)
+    assert (await look(tab)).ok
+    assert (await other.check(None)).ok
+    assert len(bench.starts()) == 1  # the browser itself answers, and stays
+
+
+def _pid(bench: Bench) -> int:
+    return int([line["pid"] for line in bench.told() if "pid" in line][-1])
+
+
+async def test_a_browser_that_hangs_is_replaced_for_every_chat(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chrome, "ANSWERS_WITHIN_S", 0.3, raising=False)
+    monkeypatch.setattr(chrome_check, "LAST_PICTURE_S", 0.2)
+    browser = bench.browser()
+    tab, other = browser.tab("chat-1"), browser.tab("chat-2")
+    await look(tab)
+    await look(other)
+    pid = _pid(bench)
+    os.kill(pid, signal.SIGSTOP)
+    result = await look(tab, timeout_s=0.3)
+    assert "The page no longer answered and was closed." in result.notes
+    # The next call waits until that is settled, and gets a browser that works.
+    assert (await look(tab, timeout_s=8)).ok
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    seen = await look(other)
+    assert seen.ok
+    assert seen.notes == ["The browser no longer answered and was ended. A new one was started."]
+    assert len(bench.starts()) == 2
+
+
+@pytest.mark.parametrize("address", ["http://a.test/", "http://hangs.test/"])
+async def test_whoever_waits_is_told_at_once_that_the_browser_went(
+    bench: Bench, address: str
+) -> None:
+    browser = bench.browser()
+    tab, other = browser.tab("chat-1"), browser.tab("chat-2")
+    await look(other)
+    looking = asyncio.create_task(tab.check(address, steps=[step_from({"wait": 20_000})]))
+    await until(lambda: address in bench.opened())
+    await asyncio.sleep(0.2)
+    os.kill(_pid(bench), signal.SIGKILL)
+    result = await asyncio.wait_for(looking, 5)
+    went = "It was ended from outside or crashed (SIGKILL)."
+    assert result.broke_off == f"The browser ended. {went}"
+    # This chat knows why, the other one doesn't yet.
+    assert (await look(tab)).notes == ["The browser had ended by itself. A new one was started."]
+    assert (await look(other)).notes == [
+        f"The browser had ended by itself. {went} A new one was started."
+    ]
+
+
+async def test_an_older_wait_doesnt_report_a_browser_that_went_as_done(
+    bench: Bench, tab: ChromeTab
+) -> None:
+    await tab.navigate(WEB)
+    waiting = asyncio.create_task(tab.wait(20_000))
+    await asyncio.sleep(0.2)
+    os.kill(_pid(bench), signal.SIGKILL)
+    with pytest.raises(BrowserError) as refused:
+        await asyncio.wait_for(waiting, 5)
+    assert refused.value.code == "driver_crash"
+
+
+async def test_a_dying_browsers_daily_chatter_is_left_out(bench: Bench) -> None:
+    line = "[7:7:1228/200000.1:ERROR:dbus/bus.cc:405] Failed to connect to the bus: no address\n"
+    fatal = "[7:7:1228/200001.1:FATAL:chrome/x.cc:9] It ran out of paper.\n"
+    tab = bench.browser(chatters=line * 30).tab("chat-1")
+    assert (await tab.check("http://dies.test/")).broke_off == (
+        "The browser ended. Its exit code was 3."
+    )
+    tab = bench.browser(chatters=line * 30 + fatal + line).tab("chat-1")
+    assert (await tab.check("http://dies.test/")).broke_off == (
+        "The browser ended. Its exit code was 3. It said: It ran out of paper."
+    )
+
+
+async def test_the_end_doesnt_wait_for_what_never_ends(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tstd.browser.chrome_pipe.END_WITHIN_S", 0.3)
+    browser = bench.browser()
+    await look(browser.tab("chat-1"))
+    browser.keep(asyncio.sleep(3600))
+    await asyncio.wait_for(browser.aclose(), 5)
+
+
+async def test_a_picture_chrome_cant_draw(bench: Bench) -> None:
+    tab = bench.browser(no_picture=True).tab("chat-1")
+    result = await look(tab, {"picture": True}, {"run": "1"}, sizes=[size_from("99999x99999")])
+    assert how(result) == [
+        (False, "Chrome could not draw a picture of 99999x99999."),
+        (False, "not done after step 1"),
+    ]
+    assert result.broke_off == ""
+
+
+async def test_the_last_pages_late_errors_arent_the_next_ones(tab: ChromeTab) -> None:
+    await look(tab)
+    assert tab._page is not None
+    late = {"source": "network", "level": "error", "url": "http://b.test/auth", "text": "401"}
+    tab._page.errors.on_event("Log.entryAdded", {"entry": late})
+    assert (await look(tab)).errors == []
+    tab._page.errors.on_event("Log.entryAdded", {"entry": late})
+    assert len((await tab.check(None)).errors) == 1  # going on with that page, they are news
+
+
+async def test_the_files_of_a_project_are_never_an_old_copy(bench: Bench, tab: ChromeTab) -> None:
+    await look(tab)
+    assert bench.asked("Network.setCacheDisabled") == [{"cacheDisabled": True}]
+    assert bench.asked("Network.setBypassServiceWorker") == [{"bypass": True}]
 
 
 async def test_stop_in_an_endless_script_closes_the_page(bench: Bench) -> None:
@@ -516,3 +675,15 @@ async def test_the_older_tools_have_the_side_panels_errors(
 def test_a_tab_needs_a_chats_id(bench: Bench) -> None:
     with pytest.raises(BrowserError):
         bench.browser().tab("../x")
+
+
+async def test_the_older_click_is_a_tap_on_a_phone(bench: Bench, tab: ChromeTab) -> None:
+    await look(tab, sizes=[size_from("390x844")])
+    await tab.click(5, 6)
+    assert [tap["type"] for tap in bench.asked("Input.dispatchTouchEvent")] == [
+        "touchStart",
+        "touchEnd",
+    ]
+    await look(tab, sizes=[size_from("800x600")])
+    await tab.click(5, 6)
+    assert len(bench.asked("Input.dispatchTouchEvent")) == 2

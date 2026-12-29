@@ -24527,12 +24527,34 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - A chat's empty tab is in the chat's own jar for cookies. One of another jar lies in another window: the page behind
   it kept drawing (measured: 60 pictures a second, as in front).
 - Before a page is opened again, the tab goes to the empty page while it is still covered. Brought to the front first,
-  the old page drew once more: a heavy 3D page held up the next one by ten seconds. Other option: a new tab each
-  time. Then a login kept in `sessionStorage` would be gone after every call.
+  the old page draws once more: a heavy 3D page opened again took 8.4 seconds instead of 1.1 (measured; two of four
+  such pages gained nothing). Other option: a new tab each time. Then a login kept in `sessionStorage` would be gone
+  after every call.
 - Files are handed to the page by the driver (`Fetch`), not by a small server. A server needs a port that others can
   read from too, and a page opened as `file://` can't load modules. The price: a file over 70 MB can't be handed over,
   because Chrome closes the pipe at a message over 100 MB. Films come in parts of 4 MB and have no such end.
 - A page may not read `file://` at all, only what its address gives it.
+- **What that costs, open for the owner:** every script of such a page can read every file of its folder, `.env`,
+  `.git` and `.ssh` too, and send it to any address. Chrome's own `file://` allows neither. `browser_navigate` gives
+  a page the whole workspace, and for a file outside it the whole folder around that file, though the person said yes
+  to one file. A shell in the sandbox doesn't see `~/.ssh` even when the workspace is the home folder; a page does.
+  Other options: not to hand out names that begin with a dot, or no net for a page from the disk.
+- The made-up addresses end in `.tst-desk.localhost`, and a flag makes every name below it unknown. Chrome sends some
+  requests without asking the driver: a service worker's update, a page fetched ahead, a socket. With plain
+  `<name>.localhost` they reached whatever listens at port 80. Other option: the flag for all of `*.localhost`. Then
+  a server of the person's own at `http://shop.localhost/` couldn't be opened.
+- A page from the disk may talk to servers on this computer. Chrome asks the person about that, and without a window
+  only refuses, so a page that asks its own server for data came out empty. The price: any script in such a page can
+  ask any server on this computer.
+- A service worker is installed and runs, but the page is loaded past it, as past the cache: its copy of a file the
+  agent has just changed would be the old one. The price: whether a page works without the net can't be tried here.
+- A part of a page that never comes doesn't hold up the call: after 10 seconds without news, or when half of the time
+  is used up, the steps begin, and a note names what is missing. Other option: 30 seconds in any case, as the older
+  tools wait. A long download would then be cut short, and every page with one dead address would take that long.
+- When a call's time is up, a script without end is stopped in the page and in its frames, not in its workers: one of
+  them may be in the middle of its proper work. The price: a worker in an endless loop goes on until the page closes.
+- A browser that doesn't answer for 10 seconds, asked when a call's time is up, is ended with the pages of all chats.
+  Other option: wait for the last page to close. Then every call of every chat would run into its time.
 - The kinds of files are written down here. The computer's own list isn't asked: on Windows it can say that
   JavaScript is plain text, and then no module runs.
 - Every dialog of a page is answered at once, or it would hold the page: `alert` is closed, `confirm` and `prompt` get

@@ -109,13 +109,18 @@ class CheckRun:
         #: What is being done now, for the message when the time is up.
         self.doing = "getting the browser ready"
         self._at: StepResult | None = None
+        #: How many pages it had asked for before.
+        self._documents = 0
 
     async def walk(self, page: ChromePage) -> None:
         """All of it. What was seen is in ``result`` even when this is cut off."""
+        self._documents = page.documents
         for size in self.sizes:
             if self.place is not None:
                 page.cover()
                 await page.leave()
+                if not self.result.sizes:
+                    page.errors.take()  # the last page's, come after its call had ended
             await page.to_front()
             await page.resize(size.width, size.height)
             self.tab.size = size
@@ -130,7 +135,7 @@ class CheckRun:
     async def _open(self, page: ChromePage, place: Place, size: Size) -> bool:
         self.doing = f"opening the page at {size}"
         address = await self.tab.address_of(page, place)
-        if error := await page.goto(address):
+        if error := await page.goto(address, self.until):
             self.result.address = address
             self.result.not_opened = _plain(error, page)
         elif page.status >= HTTPStatus.BAD_REQUEST:
@@ -163,13 +168,16 @@ class CheckRun:
         last = max((p.step or 0 for p in seen.pictures), default=0)
         if not self.steps or wrong > last:
             self.doing = f"taking the picture at {seen.size}"
-            seen.pictures.append(Picture(await page.picture(), seen.size))
+            try:
+                seen.pictures.append(Picture(await page.picture(), seen.size))
+            except BrowserError as exc:
+                page.beside.note(exc.message)
 
     async def _do(self, page: ChromePage, seen: SizeResult, result: StepResult) -> None:
         kind, value = result.step.kind, result.step.value
         if kind == "click":
             result.message = await self._click(page, value, seen.size.phone)
-            await page.loaded()
+            await page.loaded(self.until)
         elif kind == "type":
             if not await page.call(FOCUSED_FN):
                 result.message = "no field had the focus (click it first); the page got the keys"
@@ -177,22 +185,27 @@ class CheckRun:
         elif kind == "key":
             key, held = parse_key(value)
             await page.strike(key_events(key, held))
-            await page.loaded()
+            await page.loaded(self.until)
         elif kind == "scroll":
             await self._scroll(page, value, result)
         elif kind == "wait":
             await self._wait(page, value)
         elif kind == "picture":
             whole = value == "page"
-            png = await page.picture(whole)
-            seen.pictures.append(Picture(png, seen.size, result.number, whole))
+            png, left_out = await page.whole_picture() if whole else (await page.picture(), 0)
+            seen.pictures.append(Picture(png, seen.size, result.number, whole, left_out))
+            if left_out:
+                result.message = (
+                    f"the page is higher than Chrome can draw: {left_out} pixels at its lower end "
+                    "are missing (scroll there and take a picture of the window)"
+                )
         else:
             given = await self._run(page, value)
             result.value, result.text = given.json, given.text
             if kind == "expect":
                 result.ok = given.true
             else:
-                await page.loaded_again()
+                await page.loaded_again(self.until)
 
     async def _run(self, page: ChromePage, code: str) -> Value:
         try:
@@ -247,7 +260,7 @@ class CheckRun:
             except ScriptFailed as exc:
                 problem = f" As code it says: {exc}"
             except Refused:
-                await page.loaded()  # it went on to another page meanwhile
+                await page.loaded(self.until)  # it went on to another page meanwhile
             self.doing = (
                 f"waiting for {value!r}: nothing matches it as a selector and it isn't true "
                 f"as code.{problem}"
@@ -259,13 +272,23 @@ class CheckRun:
         seen.content_width, seen.content_height = int(told["width"]), int(told["height"])
         self.result.address, self.result.title = str(told["url"]), str(told["title"])
         if self.result.address.startswith("chrome-error:"):
-            self.result.not_opened = "The page of the last call had not opened."
+            # Chrome's own page about it; which one was asked for is known here only.
+            self.result.address = page.errors.document or self.result.address
+            short = page.short(self.result.address)
+            if page.documents == self._documents:
+                self.result.not_opened = (
+                    f"The page of the last call had not opened ({short}); nothing else was opened."
+                )
+            elif not self.result.not_opened:
+                why = page.failure or "net::ERR_HTTP_RESPONSE_CODE_FAILURE"
+                self.result.not_opened = f"The page went on to {short}. {_plain(why, page)}"
 
     # -- when it doesn't end by itself -------------------------------------
 
     async def time_is_up(self, page: ChromePage | None, seconds: float) -> bool:
         """Say what it was busy with and look once more; whether the page still answers."""
-        self.broke_off(f"The time was up ({seconds:g} s) while {self.doing}")
+        missing = f" (still missing: {page.missing})" if page is not None and page.missing else ""
+        self.broke_off(f"The time was up ({seconds:g} s) while {self.doing}{missing}")
         if page is None:
             return True
         page.stop_script()
@@ -277,6 +300,8 @@ class CheckRun:
                 await page.to_front()
                 seen.pictures.append(Picture(await page.picture(), seen.size))
                 await self._measure(page, seen)
+        except BrowserError as exc:
+            page.beside.note(exc.message)
         except (TimeoutError, ScriptFailed, Refused, PageGone, PipeClosed):
             self.result.notes.append("The page no longer answered and was closed.")
             return False
@@ -328,6 +353,7 @@ def _plain(error: str, page: ChromePage) -> str:
         "net::ERR_NAME_NOT_RESOLVED": "there is no such name on the net.",
         "net::ERR_INTERNET_DISCONNECTED": "this computer has no connection to the net.",
         "net::ERR_CONNECTION_TIMED_OUT": "nobody answered in time.",
+        "net::ERR_INVALID_AUTH_CREDENTIALS": "its server wants a name and a password.",
         "net::ERR_ACCESS_DENIED": "the browser may not read it.",
         "net::ERR_UNSAFE_PORT": "Chrome never opens this port. Give the server another one.",
         "net::ERR_ABORTED": "no page came back, or the browser doesn't open such addresses.",

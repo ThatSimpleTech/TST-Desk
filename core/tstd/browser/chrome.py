@@ -4,7 +4,8 @@ One browser for the whole engine, started when it is first needed and ended
 with its last page; a page for each chat, with cookies of its own. Nothing of
 the person's browser is used but its program: the profile is empty and thrown
 away. Every call ends with an empty tab in front, so a page that is left open
-costs next to nothing.
+draws nothing. Its scripts and workers go on until it is closed: one in an
+endless loop keeps a processor busy that long.
 """
 
 from __future__ import annotations
@@ -19,11 +20,12 @@ from pathlib import Path
 from typing import Any
 
 from ..logging import get_logger
+from . import chrome_pipe
 from .chrome_code import ScriptFailed
 from .chrome_files import LocalSite
 from .chrome_find import Found, find_browser, version_of
-from .chrome_page import ChromePage, PageGone
-from .chrome_pipe import ChromePipe, PipeClosed, Refused
+from .chrome_page import ChromePage, PageGone, Running
+from .chrome_pipe import ChromePipe, PipeClosed, Refused, reason_in
 from .chrome_scripts import RENDERER_FN
 from .chrome_start import (
     START_WITHIN_S,
@@ -45,6 +47,9 @@ log = get_logger("tstd.browser")
 
 #: How long the answer to "is there a browser" is kept.
 FOUND_FOR_S = 30.0
+#: How long a browser may take to say its version, asked when the time of a call
+#: is up. One that doesn't hangs as a whole, and is ended.
+ANSWERS_WITHIN_S = 10.0
 
 #: What a browser says that can't start here at all, now or later.
 _NEVER = {
@@ -76,9 +81,11 @@ class _Run:
         #: Whether a graphics card draws; None until it was asked.
         self.by_card: bool | None = None
         self.pages: set[ChromePage] = set()
+        #: Going on while it is asked whether it still answers.
+        self.doubt: asyncio.Task[None] | None = None
         self._routes: dict[str, ChromePage] = {}
-        self._keep = browser.keep
-        pipe.listen(self._on_event)
+        self._browser = browser
+        pipe.listen(self._on_event, lambda gone: browser.lose(self, str(gone)))
 
     def route(self, session: str, page: ChromePage | None) -> None:
         if page is None:
@@ -86,8 +93,8 @@ class _Run:
         else:
             self._routes[session] = page
 
-    def keep(self, work: Coroutine[Any, Any, None]) -> None:
-        self._keep(work)
+    def keep(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        return self._browser.keep(work)
 
     def _on_event(self, session: str | None, method: str, params: dict[str, Any]) -> None:
         if session is not None:
@@ -101,6 +108,10 @@ class _Run:
             opener = by_target.get(str(info.get("openerId")))
             if opener is not None and info.get("type") == "page":
                 opener.beside.on_popup(str(info["targetId"]), str(info.get("url") or ""))
+            elif info.get("type") == "shared_worker" and method == "Target.targetCreated":
+                for page in self.pages:
+                    if page.context == info.get("browserContextId"):
+                        page.on_shared_worker(str(info["targetId"]))
         elif method in ("Target.targetCrashed", "Target.targetDestroyed"):
             page = by_target.get(str(info.get("targetId")))
             if page is not None:
@@ -145,14 +156,24 @@ class ChromeBrowser:
         return self._tabs.setdefault(tab_id, ChromeTab(self, tab_id))
 
     async def aclose(self) -> None:
-        """End the browser and throw its profile away."""
+        """End the browser and throw its profile away.
+
+        What is still being done beside gets as long as a browser gets to end;
+        a disk that doesn't answer never holds up the end of the engine.
+        """
         self._closed = True
         async with self._lock:
             await self._end()
-        while self._beside:
-            await asyncio.gather(*self._beside, return_exceptions=True)
+        loop = asyncio.get_running_loop()
+        until = loop.time() + chrome_pipe.END_WITHIN_S
+        while self._beside and loop.time() < until:
+            await asyncio.wait(self._beside, timeout=until - loop.time())
+        late = list(self._beside)
+        for task in late:
+            task.cancel()
+        await asyncio.gather(*late, return_exceptions=True)
 
-    def keep(self, work: Coroutine[Any, Any, None]) -> None:
+    def keep(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         """Run *work* beside; a browser that goes meanwhile is no mistake of its."""
 
         async def quietly() -> None:
@@ -162,6 +183,7 @@ class ChromeBrowser:
         task = asyncio.create_task(quietly(), name="chrome-beside")
         self._beside.add(task)
         task.add_done_callback(self._beside.discard)
+        return task
 
     # -- for the tabs ------------------------------------------------------
 
@@ -174,15 +196,17 @@ class ChromeBrowser:
         async with self._lock:
             if self._closed:
                 raise BrowserError("no_browser", "TST Desk is closing.")
-            if self._run is not None and not self._run.pipe.alive:
-                await self._end()
+            if self._run is not None and self._run.doubt is not None:
+                await asyncio.wait({self._run.doubt})
             if self._run is None:
                 self._run = await self._start()
             run = self._run
             try:
                 return await self._new_page(run, sites)
             except BaseException:
-                if not run.pages:
+                if run.pages:
+                    self.doubt(run)
+                elif self._run is run:
                     self._run = None
                     self.keep(self._put_away(run))
                 raise
@@ -191,10 +215,39 @@ class ChromeBrowser:
         """Close *page*, and the browser when it was the last one."""
         page.close()
         async with self._lock:
-            if self._run is not None:
-                self._run.pages.discard(page)
-                if not self._run.pages:
+            run = self._run
+            if run is not None and page in run.pages:
+                run.pages.discard(page)
+                if not run.pages:
                     await self._end()
+
+    def doubt(self, run: Running) -> None:
+        """Something in *run* didn't end in time: find out beside whether the browser still answers.
+
+        One that hangs as a whole is ended, and with it the pages of the other
+        chats; the next call starts a new one. It would answer none of them.
+        """
+        if not isinstance(run, _Run) or run is not self._run or run.doubt is not None:
+            return
+
+        async def ask() -> None:
+            try:
+                async with asyncio.timeout(ANSWERS_WITHIN_S):
+                    await run.pipe.ask("Browser.getVersion")
+            except TimeoutError:
+                self.lose(run, "The browser no longer answered and was ended.", hangs=True)
+            finally:
+                run.doubt = None
+
+        run.doubt = self.keep(ask())
+
+    def lose(self, run: _Run, why: str, hangs: bool = False) -> None:
+        """*run* is gone, or hangs: its pages are told at once, and it is cleared away beside."""
+        if run is self._run:
+            self._run = None
+            for page in run.pages:
+                page.on_gone(why)
+            self.keep(self._put_away(run, 0 if hangs else None))
 
     @property
     def by_card(self) -> bool | None:
@@ -282,9 +335,10 @@ class ChromeBrowser:
         return run
 
     def _not_started(self, found: Found, exc: BaseException) -> BrowserError:
-        said = exc.last_words if isinstance(exc, PipeClosed) else str(exc)
+        all_said = exc.said if isinstance(exc, PipeClosed) else str(exc)
+        said = reason_in(all_said, errors=True) if isinstance(exc, PipeClosed) else all_said
         for sign, meaning in _NEVER.items():
-            if sign in said:
+            if sign in all_said:
                 self._never = f"{found.name} can't be used here. {meaning}"
                 log.warning("%s", self._never)
                 return BrowserError("no_browser", self._never)
@@ -305,6 +359,6 @@ class ChromeBrowser:
                 page.on_gone("The browser was closed.")
             await self._put_away(run)
 
-    async def _put_away(self, run: _Run) -> None:
-        await run.pipe.end()
+    async def _put_away(self, run: _Run, within_s: float | None = None) -> None:
+        await run.pipe.end(within_s)
         await asyncio.to_thread(delete_run_folder, run.folder)

@@ -9,15 +9,17 @@ that no test takes a graphics card, and every address is on this computer.
 from __future__ import annotations
 
 import asyncio
+import http.server
 import os
 import signal
 import struct
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 import wave
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -108,7 +110,7 @@ async def test_a_page_of_modules_opens_from_its_folder(tab: ChromeTab, site: Pat
         asked, steps=steps({"wait": "document.body.dataset.sum"}, {"run": "document.body.dataset"})
     )
     assert result.ok, result
-    assert result.address == "http://my-shop.localhost/index.html"
+    assert result.address == "http://my-shop.tst-desk.localhost/index.html"
     assert result.file == real(asked)
     assert result.title == "Shop"
     assert result.errors == []
@@ -144,6 +146,165 @@ async def test_nothing_outside_the_folder_is_read(tab: ChromeTab, site: Path) ->
     said = {error.text for error in result.errors}
     assert f"link.txt: it leads out of the folder {real(site)}" in said
     assert "none.txt: there is no such file" in said
+
+
+class Server:
+    """A project's own server on this computer, at a port of its own."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.pages: dict[str, str] = {}
+        #: Whoever asks for this address waits until the test is over.
+        self.over = threading.Event()
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                server.asked.append(self.path)
+                if self.path.startswith("/never"):
+                    server.over.wait(60)
+                    return
+                page = server.pages.get(self.path, "stranger();")
+                self.send_response(200)
+                kind = "text/javascript" if self.path.endswith(".js") else "text/html"
+                self.send_header("Content-Type", kind)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(page.encode())
+
+        self._http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._http.daemon_threads = True
+        self.port = self._http.server_port
+        threading.Thread(target=self._http.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.over.set()
+        self._http.shutdown()
+        self._http.server_close()
+
+
+@pytest.fixture
+def server() -> Iterator[Server]:
+    server = Server()
+    yield server
+    server.close()
+
+
+@pytest.fixture
+def stranger(server: Server, monkeypatch: pytest.MonkeyPatch) -> Server:
+    """*server* gets every request to port 80 of any ``*.localhost`` that Chrome sends out."""
+    flags_for = chrome.flags_for
+    more = f"MAP *.localhost:80 127.0.0.1:{server.port}"
+
+    def flags(drawing: chrome.Drawing) -> list[str]:
+        begin = "--host-resolver-rules="
+        own = [flag for flag in flags_for(drawing) if flag.startswith(begin)]
+        rest = [flag for flag in flags_for(drawing) if not flag.startswith(begin)]
+        return [*rest, begin + ", ".join([*(flag.removeprefix(begin) for flag in own), more])]
+
+    monkeypatch.setattr(chrome, "flags_for", flags)
+    return server
+
+
+async def test_a_page_from_the_disk_talks_to_the_projects_own_server(
+    tab: ChromeTab, site: Path, server: Server
+) -> None:
+    server.pages = {"/price": "7", "/frame": "<script>top.postMessage('framed', '*')</script>"}
+    code = """
+      const said = [];
+      for (const host of ['localhost', '127.0.0.1'])
+        said.push(await fetch(`http://${host}:PORT/price`).then((r) => r.text(), String));
+      const frame = document.createElement('iframe');
+      const framed = new Promise((done) => {
+        onmessage = (e) => done(e.data); setTimeout(done, 3000, 'nothing');
+      });
+      frame.src = 'http://localhost:PORT/frame'; document.body.append(frame);
+      return [...said, await framed];
+    """.replace("PORT", str(server.port))
+    result = await tab.check(page(site, "x"), steps=steps({"run": code}))
+    assert result.sizes[0].steps[0].value == ["7", "7", "framed"], result
+    assert result.errors == []
+
+
+async def test_no_request_for_a_folder_reaches_another_program(
+    tab: ChromeTab, site: Path, stranger: Server
+) -> None:
+    (site / "two.html").write_text("two")
+    (site / "dep.js").write_text("self.dep = 'mine';")
+    (site / "sw.js").write_text("importScripts('dep.js'); onfetch = () => {};")
+    (site / "shared.js").write_text(
+        "importScripts('dep.js'); onconnect = (e) => e.ports[0].postMessage(self.dep);"
+    )
+    asked = page(site, "<button onclick=\"window.open('two.html')\">Window</button>")
+    result = await tab.check(
+        asked,
+        steps=steps(
+            {
+                "run": "const it = await navigator.serviceWorker.register('sw.js');"
+                "const w = it.installing || it.waiting || it.active;"
+                "await new Promise((d) => { const f = () => w.state === 'activated' && d();"
+                "w.onstatechange = f; f(); }); return w.state"
+            },
+            {
+                "run": "const s = new SharedWorker('shared.js');"
+                "return new Promise((d) => { s.port.onmessage = (e) => d(e.data);"
+                "s.onerror = (e) => d('error ' + e.message); })"
+            },
+            {
+                "run": "const l = document.createElement('link'); l.rel = 'prefetch';"
+                "l.href = 'two.html'; document.head.append(l);"
+                "new WebSocket(`ws://${location.host}/talk`);"
+            },
+            {"click": "Window"},
+            {"wait": 800},
+        ),
+        timeout_s=20,
+    )
+    assert stranger.asked == []
+    assert result.ok, how(result)
+    assert texts(result)[:2] == ["activated", "mine"]
+    assert result.notes == [
+        "The page opened another tab, which was closed: two.html. Open that address to look at it."
+    ]
+
+
+async def test_a_service_worker_never_gives_an_old_copy(tab: ChromeTab, site: Path) -> None:
+    (site / "sw.js").write_text(
+        "oninstall = (e) => e.waitUntil(caches.open('a').then((c) => c.add('news.txt')));"
+        "onactivate = (e) => e.waitUntil(clients.claim());"
+        "onfetch = (e) => e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request)))"
+    )
+    (site / "news.txt").write_text("old")
+    asked = page(site, "x")
+    ready = {
+        "run": "navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready"
+    }
+    news = {"run": "(await fetch('news.txt')).text()"}
+    assert (await tab.check(asked, steps=steps(ready, news), timeout_s=20)).ok
+    (site / "news.txt").write_text("new")
+    assert texts(await tab.check(asked, steps=steps(news))) == ["new"]
+
+
+async def test_a_picture_that_never_comes_is_named_and_gone_on_without(
+    tab: ChromeTab, site: Path, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tstd.browser.chrome_page.QUIET_S", 1.0, raising=False)
+    for part in (
+        f"<img src=http://127.0.0.1:{server.port}/never.png>",
+        f"<link rel=stylesheet href=http://127.0.0.1:{server.port}/never.css>",
+        f"<script async src=http://127.0.0.1:{server.port}/never.js></script>",
+        f"<iframe src=http://127.0.0.1:{server.port}/never></iframe>",
+    ):
+        asked = page(site, f"hello {part}")
+        result = await tab.check(asked, steps=steps({"run": "1 + 1"}), timeout_s=20)
+        assert (result.ok, texts(result)) == (True, ["2"]), result
+        assert len(result.notes) == 1
+        assert f"Still missing: http://127.0.0.1:{server.port}/never" in result.notes[0]
+        again = await tab.check(None, steps=steps({"run": "1"}, {"key": "a"}, {"run": "2"}))
+        assert (again.ok, again.notes) == (True, []), again
 
 
 async def test_a_wider_folder_gives_the_page_what_lies_beside_it(
@@ -363,9 +524,9 @@ async def test_a_second_tab_doesnt_bring_the_page_back_in_front(tab: ChromeTab, 
 
 
 async def test_the_time_is_up_in_an_endless_script(tab: ChromeTab, site: Path) -> None:
-    asked = page(site, "x")
+    await tab.check(page(site, "x"))  # the start of the browser isn't part of the time below
     result = await tab.check(
-        asked, steps=steps({"run": "1"}, {"run": "while (true) {}"}, {"run": "2"}), timeout_s=1.5
+        None, steps=steps({"run": "1"}, {"run": "while (true) {}"}, {"run": "2"}), timeout_s=1.5
     )
     assert not result.ok
     assert result.broke_off == "The time was up (1.5 s) while step 2 (run) at 1280x720."
@@ -375,9 +536,115 @@ async def test_the_time_is_up_in_an_endless_script(tab: ChromeTab, site: Path) -
     assert texts(again) == ["Shop"]
 
 
+async def test_a_page_that_reloads_for_ever_isnt_said_to_be_gone_on_with(
+    tab: ChromeTab, site: Path
+) -> None:
+    await tab.check(page(site, "x"))  # the start of the browser isn't part of the time below
+    result = await tab.check(page(site, "<script>location.reload()</script>"), timeout_s=3)
+    assert result.broke_off.startswith("The time was up (3 s) while opening the page"), result
+    assert not [note for note in result.notes if "gone on with" in note], result.notes
+
+
+async def test_an_endless_script_in_a_frame_of_another_site_ends_too(
+    tab: ChromeTab, site: Path, server: Server
+) -> None:
+    server.pages = {
+        "/frame": "<script>onmessage = (e) => { while (e.data === 'go') {} "
+        "e.source.postMessage('here', '*'); }</script>"
+    }
+    asked = page(site, f"<iframe id=f src=http://127.0.0.1:{server.port}/frame></iframe>")
+    go = {"run": "f.contentWindow.postMessage('go', '*')"}
+    assert (await tab.check(asked, steps=steps({"wait": 100}))).ok
+    result = await tab.check(None, steps=steps(go, {"wait": "window.never"}), timeout_s=1.5)
+    assert result.broke_off
+    ping = (
+        "new Promise((d) => { onmessage = (e) => d(e.data); f.contentWindow.postMessage(1, '*') })"
+    )
+    again = await tab.check(None, steps=steps({"run": ping}), timeout_s=5)
+    assert texts(again) == ["here"]
+
+
+async def test_a_step_to_a_page_that_doesnt_open_says_which_and_why(
+    tab: ChromeTab, site: Path, server: Server
+) -> None:
+    server.close()  # nobody listens there any more
+    asked = page(
+        site,
+        f"<a href=gone.html>Gone</a> <a href=http://127.0.0.1:{server.port}/x>Away</a>",
+    )
+    result = await tab.check(asked, steps=steps({"click": "Gone"}))
+    address = "http://my-shop.tst-desk.localhost/gone.html"
+    assert not result.ok
+    assert result.address == address
+    assert result.not_opened == (
+        "The page went on to gone.html. The server answered 404 Not Found and sent no page."
+    )
+    assert [(e.kind, e.text) for e in result.errors] == [
+        ("missing", "gone.html: there is no such file")
+    ]
+    again = await tab.check(None)
+    assert again.address == address
+    assert again.not_opened == (
+        "The page of the last call had not opened (gone.html); nothing else was opened."
+    )
+    result = await tab.check(asked, steps=steps({"click": "Away"}))
+    away = f"http://127.0.0.1:{server.port}/x"
+    assert result.address == away
+    assert result.not_opened == (
+        f"The page went on to {away}. The page didn't open: nothing answers there. "
+        "Is its server running? (net::ERR_CONNECTION_REFUSED)"
+    )
+
+
+async def test_a_page_higher_than_a_picture_says_what_is_missing(
+    tab: ChromeTab, site: Path
+) -> None:
+    high = page(site, "<style>* { margin: 0 }</style><div style='height:20000px'>")
+    result = await tab.check(high, steps=steps({"picture": "page"}))
+    ((picture,),) = [seen.pictures for seen in result.sizes]
+    assert _png_size(picture.png)[1] == 16_384
+    assert picture.left_out == 20_000 - 16_384
+    assert how(result)[0][1].startswith("the page is higher than Chrome can draw: 3616 pixels")
+
+
+async def test_a_long_file_and_a_long_picture_come_whole(tab: ChromeTab, site: Path) -> None:
+    (site / "long.bin").write_bytes(bytes(range(256)) * 12_000)  # 3 MB: several pieces
+    noise = (
+        "<style>*{margin:0}</style><canvas id=c width=1280 height=720></canvas><script>"
+        "x = c.getContext('2d'); i = x.createImageData(1280, 720);"
+        "for (k = 0; k < i.data.length; k++) i.data[k] = k % 4 === 3 ? 255 : Math.random() * 256;"
+        "x.putImageData(i, 0, 0)</script>"
+    )
+    count = (
+        "const b = new Uint8Array(await (await fetch('long.bin')).arrayBuffer());"
+        "return [b.length, b.every((v, i) => v === i % 256)]"
+    )
+    result = await tab.check(page(site, noise), steps=steps({"run": count}, {"picture": True}))
+    assert result.sizes[0].steps[0].value == [3_072_000, True]
+    ((picture,),) = [seen.pictures for seen in result.sizes]
+    assert len(picture.png) > 1_000_000
+    assert picture.png.endswith(b"IEND\xaeB`\x82")
+
+
+async def test_a_second_tab_is_really_closed(browser: ChromeBrowser, site: Path) -> None:
+    tab = browser.tab("chat-1")
+    page(site, "two", name="two.html")
+    asked = page(site, "<a href=two.html target=_blank>Two</a>")
+    await tab.check(asked, steps=steps({"click": "Two"}, {"wait": 100}))
+    assert browser._run is not None
+    ask = browser._run.pipe.ask
+    async with asyncio.timeout(10):
+        while True:
+            open_now = (await ask("Target.getTargets"))["targetInfos"]
+            if len([info for info in open_now if info["type"] == "page"]) == 2:
+                break  # the page and its empty tab
+            await asyncio.sleep(0.05)
+
+
 async def test_what_a_wait_waited_for_is_told(tab: ChromeTab, site: Path) -> None:
     asked = page(site, "x")
-    result = await tab.check(asked, steps=steps({"wait": "window.ready"}), timeout_s=1)
+    await tab.check(asked)  # the browser's start is not what is timed here
+    result = await tab.check(None, steps=steps({"wait": "window.ready"}), timeout_s=1)
     assert result.broke_off == (
         "The time was up (1 s) while waiting for 'window.ready': nothing matches it as a "
         "selector and it isn't true as code."
@@ -469,7 +736,7 @@ async def test_the_older_tools_work_on_the_same_page(tab: ChromeTab, site: Path)
     await tab.keys(text="héllo", key="Enter")
     seen = await tab.check(None, steps=steps({"run": "q.value"}))
     assert texts(seen) == ["héllo"]
-    await tab.navigate("http://my-shop.localhost/two.html")
+    await tab.navigate("http://my-shop.tst-desk.localhost/two.html")
     assert (await tab.go("back"))["url"].endswith("/index.html")
     with pytest.raises(BrowserError, match="no page to go back"):
         await tab.go("back")

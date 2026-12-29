@@ -5,15 +5,18 @@ from __future__ import annotations
 import base64
 import os
 import sys
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from tstd.browser import BrowserError, Size, Step, chrome_files, size_from, step_from
 from tstd.browser.address import local_address, local_file
+from tstd.browser.chrome_beside import NOTES_KEPT, Beside
 from tstd.browser.chrome_downloads import downloads_folder, keep_download
-from tstd.browser.chrome_errors import KEPT, PageErrors, console_text
+from tstd.browser.chrome_errors import KEPT, PageErrors, console_text, exception_text
 from tstd.browser.chrome_files import LocalSite, host_name, index_missing
 from tstd.browser.chrome_input import key_events, parse_key, text_events
 
@@ -79,6 +82,59 @@ def test_nothing_outside_the_folder(site: LocalSite, tmp_path: Path, path: str) 
     answer = get(site, path)
     assert (answer.code, answer.body) == (404, b"")
     assert answer.why == f"it leads out of the folder {site.folder}"
+
+
+def test_a_neighbour_whose_name_begins_the_same_is_outside(site: LocalSite) -> None:
+    other = Path(f"{site.folder}-other")
+    other.mkdir()
+    (other / "a.txt").write_text("the neighbour's")
+    Path(site.folder, "way").symlink_to(other)
+    Path(site.folder, "pages", "index.html").unlink()
+    Path(site.folder, "pages", "index.html").symlink_to(other / "a.txt")
+    # A folder's own page may be a link that leads out as well.
+    for path in ("way/a.txt", "way", "pages/"):
+        answer = get(site, path)
+        assert (answer.code, answer.body) == (404, b""), path
+        assert answer.why == f"it leads out of the folder {site.folder}"
+    assert site.address_of(str(other / "a.txt")) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pipe with a name in a folder")
+def test_a_pipe_in_the_folder_holds_nobody(site: LocalSite) -> None:
+    pipe = Path(site.folder, "talk")
+    os.mkfifo(pipe)
+    answers: list[chrome_files.Answer] = []
+    asking = threading.Thread(target=lambda: answers.append(get(site, "talk")), daemon=True)
+    asking.start()
+    asking.join(5)
+    held = asking.is_alive()
+    if held:  # let it go, or it stays until the tests end
+        os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+    assert not held
+    assert (answers[0].code, answers[0].why) == (403, "it is no ordinary file")
+
+
+def test_a_long_file_is_handed_over_open(site: LocalSite, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chrome_files, "PIECE_BYTES", 100)
+    answer = get(site, "film.webm")
+    assert (answer.code, answer.body) == (200, b"")
+    assert answer.file is not None
+    with answer.file as file:
+        assert file.read() == bytes(range(200))
+    long = "\u00e9" * 101  # the pieces end in the middle of a letter
+    Path(site.folder, "long.txt").write_bytes(f"x{long}".encode())
+    answer = get(site, "long.txt")
+    assert answer.headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert answer.file is not None
+    with answer.file as file:
+        assert file.read().decode() == f"x{long}"
+    Path(site.folder, "long.txt").write_bytes(f"x{long}".encode()[:-1])
+    answer = get(site, "long.txt")
+    assert answer.headers["Content-Type"] == "text/plain"
+    assert answer.file is not None
+    answer.file.close()
+    head = site.answer("HEAD", f"{site.origin}/film.webm", {})
+    assert (head.code, head.body, head.file) == (200, b"", None)
 
 
 def test_what_isnt_there(site: LocalSite) -> None:
@@ -170,6 +226,45 @@ def test_a_download_never_replaces_a_file(tmp_path: Path) -> None:
     assert {path.parent for path in kept} == {folder}
 
 
+def test_a_name_no_folder_takes_is_cut_before_its_ending(tmp_path: Path) -> None:
+    for name in ("n" * 459 + ".csv", "\u00e9" * 300 + ".tar.gz", "x." + "y" * 300):
+        kept = []
+        for number in range(2):
+            saved = tmp_path / "part"
+            saved.write_text(str(number))
+            kept.append(keep_download(saved, name, tmp_path / "Downloads"))
+        assert [path.read_text() for path in kept] == ["0", "1"]
+        assert all(len(path.name.encode()) <= 255 for path in kept)
+        assert name.startswith(kept[0].name[:100])
+        if name.endswith((".csv", ".gz")):
+            ending = os.path.splitext(name)[1]
+            assert kept[0].name.endswith(ending) and kept[1].name.endswith(f" (1){ending}")
+
+
+# -- notes -----------------------------------------------------------------------
+
+
+def test_notes_have_an_end() -> None:
+    answered: list[Any] = []
+    page: Any = SimpleNamespace(post=lambda *asked: answered.append(asked))
+    beside = Beside(page)
+    for _ in range(300):
+        beside.on_dialog({"type": "alert", "message": "Hello"})
+    beside.on_dialog({"type": "confirm", "message": "m" * 5000})
+    assert beside.take_notes() == [
+        "The page showed a dialog (alert): Hello It was closed. (300 times)",
+        f"The page showed a dialog (confirm): {'m' * 1000}\u2026 (5000 letters) "
+        "It was answered with Cancel.",
+    ]
+    for number in range(NOTES_KEPT + 7):
+        beside.on_dialog({"type": "alert", "message": number})
+    told = beside.take_notes()
+    assert len(told) == NOTES_KEPT + 1
+    assert told[-1] == "7 more notes of this kind were left out."
+    assert beside.take_notes() == []
+    assert len(answered) == 301 + NOTES_KEPT + 7
+
+
 # -- sizes, steps, keys --------------------------------------------------------
 
 
@@ -180,7 +275,7 @@ def test_sizes(text: str) -> None:
     assert not size_from("768x1024").phone
 
 
-@pytest.mark.parametrize("text", ["phone", "390", "0x10", "390x"])
+@pytest.mark.parametrize("text", ["phone", "390", "0x10", "390x", "00x00", "00x844", "390x00"])
 def test_what_is_no_size(text: str) -> None:
     with pytest.raises(BrowserError, match="390x844"):
         size_from(text)
@@ -296,6 +391,22 @@ def test_errors_are_counted_once_and_named_by_their_file(site: LocalSite) -> Non
     ]
     assert taken[0].sizes == ["390x844", "1280x720"]
     assert errors.take() == ([], 0)
+
+
+@pytest.mark.parametrize(
+    ("thrown", "told"),
+    [
+        ({"type": "undefined"}, "undefined was thrown"),
+        ({"type": "object", "subtype": "null", "value": None}, "null was thrown"),
+        ({"type": "string", "value": ""}, "an empty text was thrown"),
+        ({"type": "string", "value": "no"}, "no"),
+        ({"type": "number", "value": 0, "description": "0"}, "0"),
+    ],
+)
+def test_what_is_thrown_without_a_message(thrown: dict[str, Any], told: str) -> None:
+    assert exception_text({"text": "Uncaught", "exception": thrown}) == told
+    late = {"text": "Uncaught (in promise)", "exception": thrown}
+    assert exception_text(late) == f"{told} (in a promise)"
 
 
 def test_an_error_somebody_waits_for_after_all_is_none(site: LocalSite) -> None:

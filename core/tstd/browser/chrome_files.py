@@ -1,24 +1,37 @@
 """The files of a folder, answered to the page by the driver itself (TD-5591).
 
 A page opened as ``file://`` can't load modules, and a server would need a
-port. So the page gets an address of its own, ``http://<name>.localhost/``,
+port. So the page gets an address of its own, ``http://<name>.tst-desk.localhost/``,
 and the driver answers each request to it from one folder. Nothing outside
 that folder is handed out, links that lead out of it included.
+
+Inside it nothing is held back: the page's scripts can read every file of the
+folder, ``.env`` and ``.git`` too, and send what they read to any address, as
+they could on a server that serves the folder. Chrome's own ``file://`` allows
+neither. Which folder a page gets is the caller's decision.
 """
 
 from __future__ import annotations
 
 import base64
+import codecs
 import http
 import mimetypes
 import os
 import re
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import quote, unquote, urlsplit
 
+from .chrome_pipe import PIECE_BYTES
+
+#: What the made-up addresses end in. No name below it is ever looked up (a flag
+#: in ``chrome_start``): a request the driver isn't asked about goes nowhere,
+#: and a server of the person's own at ``http://shop.localhost/`` is still found.
+SITES = "tst-desk.localhost"
 #: Chrome closes the pipe at a message over 100 MB, and base64 makes 4 bytes of 3.
 WHOLE_FILE_BYTES = 70 * 1024 * 1024
 #: One part of a film or a sound. Chrome asks for the next one by itself.
@@ -66,11 +79,13 @@ class Answer:
     code: int
     headers: dict[str, str] = field(default_factory=dict)
     body: bytes = b""
+    #: Instead of ``body`` for a long file: it is open, and read and closed while it is sent.
+    file: BinaryIO | None = None
     #: Why there is no file, for the agent; the page only sees the code.
     why: str = ""
 
     def params(self, request_id: str) -> dict[str, Any]:
-        """As ``Fetch.fulfillRequest`` wants it."""
+        """As ``Fetch.fulfillRequest`` wants it, without the content of ``file``."""
         headers = [{"name": name, "value": value} for name, value in self.headers.items()]
         return {
             "requestId": request_id,
@@ -83,19 +98,22 @@ class Answer:
 
 
 def host_name(folder: str) -> str:
-    """A name for *folder* that can stand before ``.localhost``."""
+    """A name for *folder* that can stand before ``.tst-desk.localhost``."""
     name = re.sub(r"[^a-z0-9]+", "-", os.path.basename(folder.rstrip("/\\")).lower())
     return name.strip("-")[:40].strip("-") or "page"
 
 
-def content_type(path: str, body: bytes, whole: bool) -> str:
-    """The kind of the file, with its letters' coding when that is plainly UTF-8."""
+def content_type(path: str, file: BinaryIO | None = None) -> str:
+    """The kind of the file, with its letters' coding when the whole *file* is plainly UTF-8."""
     ending = os.path.splitext(path)[1].lower()
     kind = WEB_TYPES.get(ending) or _OTHER_TYPES.guess_type(path)[0]
     kind = kind or "application/octet-stream"
-    if whole and (kind.startswith("text/") or kind == "image/svg+xml"):
+    if file is not None and (kind.startswith("text/") or kind == "image/svg+xml"):
+        letters = codecs.getincrementaldecoder("utf-8")()
         try:
-            body.decode("utf-8")
+            while piece := file.read(PIECE_BYTES):
+                letters.decode(piece)
+            letters.decode(b"", final=True)
         except UnicodeDecodeError:
             return kind  # the page itself says which coding, or Chrome guesses
         return f"{kind}; charset=utf-8"
@@ -163,7 +181,12 @@ class LocalSite:
             return Answer(403, why=f"the file can't be read: {exc.strerror or exc}")
 
     def _file(self, real: str, headers: Mapping[str, str], method: str) -> Answer:
-        with open(real, "rb") as file:
+        if not stat.S_ISREG(os.stat(real).st_mode):
+            # A pipe between programs, for instance: reading one may never end.
+            return Answer(403, why="it is no ordinary file")
+        file = open(real, "rb", opener=_at_once)  # noqa: SIM115 - a long one is closed when sent
+        long = False
+        try:
             size = os.fstat(file.fileno()).st_size
             # The agent has just changed the file: never an old copy of it.
             told = {"Cache-Control": "no-store", "Accept-Ranges": "bytes"}
@@ -172,17 +195,30 @@ class LocalSite:
                 if size > WHOLE_FILE_BYTES:
                     why = f"{size / 1e6:.0f} MB is too much to hand over without a server"
                     return Answer(413, why=why)
-                body = file.read()
-                told["Content-Type"] = content_type(real, body, whole=True)
-                return Answer(200, told, b"" if method == "HEAD" else body)
+                told["Content-Type"] = content_type(real, file)
+                file.seek(0)
+                if method == "HEAD":
+                    return Answer(200, told)
+                if size > PIECE_BYTES:
+                    long = True
+                    return Answer(200, told, file=file)
+                return Answer(200, told, file.read())
             first, last = _part(part.group(1), part.group(2), size)
             if first > last:
                 return Answer(416, {"Content-Range": f"bytes */{size}"})
             file.seek(first)
             body = file.read(last - first + 1)
-        told["Content-Type"] = content_type(real, body, whole=False)
+        finally:
+            if not long:
+                file.close()
+        told["Content-Type"] = content_type(real)
         told["Content-Range"] = f"bytes {first}-{first + len(body) - 1}/{size}"
         return Answer(206, told, b"" if method == "HEAD" else body)
+
+
+def _at_once(path: str, flags: int) -> int:
+    """Open without waiting for another program, should it be a pipe by now."""
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
 
 
 def _part(first: str, last: str, size: int) -> tuple[int, int]:

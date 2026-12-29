@@ -5,6 +5,10 @@ two tabs in it: the page, and an empty one. The empty one lies in front while
 nobody looks, which stops the page from drawing (a 3D page kept four
 processors busy in front and next to none behind). It has to be of the same
 jar: one of another jar lies in another window and covers nothing.
+
+What it stops is the drawing, not the scripts. A worker in an endless loop,
+or a script that begins one when no call is going on, keeps a processor busy
+until the page is closed.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import math
 from collections.abc import Coroutine, Iterable
 from pathlib import Path
 from typing import Any, Protocol
@@ -21,10 +26,11 @@ from .chrome_beside import Beside
 from .chrome_code import ScriptFailed
 from .chrome_errors import PageErrors, exception_text
 from .chrome_files import LocalSite
-from .chrome_pipe import ChromePipe, PipeClosed, Refused
+from .chrome_pipe import ChromePipe, Refused
 from .chrome_scripts import SETTLED_FN
 from .chrome_words import PHONE_BELOW
 from .page_scripts import call_expression
+from .protocol import BrowserError
 
 log = get_logger("tstd.browser")
 
@@ -36,6 +42,19 @@ EMPTY = "about:blank"
 PICTURE_HEIGHT = 16_384
 #: What :meth:`ChromePage.goto` answers for an address that is a file to save.
 SAVED = "It is a file to save, not a page."
+#: A page that still loads, and to which nothing has come for so long, is gone on
+#: with without the parts that are missing.
+QUIET_S = 10.0
+#: What a page waits for before it has loaded, in the browser's words.
+PARTS = ("Document", "Stylesheet", "Script", "Image", "Font", "Media", "TextTrack")
+#: How many missing parts are named.
+PARTS_NAMED = 3
+#: Files handed to one page at the same time: each may be open, and a computer
+#: lets a program have some hundred open at once.
+FILES_AT_ONCE = 32
+#: What Chrome calls the permission to talk to servers on this computer; the
+#: second is the older word. It asks nobody without a window and only refuses.
+LOCAL_SERVERS = ("loopback-network", "local-network-access")
 
 
 class PageGone(Exception):
@@ -51,7 +70,7 @@ class Running(Protocol):
     def route(self, session: str, page: ChromePage | None) -> None:
         """Send the events of *session* to *page*, or nowhere."""
 
-    def keep(self, work: Coroutine[Any, Any, None]) -> None:
+    def keep(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         """Run *work* beside, and hold on to it."""
 
 
@@ -70,11 +89,32 @@ class ChromePage:
         self.beside = Beside(self)
         self.gone = ""
         self._sessions: set[str] = set()
+        #: The frames from other sites: each has a session, and scripts, of its own.
+        self._frames: set[str] = set()
+        #: The addresses that may talk to servers on this computer.
+        self._local: set[str] = set()
+        #: What is being done for the page's files, and how much of it at once.
+        self._handing: set[asyncio.Task[None]] = set()
+        self._at_once = asyncio.Semaphore(FILES_AT_ONCE)
+        #: Shared workers that are being got hold of.
+        self._shared: set[asyncio.Task[None]] = set()
         #: How the server answered the page itself: 200, 404; 0 when there was no answer.
         self.status = 0
         self._loading = False
         #: It asked for another address; whether one is loaded is not known yet.
         self._leaving = False
+        #: It never finished loading, and is gone on with all the same.
+        self._unfinished = False
+        #: The parts of the page that were asked for and have not come, by the
+        #: browser's number: whose session asked, and the address. A frame of
+        #: another site is asked for in one session and may come in another.
+        self._missing: dict[str, tuple[str, str]] = {}
+        #: When something of the page came last, and when it began to load.
+        self._news = self._began = 0.0
+        #: How many times the page itself was asked for, and why the last one didn't come.
+        self.documents = 0
+        self.failure = ""
+        self._document = ""
         self._empty = True
         self._size = (0, 0)
         #: The tab that is to be in front: the page's while it is looked at, else the empty one.
@@ -102,6 +142,8 @@ class ChromePage:
                 page.ask("Network.enable"),
                 # The agent has just changed a file; an old copy would hide it.
                 page.ask("Network.setCacheDisabled", {"cacheDisabled": True}),
+                # So would the copy a service worker keeps: it may be there, but isn't asked.
+                page.ask("Network.setBypassServiceWorker", {"bypass": True}),
                 page.ask("Target.setAutoAttach", _AUTO_ATTACH),
                 page.answer_for_files(),
                 ask(
@@ -153,7 +195,10 @@ class ChromePage:
         await self.run.pipe.ask("Target.activateTarget", {"targetId": self.target})
 
     def cover(self) -> None:
-        """Put the empty tab in front. Sent, not waited for: it never holds a call up."""
+        """Put the empty tab in front, which ends the page's drawing but not its scripts.
+
+        Sent, not waited for: it never holds a call up.
+        """
         self.front = self.empty_tab
         self.run.pipe.post("Target.activateTarget", {"targetId": self.empty_tab})
 
@@ -172,8 +217,12 @@ class ChromePage:
         self.errors.size = f"{width}x{height}"
 
     def stop_script(self) -> None:
-        """End the script that runs now, an endless one too."""
-        self.post("Runtime.terminateExecution")
+        """End the script that runs now, an endless one too, in the page and in its frames.
+
+        Not in its workers: one of them may be in the middle of its proper work.
+        """
+        for session in (self.session, *self._frames):
+            self.run.pipe.post("Runtime.terminateExecution", None, session)
 
     def close(self) -> None:
         """Throw the jar away, with whatever runs in it. Sent, not waited for; twice is fine."""
@@ -196,15 +245,19 @@ class ChromePage:
         if self._empty:
             return
         self.stop_script()
-        self._loading = True
+        self._loading_begins()
         await self.ask("Page.navigate", {"url": EMPTY})
         while self._loading:
             await self.next_change()
         self._empty = True
 
-    async def goto(self, address: str) -> str:
-        """Open *address* anew and wait until it has loaded; "" or why it didn't open."""
-        self._loading, self.status, begun = True, 0, self.beside.begun
+    async def goto(self, address: str, until: float | None = None) -> str:
+        """Open *address* anew and wait until it has loaded; "" or why it didn't open.
+
+        *until* as for :meth:`loaded`.
+        """
+        self._loading_begins()
+        self.status, begun = 0, self.beside.begun
         self._empty = False
         answer = await self.ask("Page.navigate", {"url": address})
         if error := answer.get("errorText"):
@@ -215,8 +268,13 @@ class ChromePage:
         if not answer.get("loaderId"):
             # The same page with another #place: Chrome only jumps there.
             await self.ask("Page.reload")
-        await self.loaded()
+        await self.loaded(until)
         return ""
+
+    def _loading_begins(self) -> None:
+        self._loading, self._unfinished = True, False
+        self._missing.clear()
+        self._news = self._began = asyncio.get_running_loop().time()
 
     async def next_change(self) -> None:
         """Wait until something about the page has changed.
@@ -238,7 +296,7 @@ class ChromePage:
 
     async def reload(self) -> None:
         """Begin to load the page again."""
-        self._loading = True
+        self._loading_begins()
         await self.ask("Page.reload")
 
     async def step_back(self, by: int) -> bool:
@@ -252,27 +310,74 @@ class ChromePage:
         await self.ask("Page.navigateToHistoryEntry", {"entryId": entries[to]["id"]})
         return True
 
-    async def loaded_again(self) -> None:
+    async def loaded_again(self, until: float) -> None:
         """After a line of code: wait only when it sent the page to another address."""
-        if self._loading or self._leaving:
-            await self.loaded()
+        if (self._loading and not self._unfinished) or self._leaving:
+            await self.loaded(until)
 
-    async def loaded(self) -> None:
-        """Wait until the page has loaded, its letters are there and it was drawn."""
+    async def loaded(self, until: float | None = None) -> None:
+        """Wait until the page has loaded, its letters are there and it was drawn.
+
+        A part that never comes (a picture, a script, a frame) would hold this up
+        for good. With *until*, the time the call has, the page is gone on with
+        when nothing has come for ``QUIET_S``, or when half of the time that was
+        left is used up, and a note names what is missing. Without it the wait
+        has no end of its own.
+        """
         self._leaving = False
+        now = asyncio.get_running_loop().time()
+        half = now if until is None else now + (until - now) / 2
+        without = ""
         while True:
-            while self._loading:
-                await self.next_change()
+            while self._loading and not self._unfinished:
+                if until is None:
+                    await self.next_change()
+                else:
+                    without = await self._more_comes(half)
             try:
                 await self.call(SETTLED_FN, SETTLE_MS)
             except ScriptFailed:
-                return  # the page has replaced what this asks with; it has loaded
+                pass  # the page has replaced what this asks with
             except Refused:
                 # The page went on to another one while it was asked.
                 await asyncio.sleep(0.05)
                 continue
-            if not self._loading:
+            if not self._loading or self._unfinished:
+                if self._loading and without:
+                    self.beside.note(without)
                 return
+
+    async def _more_comes(self, half: float) -> str:
+        """Wait for a change while the page loads, or find that nothing more comes.
+
+        Then the page is ``_unfinished``, and what to tell about it comes back.
+        """
+        time = asyncio.get_running_loop().time
+        enough = min(half, self._news + QUIET_S)
+        if time() < enough or not self._missing:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout_at(max(enough, time() + 1)):
+                    await self.next_change()
+            return ""
+        # One that is busy with a script answers only after it, and isn't given up.
+        with contextlib.suppress(Refused, ScriptFailed):
+            await self.call("() => true")
+        if self._loading and self._missing and time() >= min(half, self._news + QUIET_S):
+            self._unfinished = True
+            return (
+                f"The page had not finished loading after {time() - self._began:.0f} s and was "
+                f"gone on with. Still missing: {self.missing}."
+            )
+        return ""
+
+    @property
+    def missing(self) -> str:
+        """The parts a page that still loads waits for, or ""."""
+        if not self._loading:
+            return ""
+        named = list(dict.fromkeys(self.short(address) for _, address in self._missing.values()))
+        more = len(named) - PARTS_NAMED
+        return ", ".join(named[:PARTS_NAMED]) + (f" and {more} more" if more > 0 else "")
 
     # -- code in the page --------------------------------------------------
 
@@ -319,15 +424,36 @@ class ChromePage:
         if waiting is not None:
             await self.ask("Input.dispatchKeyEvent", waiting)
 
-    async def picture(self, whole: bool = False) -> bytes:
-        """The window as PNG, or the *whole* page as high as Chrome can draw one."""
-        asked: dict[str, Any] = {"format": "png"}
-        if whole:
-            size = (await self.ask("Page.getLayoutMetrics"))["cssContentSize"]
-            height = min(size["height"], PICTURE_HEIGHT)
-            clip = {"x": 0, "y": 0, "width": size["width"], "height": height, "scale": 1}
-            asked |= {"captureBeyondViewport": True, "clip": clip}
-        return base64.b64decode((await self.ask("Page.captureScreenshot", asked))["data"])
+    async def picture(self) -> bytes:
+        """The window as PNG.
+
+        Raises:
+            BrowserError: ``failed``: Chrome can't draw one, of a very big window for instance.
+        """
+        return await self._picture({}, *self._size)
+
+    async def whole_picture(self) -> tuple[bytes, int]:
+        """The page from top to bottom as PNG, and how much of its lower end is missing.
+
+        Raises:
+            BrowserError: As for :meth:`picture`.
+        """
+        size = (await self.ask("Page.getLayoutMetrics"))["cssContentSize"]
+        width, height = size["width"], min(size["height"], PICTURE_HEIGHT)
+        clip = {"x": 0, "y": 0, "width": width, "height": height, "scale": 1}
+        png = await self._picture({"captureBeyondViewport": True, "clip": clip}, width, height)
+        return png, math.ceil(size["height"] - height)
+
+    async def _picture(self, more: dict[str, Any], width: float, height: float) -> bytes:
+        try:
+            answer = await self.ask("Page.captureScreenshot", {"format": "png", **more})
+        except Refused as exc:
+            if "Unable to capture" not in exc.message:
+                raise
+            why = f"Chrome could not draw a picture of {width:.0f}x{height:.0f}."
+            raise BrowserError("failed", why) from exc
+        data = answer["data"]  # a long one was unpacked beside the loop
+        return data if isinstance(data, bytes) else base64.b64decode(data)
 
     # -- files for the page ------------------------------------------------
 
@@ -336,6 +462,26 @@ class ChromePage:
         patterns = [{"urlPattern": f"{site.origin}/*"} for site in self.sites.values()]
         asked = {"patterns": [*patterns, {"urlPattern": "file:*"}]}
         await self.run.pipe.ask("Fetch.enable", asked, session or self.session)
+
+    async def allow_local_servers(self) -> None:
+        """Let the pages of this chat's folders talk to servers on this computer.
+
+        A page the project's own server hands out may do so anyway; one from the
+        disk is a stranger to Chrome, which then asks the person. Nobody sees that
+        question here.
+        """
+        for origin in {site.origin for site in self.sites.values()} - self._local:
+            self._local.add(origin)
+            for name in LOCAL_SERVERS:
+                asked = {
+                    "permission": {"name": name},
+                    "setting": "granted",
+                    "origin": origin,
+                    "browserContextId": self.context,
+                }
+                with contextlib.suppress(Refused):  # an older Chrome doesn't know the word
+                    await self.run.pipe.ask("Browser.setPermission", asked)
+                    break
 
     async def _answer(self, session: str, params: dict[str, Any]) -> None:
         number, request = params["requestId"], params["request"]
@@ -351,21 +497,35 @@ class ChromePage:
                 session,
             )
             return
-        given = await asyncio.to_thread(
-            site.answer, request["method"], address, request.get("headers") or {}
-        )
-        if given.why:
-            self.errors.explain(address, given.why)
-        pipe.post("Fetch.fulfillRequest", await asyncio.to_thread(given.params, number), session)
+        async with self._at_once:
+            given = await asyncio.to_thread(
+                site.answer, request["method"], address, request.get("headers") or {}
+            )
+            if given.why:
+                self.errors.explain(address, given.why)
+            # What a shared worker loads is asked for in its own session, once there is one.
+            if self._shared:
+                await asyncio.wait(self._shared)
+            answer = await asyncio.to_thread(given.params, number)
+            if given.file is None:
+                pipe.post("Fetch.fulfillRequest", answer, session)
+            else:  # open until it is sent
+                await pipe.ask("Fetch.fulfillRequest", answer, session, given.file)
 
     # -- events ------------------------------------------------------------
 
     def on_event(self, session: str, method: str, params: dict[str, Any]) -> None:
         """What the browser says about this page, its frames and its workers."""
-        if method == "Fetch.requestPaused":
-            self.run.keep(self._answer(session, params))
+        if method.startswith("Network."):
+            self._on_network(session, method, params)
+        elif method == "Fetch.requestPaused":
+            handing = self.run.keep(self._answer(session, params))
+            self._handing.add(handing)
+            handing.add_done_callback(self._handing.discard)
         elif method == "Target.attachedToTarget":
-            self._on_child(params)
+            self.run.keep(self._on_child(params["sessionId"], params["targetInfo"]["type"]))
+        elif method == "Target.detachedFromTarget":
+            self._on_child_gone(params["sessionId"])
         elif method == "Page.javascriptDialogOpening":
             self.beside.on_dialog(params)
         elif method == "Page.downloadWillBegin":
@@ -374,39 +534,82 @@ class ChromePage:
             self.beside.on_download(params)
         elif session == self.session and params.get("frameId") == self.target:
             if method in ("Page.frameStartedLoading", "Page.frameStoppedLoading"):
-                self._loading = method == "Page.frameStartedLoading"
+                begins = method == "Page.frameStartedLoading"
+                if begins and not self._loading:
+                    self._news = self._began = asyncio.get_running_loop().time()
+                self._loading, self._unfinished = begins, False
                 self.changed.set()
             elif method == "Page.frameRequestedNavigation":
                 self._leaving = True
-            elif method == "Network.responseReceived" and params.get("type") == "Document":
-                self.status = int(params["response"]["status"])
         else:
             self.errors.on_event(method, params)
 
-    def _on_child(self, params: dict[str, Any]) -> None:
+    def _on_network(self, session: str, method: str, params: dict[str, Any]) -> None:
+        """What was asked for and what has come: the page itself, and the parts it waits for."""
+        kind, part = params.get("type"), str(params.get("requestId"))
+        itself = kind == "Document" and params.get("frameId") == self.target
+        if method == "Network.requestWillBeSent" and kind in PARTS:
+            address = str(params["request"]["url"])
+            self._missing[part] = (session, address)
+            if itself:
+                self.errors.document, self._document = address, part
+                self.status, self.failure = 0, ""
+                self.documents += 1
+        elif method == "Network.responseReceived" and itself:
+            self.status = int(params["response"]["status"])
+        elif method == "Network.loadingFailed" and part == self._document:
+            self.failure = str(params.get("errorText") or "")
+        if part in self._missing:
+            self._news = asyncio.get_running_loop().time()
+            if method in ("Network.loadingFinished", "Network.loadingFailed"):
+                del self._missing[part]
+
+    def _on_child(self, child: str, kind: str) -> Coroutine[Any, Any, None]:
         """A frame from another site, or a worker: it is held until it is told to go on."""
-        child = params["sessionId"]
         self._sessions.add(child)
         self.run.route(child, self)
+        if kind == "iframe":
+            self._frames.add(child)
+        return self._begin(child, kind)
+
+    async def _begin(self, child: str, kind: str) -> None:
+        with contextlib.suppress(Refused):
+            await self.answer_for_files(child)
+        post = self.run.pipe.post
+        # Only sent: a service worker answers none of it before it goes on.
+        post("Runtime.enable", None, child)
+        post("Target.setAutoAttach", _AUTO_ATTACH, child)
+        post("Log.enable", None, child)
+        if kind == "iframe":
+            post("Network.enable", None, child)
+        post("Runtime.runIfWaitingForDebugger", None, child)
+
+    def _on_child_gone(self, child: str) -> None:
+        for part in [part for part, (whose, _) in self._missing.items() if whose == child]:
+            del self._missing[part]
+        self._sessions.discard(child)
+        self._frames.discard(child)
+        self.run.route(child, None)
+        self.run.pipe.give_up(child, "It is gone.")
+
+    def on_shared_worker(self, target: str) -> None:
+        """A worker for several pages belongs to none, so Chrome doesn't hand it over by itself."""
 
         async def begin() -> None:
-            ask = self.run.pipe.ask
-            with contextlib.suppress(Refused, PipeClosed):
-                await asyncio.gather(
-                    self.answer_for_files(child),
-                    ask("Runtime.enable", None, child),
-                    ask("Target.setAutoAttach", _AUTO_ATTACH, child),
-                    ask("Log.enable", None, child),
-                    return_exceptions=True,
-                )
-            self.run.pipe.post("Runtime.runIfWaitingForDebugger", None, child)
+            to = {"targetId": target, "flatten": True}
+            answer = await self.run.pipe.ask("Target.attachToTarget", to)
+            await self._on_child(answer["sessionId"], "shared_worker")
 
-        self.run.keep(begin())
+        started = self.run.keep(begin())
+        self._shared.add(started)
+        started.add_done_callback(self._shared.discard)
 
     def on_gone(self, why: str) -> None:
-        """The page crashed or closed itself."""
+        """The page crashed or closed itself, or its browser went."""
         self.gone = self.gone or why
         self.run.pipe.give_up(self.session, self.gone)
+        for handing in self._handing:
+            handing.cancel()
         self.changed.set()
 
 

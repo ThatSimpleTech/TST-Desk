@@ -13,19 +13,22 @@ have a thread each: a full pipe never holds up the engine's loop.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import importlib
+import io
 import json
 import os
 import queue
+import re
 import signal
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, NamedTuple, Protocol
+from typing import Any, BinaryIO, NamedTuple, Protocol
 
 from ..logging import get_logger
 
@@ -37,19 +40,63 @@ CHROME_READS, CHROME_WRITES = 3, 4
 READ_BYTES = 1 << 18
 #: How long a browser whose pipe was closed may take to end before it is killed.
 END_WITHIN_S = 5.0
+#: How long to wait for the browser's own ending once its pipe is closed, to say how it went.
+ENDED_SOON_S = 0.5
 #: How much of what the browser said on its way out goes into a message.
 LAST_WORDS = 600
+#: How much of what it said is looked through for that.
+SAID_BYTES = 1 << 16
+#: A file or a picture goes through the pipe in pieces of this size (3 bytes are
+#: 4 letters there). In one piece it would hold up the whole engine: Python
+#: does nothing else while it packs or reads one long text.
+PIECE_BYTES = 3 << 18
+#: A message longer than this is looked at for a picture.
+LONG_MESSAGE = 1 << 20
 
 #: ``(session, method, params)``: something that happened in the browser.
 OnEvent = Callable[[str | None, str, dict[str, Any]], None]
 
+#: Chrome's own log line: "[812:812:1228/195046.536753:FATAL:chrome/x.cc:315] Socket path ...".
+_LOG_LINE = re.compile(r"\[[\d:/.]+:([A-Z]+\d*):([^\]]*)\]\s*(.*)")
+#: The answer to a request for a picture, up to the picture itself.
+_PICTURE = re.compile(rb'\{"id":\d+,"result":\{"data":"')
+
 
 class PipeClosed(Exception):
-    """The browser is gone. ``last_words`` is what it wrote before it went."""
+    """The browser is gone; as text, a sentence that says so and how it went."""
 
-    def __init__(self, last_words: str = "") -> None:
-        super().__init__(last_words or "the browser is gone")
-        self.last_words = last_words
+    def __init__(self, how: str = "", said: str = "") -> None:
+        self.how = how
+        #: The end of all it wrote, and what of that is a reason.
+        self.said = said
+        self.last_words = reason_in(said)
+        parts = ("The browser ended.", how, self.last_words and f"It said: {self.last_words}")
+        super().__init__(" ".join(part for part in parts if part))
+
+
+def reason_in(said: str, errors: bool = False) -> str:
+    """Why it went, out of all that a browser writes.
+
+    An ordinary run writes dozens of log lines, most of them about the
+    desktop's message bus. So only the fatal ones count, or what isn't a log
+    line at all. With *errors* also the last of its errors, when there is
+    nothing better: one that didn't even start has written little else.
+    """
+    fatal, plain, wrong = [], [], []
+    for line in filter(None, map(str.strip, said.splitlines())):
+        log_line = _LOG_LINE.match(line)
+        if log_line is None:
+            plain.append(line)
+        elif log_line.group(1) == "FATAL":
+            fatal.append(log_line.group(3))
+        elif log_line.group(1) == "ERROR" and not log_line.group(2).startswith("dbus/"):
+            wrong.append(log_line.group(3))
+    kept: list[str] = []
+    for line in reversed(fatal or plain or (wrong[-1:] if errors else [])):
+        if kept and len(line) + sum(map(len, kept)) > LAST_WORDS:
+            break  # whole lines, the last ones
+        kept.insert(0, line[:LAST_WORDS])
+    return "\n".join(kept)
 
 
 class Refused(Exception):
@@ -69,6 +116,9 @@ class Process(Protocol):
     def ended(self, within_s: float) -> bool:
         """Wait up to *within_s* seconds; whether it is over (and cleared away)."""
 
+    def how(self) -> str:
+        """How it ended, as a sentence, or "" when that isn't known."""
+
     def kill(self) -> None:
         """End it and everything it started, at once."""
 
@@ -79,12 +129,15 @@ class PosixProcess:
     def __init__(self, pid: int) -> None:
         self.pid = pid
         self._over = False
+        self._code: int | None = None
 
     def ended(self, within_s: float) -> bool:
         until = time.monotonic() + within_s
         while not self._over:
             try:
-                done, _ = os.waitpid(self.pid, os.WNOHANG)
+                done, status = os.waitpid(self.pid, os.WNOHANG)
+                if done:
+                    self._code = os.waitstatus_to_exitcode(status)
             except ChildProcessError:
                 done = self.pid  # somebody else has cleared it away
             if done:
@@ -94,6 +147,13 @@ class PosixProcess:
             else:
                 time.sleep(0.02)
         return self._over
+
+    def how(self) -> str:
+        if self._code is None or self._code >= 0:
+            return _exit_code(self._code)
+        with contextlib.suppress(ValueError):
+            return f"It was ended from outside or crashed ({signal.Signals(-self._code).name})."
+        return f"It was ended by signal {-self._code}."
 
     def kill(self) -> None:
         # Once it is cleared away its number may belong to somebody else.
@@ -119,8 +179,15 @@ class WindowsProcess:
             return False
         return True
 
+    def how(self) -> str:
+        return _exit_code(self._popen.returncode)
+
     def kill(self) -> None:
         self._popen.kill()
+
+
+def _exit_code(code: int | None) -> str:
+    return f"Its exit code was {code}." if code else ""
 
 
 def spawn_posix(
@@ -210,6 +277,13 @@ class _Asked(NamedTuple):
     answer: asyncio.Future[dict[str, Any]]
 
 
+class _Post(NamedTuple):
+    """A request on its way. ``body``, when there is one, goes into its ``params``."""
+
+    message: dict[str, Any]
+    body: BinaryIO | None
+
+
 class ChromePipe:
     """One running browser. Made by :meth:`start`, on the loop that uses it."""
 
@@ -221,7 +295,8 @@ class ChromePipe:
         self._words = words
         self._loop = asyncio.get_running_loop()
         self._on_event: OnEvent = lambda _session, _method, _params: None
-        self._out: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
+        self._on_lost: Callable[[PipeClosed], None] = lambda _gone: None
+        self._out: queue.SimpleQueue[_Post | None] = queue.SimpleQueue()
         self._answers: dict[int, _Asked] = {}
         self._number = 0
         self._closing = False
@@ -253,33 +328,50 @@ class ChromePipe:
         """Whether requests still reach the browser."""
         return self._gone is None and not self._closing
 
-    def listen(self, on_event: OnEvent) -> None:
-        """Hand every event from now on to *on_event*, on the loop."""
-        self._on_event = on_event
+    def listen(
+        self, on_event: OnEvent, on_lost: Callable[[PipeClosed], None] = lambda _gone: None
+    ) -> None:
+        """Hand every event from now on to *on_event*, on the loop.
+
+        *on_lost* is told when the browser goes without having been asked to.
+        """
+        self._on_event, self._on_lost = on_event, on_lost
 
     def post(
-        self, method: str, params: dict[str, Any] | None = None, session: str | None = None
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        session: str | None = None,
+        body: BinaryIO | None = None,
     ) -> int:
-        """Send a request without waiting; a request after the end goes nowhere."""
+        """Send a request without waiting; a request after the end goes nowhere.
+
+        *body* is an open file whose content goes along as ``params["body"]``. It is
+        read while it is sent, a piece at a time, and closed.
+        """
         self._number += 1
         message: dict[str, Any] = {"id": self._number, "method": method, "params": params or {}}
         if session is not None:
             message["sessionId"] = session
-        self._out.put(message)
+        self._out.put(_Post(message, body))
         return self._number
 
     async def ask(
-        self, method: str, params: dict[str, Any] | None = None, session: str | None = None
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        session: str | None = None,
+        body: BinaryIO | None = None,
     ) -> dict[str, Any]:
-        """Send a request and return what the browser answers.
+        """Send a request and return what the browser answers. *body* as for :meth:`post`.
 
         Raises:
             PipeClosed: The browser is gone, or went before it answered.
             Refused: The browser answered with an error.
         """
         if self._gone is not None:
-            raise PipeClosed(self._gone.last_words)
-        number = self.post(method, params, session)
+            raise PipeClosed(self._gone.how, self._gone.said)
+        number = self.post(method, params, session, body)
         answer: asyncio.Future[dict[str, Any]] = self._loop.create_future()
         self._answers[number] = _Asked(method, session, answer)
         try:
@@ -310,10 +402,11 @@ class ChromePipe:
 
     def _write(self) -> None:
         try:
-            while (message := self._out.get()) is not None:
-                left = memoryview(json.dumps(message).encode("utf-8") + b"\0")
-                while left:
-                    left = left[os.write(self._write_fd, left) :]
+            while (post := self._out.get()) is not None:
+                for piece in pieces_of(post.message, post.body):
+                    left = memoryview(piece)
+                    while left:
+                        left = left[os.write(self._write_fd, left) :]
         except OSError:
             pass  # the browser is gone; the reading side says so
         finally:
@@ -329,16 +422,18 @@ class ChromePipe:
                     break
                 buffer += chunk
                 while (end := buffer.find(0, looked)) >= 0:
-                    line = bytes(buffer[:end])
+                    with memoryview(buffer) as whole:
+                        line = bytes(whole[:end])
                     del buffer[: end + 1]
                     looked = 0
-                    self._tell(self._take, json.loads(line))  # read here, not on the loop
+                    self._tell(self._take, message_in(line))  # read here, not on the loop
         except (OSError, ValueError) as exc:
             log.warning("the browser's pipe broke: %s", exc)
         finally:
             os.close(self._read_fd)
             self._out.put(None)  # nobody reads any more: the writing thread ends too
-            self._tell(self._lost, self._last_words())
+            self._process.ended(ENDED_SOON_S)
+            self._tell(self._lost, PipeClosed(self._process.how(), self._said()))
             if not self._process.ended(END_WITHIN_S):
                 self._process.kill()
                 self._process.ended(END_WITHIN_S)
@@ -349,12 +444,14 @@ class ChromePipe:
         with contextlib.suppress(RuntimeError):
             self._loop.call_soon_threadsafe(what, *values)
 
-    def _last_words(self) -> str:
+    def _said(self) -> str:
         try:
-            said = self._words.read_text(encoding="utf-8", errors="replace")
+            with open(self._words, "rb") as said:
+                size = said.seek(0, os.SEEK_END)
+                said.seek(max(0, size - SAID_BYTES))
+                return said.read().decode("utf-8", "replace")
         except OSError:
             return ""
-        return said.strip()[-LAST_WORDS:]
 
     # -- on the loop --------------------------------------------------------
 
@@ -374,8 +471,44 @@ class ChromePipe:
         else:
             asked.answer.set_exception(Refused(asked.method, str(error.get("message") or error)))
 
-    def _lost(self, last_words: str) -> None:
-        self._gone = PipeClosed(last_words)
+    def _lost(self, gone: PipeClosed) -> None:
+        self._gone = gone
         for asked in list(self._answers.values()):
             if not asked.answer.done():
-                asked.answer.set_exception(PipeClosed(last_words))
+                asked.answer.set_exception(PipeClosed(gone.how, gone.said))
+        if not self._closing:
+            self._on_lost(gone)
+
+
+def pieces_of(message: dict[str, Any], body: BinaryIO | None) -> Iterator[bytes]:
+    """*message* as it goes through the pipe, with *body* (which is closed) in its params."""
+    if body is None:
+        yield json.dumps(message).encode("utf-8") + b"\0"
+        return
+    with body:
+        # A zero stands where the body goes. It is the last one: only the session comes after it.
+        text = json.dumps({**message, "params": {**message["params"], "body": "\0"}})
+        before, _, after = text.rpartition("\\u0000")
+        yield before.encode("utf-8")
+        while piece := body.read(PIECE_BYTES):
+            yield base64.b64encode(piece)
+        yield after.encode("utf-8") + b"\0"
+
+
+def message_in(line: bytes) -> dict[str, Any]:
+    """The message in *line*. A long picture is unpacked at once: ``data`` is ``bytes`` then.
+
+    Raises:
+        ValueError: It isn't JSON.
+    """
+    if len(line) < LONG_MESSAGE or (head := _PICTURE.match(line)) is None:
+        read: dict[str, Any] = json.loads(line)
+        return read
+    start, end = head.end(), line.index(b'"', head.end())
+    message: dict[str, Any] = json.loads(line[:start] + line[end:])
+    picture = io.BytesIO()
+    letters = PIECE_BYTES // 3 * 4
+    for at in range(start, end, letters):
+        picture.write(base64.b64decode(line[at : min(end, at + letters)]))
+    message["result"]["data"] = picture.getvalue()
+    return message

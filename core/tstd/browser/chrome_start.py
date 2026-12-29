@@ -25,6 +25,7 @@ from typing import Literal
 
 from ..launch_env import restore_user_environment
 from ..logging import get_logger
+from .chrome_files import SITES
 
 log = get_logger("tstd.browser")
 
@@ -57,6 +58,9 @@ FLAGS: tuple[str, ...] = (
     "--disable-extensions",
     "--disable-component-extensions-with-background-pages",
     "--mute-audio",
+    # The files of a folder have an address that only the driver answers. What it
+    # isn't asked about (a worker's script, a page fetched ahead) finds nobody.
+    f"--host-resolver-rules=MAP *.{SITES} ~NOTFOUND",
 )
 #: Each of these asks Google for something at the start, page or no page.
 FEATURES_OFF: tuple[str, ...] = (
@@ -163,7 +167,22 @@ def new_run_folder(data_dir: Path) -> Path:
 
 def delete_run_folder(folder: Path) -> None:
     """Throw one away. Blocking. What a dying browser still holds goes at the next start."""
+    _delete_socket(folder / "profile" / "SingletonSocket")
     shutil.rmtree(folder, ignore_errors=True)
+
+
+def _delete_socket(link: Path) -> None:
+    """A killed Chrome leaves a small folder in the system's temporary one; *link* leads there.
+
+    Only that folder goes, and only when nothing but Chrome's two entries is in it.
+    """
+    with contextlib.suppress(OSError):
+        place = Path(os.readlink(link)).parent
+        entries = list(place.iterdir())
+        if place.is_absolute() and {e.name for e in entries} <= {link.name, "SingletonCookie"}:
+            for entry in entries:
+                entry.unlink()
+            place.rmdir()
 
 
 def clear_leftovers(data_dir: Path) -> None:

@@ -35,6 +35,8 @@ class StandIn:
         self.address: dict[str, str] = {}
         self.targets: dict[str, str] = {}
         self.endless: dict[str, int] = {}
+        #: Sessions that no longer answer anything.
+        self.deaf: set[str] = set()
         way = "vulkan" if "--use-angle=vulkan" in flags else "plain"
         self.way = "software" if "--disable-gpu" in flags else way
         self.log = open(plan["log"], "a", encoding="utf-8")  # noqa: SIM115
@@ -73,6 +75,8 @@ class StandIn:
     def answer(self, message: dict[str, Any]) -> None:
         method, params = message["method"], message["params"]
         session = message.get("sessionId", "")
+        if session in self.deaf:
+            return
         do = getattr(self, "on_" + method.replace(".", "_"), None)
         result = do(message["id"], session, params) if do else {}
         if isinstance(result, str):
@@ -97,7 +101,9 @@ class StandIn:
     def on_Target_getTargetInfo(self, *_: Any) -> dict[str, Any]:
         return {"targetInfo": {"url": "http://a.test/", "title": "A"}}
 
-    def on_Page_captureScreenshot(self, *_: Any) -> dict[str, Any]:
+    def on_Page_captureScreenshot(self, *_: Any) -> Any:
+        if self.plan.get("no_picture"):
+            return "Unable to capture screenshot"
         return {"data": TINY_PNG_B64}
 
     def on_Page_navigate(self, _id: int, session: str, params: dict[str, Any]) -> Any:
@@ -119,7 +125,18 @@ class StandIn:
             frameId=frame,
             response={"status": 404 if "missing" in address else 200},
         )
-        if "hangs" not in address:
+        if "waits" in address:
+            for number, kind, part in (("1", "Image", "pic.png"), ("2", "Fetch", "news.json")):
+                asked = {"url": f"{address}{part}"}
+                self.event(
+                    session,
+                    "Network.requestWillBeSent",
+                    requestId=number,
+                    type=kind,
+                    frameId=frame,
+                    request=asked,
+                )
+        elif "hangs" not in address:
             self.event(session, "Page.frameStoppedLoading", frameId=frame)
         return {"frameId": frame, "loaderId": self.new("load")}
 
@@ -132,6 +149,9 @@ class StandIn:
         if code in ("while (true) {}", "never()"):
             if code == "while (true) {}":
                 self.endless[session] = number
+            return None
+        if code == "deaf()":
+            self.deaf.add(session)
             return None
         if code == "crash()":
             self.event(session, "Inspector.targetCrashed")
@@ -176,4 +196,7 @@ if __name__ == "__main__":
     if (once := plan.get("fails_once")) and not Path(once).exists():
         Path(once).touch()
         sys.exit("a bad day")
+    if plan.get("chatters"):
+        sys.stderr.write(plan["chatters"])
+        sys.stderr.flush()
     StandIn(plan, sys.argv[1:]).run()

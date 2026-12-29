@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from tstd.browser.chrome_start import (
     Choices,
     browser_env,
     clear_leftovers,
+    delete_run_folder,
     drawn_by_card,
     flags_for,
     linux_card,
@@ -31,6 +33,39 @@ def test_its_protection_stays_on_and_nothing_listens(drawing: chrome_start.Drawi
     assert "--use-mock-keychain" in flags
     assert len([flag for flag in flags if flag.startswith("--enable-features=")]) == 1
     assert len([flag for flag in flags if flag.startswith("--disable-features=")]) == 1
+
+
+@pytest.mark.parametrize("drawing", ["plain", "vulkan", "software"])
+def test_what_keeps_chrome_from_talking_to_google(drawing: chrome_start.Drawing) -> None:
+    """Each was found with Chrome's own net log; nothing else would miss one."""
+    flags = flags_for(drawing)
+    for flag in (
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-domain-reliability",
+        "--disable-sync",
+        "--no-pings",
+        "--disable-breakpad",
+    ):
+        assert flag in flags
+    (on,) = [flag.partition("=")[2] for flag in flags if flag.startswith("--enable-features=")]
+    (off,) = [flag.partition("=")[2] for flag in flags if flag.startswith("--disable-features=")]
+    assert "SkipListAccountsWithoutGaiaCookies" in on.split(",")
+    assert {
+        "AimEnabled",
+        "MediaRouter",
+        "NetworkTimeServiceQuerying",
+        "OptimizationHints",
+        "PreconnectToSearch",
+        "PreconnectToSearchDesktop",
+        "SafeBrowsingHashPrefixRealTimeLookups",
+        "Translate",
+    } <= set(off.split(","))
+
+
+def test_no_name_of_the_made_up_addresses_is_looked_up() -> None:
+    (rules,) = [f for f in flags_for("plain") if f.startswith("--host-resolver-rules=")]
+    assert rules == "--host-resolver-rules=MAP *.tst-desk.localhost ~NOTFOUND"
 
 
 def test_the_weaker_drawing_is_only_asked_for_without_a_card() -> None:
@@ -93,3 +128,22 @@ def test_what_a_killed_engine_left_is_deleted(tmp_path: Path) -> None:
         time.sleep(0.01)
     assert not left.exists()
     clear_leftovers(tmp_path / "nothing here")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Chrome's socket on Linux and macOS")
+def test_chromes_own_folder_goes_with_the_profile(tmp_path: Path) -> None:
+    """A killed Chrome leaves it in the system's temporary folder."""
+    for others in ([], ["somebody's"]):
+        run = new_run_folder(tmp_path / "data")
+        place = tmp_path / f"com.google.Chrome.x{len(others)}"
+        place.mkdir()
+        (run / "profile").mkdir()
+        (run / "profile" / "SingletonSocket").symlink_to(place / "SingletonSocket")
+        (place / "SingletonSocket").touch()
+        (place / "SingletonCookie").symlink_to("123")
+        for name in others:
+            (place / name).touch()
+        delete_run_folder(run)
+        assert not run.exists()
+        assert place.exists() is bool(others)
+        assert not others or len(list(place.iterdir())) == 3  # not only Chrome's: left alone

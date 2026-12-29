@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
+import json
 import os
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,6 +19,7 @@ import pytest
 
 from tstd.browser import chrome_pipe
 from tstd.browser.chrome_pipe import ChromePipe, PipeClosed, Refused, spawn_windows
+from tstd.browser.protocol import TINY_PNG_B64
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="descriptors 3 and 4")
 
@@ -95,6 +100,95 @@ async def test_whoever_waits_is_told_when_the_browser_goes(tmp_path: Path) -> No
     await pipe.end()
     with pytest.raises(ProcessLookupError):
         os.kill(pipe.pid, 0)
+
+
+@posix
+async def test_stop_while_a_program_is_being_started_ends_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun: list[int] = []
+    spawn = chrome_pipe.spawn_posix
+
+    def slowly(*how: Any) -> Any:
+        started = spawn(*how)
+        begun.append(started[0].pid)
+        time.sleep(0.3)
+        return started
+
+    monkeypatch.setattr(chrome_pipe, "spawn_posix", slowly)
+    starting = asyncio.create_task(start(tmp_path))
+    async with asyncio.timeout(10):
+        while not begun:  # noqa: ASYNC110 - it is begun in a thread
+            await asyncio.sleep(0.01)
+    starting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await starting
+    with pytest.raises(ProcessLookupError):
+        os.kill(begun[0], 0)
+
+
+@posix
+async def test_the_browsers_going_is_told_once_and_not_when_it_was_asked_to(
+    tmp_path: Path,
+) -> None:
+    gone: list[str] = []
+    for asked_to in (True, False):
+        pipe = await start(tmp_path)
+        pipe.listen(lambda *_event: None, lambda why: gone.append(str(why)))
+        await pipe.ask("echo")
+        if not asked_to:
+            pipe.post("die")
+            async with asyncio.timeout(10):
+                while pipe.alive:  # noqa: ASYNC110 - told by nothing else
+                    await asyncio.sleep(0.01)
+        await pipe.end()
+    assert gone == ["The browser ended. Its exit code was 1. It said: I had enough"]
+
+
+@posix
+async def test_a_file_goes_along_in_pieces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chrome_pipe, "PIECE_BYTES", 3000)
+    content = bytes(range(256)) * 50 + b"!"
+    pipe = await start(tmp_path)
+    try:
+        file = io.BytesIO(content)
+        got = (await pipe.ask("echo", {"requestId": "7"}, "s-1", file))["got"]
+        assert got["requestId"] == "7"
+        assert base64.b64decode(got["body"]) == content
+        assert file.closed
+    finally:
+        await pipe.end()
+    sent = {"id": 1, "method": "m", "params": {"a": "\0"}, "sessionId": "s"}
+    pieces = list(chrome_pipe.pieces_of(sent, io.BytesIO(content)))
+    assert max(map(len, pieces)) == 4000
+    whole = json.loads(b"".join(pieces).removesuffix(b"\0"))
+    assert (whole["params"]["a"], whole["sessionId"]) == ("\0", "s")
+
+
+def test_a_long_picture_is_unpacked_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    line = b'{"id":7,"result":{"data":"' + TINY_PNG_B64.encode() + b'"},"sessionId":"s"}'
+    assert chrome_pipe.message_in(line)["result"]["data"] == TINY_PNG_B64
+    monkeypatch.setattr(chrome_pipe, "LONG_MESSAGE", 10)
+    monkeypatch.setattr(chrome_pipe, "PIECE_BYTES", 9)
+    png = base64.b64decode(TINY_PNG_B64)
+    assert chrome_pipe.message_in(line) == {"id": 7, "result": {"data": png}, "sessionId": "s"}
+    other = b'{"method":"X.y","params":{"data":"' + TINY_PNG_B64.encode() + b'"}}'
+    assert chrome_pipe.message_in(other)["params"]["data"] == TINY_PNG_B64
+
+
+def test_what_of_its_words_is_a_reason() -> None:
+    bus = "[1:2:1228/195046.5:ERROR:dbus/bus.cc:405] Failed to connect to the bus: nothing there"
+    card = "[1:1:1228/195047.5:ERROR:gpu/x.cc:4] GPU stall due to ReadPixels"
+    end = "[1:1:1228/195048.5:FATAL:chrome/y.cc:3] Socket path too long"
+    daily = "\n".join([bus, card, bus])
+    assert chrome_pipe.reason_in(daily) == ""
+    # One that didn't start wrote little else.
+    assert chrome_pipe.reason_in(daily, errors=True) == "GPU stall due to ReadPixels"
+    assert chrome_pipe.reason_in(f"{daily}\n{end}\n{bus}") == "Socket path too long"
+    many = "\n".join(f"line {number} of what it had to say about its end" for number in range(50))
+    lines = chrome_pipe.reason_in(f"{bus}\n{many}").split("\n")
+    assert lines[-1].startswith("line 49 ") and lines[0].startswith("line ")
+    assert len("".join(lines)) <= chrome_pipe.LAST_WORDS
 
 
 @posix

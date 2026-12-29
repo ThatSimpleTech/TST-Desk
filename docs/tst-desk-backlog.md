@@ -18374,12 +18374,24 @@ The driver, used by the older `browser_*` tools on Windows and Linux; nothing us
 - [x] `check(...)` opens an address, a file or a folder, goes through window sizes and steps (click, type, key, scroll,
       wait, run, expect, picture) and brings back values, pictures, and what went wrong in the page: its mistakes,
       `console.error`, files that are missing. The page stays open for the next call
-- [x] A page from the disk gets the address `http://<name>.localhost/`, so its modules and workers run. The driver
-      answers from the page's folder and from nowhere else, links that lead out of it included
-- [x] A page that nobody looks at draws nothing: after each call an empty tab lies in front of it
-- [x] Stop ends an endless script and closes the page. A browser that dies is started again by the next call, which
-      says so. Nothing is left when the engine is killed, and its leftovers are deleted at the next start
+- [x] A page from the disk gets the address `http://<name>.tst-desk.localhost/`, so its modules and workers run. The
+      driver answers from the page's folder and from nowhere else, links that lead out of it included. What Chrome
+      asks for without asking the driver goes nowhere, not to a program that listens at port 80
+- [x] Such a page can talk to the project's own server on this computer
+- [x] A page that nobody looks at draws nothing: after each call an empty tab lies in front of it. Its scripts go on:
+      a worker in an endless loop keeps a processor busy until the page is closed
+- [x] A page of which one part never comes (a picture, a script, a frame) is gone on with, and the result names the part
+- [x] Stop ends an endless script and closes the page. When the time is up the script ends too, in frames of other
+      sites as well, and the page stays
+- [x] A browser that dies is told at once to whoever waits, with how it ended. One that hangs is ended, though other
+      chats have pages in it. The next call starts a new one and says so
+- [x] Nothing is left when the engine is killed, and its leftovers are deleted at the next start, the small folder
+      Chrome keeps in the system's temporary one included
+- [x] Long files and pictures go through the pipe in pieces, so the engine goes on meanwhile
 - [x] A graphics card is used where there is one, tried once for each version of the browser and kept in `browser.json`
+
+Open, for the owner: the scripts of a page from the disk can read every file of its folder, `.env`, `.git` or `.ssh`
+too, and send them anywhere (`DECISIONS.md`).
 
 Still to come: the tool and what it says to the agent, its place in the work checks, the page's end with the turn, the
 line in Settings, the key `computer_use.browser_program`, and Windows, where the driver is written but hasn't run.

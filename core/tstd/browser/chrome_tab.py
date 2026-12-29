@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from .address import local_address
 from .chrome_check import LOOK_EVERY_S, CheckRun, Place, place_of
 from .chrome_code import ScriptFailed
-from .chrome_files import LocalSite, host_name
+from .chrome_files import SITES, LocalSite, host_name
 from .chrome_input import key_events, text_events
 from .chrome_page import SAVED, ChromePage, PageGone
 from .chrome_pipe import PipeClosed, Refused
@@ -46,6 +46,8 @@ class ChromeTab:
         self._page: ChromePage | None = None
         #: The folders this chat has opened pages from, by the name in the address.
         self._sites: dict[str, LocalSite] = {}
+        #: Why the last page went, once a call has said so.
+        self._told = ""
         #: One call at a time: they share one page.
         self._busy = asyncio.Lock()
 
@@ -65,9 +67,15 @@ class ChromeTab:
         *address* is a web address, ``localhost:3000/shop``, or the full path
         (or ``file://`` address) of a file or of a folder with an
         ``index.html``. ``None`` goes on with the page that is open. A file
-        needs no server: its page gets the address ``http://<name>.localhost/``
-        and the files of *folder* (its own folder when ``None``), and nothing
-        outside it. The caller decides whether that folder may be read.
+        needs no server: its page gets the address
+        ``http://<name>.tst-desk.localhost/`` and the files of *folder* (its
+        own folder when ``None``), and nothing outside it. It may talk to
+        servers on this computer, as the project's own page may.
+
+        The caller decides whether that folder may be read, and that means all
+        of it, by whatever scripts the page has: ``.env``, ``.git`` or ``.ssh``
+        in it are handed to them too, and nothing keeps a script from sending
+        them away. With ``None`` that is all that lies beside the file.
 
         *sizes* are gone through one after the other, and all *steps* in each.
         With an *address* the page is opened anew in each size, as somebody
@@ -75,6 +83,11 @@ class ChromeTab:
         at first 1280x720. Below 600 wide it is a phone: touch, and taps
         instead of clicks. Make them with ``size_from`` and ``step_from``,
         which take what the agent wrote and refuse with a sentence for it.
+
+        A page is waited for until it has loaded. When a part of it never comes
+        (a picture, a script, a frame), it is gone on with after 10 seconds
+        without news, or when half of the time is used up, and a note names
+        what is missing. The page itself is waited for as long as there is time.
 
         A step that can't be done ends the steps of that size (the rest is
         listed as not done); an ``expect`` that isn't true does not. ``click``
@@ -86,9 +99,11 @@ class ChromeTab:
         What comes back is a :class:`PageCheck`. Its ``ok`` is the ending of
         this check (``check_code`` 0 or 1): the page opened, every step was
         done, every ``expect`` was true. The page's ``errors`` are all since
-        the last call; they don't change ``ok``. ``timeout_s`` is for the
-        whole call; when it is up, ``broke_off`` says what was going on, and
-        what was seen until then is all there.
+        the last call, or since it was opened when this call opens one; they
+        don't change ``ok``. ``timeout_s`` is for the whole call; when it is
+        up, ``broke_off`` says what was going on, and what was seen until then
+        is all there. A last look follows, which takes up to 5 seconds more
+        when the page doesn't answer; then it is closed.
 
         Stop: cancel the call. An endless script ends too, and the page closes.
 
@@ -113,12 +128,13 @@ class ChromeTab:
                     await run.walk(page)
             except TimeoutError:
                 page = self._page
+                if page is not None:
+                    self._browser.doubt(page.run)
                 if not await run.time_is_up(page, timeout_s):
                     self._drop()
-            except PageGone as gone:
+            except (PageGone, PipeClosed) as gone:
                 run.broke_off(str(gone))
-            except PipeClosed as gone:
-                run.broke_off(f"The browser ended. {gone.last_words}".strip())
+                self._told = str(gone)
             except Refused as exc:
                 run.broke_off(f"The browser refused ({exc})")
             except asyncio.CancelledError:
@@ -142,11 +158,12 @@ class ChromeTab:
         site = next((s for s in self._sites.values() if s.folder == place.folder), None)
         if site is None:
             name = host_name(place.folder)
-            taken, number = f"{name}.localhost", 2
+            taken, number = f"{name}.{SITES}", 2
             while taken in self._sites:
-                taken, number = f"{name}-{number}.localhost", number + 1
+                taken, number = f"{name}-{number}.{SITES}", number + 1
             site = self._sites[taken] = LocalSite(taken, place.folder)
         await page.answer_for_files()
+        await page.allow_local_servers()
         address = await asyncio.to_thread(site.address_of, place.file)
         return f"{address}{place.rest}"
 
@@ -155,16 +172,23 @@ class ChromeTab:
     def _why_new(self, opens: bool) -> list[str]:
         """What to tell when the page of the last call is no longer there."""
         page = self._page
-        if page is None or (page.run.pipe.alive and not page.gone):
+        if page is None or not page.gone:
             return []
-        why = page.gone if page.run.pipe.alive else "The browser had ended by itself."
-        return [f"{why} A new one was started."] if opens and why else []
+        return [f"{self._went(page)} A new one was started."] if opens else []
+
+    def _went(self, page: ChromePage) -> str:
+        """Why *page* is gone, in full only the first time."""
+        ended = "The browser ended."
+        if not page.gone.startswith(ended):
+            return page.gone
+        details = "" if page.gone == self._told else page.gone.removeprefix(ended)
+        return f"The browser had ended by itself.{details}"
 
     async def _live(self, open_new: bool) -> ChromePage:
         """The chat's page; with *open_new* a fresh one when there is none."""
         page = self._page
-        if page is not None and (page.gone or not page.run.pipe.alive):
-            gone = page.gone or "The browser had ended by itself."
+        if page is not None and page.gone:
+            gone = self._went(page)
             self._page = None
             await self._browser.close_page(page)
             if not open_new:
@@ -174,7 +198,7 @@ class ChromeTab:
             if not open_new:
                 raise BrowserError("no_tab", NO_PAGE)
             page = await self._browser.open_page(self._sites)
-            self._page = page
+            self._page, self._told = page, ""
             await page.resize(self.size.width, self.size.height)
         return page
 
@@ -218,6 +242,7 @@ class ChromeTab:
             except TimeoutError as exc:
                 if page is not None:
                     page.stop_script()
+                    self._browser.doubt(page.run)
                 raise BrowserError("timeout", "The page did not answer in time.") from exc
             except ScriptFailed as exc:
                 raise BrowserError("script_error", str(exc)) from exc

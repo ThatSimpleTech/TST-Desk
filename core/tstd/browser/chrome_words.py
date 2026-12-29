@@ -50,9 +50,10 @@ def size_from(text: str) -> Size:
         BrowserError: ``bad_request`` when it isn't one.
     """
     match = _SIZE.fullmatch(text)
-    if match is None:
+    size = Size(int(match.group(1)), int(match.group(2))) if match else None
+    if size is None or not (size.width and size.height):
         raise BrowserError("bad_request", f"{text!r} is no size. Write width x height, as 390x844.")
-    return Size(int(match.group(1)), int(match.group(2)))
+    return size
 
 
 def step_from(raw: Mapping[str, Any]) -> Step:
@@ -124,6 +125,9 @@ class Picture:
     #: The step that asked for it; None for the one that ends a size.
     step: int | None = None
     whole_page: bool = False
+    #: How many pixels of the whole page are missing at its lower end: Chrome
+    #: draws no picture higher than 16,384.
+    left_out: int = 0
 
 
 @dataclass
