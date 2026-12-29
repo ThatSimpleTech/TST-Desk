@@ -52,7 +52,7 @@ import yaml
 
 from .data_version import read_only
 from .logging import get_logger
-from .phone_permissions import NewerFile, stamp, utc_now
+from .phone_permissions import NewerFile, keep_if_damaged, stamp, utc_now
 from .protocol import DiagnosticCheck
 from .remote_devices import RemoteDeviceRegistry
 
@@ -196,6 +196,7 @@ def save(data_dir: str | Path, records: Records) -> bool:
         )
     if read_only() is not None:  # UPGRADE-02: a newer version's folder
         return False
+    keep_if_damaged(path, "devices")
     devices = {
         device_id: {"full_trust": True, "paired_at": t.paired_at, "granted_at": t.granted_at}
         for device_id, t in sorted(records.items())
@@ -254,6 +255,7 @@ class DeviceTrustStore:
         #: Revoked in a newer version's read-only folder: not saved, so a re-read
         #: of the file would bring the entry back. Memory wins until restart.
         self._unsaved_revokes: set[str] = set()
+        keep_if_damaged(self._path, "devices")
         self._refresh()
 
     def _refresh(self) -> None:

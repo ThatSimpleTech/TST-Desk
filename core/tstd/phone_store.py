@@ -47,6 +47,8 @@ def value_summary(server_id: str, target: str, name: str, *, stored: bool) -> st
 class PhoneStore:
     def __init__(self, data_dir: str | Path) -> None:
         self._data_dir = Path(data_dir)
+        perms.keep_if_damaged(perms.permissions_path(self._data_dir), "grants")
+        perms.keep_if_damaged(perms.origins_path(self._data_dir), "servers")
         self._grants = perms.load_grants(self._data_dir)
         self._origins = perms.load_origins(self._data_dir)
 
