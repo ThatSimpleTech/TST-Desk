@@ -117,7 +117,7 @@ from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage, ToolDefinition
 from .sent_back import SentBack, asks_the_person, last_turn_left_calls_unrun
-from .step_actions import StepActions
+from .step_actions import StepActions, only_checks
 from .step_checks import LOOKS, SHOWED_NOTHING, StepChecks
 from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import (
@@ -134,7 +134,7 @@ from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import NOT_TWICE, PUNCH_CHECK_GUIDE
 from .tools.task_list import TASK_LIST_TOOL
 from .verdict import NOT_FAILED_TO, SIGNS
-from .work_checks import EDIT_TOOLS, NOT_ENDED, is_change, only_checks, took_effect
+from .work_checks import EDIT_TOOLS, NOT_ENDED, is_change, took_effect
 from .work_checks import GATE_CODE as GATE_CODE
 
 if TYPE_CHECKING:
@@ -1159,6 +1159,24 @@ class TurnGoalSteps:
             text + " The open item's note records what did not work, so try something else."
         )
 
+    def _standing(self, names: Sequence[str]) -> list[str]:
+        """Those of *names* that the edits since the last check do not make old: each did
+        something and was looked at, and then another step wrote a document (TD-5609)."""
+        if not self.unchecked or self.shortfall is not None:
+            return []
+        files = self._checks.edited_since
+        return [name for name in names if self._actions.stands(name, files)]
+
+    async def _accept(self, names: Sequence[str], stay: Sequence[str], reason: str) -> None:
+        """A yes about *names*. To the same work that was a no a moment ago, that of *stay*,
+        it settles nothing."""
+        for name in names:
+            if name not in stay:
+                self._short.pop(name, None)
+                if name in self._said_no:
+                    self._said_no.remove(name)
+        await self._record("item", "closer", reason, item="; ".join(names)[:200])
+
     async def _act_on_items(
         self, answer: GoalAnswer, reason: str, messages: list[ChatMessage]
     ) -> None:
@@ -1246,24 +1264,6 @@ class TurnGoalSteps:
         else:
             text += f" Check the result ({run or NOT_TWICE}), then finish it."
         self._held.append(text)
-
-    def _standing(self, names: Sequence[str]) -> list[str]:
-        """Those of *names* that the edits since the last check do not make old: each did
-        something and was looked at, and then another step wrote a document (TD-5609)."""
-        if not self.unchecked or self.shortfall is not None:
-            return []
-        files = self._checks.edited_since
-        return [name for name in names if self._actions.stands(name, files)]
-
-    async def _accept(self, names: Sequence[str], stay: Sequence[str], reason: str) -> None:
-        """A yes about *names*. To the same work that was a no a moment ago, that of *stay*,
-        it settles nothing."""
-        for name in names:
-            if name not in stay:
-                self._short.pop(name, None)
-                if name in self._said_no:
-                    self._said_no.remove(name)
-        await self._record("item", "closer", reason, item="; ".join(names)[:200])
 
     async def _undo(self) -> tuple[list[str], str | None]:
         """Put back the files the step changed: from its copies, or from the session branch.

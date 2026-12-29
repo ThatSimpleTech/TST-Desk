@@ -24,7 +24,6 @@ from .autonomy.dod import shell_exit_code
 from .check_commands import CheckName, printed_code, read_line
 from .file_changes import WRITES, FileChanges, resolved
 from .look_only import looks_only
-from .plain_checks import known_check
 from .scratch import SCRATCH_PARTS
 from .shell_edits import ShellEdits, changes_files, shell_edits
 from .shell_read_only import READ_ONLY_ENTRIES
@@ -79,20 +78,6 @@ def plainly_checks(name: str, arguments: Mapping[str, Any], root: Path | None) -
         return False
     line = read_line(command, root)
     return line is not None and line.names <= line.plain
-
-
-def only_checks(command: str, root: Path | None) -> bool:
-    """Whether the app may tell the agent to run *command*: it is plainly a test, a build or
-    a lint, or it only looks. What any other does nobody knows, and many a step has the very
-    command that does it for its check: ``./send.sh`` (TD-5609)."""
-    if looks_only(command):
-        return True
-    if not plainly_checks("shell", {"command": command}, root):
-        return False
-    line = read_line(command, root)
-    names = [name[2:] if name[0] == "cd" else name for name in line.names] if line else []
-    # A program or a script, and no sentence: "Verify that ./send.sh prints ...".
-    return all(known_check(words) or "." in words[0] for words in names)
 
 
 def changes_the_work(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:

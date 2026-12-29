@@ -20,6 +20,7 @@ from tstd.job_checks import LeftCheck
 from tstd.protocol import GoalCheck, TaskListItem, WorkGoal
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
+from tstd.step_actions import only_checks
 from tstd.task_list import pinned_text
 from tstd.todo_loop import TurnTodoLoop
 from tstd.todo_notes import (
@@ -34,7 +35,6 @@ from tstd.todo_notes import (
 from tstd.tools.results import ToolResult
 from tstd.tools.task_list import PUNCH_LIST_DESCRIPTIONS, TASK_LIST_DESCRIPTIONS
 from tstd.turn_seal import CUT_CODE
-from tstd.work_checks import only_checks
 
 pytestmark = pytest.mark.goal_gate
 
