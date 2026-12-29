@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -25,8 +26,10 @@ log = get_logger(__name__)
 
 #: The words of ``kind`` that say something about a call.
 _BEGINS, _ENDS = "before", ("after", "job_end")
-_GOES_ON = "background"
+_GOES_ON, _TURN = "background", "turn"
 PUT_BACK, PUT_BACK_DONE = "put_back", "put_back_done"
+
+_FULL = "the disk is full"
 
 #: What ends a point without ending the work.
 FAILS = (OSError, sqlite3.Error, Off, NewerIndex)
@@ -46,6 +49,8 @@ class Points:
         self._pack = ""
         self._cut_off: list[tuple[str, str]] = []
         self._why_off: str | None = None
+        self._free = 0  # room on the disk before the last look
+        self._too_little: int | None = None  # the same, before one that filled the disk
         self._stop = threading.Event()
 
     # ── Opening and closing ──────────────────────────────────────────────
@@ -115,8 +120,27 @@ class Points:
         with self.room.board.lock:
             self.watch.gap = True
         log.warning("no undo point", extra={"extra_fields": {"why": why}})
+        if why == _FULL:
+            self._give_back()
         self._mend(error)
         return why
+
+    def _give_back(self) -> None:
+        """The disk is full: drop what the look has taken in so far, which no index names."""
+        if self._too_little is None:
+            self._too_little = self._free
+        if self._held is not None:
+            with contextlib.suppress(OSError, sqlite3.Error):
+                self.room.tidy(self._held)
+
+    def _check_room(self, kind: str) -> None:
+        """Don't fill the disk for every command anew: once for each message is enough, or
+        when there is clearly more room (a tenth) than at the look that failed."""
+        self._free = shutil.disk_usage(self.room.folder).free
+        if self._too_little is None:
+            return
+        if kind != _TURN and self._free < 1.1 * self._too_little:
+            raise OSError(errno.ENOSPC, _FULL)
 
     def _mend(self, error: Exception) -> None:
         """Let go of a broken database: whoever opens it next checks it, and makes it anew."""
@@ -152,7 +176,7 @@ class Points:
                 self._announce(call)
             try:
                 number = self._look(session_id, seq, kind, call_id, call, named)
-                self._why_off = None
+                self._why_off = self._too_little = None
             except FAILS as e:
                 number = None
                 self._failed(e)
@@ -203,6 +227,7 @@ class Points:
         named: frozenset[bytes] | None,
     ) -> int:
         index, held = self._open()
+        self._check_room(kind)
         if call is not None and kind != _BEGINS:
             named = self._paths_of(call, named)
         ended = call if kind in _ENDS and named is not None else None
@@ -277,7 +302,7 @@ class Points:
 
     def _not_into(self) -> frozenset[bytes]:
         """The app's data folder, which a project may hold: the home folder does."""
-        return frozenset({real(self.room.data_dir)})
+        return frozenset({os.path.normcase(real(self.room.data_dir))})
 
     def _sweep(self, halves: Sequence[bytes]) -> None:
         for path in halves:
@@ -288,7 +313,7 @@ class Points:
 def _words(error: Exception) -> str:
     full = isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
     if full or getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
-        return "the disk is full"
+        return _FULL
     if isinstance(error, NewerIndex):
         return "a newer TST Desk wrote the undo folder"
     if isinstance(error, OSError):

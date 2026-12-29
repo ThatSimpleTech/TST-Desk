@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .undo_big import clone, room_for
+from .undo_big import clone, room_for, second_name
 from .undo_pack import digest
 from .undo_scan import WINDOWS, Unreadable, racy
 
@@ -79,7 +79,7 @@ class GitObjects:
                     nested = True
                     stack.append(rel + b"/" + entry.name if rel else entry.name)
                 elif entry.name not in kept and _is_object(rel, entry.name):
-                    new += _second_name(entry.path, target + b"/" + entry.name)
+                    new += _same_object(entry.path, target + b"/" + entry.name)
             if not nested and not racy(st, began):
                 self._seen[here] = st.st_mtime_ns
         return new
@@ -99,7 +99,7 @@ class GitObjects:
             there = set(os.listdir(target))
             for name in names:
                 if name not in there:
-                    back += _second_name(here + b"/" + name, target + b"/" + name)
+                    back += _same_object(here + b"/" + name, target + b"/" + name)
         return back
 
     def drop(self, objects_gone_before: float | None) -> None:
@@ -123,10 +123,10 @@ class GitObjects:
                         os.unlink(path)
 
 
-def _second_name(source: bytes, target: bytes) -> int:
+def _same_object(source: bytes, target: bytes) -> int:
     """Link, else clone, else copy. 0 when git deleted the object just now."""
     try:
-        os.link(source, target, follow_symlinks=False)
+        second_name(source, target)
         return 1
     except FileNotFoundError:
         return 0

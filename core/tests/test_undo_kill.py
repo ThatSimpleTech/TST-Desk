@@ -158,6 +158,43 @@ def test_the_disk_gets_full_at_each_place(
         assert not done.not_done and project.snapshot() == was
 
 
+def test_a_project_that_does_not_fit(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What was taken in goes again, and not every command fills the disk anew."""
+    from tstd import undo_pack
+
+    for i in range(20):
+        project.write(f"photo{i}", os.urandom(10_000))
+    monkeypatch.setattr(undo_pack, "BATCH_BYTES", 30_000)
+    append, tries = undo_pack.Pack._append, [0]
+
+    def fills_up(self: undo_pack.Pack, body: bytes) -> None:
+        tries[0] += 1
+        if self._end > 100_000:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        append(self, body)
+
+    free = [10**9]
+    monkeypatch.setattr(undo_pack.Pack, "_append", fills_up)
+    monkeypatch.setattr("tstd.undo_points.shutil.disk_usage", lambda folder: _Usage(free[0]))
+    assert project.store.point("A", 1, "turn", "") is None
+    held = project.store._held
+    assert held is not None and not list((held.folder / "small").iterdir())
+    first = tries[0]
+    for n in range(5):
+        assert project.store.point("A", n, "before", str(n)) is None
+        assert project.store.why_off() == "the disk is full"
+    assert tries[0] == first
+    assert project.store.point("A", 1, "turn", "") is None and tries[0] > first
+    monkeypatch.setattr(undo_pack.Pack, "_append", append)
+    free[0] = 2 * 10**9
+    assert project.store.point("A", 9, "before", "9") is not None
+
+
+class _Usage:
+    def __init__(self, free: int) -> None:
+        self.free, self.total = free, 10**12
+
+
 def test_a_disk_that_gets_full_while_putting_back(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:

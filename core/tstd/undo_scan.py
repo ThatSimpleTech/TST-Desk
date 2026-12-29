@@ -117,7 +117,7 @@ class Walk:
     """
 
     top: bytes
-    not_into: frozenset[bytes] = frozenset()  # absolute: the app's data folder
+    not_into: frozenset[bytes] = frozenset()  # absolute, ``normcase``: the app's data folder
     left: dict[bytes, str] = field(default_factory=dict)
     object_folders: list[bytes] = field(default_factory=list)
     halves: list[bytes] = field(default_factory=list)  # left by a kill in a putting back
@@ -153,7 +153,7 @@ class Walk:
                         if repository and name == b"objects":
                             self.object_folders.append(path)
                             continue
-                        if self.not_into and here + b"/" + name in self.not_into:
+                        if self.not_into and os.path.normcase(here + b"/" + name) in self.not_into:
                             self.left[path] = "own"
                             continue
                         stack.append(path)

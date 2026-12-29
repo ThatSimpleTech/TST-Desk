@@ -174,7 +174,7 @@ class Look:
                     stamp = _stamp(now) if sure else UNSURE + _stamp(now)
                     return Known(stamp, mode, self.held.pack.keep(data))
                 st = os.lstat(full)
-            return Known(_stamp(st), mode, self.held.big.keep(full, st))
+            return Known(_stamp(st), mode, self.held.big.keep(full, st, self.stop.is_set))
         except FileNotFoundError:
             return None
         except Unreadable as e:

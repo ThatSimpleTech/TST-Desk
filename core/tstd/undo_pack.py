@@ -39,6 +39,7 @@ SEGMENT_BYTES = 64 * 1024 * 1024
 #: Written and entered in one go. A first look that is cut off keeps what
 #: was entered so far.
 BATCH_BYTES = 8 * 1024 * 1024
+_SAMPLE = 16 * 1024
 
 _SCHEMA = """
 create table if not exists meta(k text primary key, v text) without rowid;
@@ -101,6 +102,14 @@ def digest(data: bytes) -> bytes:
     return hashlib.blake2b(data, digest_size=20).digest()
 
 
+def _shrinks(data: bytes) -> bool:
+    """Whether packing is worth its time: a piece out of the middle tells a photo or an archive."""
+    if len(data) < 16 * _SAMPLE:
+        return True
+    piece = data[len(data) // 2 :][:_SAMPLE]
+    return len(zlib.compress(piece, 1)) < 0.95 * len(piece)
+
+
 class Pack:
     """The small files of one repository, and the database that big ones share."""
 
@@ -159,7 +168,7 @@ class Pack:
         name = digest(data)
         with self.lock:
             if name not in self._waiting and not self.has(name):
-                packed = zlib.compress(data, 1)
+                packed = zlib.compress(data, 1) if _shrinks(data) else data
                 if len(packed) < len(data):
                     self._put(name, packed, plain=False)
                 else:

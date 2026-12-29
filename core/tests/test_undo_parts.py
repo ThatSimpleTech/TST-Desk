@@ -118,6 +118,18 @@ def test_a_content_the_disk_gives_back_wrong_is_lost_not_wrong(project: Project)
     assert done.not_done == {"a": "gone"} and project.text("a") == "new"
 
 
+def test_what_cannot_be_packed_is_kept_plain(project: Project) -> None:
+    photo, text = os.urandom(600_000), b"a line of text\n" * 40_000
+    project.write("photo", photo)
+    project.write("text", text)
+    point = project.turn()
+    held = project.store._held
+    assert held is not None
+    assert 600_000 <= (held.folder / "small" / "000001").stat().st_size < 610_000
+    assert project.store.read(point, "photo") == photo
+    assert project.store.read(point, "text") == text
+
+
 def test_calls_of_a_folder_that_nobody_looks_at_do_not_pile_up() -> None:
     watch, still = Watch(), Call("B", "server", running=True)
     watch.begin(still)

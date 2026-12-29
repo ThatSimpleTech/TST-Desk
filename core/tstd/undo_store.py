@@ -13,8 +13,8 @@ that each file can be read, or put back, as it was at any point.
 - ``changed(a, b)`` lists what differs between two points, and who did it, as
   the chat of point *a* sees it (:mod:`tstd.undo_who`).
 - ``read(point, path)`` gives a file as it was, ``put_back(…)`` puts it back.
-- ``size()`` and ``free_up()`` are for Settings; points older than
-  :data:`KEEP_DAYS` go by themselves.
+- ``size()`` and ``free_up()`` are for Settings; :mod:`tstd.undo_upkeep` has
+  the same for all projects, and lets points older than :data:`KEEP_DAYS` go.
 
 **One store for each folder**, shared by all its chats; get it with
 :meth:`UndoStore.for_project`. Every method blocks and is safe from several

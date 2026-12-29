@@ -197,13 +197,13 @@ def test_after_a_failed_look_nothing_is_certain(
     start = project.turn("A")
     project.write("a", "person")
 
-    def full(*args: object) -> None:
-        raise OSError(28, "No space left on device")
+    def broken(*args: object) -> None:
+        raise OSError(5, "Input/output error")
 
     with monkeypatch.context() as patch:
-        patch.setattr(Look, "whole", full)
+        patch.setattr(Look, "whole", broken)
         assert project.store.point("A", 3, "before", "a1") is None
-        assert project.store.why_off() == "the disk is full"
+        assert project.store.why_off() == "Input/output error"
     project.write("b", "command")
     end = project.point("after", "a1", "A")
     assert project.store.why_off() is None

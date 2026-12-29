@@ -32,7 +32,7 @@ from pathlib import Path
 
 from .logging import get_logger
 from .undo_pack import BIG, Pack, writing
-from .undo_scan import Unreadable
+from .undo_scan import WINDOWS, Unreadable
 
 if sys.platform != "win32":
     import fcntl
@@ -79,6 +79,14 @@ def clone(source: bytes, target: bytes) -> bool:
     return True
 
 
+def second_name(source: bytes, target: bytes) -> None:
+    """A hard link. One to a link is not wanted; Windows knows no difference to ask for."""
+    if WINDOWS:
+        os.link(source, target)
+    else:
+        os.link(source, target, follow_symlinks=False)
+
+
 def _ino(st: os.stat_result) -> str:
     """Which file this is, whatever its name; empty where the disk doesn't say."""
     return f"{st.st_dev}:{st.st_ino}" if st.st_ino else ""
@@ -114,7 +122,7 @@ class BigFiles:
 
     # ── Keeping ──────────────────────────────────────────────────────────
 
-    def keep(self, full: bytes, st: os.stat_result) -> bytes:
+    def keep(self, full: bytes, st: os.stat_result, stopped: Callable[[], bool]) -> bytes:
         """Take the file *full* in as it is now. Raises :class:`Unreadable` when it can't be."""
         with self.pack.lock:
             known = self._known(st)
@@ -125,7 +133,7 @@ class BigFiles:
             number = 1 + (last or 0)
             target = self._file(number)
             try:
-                state, hashed, st = self._take(full, st, target)
+                state, hashed, st = self._take(full, st, target, stopped)
                 with writing(db):
                     db.execute(
                         "insert into big values(?,?,?,?,?,?,?)",
@@ -148,7 +156,7 @@ class BigFiles:
         return next((n for (n,) in rows if self.why_lost(n) is None), None)
 
     def _take(
-        self, full: bytes, st: os.stat_result, target: Path
+        self, full: bytes, st: os.stat_result, target: Path, stopped: Callable[[], bool]
     ) -> tuple[str, bytes | None, os.stat_result]:
         try:
             if clone(full, os.fsencode(target)):
@@ -162,7 +170,7 @@ class BigFiles:
             if e.errno == errno.ENOSPC:
                 raise
         try:
-            os.link(full, os.fsencode(target), follow_symlinks=False)
+            second_name(full, os.fsencode(target))
             return "link", None, os.lstat(target)
         except FileNotFoundError:
             raise
@@ -170,7 +178,7 @@ class BigFiles:
             pass  # another disk, a file of somebody else's, a disk without links
         if not room_for(self.folder, st.st_size):
             raise Unreadable("room")
-        hashed = _copy(full, target, st, lambda: False)
+        hashed = _copy(full, target, st, stopped)
         if hashed is None:
             raise Unreadable("changing")
         return "whole", hashed, st
@@ -233,7 +241,7 @@ class BigFiles:
                         (_ino(st), st.st_mtime_ns, file),
                     )
             try:
-                os.link(source, target)
+                second_name(os.fsencode(source), target)
                 return True
             except (OSError, NotImplementedError):
                 log.debug("undo: no link", extra={"extra_fields": {"size": size}})
@@ -410,4 +418,4 @@ class Copier:
                 log.info("undo copy", extra={"extra_fields": {"file": number, "ended": ended}})
 
 
-__all__ = ["BIG_BYTES", "KEEP_FREE", "BigFiles", "Copier", "clone", "room_for"]
+__all__ = ["BIG_BYTES", "KEEP_FREE", "BigFiles", "Copier", "clone", "room_for", "second_name"]
