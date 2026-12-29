@@ -19262,3 +19262,30 @@ that sends, so 13 people got a second invitation.
       after its tests goes back
 
 **Size:** 5 · **Depends on:** TD-5481, TD-5502, TD-5580 · **Status:** In review
+
+### TD-5600 — A review looks at the whole of any work, and sees what it was before
+
+Each review round read the same long text, and only pictures and pages were judged as a whole. A later round didn't
+know what the round before had changed, and an older version that was better was gone from its sight. In a review the
+agent could also write itself a smaller goal and meet that one.
+
+- [x] The first look of a review is at the whole, for every kind of work: a page on its first screen at the usual
+      sizes, an app used from the first screen to the end, a report read as its reader does, code read as one change
+      and called as it is really called. The first list, too, begins with the finished whole
+- [x] What a person would see, run into or be misled by comes first. A fault that nobody would ever see is named, and
+      not mended
+- [x] From the second look at the whole on the agent is told which files changed since the last one, and finds the
+      older ones beside them, to compare and to copy back. They come from the undo store, never from git, without the
+      files git ignores, without `.env` and the like, and without what the person changed too. They are gone when
+      the turn ends, and when the chat is opened again after a crash
+- [x] In a review the goal stays: what the agent sends adds to how it is checked. Once the person has written
+      something, the goal can become another one
+- [x] When the first review round begins, the event names up to three files that hold the first version, once a job.
+      The window's side is TD-5601
+- [x] The last words name what was made up or assumed, also where nobody asked
+- [x] Nothing is sent, paid or imported again only to check it: whole jobs with letters still send each once
+- [x] Whole jobs: the older file comes back, a check is added, the person changes the goal
+- [ ] A shorter text for the later rounds, which leaves alone what passed and hasn't changed. It is written
+      (`PUNCH_REVIEW_AGAIN`) and off: works with a known mistake have to show first that it finds at least as many
+
+**Size:** 8 · **Depends on:** TD-5555, TD-5594, TD-5607, TD-5609 · **Status:** In review

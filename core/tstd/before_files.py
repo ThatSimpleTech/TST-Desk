@@ -36,10 +36,10 @@ FOLDER = "before"
 #: So many files the note names, in so many characters; of the rest it says how many they are.
 _NAMED, _CHARS = 20, 600
 
-CHANGED = "Changed since the last review round began: {files}."
+CHANGED = "Changed since the last review round: {files}."
 COMPARE = (
-    " As they were then, and without the files that did not change, they lie in {folder}/. "
-    "Compare: where the older one was better, copy it back."
+    " The older versions, of these files alone, are in {folder}/. Compare: where one was better, "
+    "copy it back."
 )
 _HOW = {"added": " (new)", "removed": " (removed)", "changed": ""}
 _NOT_OURS = frozenset({"hand", "other_chat"})

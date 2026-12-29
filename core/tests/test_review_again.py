@@ -68,8 +68,8 @@ def test_the_whole_is_judged_first_for_every_kind_of_work(note: str) -> None:
     for kind in (
         "- Visual (",
         "- App or website: do the main thing from the first screen to the end.",
-        "- Report: read it from top to bottom as its reader.",
-        "- Code: read all changes as one, and call it as it is really called.",
+        "- Report: read it as its reader, top to bottom.",
+        "- Code: read all changes as one and call it as it is really called.",
     ):
         assert kind in whole
     assert "at 1280x720 and on a large screen, a website also at phone size" in whole
@@ -80,14 +80,14 @@ def test_the_whole_is_judged_first_for_every_kind_of_work(note: str) -> None:
 
 @pytest.mark.parametrize("note", ROUNDS, ids=["first", "again", "end"])
 def test_what_a_person_meets_comes_first_and_what_nobody_can_see_is_named(note: str) -> None:
-    assert "First comes what a person would see, run into or be misled by." in note
-    assert "nobody would ever see or run into is named in your reply, not mended" in note
+    assert "First what a person would see, run into or be misled by;" in note
+    assert "a fault nobody would ever see is named in your reply, not mended" in note
 
 
 @pytest.mark.parametrize("note", ROUNDS, ids=["first", "again", "end"])
 def test_a_review_never_does_again_what_went_out(note: str) -> None:
     """TD-5609, also where it now says to use the work as it is really used."""
-    rule = "send, pay, import or deploy nothing again only to check it: what went out would go out"
+    rule = "Send, pay or import nothing again to check it: what went out would go out twice."
     assert note.index(rule) < note.index("\n1. ")
 
 
@@ -115,7 +115,7 @@ def test_the_later_rounds_have_a_text_of_their_own_that_is_off() -> None:
     assert PUNCH_REVIEW_AGAIN.startswith(f"{NOTE_PREFIX} Review round {{round}}: ")
     for words in (
         "look at the whole again",
-        "what changed since the last round began, what that touches, and what no round has",
+        "what changed since the last review round, what that touches, and what no round has",
         "What passed and has not changed since stays passed",
         "In code, run the whole test suite all the same",
         "Add a todo item only for a problem that no item covers. Otherwise reopen that item",
@@ -153,10 +153,10 @@ async def test_round_two_takes_the_older_file_back(chat: Chat, project: Path) ->
     back = [shell(f"cp {before}/index.html index.html"), shell("true")]
     await chat.send("Make a small website.", *build, *worse, *back, *met("Checked.", 5))
     first, second, third = _rounds(chat)
-    assert "Changed since the last review round began" not in first
-    assert "Changed since the last review round began: index.html, new.css (new)." in second
-    assert f"they lie in {before}/. Compare: where the older one was better, copy it" in second
-    assert "Changed since the last review round began: index.html." in third
+    assert "Changed since the last review round" not in first
+    assert "Changed since the last review round: index.html, new.css (new)." in second
+    assert f"are in {before}/. Compare: where one was better, copy it back." in second
+    assert "Changed since the last review round: index.html." in third
     assert (project / "index.html").read_text() == OLD
     assert not _before(project, chat.session).exists(), "it goes when the turn ends"
 
@@ -204,7 +204,7 @@ async def test_what_the_person_changed_too_is_named_and_not_offered(job: Job, ro
     (root / "a.txt").write_text("1, and mine")
     await job.reply(_write("a.txt", "2, and mine"))
     text = await _look(job)
-    assert text == "Changed since the last review round began: a.txt."
+    assert text == "Changed since the last review round: a.txt."
     assert not _before(root, job.session).exists()
 
 

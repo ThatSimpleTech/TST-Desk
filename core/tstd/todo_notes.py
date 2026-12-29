@@ -115,15 +115,12 @@ REVIEW = (
 )
 
 #: Of a review (TD-5609): tests and experiments do run again.
-_NOTHING_AGAIN = (
-    "but send, pay, import or deploy nothing again only to check it: what went out would go out "
-    "twice"
-)
+_NOTHING_AGAIN = "Send, pay or import nothing again to check it: what went out would go out twice"
 
 #: The whole first (TD-5555), for every kind of work (TD-5600): a list of parts alone finds
 #: what is wrong with each, and never that what they make together could be better.
 _THE_WHOLE = (
-    "1. Judge the whole of it before any part, as the person it is for:\n"
+    "1. Judge the whole of it before any part:\n"
     "- Visual (a picture, an app or web screen, a 3D scene, slides or a laid-out page): take a "
     "fresh screenshot of the view a person opens on, as it opens, once it is drawn, at 1280x720 "
     "and on a large screen, a website also at phone size, unless the request names a size. Compare "
@@ -131,9 +128,9 @@ _THE_WHOLE = (
     "picture: composition, light and colour, depth, and everything around the main subject. The "
     "surroundings count even where the request does not spell them out.\n"
     "- App or website: do the main thing from the first screen to the end.\n"
-    "- Report: read it from top to bottom as its reader. Does the conclusion follow, and which "
-    "open number could turn it?\n"
-    "- Code: read all changes as one, and call it as it is really called.\n"
+    "- Report: read it as its reader, top to bottom. Does the conclusion follow? Which open number "
+    "could turn it?\n"
+    "- Code: read all changes as one and call it as it is really called.\n"
     "Add a todo item for each change that would make it clearly better and work those first; "
     "after each one, look at the same place again and keep the better version. Then do {rest} in "
     "this same round. If the request was only a small change to something that exists, make no "
@@ -143,14 +140,13 @@ _THE_WHOLE = (
 #: What comes first, and what isn't touched: a repair that nobody could see spoiled what looked
 #: right.
 _WHAT_FIRST = (
-    "First comes what a person would see, run into or be misled by. A fault that nobody would "
-    "ever see or run into is named in your reply, not mended."
+    "First what a person would see, run into or be misled by; a fault nobody would ever see is "
+    "named in your reply, not mended."
 )
 
 #: The punch list (TD-5482), shared by its review round and its end check.
 _PUNCH_STEPS = (
-    "look at the whole, then go through the user's request as a punch list, "
-    f"{_NOTHING_AGAIN}.\n"
+    f"look at the whole, then go through the user's request as a punch list. {_NOTHING_AGAIN}.\n"
     + _THE_WHOLE.format(rest="steps 2 to 4")
     + "2. Re-read the user's request. Every concrete thing it names (a part, a detail, a "
     "placement, what rests on what) needs its own item with a check; add any that are missing, "
@@ -180,9 +176,9 @@ PUNCH_REVIEW = f"{_ROUND}Before you finish, {_PUNCH_STEPS}{_NOTHING_LEFT}"
 #: already, and what had passed was checked again each time. **Not in use:** it is compared with
 #: ``PUNCH_REVIEW`` on works with a known mistake first (:data:`REVIEW_TEXTS`).
 PUNCH_REVIEW_AGAIN = (
-    f"{_ROUND}Before you finish, look at the whole again, then at what changed, {_NOTHING_AGAIN}.\n"
+    f"{_ROUND}Before you finish, look at the whole again, then at what changed. {_NOTHING_AGAIN}.\n"
     + _THE_WHOLE.format(rest="steps 2 and 3")
-    + "2. Check, with fresh results, what changed since the last round began, what that touches, "
+    + "2. Check, with fresh results, what changed since the last review round, what that touches, "
     "and what no round has checked yet: close-ups of what is seen, the gaps and contacts of a 3D "
     "scene, each flow of an app that it touches. What passed and has not changed since stays "
     "passed. In code, run the whole test suite all the same.\n"
