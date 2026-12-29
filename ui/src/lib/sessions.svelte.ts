@@ -513,6 +513,7 @@ function applyTurnEvidence(event: DaemonEventUnion): boolean {
 	if (
 		event.type === "user_turn" ||
 		event.type === "turn_retried" ||
+		event.type === "turn_resumed" ||
 		event.type === "provider_retry" ||
 		event.type === "assistant_delta" ||
 		event.type === "assistant_reasoning" ||

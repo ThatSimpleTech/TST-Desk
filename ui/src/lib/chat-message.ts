@@ -134,6 +134,7 @@ export type ChatPart =
   | { kind: "todo"; todo: TodoNote }
   | { kind: "goal"; goal: GoalNote }
   | { kind: "moved"; line: string }
+  | { kind: "resumed" }
   | { kind: "steers"; written: WrittenSteering }
   | { kind: "ending"; ending: TurnEnding }
   | { kind: "not_run"; text: string }
@@ -218,6 +219,11 @@ export const HELD_BACK = "goal_gate";
 /** The error code of a call that never ran because Stop came first (TURN_STOPPED in
  *  core/tstd/tools/results.py, TD-5574). Nothing broke here either. */
 export const NOT_RUN = "turn_stopped";
+/** The error code of a call that never ran because TST Desk stopped first
+ *  (NOT_BEGUN_CODE in core/tstd/turn_seal.py, TD-5587). */
+export const NOT_BEGUN = "not_begun";
+/** The error code of a call that was running when TST Desk stopped (CUT_CODE there). */
+export const CUT = "cut_by_restart";
 
 /** One tool call on an assistant row (TD-1902). `status` is unset while
  *  the call is still running — that is what keeps the disclosure open. */

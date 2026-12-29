@@ -238,6 +238,7 @@ export function ingestEvent(event: DaemonEventUnion): void {
       break;
     case "user_turn":
     case "turn_retried":
+    case "turn_resumed":
       session.turnActive = true;
       break;
     case "turn_complete":

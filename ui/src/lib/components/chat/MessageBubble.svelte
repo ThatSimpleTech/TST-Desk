@@ -36,6 +36,7 @@
 	import TodoNoteRow from "./TodoNoteRow.svelte";
 	import TurnEndingRow from "./TurnEndingRow.svelte";
 	import NoticeRow from "./NoticeRow.svelte";
+	import ResumedRow from "./ResumedRow.svelte";
 	import ReadAloudButton from "./ReadAloudButton.svelte";
 	import ReadAloudNote from "./ReadAloudNote.svelte";
 	import { states } from "../../looks/parts";
@@ -129,6 +130,7 @@
 	// the fold's shimmer.
 	const parts = $derived(message.parts);
 	const reply = $derived(replyRows(parts ?? [], message.complete));
+	const lastResumed = $derived(parts?.findLastIndex((part) => part.kind === "resumed") ?? -1);
 	const lastTextIndex = $derived.by(() => {
 		if (parts === undefined) return -1;
 		for (let i = parts.length - 1; i >= 0; i--) {
@@ -181,6 +183,8 @@
 						<TodoNoteRow goal={part.goal} />
 					{:else if part.kind === "moved"}
 						<p class="moved" data-part="message-moved" role="note">{part.line}</p>
+					{:else if part.kind === "resumed"}
+						<ResumedRow live={turnLive && !message.complete && i === lastResumed} />
 					{:else if part.kind === "steers"}
 						<SteeringWrittenRow written={part.written} />
 					{:else if part.kind === "text" && part.text !== ""}
