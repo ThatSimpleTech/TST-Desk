@@ -47,6 +47,17 @@
     "session_id": "sess-1",
     "queued_id": "q-1"
   },
+  "edit_rule": {
+    "type": "edit_rule",
+    "session_id": "sess-1",
+    "text": "never touch the css folder",
+    "new_text": "never touch the css folder, but for print.css"
+  },
+  "remove_rule": {
+    "type": "remove_rule",
+    "session_id": "sess-1",
+    "text": "never touch the css folder"
+  },
   "submit_line_comments": {
     "type": "submit_line_comments",
     "session_id": "sess-1",
@@ -2647,7 +2658,34 @@
       "request": "Dates before 1970 parse correctly",
       "quality": "Every date test passes and no other test breaks",
       "check": "pytest tests/test_dates.py, then the full suite"
-    }
+    },
+    "rules": null,
+    "lifted": null
+  },
+  "task_list_rules": {
+    "type": "task_list",
+    "seq": 1,
+    "session_id": "sess-1",
+    "items": [],
+    "goal": null,
+    "rules": [
+      "keep it in Spanish",
+      "never touch the css folder, but for print.css"
+    ],
+    "lifted": [
+      {
+        "text": "never touch the css folder",
+        "at": 12,
+        "now": "never touch the css folder, but for print.css",
+        "by_agent": false
+      },
+      {
+        "text": "no tabs",
+        "at": 40,
+        "now": null,
+        "by_agent": true
+      }
+    ]
   },
   "task_list_dropped": {
     "type": "task_list",
@@ -2685,7 +2723,9 @@
         "waits_for": null
       }
     ],
-    "goal": null
+    "goal": null,
+    "rules": null,
+    "lifted": null
   },
   "todo_loop": {
     "type": "todo_loop",
@@ -4187,7 +4227,8 @@
         "user_index": null,
         "folded_turns": 2,
         "masked": null,
-        "corrects": false
+        "corrects": false,
+        "whole": "w0f1e2d3c4b5a6978"
       },
       {
         "role": "user",
@@ -4196,7 +4237,8 @@
         "user_index": 2,
         "folded_turns": 0,
         "masked": null,
-        "corrects": false
+        "corrects": false,
+        "whole": null
       },
       {
         "role": "assistant",
@@ -4213,11 +4255,38 @@
         "user_index": null,
         "folded_turns": 0,
         "masked": null,
-        "corrects": false
+        "corrects": false,
+        "whole": null
       }
     ],
     "user_turns": 3,
-    "truncated": true
+    "truncated": true,
+    "older": "z1"
+  },
+  "load_history": {
+    "type": "load_history",
+    "session_id": "sess-1",
+    "part": "z1"
+  },
+  "history_part": {
+    "type": "history_part",
+    "seq": 1,
+    "session_id": "sess-1",
+    "part": "z1",
+    "messages": [
+      {
+        "role": "user",
+        "text": "Make some notes",
+        "tools": [],
+        "user_index": null,
+        "folded_turns": 0,
+        "masked": null,
+        "corrects": false,
+        "whole": null
+      }
+    ],
+    "truncated": true,
+    "older": "s901"
   },
   "conversation_history_unaligned": {
     "type": "conversation_history",
@@ -4225,7 +4294,8 @@
     "session_id": "sess-1",
     "messages": [],
     "user_turns": null,
-    "truncated": false
+    "truncated": false,
+    "older": null
   },
   "artifact_ready": {
     "type": "artifact_ready",
@@ -4861,11 +4931,13 @@
     "deny",
     "deny_verify",
     "detach",
+    "edit_rule",
     "end_session",
     "extract_attachment",
     "fork_from",
     "get_instruction_stack",
     "list_sessions",
+    "load_history",
     "memory_accept",
     "memory_edit",
     "memory_reject",
@@ -4873,6 +4945,7 @@
     "preview_restore_files",
     "read_artifact_chunk",
     "remove_queued",
+    "remove_rule",
     "rename_session",
     "restore_files",
     "resume",

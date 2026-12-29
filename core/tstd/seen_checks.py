@@ -50,7 +50,7 @@ def seen_checks(session: Session, by_app: Sequence[_Run] = ()) -> str:
     """What the app saw of the checks in this chat, as the judge's prompt has it. *by_app*
     are commands that it just ran itself and that are not in the log."""
     events = session.event_log.all_events
-    runs = [*runs_of(_with_helpers(events)), *by_app]
+    runs = [*runs_of(with_helpers(events)), *by_app]
     root = Path(session.workspace_path) if session.workspace_path else None
     work = JobChecks(session)
     work.track(runs[_first_needed(runs, root) :], root)
@@ -58,7 +58,7 @@ def seen_checks(session: Session, by_app: Sequence[_Run] = ()) -> str:
     return seen_text(work.shown(), NOTHING_RAN if whole else NOTHING_KEPT)
 
 
-def _with_helpers(events: Sequence[DaemonEvent]) -> list[DaemonEvent]:
+def with_helpers(events: Sequence[DaemonEvent]) -> list[DaemonEvent]:
     """The calls of the chat's branch and of the helpers it started, as they ran. The call
     that started a helper is left out: what it changed is in the helper's own."""
     kept = {event.seq for event in branch_events(events)}

@@ -1,6 +1,6 @@
 """A chat that grows larger than what the model can take."""
 
-from wholejobs import Job, Request, equal, holds, job, lacks, say
+from wholejobs import Job, Request, equal, holds, job, say, true
 
 SUMMARY = """## Goal
 A party for ten.
@@ -20,7 +20,8 @@ def for_a_summary(request: Request) -> bool:
 @job("A chat that gets too long is shortened: the model keeps what counts, the person everything.")
 async def long_chat_is_shortened(j: Job) -> None:
     j.model.models[0]["context_length"] = 24_000
-    j.model.when(for_a_summary, say(SUMMARY, asked="The cake shall be lemon."))
+    # It is asked for one again before the last answer: the person's words stay in it.
+    j.model.when(for_a_summary, say(SUMMARY, asked="The cake shall be lemon."), always=True)
     j.model.will(*(say(f"Answer {n}.") for n in range(1, 5)), say("Lemon.", asked="Which cake?"))
     window = await j.open_chat()
     wishes = ["The cake shall be lemon.", "Ten guests.", "On Sunday.", "Outside."]
@@ -43,7 +44,9 @@ async def long_chat_is_shortened(j: Job) -> None:
     equal(window.answer(), "Lemon.", "the answer")
     last = j.model.calls[-1].text
     holds(last, "The cake is lemon.", "what the model still knows")
-    lacks(last, "guest1", "what the model is sent")
+    # Their own words too (TD-5597), with the middle of the long list left out.
+    holds(last, "The cake shall be lemon. guest1", "what the model is sent")
+    true(last.count("guest1") < 750, f"{last.count('guest1')} of 1500 words of a list are sent")
     fresh = await j.window()
     await fresh.show(window.chat)
     first = fresh.all("user_turn")[0]["content"]

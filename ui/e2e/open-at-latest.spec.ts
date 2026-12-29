@@ -77,3 +77,12 @@ test("scrolling up still leaves the end, and the button goes back to it", async 
 	await expect(page.locator(".jump")).toBeHidden();
 	await expect.poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
 });
+
+for (const count of [2, 40, 400]) {
+	test(`${count} older messages come in front, and the reader stays at the first one there was (TD-5597)`, async ({ page }) => {
+		const below = await page.evaluate((n) => window.__listHarness!.loadOlder(n), count);
+		expect(below).not.toBeNull();
+		expect(below!).toBeGreaterThanOrEqual(-1);
+		expect(below!).toBeLessThan(120);
+	});
+}

@@ -251,6 +251,7 @@ from .grok_home import (
 )
 from .grok_loop import grok_loop
 from .hub import NOT_HANDLED, Hub, frame_type, scrub_setup_state
+from .kept_rules import change_rule
 from .key_hosts import KeyProbe, is_key_id, key_got_past_sign_in, key_probe, key_refusal
 from .keychain import (
     KeychainError,
@@ -333,6 +334,7 @@ from .notify.discord import schedule as schedule_discord_notify
 from .notify.ntfy import schedule as schedule_ntfy_notify
 from .notify.slack import schedule as schedule_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
+from .older_history import history_part, offered
 from .ollama import OllamaServer, Settled, settle_window, tier_changes
 from .own_files import leave_out_old_log
 from .peer_policy import PeerView, outbound_event, service_hosts
@@ -452,6 +454,7 @@ from .protocol import (
     Drain,
     DrainResult,
     DuplicatePreset,
+    EditRule,
     EmailNotifyState,
     EndpointModel,
     EndpointModels,
@@ -510,6 +513,7 @@ from .protocol import (
     ListPins,
     ListPolicyRules,
     ListSessions,
+    LoadHistory,
     LogTrimmed,
     McpExcludedToolSummary,
     McpImportPreview,
@@ -556,6 +560,7 @@ from .protocol import (
     RemovePin,
     RemoveQueued,
     RemoveRemoteDevice,
+    RemoveRule,
     RenameSession,
     ReplayDone,
     ResetConfigValue,
@@ -831,7 +836,7 @@ from .store_recovery import (
     load_untold,
 )
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
-from .task_list import keep_task_list_visible, restore_task_list
+from .task_list import keep_task_list_visible, log_task_list, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
 from .turn_attachments import turn_attachments
@@ -5992,6 +5997,12 @@ class Daemon:
         if isinstance(msg, SendQueued | RemoveQueued):
             return await self._held_message_action(msg)
 
+        if isinstance(msg, EditRule | RemoveRule):
+            return await self._change_rule(msg)
+
+        if isinstance(msg, LoadHistory):
+            return await self._load_history(msg, _connection)
+
         if isinstance(msg, SubmitLineComments):
             return await self._submit_line_comments(msg)
 
@@ -7977,6 +7988,66 @@ class Daemon:
         )
         return None
 
+    async def _load_history(self, msg: LoadHistory, connection: Any) -> str:
+        """More of a chat than its first frame had room for (TD-5597)."""
+        found = self.session_registry.get(msg.session_id)
+        if found is None:
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                in_reply_to=msg.type,
+            )
+        # Off the loop, from a copy, as the first frame is made.
+        earlier = await asyncio.to_thread(self._session_persist.load_earlier, found.id)
+        answer = await asyncio.to_thread(
+            history_part,
+            found.id,
+            list(found.conversation),
+            earlier,
+            found.event_log.all_events,
+            msg.part,
+        )
+        if answer is None:
+            return build_error(
+                "history_not_found",
+                "This chat changed since it was opened. Open it again to see its older messages.",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
+        peer = self.ws_server.peer_view(connection)
+        hosts = service_hosts(self.config.model_dump()) if peer.machine else frozenset()
+        return outbound_event(answer, peer, hosts).model_dump_json()
+
+    async def _change_rule(self, msg: EditRule | RemoveRule) -> str | None:
+        """Word one of the chat's rules anew, or take it off (TD-5597).
+
+        The ``task_list`` event that follows is the answer, for every window.
+        """
+        found = self.session_registry.get(msg.session_id)
+        if found is None:
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                in_reply_to=msg.type,
+            )
+        new = msg.new_text if isinstance(msg, EditRule) else None
+        if new is not None and not new.strip():
+            return build_error(
+                "bad_request",
+                "A rule needs some text. Remove it if it no longer holds.",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
+        if not change_rule(found, msg.text, new):
+            return build_error(
+                "rule_not_found",
+                "That rule is no longer there: it was changed or removed.",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
+        await log_task_list(found)
+        return None
+
     async def _handle_retry_turn(self, msg: RetryTurn) -> str | None:
         """Run the failed last turn again (TD-5530). ``turn_retried`` is the answer.
 
@@ -9393,6 +9464,9 @@ class Daemon:
             # TD-5574: with the messages it no longer has.
             earlier = await asyncio.to_thread(self._session_persist.load_earlier, session.id)
             history = await asyncio.to_thread(with_earlier, history, earlier, window)
+            history = await asyncio.to_thread(
+                offered, history, list(session.conversation), earlier, window
+            )
             hosts = service_hosts(self.config.model_dump()) if peer.machine else frozenset()
             await self.ws_server.push(
                 connection, outbound_event(history, peer, hosts).model_dump_json()

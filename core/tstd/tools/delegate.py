@@ -556,6 +556,7 @@ async def _child_loop(
 
     from ..cost import CostTracker
     from ..loop import _tool_message_content, dispatch_worker_child_tools
+    from ..todo_loop import with_rules
 
     tracker = parent.cost_tracker
     if tracker is None:
@@ -782,7 +783,8 @@ async def _child_loop(
         cap_prompt_images(messages, max_images)
         request = ChatCompletionRequest(
             model=worker_cfg.require_slug(),
-            messages=list(messages),
+            # What the user said for the whole chat holds for its helpers too (TD-5597).
+            messages=with_rules(parent, list(messages), helper=True),
             tools=tool_defs or None,
             max_tokens=worker_cfg.max_output_tokens,
             extra_body=extra_body,

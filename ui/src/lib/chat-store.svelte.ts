@@ -146,6 +146,7 @@ export const removeQueuedMessage: (id: string) => void = store.removeQueuedMessa
 /** Held-message actions (TD-5155): the daemon sends or drops the row. */
 export const sendHeldMessage: (id: string) => boolean = store.sendHeldMessage;
 export const removeHeldMessage: (id: string) => boolean = store.removeHeldMessage;
+export const loadPart: (id: string, then?: () => void) => boolean = store.loadPart;
 /** Rail click target (TD-1701): attach the pane to a session from the list. */
 export const selectSession: (
   sessionId: string,

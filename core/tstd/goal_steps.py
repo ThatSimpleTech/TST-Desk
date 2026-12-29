@@ -411,6 +411,8 @@ def _saves_goal(arguments: Mapping[str, Any], session: Session) -> bool:
     """The two checks a ``task_list`` call meets before it is saved, in their order."""
     if not jsonschema.Draft202012Validator(TASK_LIST_TOOL.parameters).is_valid(dict(arguments)):
         return False
+    if arguments.get("tasks") is None:
+        return False
     sent = arguments["tasks"], arguments["goal"]
     try:
         _, goal = read_changes(*sent) if sends_changes(session, *sent) else read_call(*sent)

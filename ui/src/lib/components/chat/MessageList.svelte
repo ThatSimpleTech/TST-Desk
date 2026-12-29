@@ -217,6 +217,21 @@
 		return () => clearTimeout(timer);
 	});
 
+	// Older messages came in front of the first one (TD-5597): the reader stays
+	// at that one, and scrolls up into what came.
+	let firstId: string | undefined;
+	$effect(() => {
+		const before = firstId;
+		firstId = messages.find((message) => message.notice !== "truncated")?.id;
+		if (before === undefined || before === firstId) return;
+		untrack(() => {
+			const index = messages.findIndex((message) => message.id === before);
+			if (index <= 0) return;
+			auto?.leaveFor($virtualizer.getOffsetForIndex(index, "start")?.[0] ?? 0);
+			$virtualizer.scrollToIndex(index, { align: "start" });
+		});
+	});
+
 	$effect(() => registerTranscript(scrollEl, (top) => auto?.keyTo(top)));
 
 	// The focused transcript scrolls itself (TD-5410): WebKit on macOS and

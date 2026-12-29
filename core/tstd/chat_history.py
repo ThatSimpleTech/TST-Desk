@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .attachments import IMAGE_NOTE_OPENING
-from .chat_history_rows import has_images, newest_rows, plain, typed_text
+from .chat_history_rows import digest, has_images, message_text, plain, rows_and_first, typed_text
 from .compaction import is_window_turn, summary_user_turns
 from .hooks import HOOK_BLOCKED_NOTE
 from .logging import redact_structure
@@ -72,7 +72,7 @@ def history_before_window(
     if any(isinstance(event, ConversationReset) for event in window):
         return unknown
     blocked = blocked_turns(window)
-    owners = _turn_owners(conversation)
+    owners = turn_owners(conversation)
     shown = sum(
         1 for at, event in enumerate(window) if isinstance(event, UserTurn) and at not in blocked
     )
@@ -82,17 +82,39 @@ def history_before_window(
     end, starts_at_first_turn = _boundary(conversation, window, blocked, owners, first)
     if end is None or not _numbering_agrees(conversation, owners, end, first):
         return unknown
-    rows, truncated = newest_rows(conversation[:end], owners, first)
+    rows, truncated, begins = rows_and_first(conversation[:end], owners, first)
     if not rows:
         if not starts_at_first_turn:
             return unknown
         return ConversationHistory(session_id=session_id, user_turns=0)
     return ConversationHistory(
-        session_id=session_id, messages=rows, user_turns=first, truncated=truncated
+        session_id=session_id,
+        messages=rows,
+        user_turns=first,
+        truncated=truncated,
+        # Always named: what the file of earlier messages has may not fit either.
+        older=message_key(conversation, owners, begins),
     )
 
 
-def _turn_owners(conversation: Sequence[ChatMessage]) -> list[int]:
+def message_key(conversation: Sequence[ChatMessage], owners: Sequence[int], index: int) -> str:
+    """What the part of the chat before the message at *index* is asked for with
+    (:mod:`tstd.older_history`)."""
+    turn = next((n for n in range(len(owners) - 1, -1, -1) if owners[n] <= index), 0)
+    message = conversation[index]
+    if message.role == "system":
+        return f"z{turn}"
+    if message.role == "user":
+        return f"t{turn}"
+    return f"a{turn}.{index - owners[turn] if owners else index}.{digest(reply_mark(message))}"
+
+
+def reply_mark(message: ChatMessage) -> str:
+    """What tells a reply's message from the others: its text and the calls it makes."""
+    return "\0".join([message_text(message), *(call.id for call in message.tool_calls or ())])
+
+
+def turn_owners(conversation: Sequence[ChatMessage]) -> list[int]:
     """For each user turn of the session, the index of the message holding it.
 
     The same count as ``compaction.window_user_turns``, except that a turn

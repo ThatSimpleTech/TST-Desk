@@ -353,6 +353,13 @@ def pinned_dropped(dropped: Sequence[TaskListItem]) -> str:
     )
 
 
+def _rules_part(rules: bool) -> str:
+    """The rules stand in the same message, above the note (``todo_loop.with_rules``)."""
+    if not rules:
+        return ""
+    return " The user's rules above count too: where the work breaks one, put that right first."
+
+
 def review_part(
     plan: str,
     older: Sequence[TaskListItem] = (),
@@ -363,6 +370,7 @@ def review_part(
     short: Mapping[str, str] | None = None,
     checks: Sequence[LeftCheck] = (),
     dropped: Sequence[TaskListItem] = (),
+    rules: bool = False,
     sent_on: bool = False,
 ) -> str:
     """What a review round's note ends with: the comparison that ends the round.
@@ -371,14 +379,16 @@ def review_part(
     before the user's message that are not this job's, *named* those of them that the
     message seems to name, *unclear* what the job it goes on with left without a clear end, *short*
     the steps that stayed done though they fell short, *checks* the ones the last job left and this
-    one did not run, *dropped* the steps this turn took off. *sent_on*: the turn's report goes to
+    one did not run, *dropped* the steps this turn took off, *rules* whether the chat has
+    rules of the user's (TD-5597). *sent_on*: the turn's report goes to
     somebody outside the chat (``turn_report.py``).
     """
     return (
         f"{_older_part(older, named)}{_unclear_part(unclear)}{_short_part(short)}"
         f"{_checks_part(checks)}{_dropped_part(dropped)}\n"
         f"Before you end the turn, compare the work as it is now with {_against(plan)}. "
-        f"{_GO_AHEAD}{_BLOCKED if blocked else ''}{_plan_part(plan)}\n{_answer(sent_on)}"
+        f"{_GO_AHEAD}{_BLOCKED if blocked else ''}{_rules_part(rules)}{_plan_part(plan)}\n"
+        f"{_answer(sent_on)}"
     )
 
 
@@ -398,6 +408,7 @@ def question(
     unclear: str | None = None,
     short: Mapping[str, str] | None = None,
     checks: Sequence[LeftCheck] = (),
+    rules: bool = False,
     sent_on: bool = False,
     replied: bool = True,
 ) -> str:
@@ -407,7 +418,7 @@ def question(
     return (
         f"{NOTE_PREFIX} Before you end, compare the work as it is now with what the user's latest "
         f"message asks for{also}. {_GO_AHEAD}{_older_part(older, named)}{_unclear_part(unclear)}"
-        f"{_short_part(short)}{_checks_part(checks)}{_plan_part(plan)}\n"
+        f"{_short_part(short)}{_checks_part(checks)}{_rules_part(rules)}{_plan_part(plan)}\n"
         f"{_answer(sent_on, replied=replied)}"
     )
 

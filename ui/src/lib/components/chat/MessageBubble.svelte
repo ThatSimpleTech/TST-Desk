@@ -18,7 +18,7 @@
 	import { CORRECTED, MASKED_NOTE, standingText } from "../../chat-message";
 	import { composing } from '../../ime';
 	import { readAloud } from "../../read-aloud.svelte.js";
-	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
+	import { forkFrom, loadPart, requestCompact, setBranch } from "../../chat-store.svelte.js";
 	import { openRestore, takeUnsentEdit } from "../../rewind-store.svelte.js";
 	import { replyRows } from "../../reply-parts";
 	import { hasReasoning, hasThinkingParts } from "../../reasoning-disclosure.svelte.js";
@@ -35,6 +35,7 @@
 	import CheckFold from "./CheckFold.svelte";
 	import TodoNoteRow from "./TodoNoteRow.svelte";
 	import TurnEndingRow from "./TurnEndingRow.svelte";
+	import LoadPart from "./LoadPart.svelte";
 	import NoticeRow from "./NoticeRow.svelte";
 	import ResumedRow from "./ResumedRow.svelte";
 	import ReadAloudButton from "./ReadAloudButton.svelte";
@@ -64,6 +65,11 @@
 	let restoreToo = $state(false);
 
 	function startEdit(): void {
+		// Of a message that was cut, the whole is what gets edited (TD-5597).
+		if (message.part !== undefined) {
+			loadPart(message.id, startEdit);
+			return;
+		}
 		editDraft = message.text;
 		restoreToo = false;
 		editing = true;
@@ -229,6 +235,7 @@
 						aria-hidden="true">▍</span
 					>{/if}
 			{/if}
+			<LoadPart {message} label="Show the whole message" />
 			{#if message.complete}
 				<div class="actions" data-part="message-actions actions" class:held={readAloud.messageId === message.id} data-state={readAloud.messageId === message.id ? 'held' : undefined}>
 					<button
@@ -299,6 +306,7 @@
 					     all stay as they are. Svelte escapes it, so nothing in it runs. -->
 					<p class="user-text" data-part="message-text">{message.text}</p>
 					{#if message.masked}<p class="masked" data-part="message-note" role="note">{MASKED_NOTE}</p>{/if}
+					<LoadPart {message} label="Show the whole message" />
 				{/if}
 				{#if message.attachments !== undefined}
 					<!-- TD-1709: the row shows what went with it. No remove control —

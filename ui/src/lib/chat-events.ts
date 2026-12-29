@@ -7,7 +7,17 @@
 import { endSafeStart, holdsAutoBind } from "./safe-start.svelte.js";
 import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
-import { applyHistory, nextUserIndex, noteTrimmed, numberUnconfirmed, recoveredCopy, unconfirmed } from "./chat-history";
+import {
+  applyHistory,
+  applyHistoryPart,
+  clearLoading,
+  nextUserIndex,
+  noteShortened,
+  noteTrimmed,
+  numberUnconfirmed,
+  recoveredCopy,
+  unconfirmed,
+} from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
 import { clearFailure, noteFailure } from "./chat-failure";
 import { CORRECTED } from "./chat-message";
@@ -533,6 +543,14 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     case "conversation_history":
       if (event.session_id === state.sessionId) applyHistory(state, event, ctx.allocateId);
       return;
+    case "history_part":
+      if (event.session_id === state.sessionId) applyHistoryPart(state, event, ctx.allocateId);
+      return;
+    case "context_compacted":
+      if (event.session_id !== state.sessionId) return;
+      sealInFlightAssistant(state, clockOf(event));
+      noteShortened(state, event, ctx.allocateId, eventMs(event));
+      return;
     case "assistant_reasoning": {
       if (event.session_id !== state.sessionId) return;
       // Reasoning is a turn in flight on exactly the terms a content
@@ -832,6 +850,10 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         if (event.session_id != null && event.session_id !== state.sessionId) return;
         clearHeldPending(state.held);
         if (event.in_reply_to === "send_queued") wait.end();
+        return;
+      }
+      if (event.in_reply_to === "load_history") {
+        if (event.session_id === state.sessionId) clearLoading(state);
         return;
       }
       // A refused Try again (TD-5530) sent no message to give back; the

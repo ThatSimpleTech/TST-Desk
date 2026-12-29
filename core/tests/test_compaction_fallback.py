@@ -26,6 +26,7 @@ from tests.test_compaction_model import (
 )
 from tstd.compaction import maybe_compact
 from tstd.compaction_model import SUMMARY_HEADINGS, compact_auto
+from tstd.compaction_words import WINDOW_SHARE, WORDS_MARK
 from tstd.mock import Script
 from tstd.protocol import ContextCompacted
 from tstd.provider import (
@@ -104,7 +105,10 @@ async def test_a_model_that_always_refuses_loses_neither_the_headings_nor_the_ne
         # The newest folded turn's decision under it; the last two stay whole.
         if turn >= 2:
             assert f"User: DECIDED-{turn - 2}:" in text.partition(LONG)[2]
-        sizes.append(len(text))
+        # What the user wrote stands under it, in a tenth of the window (TD-5597).
+        shortened, words, own = text.partition(WORDS_MARK)
+        assert COUNTER.count(words + own).count <= tiny_tier().context_window // WINDOW_SHARE
+        sizes.append(len(shortened))
     # Each failure replaces the shortened messages; they do not pile up.
     assert max(sizes) <= len(LONG) + 2_300
     # The next summary that works is written from all of it.

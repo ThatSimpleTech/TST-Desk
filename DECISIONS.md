@@ -25111,6 +25111,35 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - A turn that changes nothing gets no list. Only the settings that compare nothing at the end still ask at the third
   call. Other option: ask nobody. There the list is all that holds a long turn together.
 
+## 2026-12-29 — TD-5597: what the user said once holds, also after a summary (Class B)
+
+- The agent files a rule and the app checks that the words stand in a message of the user's. What is kept is the
+  user's own piece of that message, from word to word, with its spelling, on one line. Other option: the app finds
+  rules by itself. It would take "never mind" for one.
+- A rule has no greatest length, and there is no greatest number of them. Other option: a limit. Then one would be
+  shortened or left out without a word.
+- Rules stand at the end of every request, also with the to-do list off, also for helpers. They are not part of the
+  conversation, so no summary can touch them, and the start of the request stays the same for the provider's memory.
+  Other option: in the system prompt. A changed rule would make every request new to it.
+- Rules block nothing: they are words to the model. "Never" and "always ask" that must hold by force are permissions.
+- What the user edits or removes in the Plan pane holds for every version of the chat (after an edited message).
+  The same words are a rule again only from a message written after that.
+- The agent may take a rule back without a question, when the user says so. The pane names it. Other option: ask each
+  time. The user has just said it.
+- The user's messages may fill a tenth of the window in the summary. Beyond that the longest are cut in the middle, down
+  to 60 characters each, then the oldest are only counted. Other option: leave out the oldest. That was the fault.
+- A command counts as still failing until the same command passes. Another check that passed says nothing of it.
+  The five newest are shown with their last three lines, the others by name. A script written out in the call is left
+  out.
+- The line in the chat stands before a message that waits for its answer: that one the agent still has word for word.
+  Trims and folds inside a turn have no line; the activity pane shows them.
+- Older messages come when asked for, as many at a time as the first look holds (400 rows, 1.5 million characters).
+  Other option: raise what the first look holds. Every opening of a long chat would wait for it.
+- What is asked for is named by the turn's number and by what the message says, not by its place: a chat goes on, and a
+  summary can take the turn meanwhile.
+- When messages from a chat's file no longer fit into the first look, it stops there. Before, older ones that were
+  small enough still came, and the gap was in the middle. Now all that is missing is in one place, at the top.
+
 ## 2026-12-29 — TD-5598: the computer stays awake while an agent works (Class B)
 
 - The lock is the system's own against going to sleep by itself, not against sleep. Other option: block sleep whole.

@@ -16,6 +16,7 @@ server's token) is unknown to a later process that never read it.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 from collections.abc import Sequence
 from typing import Any
@@ -44,9 +45,17 @@ def newest_rows(
     holds the message of each user turn (a summary once per turn it
     stands for); *first* is the window's first turn.
     """
+    rows, left_out, _ = rows_and_first(messages, owners, first)
+    return rows, left_out
+
+
+def rows_and_first(
+    messages: Sequence[ChatMessage], owners: Sequence[int], first: int
+) -> tuple[list[HistoryMessage], bool, int]:
+    """:func:`newest_rows`, and where in *messages* the first of the rows is."""
     turn_of = {owner: turn for turn, owner in enumerate(owners)}
     rows: list[HistoryMessage] = []
-    total = 0
+    total = begins = 0
     for index in range(len(messages) - 1, -1, -1):
         row = _row(messages[index], index, turn_of, owners, first)
         if row is None:
@@ -54,11 +63,12 @@ def newest_rows(
         size = _size(row)
         if len(rows) == MAX_ROWS or total + size > TOTAL_CAP:
             rows.reverse()
-            return rows, True
+            return rows, True, begins
         rows.append(row)
         total += size
+        begins = index
     rows.reverse()
-    return rows, False
+    return rows, False, begins
 
 
 def _row(
@@ -81,6 +91,7 @@ def _row(
             text=_cut(shown, TEXT_CAP),
             user_index=turn_of.get(index),
             masked=shown != typed or None,
+            whole=whole_key(typed, shown),
         )
     if message.role == "assistant":
         return _assistant_row(message)
@@ -90,8 +101,14 @@ def _row(
     folded = sum(1 for turn, owner in enumerate(owners) if owner == index and turn < first)
     if not folded:
         return None
-    text = cap(content_as_text(message.content), TEXT_CAP)
-    return HistoryMessage(role="summary", text=text, folded_turns=folded)
+    summary = content_as_text(message.content)
+    shown = redact_secrets(summary)
+    return HistoryMessage(
+        role="summary",
+        text=_cut(shown, TEXT_CAP),
+        folded_turns=folded,
+        whole=whole_key(summary, shown),
+    )
 
 
 def _assistant_row(message: ChatMessage) -> HistoryMessage | None:
@@ -104,10 +121,36 @@ def _assistant_row(message: ChatMessage) -> HistoryMessage | None:
         for call in message.tool_calls or []
         if call.function is not None
     ]
-    text = cap(shown_text(message).strip(), TEXT_CAP)
-    if not text and not tools:
+    said = shown_text(message).strip()
+    shown = redact_secrets(said)
+    if not said and not tools:
         return None
-    return HistoryMessage(role="assistant", text=text, tools=tools, corrects=message.corrects)
+    return HistoryMessage(
+        role="assistant",
+        text=_cut(shown, TEXT_CAP),
+        tools=tools,
+        whole=whole_key(said, shown),
+        corrects=message.corrects,
+    )
+
+
+def message_text(message: ChatMessage) -> str:
+    """What the row of *message* shows, uncut and with what a mask hides."""
+    if message.role == "user":
+        return _user_text(message.content)
+    if message.role == "assistant":
+        return shown_text(message).strip()
+    return content_as_text(message.content)
+
+
+def whole_key(text: str, shown: str) -> str | None:
+    """What a window asks for the whole *text* with, when its row shows it cut (TD-5597).
+    *shown* is the text as a window may see it."""
+    return f"w{digest(text)}" if len(shown) > TEXT_CAP else None
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
 
 
 @functools.cache

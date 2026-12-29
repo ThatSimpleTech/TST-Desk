@@ -18818,6 +18818,36 @@ app counted the edits and not what was there afterwards.
 
 **Size:** 8 · **Depends on:** TD-5571, TD-5585 · **Status:** In review
 
+### TD-5597 — What the user said once holds for the whole job, also after the chat was shortened
+
+A long chat is shortened for the model. Its summary was written from the newest messages, and the oldest, with what
+must never be done, were the first to go. Commands that still failed were gone from it, too. Nothing in the chat said
+that the agent knew only a summary, and what an old chat had no room for on the screen could not be read at all.
+
+- [x] The agent files what the user means for good as a rule (`task_list`, `rules`). The app takes only words that
+      stand in a message of the user's, and says so when they don't
+- [x] Rules hold for the chat, not for one job. Every request ends with them, whole, those of helpers and of the
+      questions about the goal, too. They follow an edited message and a switch between its versions
+- [x] The Plan pane shows them under "You asked for", each with Edit and Remove, on the computer and on the phone, also
+      for a chat of a paired computer. What the agent took back on the user's word stands there, too
+- [x] The summary has every message the user wrote in the shortened part, word for word, up to a tenth of the window.
+      Beyond that the longest are cut in the middle, with a mark
+- [x] For the summary tool results and answers are shortened before the user's messages
+- [x] The summary, and the note of a long turn that folds, name the commands that failed and have not passed since, with
+      the last three lines of each
+- [x] One line in the chat where the agent goes on from a summary: by itself, after `/compact` and after "Summarize from
+      here". It says so when the summary failed and the messages were only shortened
+- [x] "Show older messages" and "Show the whole message" bring what the first look at a long chat has no room for
+- [x] Edit and Retry of a message that is shown cut send the whole message
+- [x] Whole jobs: a rule after ten summaries and a restart; a made-up rule, one taken back, one reworded on the phone;
+      forty messages in a new window and on the phone; a chat too long for one look
+- [ ] **The look-up of older parts by the agent.** It waits for the recall test. Its place: a tool or notes beside the
+      summary (`compaction.recall` in `config.yaml`), next to `compaction_text.compose` and `plan_review.carry_for`
+
+Chats on Grok Build have none of this: Grok keeps its own conversation. The configuration page says so.
+
+**Size:** 13 · **Depends on:** TD-5571, TD-5574 · **Status:** In review
+
 ### TD-5598 — The computer stays awake while an agent works
 
 A computer nobody touches goes to sleep after a while, and the work stopped with it.

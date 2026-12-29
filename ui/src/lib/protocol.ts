@@ -226,6 +226,31 @@ export interface RemoveQueued extends ClientMessage {
   queued_id: string;
 }
 
+/** Word a rule of the chat anew (TD-5597).
+ *
+ *  `text` is the rule as the window shows it. What the person writes is kept as it is, on
+ *  one line; an empty text is refused, `remove_rule` takes one off. */
+export interface EditRule extends ClientMessage {
+  type: "edit_rule";
+  session_id: string;
+  text: string;
+  new_text: string;
+}
+
+/** Remove a rule of the chat (TD-5597). */
+export interface RemoveRule extends ClientMessage {
+  type: "remove_rule";
+  session_id: string;
+  text: string;
+}
+
+/** Ask for older messages of a chat, or for the whole of one (TD-5597). */
+export interface LoadHistory extends ClientMessage {
+  type: "load_history";
+  session_id: string;
+  part: string;
+}
+
 /** One file a user message carried, as its chip shows it (CHAT-02). */
 export interface TurnAttachment {
   name: string;
@@ -2203,6 +2228,9 @@ export type ClientMessageUnion =
   | UserMessage
   | SendQueued
   | RemoveQueued
+  | EditRule
+  | RemoveRule
+  | LoadHistory
   | SubmitLineComments
   | Approve
   | AlertSeen
@@ -3694,18 +3722,37 @@ export interface WorkGoal {
   check: string;
 }
 
+/** A rule that holds no longer (TD-5597), so that an older message does not make one of it
+ *  again.
+ *
+ *  `now` is how the user worded it anew in the Plan pane, and null when it was taken back.
+ *  `by_agent`: the agent lifted it, on the user's word in the chat. */
+export interface LiftedRule {
+  text: string;
+  /** The number of the chat's last event before that: words written later count. */
+  at?: number;
+  now?: string | null;
+  by_agent?: boolean;
+}
+
 /** The session's whole task list, after a `task_list` call (TD-5122).
  *
  *  The native loop's counterpart of `grok_plan`. Each event carries the full list, so the
  *  newest one is the truth; an empty list clears it. `goal` is the goal that heads it
  *  (TD-5466), `null` before one is written and from an older daemon. One the app wrote
- *  (TD-5524) can come with an empty list. */
+ *  (TD-5524) can come with an empty list. `rules` stand beside both: they hold for the
+ *  chat, not for one job (TD-5597). */
 export interface TaskList extends DaemonEvent {
   type: "task_list";
   session_id: string;
   items: TaskListItem[];
   /** TD-5466. Absent or null before a goal is written, and from an older daemon. */
   goal?: WorkGoal | null;
+  /** TD-5597: what the user said once and holds for the whole chat, in their words. Absent
+   *  or null when there is none, and from an older daemon. */
+  rules?: string[] | null;
+  /** Those that hold no longer. Absent or null when there are none. */
+  lifted?: LiftedRule[] | null;
 }
 
 /** What the todo loop did (TD-5459): asked for a list, sent the model back to an open item,
@@ -5878,6 +5925,9 @@ export interface HistoryMessage {
   /** Additive (TD-5607): this reply takes the place of the one above it, as `corrects` on
    *  `assistant_model` says of a streamed one. */
   corrects?: boolean;
+  /** Additive (TD-5597): `text` is cut, and `load_history` with this gives all of it. null
+   *  when it is whole, or the daemon predates it. */
+  whole?: string | null;
 }
 
 /** The conversation from before the replayed window (TD-5201).
@@ -5898,6 +5948,23 @@ export interface ConversationHistory extends DaemonEvent {
   messages: HistoryMessage[];
   user_turns: number | null;
   truncated: boolean;
+  /** TD-5597: asks for what was left out. null when there is nothing to ask for (an older
+   *  version threw it away), and from an older daemon. */
+  older?: string | null;
+}
+
+/** More of the conversation from before the replayed window (TD-5597).
+ *
+ *  A window that has a row for every message of `conversation_history` puts these in front
+ *  of the first; for the key of a cut text it puts the one message in that row's place.
+ *  `seq` is fixed at 1. */
+export interface HistoryPart extends DaemonEvent {
+  type: "history_part";
+  session_id: string;
+  part: string;
+  messages: HistoryMessage[];
+  truncated?: boolean;
+  older?: string | null;
 }
 
 /** One artifact on `artifact_list` (TD-3201). Path, not bytes.
@@ -6649,6 +6716,7 @@ export type DaemonEventUnion =
   | SupportBundleSaved
   | LogTrimmed
   | ConversationHistory
+  | HistoryPart
   | ArtifactReady
   | ArtifactList
   | Artifact

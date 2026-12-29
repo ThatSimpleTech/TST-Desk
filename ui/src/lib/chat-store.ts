@@ -17,6 +17,7 @@ import type { ReviewRound } from "./work-status";
 import { applyChatEvent, type BindHold } from "./chat-events";
 import { createBranchSnaps } from "./chat-fork";
 import { clearHeldPending, type HeldMessage } from "./chat-held";
+import { clearLoading } from "./chat-history";
 import { createMessageQueue, type QueuedMessage, type SendMode } from "./chat-queue";
 import { appendWords, createDraftStore, noteSent, type DraftStore } from "./draft-store";
 import type { SentFiles } from "./sent-files-held";
@@ -202,6 +203,9 @@ export interface ChatStore {
   sendHeldMessage(id: string): boolean;
   /** Ask the daemon to drop a held message unsent (TD-5155). */
   removeHeldMessage(id: string): boolean;
+  /** Ask for what this row leaves out (TD-5597): the messages before it, or
+   *  its whole text. `then` runs once it is there. */
+  loadPart(id: string, then?: () => void): boolean;
   dispose(): void;
 }
 
@@ -304,6 +308,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   // in it says nothing of the queue; whether the turn is live after it does.
   let replaying = false;
   let freed = false;
+  /** What waits for a part of the chat that was asked for, by its key (TD-5597). */
+  const onLoaded = new Map<string, () => void>();
 
   /** Write the bound session's waiting draft save now, not after the debounce. */
   function flushDraft(): void {
@@ -362,6 +368,17 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     return true;
   }
 
+  function loadPart(id: string, then?: () => void): boolean {
+    const row = state.messages.find((m) => m.id === id);
+    if (state.sessionId === null || row?.part === undefined) return false;
+    if (row.loading !== true) {
+      if (!deps.send({ type: "load_history", session_id: state.sessionId, part: row.part })) return false;
+      row.loading = true;
+    }
+    if (then !== undefined) onLoaded.set(row.part, then);
+    return true;
+  }
+
   /** Queue or send, depending on whether a turn owns the loop (TD-1704). */
   function sendUserMessage(
     text: string,
@@ -410,6 +427,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       sendingFiles.length = 0;
       state.refusedSend = null;
       state.caughtUp = false;
+      onLoaded.clear();
       lastSeq = -1;
       replaying = freed = false;
       const back = sessionId === null ? undefined : parked.get(sessionId);
@@ -448,6 +466,25 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     return sent;
   }
 
+  /** Retry (TD-1606 / TD-1708): fork the last user turn in place so ‹ ›
+   *  can reach the original. Refused while a turn is live. */
+  function retryLastUserMessage(): boolean {
+    if (showCancel(state.turnState)) return false;
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const message = state.messages[i];
+      // TD-1709: the row keeps chips, not bytes, so a retry cannot resend
+      // the files. Refusing is the honest answer — a silent resend without
+      // them would be a different message wearing the same label.
+      if (message.role !== "user") continue;
+      if (message.attachments !== undefined) return false;
+      // Of a message that was cut, the whole goes out again (TD-5597).
+      if (message.part !== undefined) return loadPart(message.id, retryLastUserMessage);
+      if (message.userIndex === undefined) return sendUserMessageToWire(message.text);
+      return forkFrom(message.userIndex, message.text);
+    }
+    return false;
+  }
+
   const eventCtx = {
     state,
     wait,
@@ -476,6 +513,12 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     applyEvent(event: DaemonEventUnion): void {
       if (event.type === "user_turn") freed = false;
       applyChatEvent(eventCtx, event);
+      if (event.type === "history_part" && event.session_id === state.sessionId) {
+        onLoaded.get(event.part)?.();
+        onLoaded.delete(event.part);
+      } else if (event.type === "error" && event.in_reply_to === "load_history" && event.session_id === state.sessionId) {
+        onLoaded.clear();
+      }
       const seq = "seq" in event ? event.seq : undefined;
       if (typeof seq === "number" && "session_id" in event && event.session_id === state.sessionId) {
         lastSeq = Math.max(lastSeq, seq);
@@ -492,22 +535,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
 
     sendUserMessage,
 
-    /** Retry (TD-1606 / TD-1708): fork the last user turn in place so ‹ ›
-     *  can reach the original. Refused while a turn is live. */
-    retryLastUserMessage(): boolean {
-      if (showCancel(state.turnState)) return false;
-      for (let i = state.messages.length - 1; i >= 0; i--) {
-        const message = state.messages[i];
-        // TD-1709: the row keeps chips, not bytes, so a retry cannot resend
-        // the files. Refusing is the honest answer — a silent resend without
-        // them would be a different message wearing the same label.
-        if (message.role !== "user") continue;
-        if (message.attachments !== undefined) return false;
-        if (message.userIndex === undefined) return sendUserMessageToWire(message.text);
-        return forkFrom(message.userIndex, message.text);
-      }
-      return false;
-    },
+    retryLastUserMessage,
 
     continueTurn(): boolean {
       // It goes on with the turn that was cut off, so before what was typed behind it.
@@ -587,6 +615,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       // A Send or Remove may have died with the old socket (TD-5155): the
       // rows can be clicked again, and the daemon refuses one it settled.
       clearHeldPending(state.held);
+      clearLoading(state);
+      onLoaded.clear();
       delivery.reconnected();
     },
 
@@ -602,6 +632,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
 
     sendHeldMessage: (id: string) => actOnHeld("send_queued", id),
     removeHeldMessage: (id: string) => actOnHeld("remove_queued", id),
+
+    loadPart,
 
     dispose(): void {
       flushDraft();

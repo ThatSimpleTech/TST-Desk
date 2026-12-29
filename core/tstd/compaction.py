@@ -51,7 +51,9 @@ from .compaction_text import (
     render_extractive,
     render_model_core,
     summary_turn_count,
+    user_words,
 )
+from .compaction_words import WINDOW_SHARE, Said, Words
 from .config import TierConfig
 from .context.calibration import scale_tokens
 from .context.tokens import TokenCounter
@@ -264,10 +266,39 @@ def _user_turns(messages: Sequence[ChatMessage]) -> int:
     return total
 
 
+def _written(dropped: Sequence[ChatMessage], before: int) -> Words:
+    """What the user wrote in *dropped*, which comes after *before* of their messages
+    (TD-5597): each message without the files and pictures sent along, and what an earlier
+    summary has of those before it."""
+    # Imported here: they read plans and reviews, which measure prompts with this module.
+    from .app_goal import own_text, sent_by_app
+    from .chat_history_rows import typed_text
+
+    number, gone = before, 0
+    said: list[Said] = []
+    for message in dropped:
+        if message.role != "user":
+            earlier = summary_user_turns(message)
+            if earlier is not None:
+                kept = user_words(content_as_text(message.content))
+                said += kept.said
+                gone += kept.gone
+                number += earlier
+        elif is_window_turn(message):
+            number += 1
+            text = typed_text(message.content)
+            if not sent_by_app(text) and (text := own_text(text)):
+                said.append(Said(number, text, len(text)))
+    return Words(tuple(said), gone)
+
+
 def _summary_message(
     dropped: list[ChatMessage],
     turns: int,
     *,
+    before: int,
+    window: int | None,
+    counter: TokenCounter,
     guidance: str,
     body: str | None,
     carry: str,
@@ -276,14 +307,18 @@ def _summary_message(
     """The one system message that stands for *dropped* (TD-5128).
 
     *body* is the worker's structured summary when one was written; None
-    falls back to the extractive summary.
+    falls back to the extractive summary. What the user wrote goes under it, in a
+    tenth of the *window* (TD-5597), whole where no window is known.
     """
     core = (
         render_model_core(body, guidance, turns)
         if body
         else render_extractive(dropped, guidance, turns)
     )
-    return ChatMessage(role="system", content=compose(core, carry, files))
+    words = _written(dropped, before)
+    if window is not None:
+        words = words.fitted(window // WINDOW_SHARE, counter)
+    return ChatMessage(role="system", content=compose(core, carry, files, words))
 
 
 def _auto_cut(
@@ -362,7 +397,17 @@ def maybe_compact(
         return messages, None
     dropped = messages[1:cut]
     turns = _user_turns(dropped)
-    summary = _summary_message(dropped, turns, guidance="", body=body, carry=carry, files=files)
+    summary = _summary_message(
+        dropped,
+        turns,
+        before=0,
+        window=tier.context_window,
+        counter=counter,
+        guidance="",
+        body=body,
+        carry=carry,
+        files=files,
+    )
     compacted = [messages[0], summary, *messages[cut:]]
     tokens_after, _ = estimate_tokens(compacted, counter, tools)
     return compacted, CompactionStats(
@@ -402,12 +447,14 @@ def compact_on_request(
     carry: str = "",
     body: str | None = None,
     files: str = "",
+    window: int | None = None,
 ) -> tuple[list[ChatMessage], CompactionStats] | None:
     """Compact now, whatever the budget says (TD-5109).
 
     The span is :func:`manual_span`'s; everything outside it stays
     verbatim.  *carry* goes into the summary whole, as still current
-    (TD-5122); *body* and *files* are as for :func:`maybe_compact`.
+    (TD-5122); *body* and *files* are as for :func:`maybe_compact`. The user's
+    words take a tenth of *window*, the model's context window.
     Returns None when there is nothing to summarize.
     """
     span = manual_span(messages, from_position)
@@ -419,7 +466,15 @@ def compact_on_request(
     turns = _user_turns(dropped)
     tokens_before, method = estimate_tokens(messages, counter, tools)
     summary = _summary_message(
-        dropped, turns, guidance=guidance, body=body, carry=carry, files=files
+        dropped,
+        turns,
+        before=_user_turns(messages[:start]),
+        window=window,
+        counter=counter,
+        guidance=guidance,
+        body=body,
+        carry=carry,
+        files=files,
     )
     compacted = [*messages[:start], summary, *messages[end:]]
     tokens_after, _ = estimate_tokens(compacted, counter, tools)

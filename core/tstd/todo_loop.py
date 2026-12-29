@@ -162,6 +162,7 @@ from .goal_end import (
     without_goal_line,
 )
 from .job_checks import JobChecks, LeftCheck
+from .kept_rules import rules_text
 from .last_ending import Asked, LastEnding
 from .logging import get_logger
 from .plan_mode import PLAN_NOTE
@@ -190,6 +191,7 @@ from .task_list import (
     needs_in,
     next_open,
     note_goal_change,
+    only_rules,
     open_items,
     pinned_text,
     pins_list,
@@ -331,6 +333,11 @@ def _names_goal(events: Sequence[DaemonEvent]) -> bool:
     return any(isinstance(e, TaskList) and e.goal is not None for e in branch_events(events))
 
 
+def _sends_list(name: str, arguments: Mapping[str, Any]) -> bool:
+    """Whether the call sends a list or a change to it, and not only rules (TD-5597)."""
+    return name == "task_list" and not only_rules(arguments)
+
+
 def _app_asked(messages: Sequence[ChatMessage]) -> bool:
     """Whether the last reply answers a note of the app's, not the person's message."""
     asked = next((m for m in reversed(messages[:-1]) if m.role == "user"), None)
@@ -432,10 +439,21 @@ def request_messages(session: Session, messages: list[ChatMessage]) -> list[Chat
         session.todo_loop.shown = [item.content for item in session.task_list]
     if session.delegate_depth >= 1:
         return messages
+    # In every mode of the loop: a rule of the user's is no part of the list (TD-5597).
+    messages = with_rules(session, messages)
     router = session.router
     planning = router is not None and router.plan_mode
     messages = _with_list(session, messages, planning=planning)
     return _tail(messages, PLAN_NOTE) if planning else messages
+
+
+def with_rules(
+    session: Session, messages: list[ChatMessage], *, helper: bool = False
+) -> list[ChatMessage]:
+    """*messages* with the rules of *session* at the end (TD-5597): what the user said once
+    and holds for the whole chat. A *helper* works for that chat, so it has them too."""
+    rules = rules_text(session, helper=helper)
+    return _pinned(messages, rules) if rules else messages
 
 
 def _with_list(
@@ -798,7 +816,7 @@ class TurnTodoLoop:
         sent = [
             call.arguments["tasks"]
             for call, result in calls_of_last_turn(events)
-            if call.name == "task_list" and result.status == "success"
+            if _sends_list(call.name, call.arguments) and result.status == "success"
         ]
         self.listed = bool(sent)
         self.by_number = _by_number(sent)
@@ -882,7 +900,7 @@ class TurnTodoLoop:
             if call.tool_call_id in self._at_work:
                 continue
             self.work.track([(call.name, call.arguments, _result(call, back))], root)
-            if call.name == "task_list" and back.status == "success":
+            if _sends_list(call.name, call.arguments) and back.status == "success":
                 self.work.works_on(self._taken_up())
             note_tool_result(session, call.name, back.status, diff=back.diff, output=back.output)
 
@@ -1243,7 +1261,7 @@ class TurnTodoLoop:
             await self.work.files.before(calls, root, self.never_made)
             await self.unmerged.before(calls, root)
             if self.active():
-                listed = self.listed or any(name == "task_list" for name, _ in calls)
+                listed = self.listed or any(_sends_list(name, args) for name, args in calls)
                 one_step = self._one_step()
                 await self.points.before(calls, root, one_step=one_step, listed=listed)
 
@@ -1252,9 +1270,9 @@ class TurnTodoLoop:
         files held before them, so their words say what they changed (TD-5587). *saved*: one
         of them saved the list."""
         self.work.files.forget(calls)
-        if saved:
+        lists = [args.get("tasks") for name, args in calls if _sends_list(name, args)]
+        if saved and lists:
             self.listed = True
-            lists = [arguments.get("tasks") for name, arguments in calls if name == "task_list"]
             self.by_number = self.by_number or _by_number(lists)
 
     async def after_batch(
@@ -1288,8 +1306,8 @@ class TurnTodoLoop:
             self.never_made = []
             self._question = None  # it was answered with work
         listed = any(
-            name == "task_list" and result.status == "success"
-            for (name, _), result in zip(calls, results, strict=True)
+            _sends_list(name, arguments) and result.status == "success"
+            for (name, arguments), result in zip(calls, results, strict=True)
         )
         if listed:
             self.work.works_on(self._taken_up())
@@ -1761,6 +1779,7 @@ class TurnTodoLoop:
                     unclear=self.unclear,
                     short=self._name_short(),
                     checks=self._not_run(),
+                    rules=bool(self.session.rules),
                     sent_on=self.session.report_sent_on,
                     replied=bool(self.reply_before),
                 )
@@ -1929,6 +1948,7 @@ class TurnTodoLoop:
                 short=self._name_short(),
                 checks=self._not_run(),
                 dropped=self.dropped(),
+                rules=bool(self.session.rules),
                 sent_on=self.session.report_sent_on,
             )
             # With an approved plan it is told by itself too: an agent that waited for

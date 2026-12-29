@@ -16,6 +16,7 @@ whole list, as before. The event always holds the whole list.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Callable, Container, Mapping, Sequence
@@ -777,11 +778,23 @@ def fold_summary(session: Session) -> str:
 async def set_task_list(
     session: Session, items: Sequence[TaskListItem], goal: WorkGoal | None = None
 ) -> None:
-    """Replace the session's list and goal, and log them."""
+    """Replace the session's list and goal, and log them, with the rules as they are."""
     session.task_list = list(items)
     session.work_goal = goal
+    await log_task_list(session)
+
+
+async def log_task_list(session: Session) -> None:
+    """Log the list, the goal and the rules (TD-5597) as the session has them."""
     await session.event_log.add(
-        TaskList(session_id=session.id, items=list(items), goal=goal, seq=1)
+        TaskList(
+            session_id=session.id,
+            items=list(session.task_list),
+            goal=session.work_goal,
+            rules=list(session.rules) or None,
+            lifted=list(session.lifted_rules) or None,
+            seq=1,
+        )
     )
 
 
@@ -848,6 +861,13 @@ def sends_changes(
     if loop is None or loop.old_job or not session.task_list:
         return False
     return loop.by_number if tasks else goal is not None and pins_list(session)
+
+
+def only_rules(arguments: Mapping[str, object]) -> bool:
+    """Whether a ``task_list`` call is about the rules alone (TD-5597): it names no item and no
+    goal, so it leaves the list as it is, and sends none."""
+    about_list = arguments.get("tasks") or arguments.get("goal") is not None
+    return not about_list and bool(arguments.get("rules") or arguments.get("lifted"))
 
 
 def read_changes(
@@ -1101,6 +1121,7 @@ async def follow_branch(session: Session, reset: ConversationReset) -> None:
     # Imported here: they read notes on the log, which cycles back to the session.
     from .branch_goal import branch_goal, logged_plan
     from .branch_log import branch_events
+    from .kept_rules import follow_rules
     from .plan_review import carry_for
 
     conversation = session.conversation
@@ -1116,11 +1137,13 @@ async def follow_branch(session: Session, reset: ConversationReset) -> None:
     if items != session.task_list:
         # What the abandoned branch's steps fell short in goes with them.
         session.goal_steps = None
-    if items != session.task_list or goal != session.work_goal:
+    other_rules = follow_rules(session, branch, reset.content)
+    if other_rules or items != session.task_list or goal != session.work_goal:
         await set_task_list(session, items, goal)
     at = next((n for n, m in reversed(list(enumerate(conversation))) if is_summary(m)), None)
     if at is not None and logged is not None:
-        text = with_carry(content_as_text(conversation[at].content), carry_for(session))
+        carry = await asyncio.to_thread(carry_for, session, [*events, reset])
+        text = with_carry(content_as_text(conversation[at].content), carry)
         conversation[at] = replace(conversation[at], content=text)
 
 
@@ -1130,6 +1153,8 @@ def restore_task_list(session: Session, events: Sequence[DaemonEvent]) -> None:
     if newest is not None:
         session.task_list = list(newest.items)
         session.work_goal = newest.goal
+        session.rules = list(newest.rules or [])
+        session.lifted_rules = list(newest.lifted or [])
 
 
 async def keep_task_list_visible(session: Session) -> None:
@@ -1141,17 +1166,11 @@ async def keep_task_list_visible(session: Session) -> None:
     as soon as a rotation drops it: a restart then still finds the list,
     and the next compaction still carries it. An attach calls it too, so
     a window attaching never shows an empty Plan pane. A goal without a list,
-    as the app writes it (TD-5524), is kept the same way.
+    as the app writes it (TD-5524), is kept the same way, and so are the rules (TD-5597).
     """
-    if not session.task_list and session.work_goal is None:
+    has_rules = session.rules or session.lifted_rules
+    if not session.task_list and session.work_goal is None and not has_rules:
         return
     if any(isinstance(e, TaskList) for e in session.event_log.all_events):
         return
-    await session.event_log.add(
-        TaskList(
-            session_id=session.id,
-            items=list(session.task_list),
-            goal=session.work_goal,
-            seq=1,
-        )
-    )
+    await log_task_list(session)

@@ -22,7 +22,7 @@ import type {
 /** What a "notice" row tells the reader about messages it cannot show
  *  (TD-5201): gone from the log with nothing saved, left out to keep the
  *  history small, or folded into a compaction summary. */
-export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover" | "gap" | "recovered";
+export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover" | "gap" | "recovered" | "shortened";
 
 /** The tier and model that wrote a reply (JOURNEY1-10), from `assistant_model`. */
 export interface ReplyAuthor {
@@ -46,6 +46,11 @@ export interface ChatMessage {
   author?: ReplyAuthor;
   /** On a "summarized" notice: the user turns the summary stands for. */
   foldedTurns?: number;
+  /** What `load_history` is asked with for what this row leaves out (TD-5597):
+   *  on a "truncated" notice the messages before it, on any other its whole text. */
+  part?: string;
+  /** That was asked for, and the answer has yet to come. */
+  loading?: boolean;
   /** Rebuilt from the saved conversation, not replayed from the log
    *  (TD-5201): no thinking, no file cards, and never a send's echo. */
   restored?: boolean;

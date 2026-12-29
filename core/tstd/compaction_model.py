@@ -56,7 +56,8 @@ from .compaction import (
     maybe_compact,
 )
 from .compaction_files import FileAccess, read_recent_files, recent_files
-from .compaction_text import is_summary, summary_core
+from .compaction_text import is_summary, summary_core, user_words
+from .compaction_words import level
 from .config import CompactionConfig, TierConfig
 from .context.tokens import TokenCounter
 from .effort import with_effort
@@ -109,50 +110,97 @@ _STOP_AGAIN_SECONDS = 0.05
 _IMAGE_NOTE = re.compile(r"\[Image (?:not shown: |shrunk from ).*\]")
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
+# What a summary carries as still current. A function where finding it out takes work:
+# most requests fold nothing.
+Carry = str | Callable[[], str]
+
 Complete = Callable[[ChatCompletionRequest], Awaitable[ChatCompletionResponse | ProviderError]]
+
+
+# How a transcript that is too long gives way (TD-5597): the user's words that the new summary
+# has anyway, then what tools printed, what the agent said, and last what the user wrote.
+_AGAIN, _TOOL, _SAID, _USER, _SUMMARY = range(5)
+# Shortened to so much before a message is left out.
+_LEAST_CHARS = 200
 
 
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def _line(message: ChatMessage) -> str:
+@dataclass
+class _Line:
+    """What the worker sees of one message, or of one call in it."""
+
+    text: str
+    kind: int
+    message: int
+
+
+def _lines(message: ChatMessage, at: int) -> list[_Line]:
     text = content_as_text(message.content)
     if is_summary(message):
-        return f"Summary of still earlier turns:\n{summary_core(text)}"
+        summary = f"Summary of still earlier turns:\n{summary_core(text)}"
+        return [
+            _Line(summary, _SUMMARY, at),
+            _Line(user_words(text).text().strip(), _AGAIN, at),
+        ]
     if message.role == "user":
-        return f"{'Done-check' if message.check else 'User'}: {_cut(text, _CHARS_PER_TEXT)}"
+        who, kind = ("Done-check", _SAID) if message.check else ("User", _USER)
+        return [_Line(f"{who}: {_cut(text, _CHARS_PER_TEXT)}", kind, at)]
     if message.role == "tool":
-        return f"Tool result: {_cut(text, _CHARS_PER_TOOL_RESULT)}"
+        return [_Line(f"Tool result: {_cut(text, _CHARS_PER_TOOL_RESULT)}", _TOOL, at)]
     if message.role == "assistant":
-        parts = [f"Assistant: {_cut(text, _CHARS_PER_TEXT)}"] if text.strip() else []
+        lines = [_Line(f"Assistant: {_cut(text, _CHARS_PER_TEXT)}", _SAID, at)]
+        lines = lines if text.strip() else []
         for call in message.tool_calls or ():
             if call.function is not None:
                 args = _cut(call.function.arguments or "", _CHARS_PER_TOOL_ARGS)
-                parts.append(f"Assistant called {call.function.name}({args})")
-        return "\n".join(parts)
-    return _cut(text, _CHARS_PER_TEXT)
+                lines.append(_Line(f"Assistant called {call.function.name}({args})", _TOOL, at))
+        return lines
+    return [_Line(_cut(text, _CHARS_PER_TEXT), _SAID, at)]
+
+
+def _over(lines: Sequence[_Line], max_chars: int) -> int:
+    """By how many characters *lines* are too long."""
+    return sum(len(line.text) + 1 for line in lines) - max_chars
+
+
+def _shorten_kind(lines: Sequence[_Line], kind: int, max_chars: int) -> None:
+    """Cut the longest lines of *kind* until all *lines* fit, or each has little left."""
+    lengths = [len(line.text) for line in lines if line.kind == kind]
+    room = sum(lengths) - max(_over(lines, max_chars), 0)
+    most = max(level(lengths, room) - 1, _LEAST_CHARS)
+    for line in lines:
+        if line.kind == kind:
+            line.text = _cut(line.text, most)
 
 
 def transcript(dropped: Sequence[ChatMessage], max_chars: int) -> str:
     """The folded turns as the worker reads them, within *max_chars*.
 
-    A prior summary is kept whole; when the rest is over, the oldest
-    messages go first, so what the agent did last survives.
+    A prior summary is kept whole. When the rest is over, the longest results and calls of
+    tools are shortened first, then what the agent said; then the oldest of both are left
+    out, so what it did last survives. The user's messages go last, in the same way (TD-5597).
     """
-    lines = [line for line in (_line(m) for m in dropped) if line]
-    pinned = [i for i, m in enumerate(dropped) if is_summary(m)]
-    removed = 0
-    while sum(len(line) + 1 for line in lines) > max_chars:
-        index = next((i for i in range(len(lines)) if i not in pinned), None)
-        if index is None:
-            break
-        del lines[index]
-        pinned = [p - 1 if p > index else p for p in pinned]
-        removed += 1
-    if removed:
-        lines.insert(0, f"[{removed} earlier messages left out to fit]")
-    return "\n".join(lines)[:max_chars]
+    lines = [line for at, m in enumerate(dropped) for line in _lines(m, at) if line.text]
+    left_out: set[int] = set()
+    if _over(lines, max_chars) > 0:
+        lines = [line for line in lines if line.kind != _AGAIN]
+    for kinds in ((_TOOL, _SAID), (_USER,)):
+        for kind in kinds:
+            if _over(lines, max_chars) > 0:
+                _shorten_kind(lines, kind, max_chars)
+        while _over(lines, max_chars) > 0:
+            oldest = next((line.message for line in lines if line.kind in kinds), None)
+            if oldest is None:
+                break
+            lines = [line for line in lines if line.message != oldest]
+            left_out.add(oldest)
+    text = "\n".join(line.text for line in lines)
+    if left_out:
+        text = f"[{len(left_out)} earlier messages left out to fit]\n{text}"
+    return text[:max_chars]
 
 
 def _spoken(content: MessageContent | None) -> str:
@@ -665,13 +713,17 @@ def _room_for_files(tier: TierConfig | None, without: CompactionStats) -> int:
     return max(0, budget_threshold(tier) - without.tokens_after) // 2
 
 
+async def _carry_text(carry: Carry) -> str:
+    return carry if isinstance(carry, str) else await asyncio.to_thread(carry)
+
+
 async def compact_auto(
     messages: list[ChatMessage],
     tier: TierConfig,
     counter: TokenCounter,
     tools: Sequence[ToolDefinition] | None,
     *,
-    carry: str,
+    carry: Carry,
     summarizer: CompactionSummarizer | None,
     abort: Abortable | None = None,
 ) -> tuple[list[ChatMessage], CompactionStats | None]:
@@ -681,13 +733,17 @@ async def compact_auto(
     folds with the worker's summary instead of a weaker one now.
     """
     span = auto_span(messages, tier, counter, tools)
-    if summarizer is None or span is None:
+    if span is None:
+        return messages, None
+    if summarizer is None:
+        carry = await _carry_text(carry)
         return maybe_compact(messages, tier, counter, tools, carry=carry)
     start, end = span
     try:
         body = await summarizer.summarize(messages[start:end], abort=abort)
     except TurnAborted:
         return messages, None
+    carry = await _carry_text(carry)
     failed = summarizer.failure if body is None else None
     folded, stats = maybe_compact(messages, tier, counter, tools, carry=carry, body=body)
     if stats is None:
@@ -710,20 +766,31 @@ async def compact_manual(
     *,
     guidance: str,
     from_position: int | None,
-    carry: str,
+    carry: Carry,
     summarizer: CompactionSummarizer | None,
 ) -> tuple[list[ChatMessage], CompactionStats] | None:
     """:func:`compact_on_request`, with the worker's summary and the files."""
     span = manual_span(messages, from_position)
-    if summarizer is None or span is None:
+    if span is None:
+        return None
+    window = tier.context_window if tier is not None else None
+    if summarizer is None:
+        carry = await _carry_text(carry)
         return compact_on_request(
-            messages, counter, tools, guidance=guidance, from_position=from_position, carry=carry
+            messages,
+            counter,
+            tools,
+            guidance=guidance,
+            from_position=from_position,
+            carry=carry,
+            window=window,
         )
     start, end = span
     guidance = guidance.strip()[:MAX_GUIDANCE_CHARS]
     dropped, kept = messages[start:end], messages[end:]
     body = await summarizer.summarize(dropped, guidance)
     failed = summarizer.failure if body is None else None
+    kept_text = await _carry_text(carry)
 
     def run(files: str = "") -> tuple[list[ChatMessage], CompactionStats] | None:
         return compact_on_request(
@@ -732,9 +799,10 @@ async def compact_manual(
             tools,
             guidance=guidance,
             from_position=from_position,
-            carry=carry,
+            carry=kept_text,
             body=body,
             files=files,
+            window=window,
         )
 
     plain = run()

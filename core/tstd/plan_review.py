@@ -287,11 +287,16 @@ def plan_carry_text(session: Session) -> str:
     )
 
 
-def carry_for(session: Session) -> str:
-    """Everything a compaction carries for *session*: the pinned plan, then the task list."""
+def carry_for(session: Session, events: Sequence[DaemonEvent] | None = None) -> str:
+    """Everything a compaction carries for *session*: the pinned plan, the task list, then
+    the commands that still fail (TD-5597). It reads the log for those, so ask for it when
+    there is something to fold. *events* are the log's, with what is about to be added."""
+    from .failed_commands import failed_commands_text  # its imports lead back here
+
     parts = (
         plan_carry_text(session),
         task_carry_text(session.task_list, session.work_goal),
+        failed_commands_text(session, events),
     )
     return "\n\n".join(p for p in parts if p)
 

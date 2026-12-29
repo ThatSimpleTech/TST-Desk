@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterat
 from contextlib import AbstractAsyncContextManager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from functools import partial
 from itertools import chain, pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, TypeVar, cast
@@ -55,6 +56,7 @@ from .protocol import (
     ChatPermissions,
     ConversationReset,
     DaemonEvent,
+    LiftedRule,
     LineCommentAnchor,
     PlanReviewed,
     QuestionAnswered,
@@ -815,6 +817,10 @@ class Session:
         # TD-5466: the goal the model wrote with its list. Calls that change
         # the work wait for it; each changing step is compared with it.
         self.work_goal: WorkGoal | None = None
+        # TD-5597: what the person said once and holds for the whole chat, in their words,
+        # and what of it they took back. Every request ends with it (kept_rules.py).
+        self.rules: list[str] = []
+        self.lifted_rules: list[LiftedRule] = []
         # TD-5161: the running turn's backup endpoints, so a tier_state the
         # daemon builds mid-turn (set_plan, set_tier) names the same model
         # as the loop's own report.
@@ -2567,7 +2573,7 @@ class Session:
                         meter.tools,
                         guidance=guidance,
                         from_position=position,
-                        carry=carry_for(self),
+                        carry=partial(carry_for, self),
                         summarizer=self.compaction_summarizer,
                     ),
                     self,

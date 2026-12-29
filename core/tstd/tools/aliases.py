@@ -182,7 +182,11 @@ def _real_arguments(tool: Tool, arguments: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _real_items(arguments: dict[str, Any]) -> dict[str, Any]:
-    """The to-do list with each item as we read it."""
+    """The to-do list with each item as we read it, and one rule as a list of one (TD-5597)."""
+    for name in ("rules", "lifted"):
+        if name in arguments:
+            sent = arguments[name]
+            arguments = arguments | {name: [sent] if isinstance(sent, str) else sent or []}
     tasks = arguments.get("tasks")
     if not isinstance(tasks, list):
         return arguments
