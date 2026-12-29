@@ -713,11 +713,17 @@ def _shell_places(names: Iterable[str], boundary: Boundary, root: Path) -> list[
     return [place for place in places if place is not None]
 
 
+#: ``>! file`` writes ``file`` in zsh, and in bash one that is called ``!``.
+_ZSH_CLOBBER = re.compile(r">&?!")
+
+
 def _shell_target_paths(command: str, danger: Danger, boundary: Boundary) -> list[Path]:
     """The files the shell call writes, as far as its words say."""
     if boundary.workspace_root is None:
         return []
-    tokens = [*danger.written, *(() if danger.cut else _shell_write_targets(command))]
+    tokens = list(danger.written)
+    if not danger.cut or _ZSH_CLOBBER.search(command):
+        tokens += _shell_write_targets(command)
     if "cmd" in host_dialects():
         # Windows runs it through cmd /c, where \ separates folders (TD-5157).
         tokens += [*_shell_write_targets(command), *cmd_write_targets(command)]
