@@ -40,6 +40,7 @@ from .config import cached_config
 from .context.assembler import ContextAssembler
 from .daemon import Daemon
 from .discovery import resolve_tier_slugs
+from .in_time import in_time
 from .loop import agent_loop
 from .mock import MockProvider, Script
 from .router import TierRouter
@@ -121,7 +122,7 @@ async def measure_daemon_cold_start(data_dir: Path) -> float:
         return time.monotonic() - started
     finally:
         daemon._shutdown_event.set()
-        await asyncio.wait_for(task, timeout=5.0)
+        await in_time(task, timeout=5.0)
 
 
 async def measure_session_start_large_repo(repo: Path, data_dir: Path) -> float:
@@ -143,7 +144,7 @@ async def measure_session_start_large_repo(repo: Path, data_dir: Path) -> float:
             await ws.recv()  # hello_ack
             started = time.monotonic()
             await ws.send(json.dumps({"type": "open_workspace", "path": str(repo)}))
-            state = json.loads(await asyncio.wait_for(ws.recv(), timeout=30.0))
+            state = json.loads(await in_time(ws.recv(), timeout=30.0))
             elapsed = time.monotonic() - started
             if state.get("type") != "session_state":
                 raise AssertionError(f"expected session_state, got {state.get('type')!r}")
@@ -153,7 +154,7 @@ async def measure_session_start_large_repo(repo: Path, data_dir: Path) -> float:
     finally:
         if not task.done():
             daemon._shutdown_event.set()
-            await asyncio.wait_for(task, timeout=5.0)
+            await in_time(task, timeout=5.0)
 
 
 def measure_steering_resolution(workspace: Path) -> float:
@@ -193,9 +194,7 @@ async def measure_first_token_latency(workspace: Path) -> float:
         await session.add_user_message("say hello")
         deadline = started + 15.0
         while time.monotonic() < deadline:
-            new_seq = await asyncio.wait_for(
-                session.event_log.wait_for_new_event(seen), timeout=15.0
-            )
+            new_seq = await in_time(session.event_log.wait_for_new_event(seen), timeout=15.0)
             for event in session.event_log.events_from(seen + 1):
                 if event.type == "assistant_delta":
                     return time.monotonic() - started

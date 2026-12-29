@@ -31,6 +31,7 @@ from pathlib import Path
 from .data_writes import write_off_loop
 from .git_raw import GitRawError, checked_git, run_git
 from .git_safe import git_command
+from .in_time import in_time
 from .kept_edits import drop, folder_for, keep, put_back
 from .proc_lifecycle import reap_subprocess
 from .tools.shell import _kill_process_group
@@ -155,7 +156,7 @@ async def pre_commit(top: Path, index_env: Mapping[str, str]) -> str:
         start_new_session=sys.platform != "win32",
     )
     try:
-        out, _err = await asyncio.wait_for(proc.communicate(), _TIMEOUT)
+        out, _err = await in_time(proc.communicate(), _TIMEOUT)
     except BaseException as cut:
         _kill_process_group(proc)  # first of all, so that nothing goes on in the files
         try:

@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import websockets.exceptions
 
+from .in_time import in_time
 from .late import late_function
 from .logging import get_logger
 from .protocol import PROTOCOL_VERSION
@@ -221,7 +222,7 @@ async def dial(host: str, port: int, policy: DialPolicy) -> ClientConnection:
 async def _recv_json(ws: ClientConnection, within: float) -> dict[str, Any]:
     """The next frame that is not an application ping."""
     while True:
-        raw = await asyncio.wait_for(ws.recv(), within)
+        raw = await in_time(ws.recv(), within)
         if not isinstance(raw, str):
             continue
         frame = json.loads(raw)

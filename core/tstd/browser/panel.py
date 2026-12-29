@@ -26,6 +26,7 @@ from typing import Any, TypeVar
 
 from pydantic import ConfigDict, Field, ValidationError
 
+from ..in_time import in_time
 from ..late_model import BaseModel
 from .page_read import SCRIPT_LIMITS, PageRead, parse_page_read
 from .page_scripts import (
@@ -215,7 +216,7 @@ async def exchange(path: Path, request: dict[str, Any], within_s: float) -> dict
         # Windows: the host serves no socket there yet (TD-5474).
         raise BrowserError("no_browser", NO_BROWSER)
     try:
-        return await asyncio.wait_for(_round_trip(path, request), within_s)
+        return await in_time(_round_trip(path, request), within_s)
     except TimeoutError as exc:
         raise BrowserError("timeout", "TST Desk's browser did not answer in time.") from exc
 

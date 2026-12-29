@@ -103,14 +103,14 @@ class TestFinishSubprocess:
 
         async def boom(
             awaitable: object,
-            timeout: float | None = None,  # noqa: ASYNC109 - matches asyncio.wait_for
+            timeout: float | None = None,  # noqa: ASYNC109 - matches in_time
         ) -> object:
             close = getattr(awaitable, "close", None)
             if close is not None:
                 close()
             raise TimeoutError
 
-        monkeypatch.setattr(asyncio, "wait_for", boom)
+        monkeypatch.setattr("tstd.proc_lifecycle.in_time", boom)
         with pytest.raises(TimeoutError):
             await finish_subprocess(proc, timeout=30)  # type: ignore[arg-type]
         assert proc.killed
@@ -126,8 +126,15 @@ class TestFinishSubprocess:
 
         class _Ends(_Hold):
             async def communicate(self, input: bytes | None = None) -> tuple[bytes, bytes]:
-                # Runs when this has returned, and before who waits for it goes on.
-                asyncio.get_running_loop().call_soon(run.cancel)
+                loop = asyncio.get_running_loop()
+                ended = loop.create_future()
+
+                def end() -> None:
+                    ended.set_result(None)
+                    run.cancel()  # before who waits for the child goes on
+
+                loop.call_soon(end)
+                await ended
                 self.returncode = 0
                 return b"ok", b""
 

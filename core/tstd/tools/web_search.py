@@ -38,6 +38,7 @@ import httpcore
 import httpx
 
 from ..config import SearchConfig, cached_config
+from ..in_time import in_time
 from ..logging import redact_secrets
 from ..net import direct_transport
 from ..net_log import REQUEST_HOOKS
@@ -270,7 +271,7 @@ async def _check_address(url: str, limit_seconds: float) -> None:
     take: on the event loop it stopped every session at once (TD-5505).
     """
     try:
-        blocked = await asyncio.wait_for(asyncio.to_thread(_blocked_reason, url), limit_seconds)
+        blocked = await in_time(asyncio.to_thread(_blocked_reason, url), limit_seconds)
     except TimeoutError as exc:
         raise _fetch_failed(_NO_ANSWER) from exc
     if blocked is not None:
@@ -320,7 +321,7 @@ class _GuardedBackend(httpcore.AnyIOBackend):
             raise httpcore.ConnectError("that host cannot be fetched")
         direct_loopback = _is_explicit_loopback(host)
         try:
-            infos = await asyncio.wait_for(self._resolve(host, port), timeout)
+            infos = await in_time(self._resolve(host, port), timeout)
         except TimeoutError as exc:  # before OSError, which it is a kind of
             raise httpcore.ConnectTimeout(_NO_ANSWER) from exc
         except OSError as exc:
