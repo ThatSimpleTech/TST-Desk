@@ -217,7 +217,8 @@ async function walkPermissions(): Promise<void> {
 	expect(frame!.x + frame!.width).toBeLessThanOrEqual(360);
 	await page.setViewportSize({ width: 1280, height: 800 });
 
-	await choices.filter({ hasText: "Ask me" }).click();
+	// By what it does: "Ask me once, at the end" (TD-5593) begins with the same words.
+	await choices.filter({ hasText: "Asks before commands" }).click();
 	await expect(chip).toHaveText(/^Ask me\s*$/);
 	await expect(line).toHaveCount(0);
 }
@@ -267,7 +268,7 @@ async function walkMessageActions(): Promise<void> {
 	// TD-5125: Edit and resend offers the restore first. The walk's model
 	// writes no files, so there is nothing to put back and Resend forks.
 	const restore = page.getByRole("dialog", { name: "Restore files to here" });
-	const nothing = restore.getByText("The agent hasn't changed any files since this message.");
+	const nothing = restore.getByText("No change is known since this message.");
 	await edit.click();
 	await chat.locator("textarea.edit").fill("Say hello once more");
 	await chat.getByRole("checkbox", { name: "Restore files to here too" }).check();
