@@ -36,7 +36,8 @@ the same words.
 - **Approve** stands only under a command that is whole in the notice: one line, up to 100 characters. Otherwise there
   are Deny and Open. A command rated dangerous has no buttons; a tap opens the chat.
 - A command too long for one row of the notice rings without a pop-up, because a pop-up can cut it. Unfold the notice:
-  the whole command stands there, with the buttons under it.
+  the whole command stands there, with the buttons under it. Without the sandbox this is nearly every command, because
+  "Runs on your computer, outside the sandbox" stands there too.
 - On a locked phone Approve asks for your finger, face or PIN. For Deny, Android decides.
 - Answered on the computer first, the alert leaves.
 - A press goes out only on a connection that has just answered. "Not sent." means exactly that: it doesn't arrive
