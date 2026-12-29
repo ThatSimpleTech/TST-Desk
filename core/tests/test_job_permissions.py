@@ -155,8 +155,8 @@ async def test_a_job_that_asks_at_the_end_ends_and_leaves_the_question(
         job = get_job(d.daemon.data_dir, "end")
         assert job is not None and (job.last_status, job.parked_session_id) == ("ok", None)
         [run] = list_runs(d.daemon.data_dir, "end")
-        assert run.outcome == "needs_you"
-        assert run.summary.startswith("Needs you: waits for your answer: Run `touch end.txt`")
+        assert (run.outcome, run.card) == ("needs_you", "needs_you")
+        assert run.summary.startswith("May the agent run touch end.txt?")
 
 
 async def test_a_grok_job_cannot_ask_at_the_end(tmp_path: Path, folder: Path) -> None:

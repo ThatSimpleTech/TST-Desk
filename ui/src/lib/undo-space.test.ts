@@ -26,7 +26,9 @@ vi.mock("./connection-status.svelte.js", () => ({
 	},
 }));
 
+import SettingsAbout from "./components/SettingsAbout.svelte";
 import UndoSpacePanel from "./components/UndoSpacePanel.svelte";
+import { look, setLook } from "./looks/store.svelte.js";
 import { COMPUTER_ONLY, reduceUndoSpace } from "./undo-space.svelte";
 
 const GB = 1024 ** 3;
@@ -97,5 +99,21 @@ describe("Settings → About → Undo", () => {
 		flushSync();
 		expect(text()).toContain("No connection to the daemon.");
 		expect(button("Free up…").disabled).toBe(false);
+	});
+
+	it("has a frame of its own in Retro, where a second title would lie on its button", () => {
+		const before = look.current;
+		setLook("retro");
+		const about = mount(SettingsAbout, { target: document.body });
+		flushSync();
+		try {
+			const frames = [...document.querySelectorAll('[data-part~="group-frame"]')];
+			const titles = frames.map((f) => [...f.querySelectorAll('[data-part~="group-title"]')].map((t) => t.textContent));
+			expect(titles).toContainEqual(["Undo"]);
+			expect(titles).toContainEqual(["Support bundle"]);
+		} finally {
+			unmount(about);
+			setLook(before);
+		}
 	});
 });
