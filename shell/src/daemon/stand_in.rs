@@ -102,7 +102,8 @@ pub(crate) async fn send_a_message(window: &DaemonHandle) -> serde_json::Value {
         .unwrap();
     let message = r#"{"type":"user_message","content":"hello"}"#;
     ws.send(Message::Text(message.into())).await.unwrap();
-    match ws.next().await {
+    let answer = tokio::time::timeout(Duration::from_secs(25), ws.next()).await;
+    match answer.expect("an answer") {
         Some(Ok(Message::Text(answer))) => serde_json::from_str(&answer).unwrap(),
         other => panic!("{other:?}"),
     }
