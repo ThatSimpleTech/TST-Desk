@@ -25224,7 +25224,8 @@ The dialog:
 - Where the person changed a file too, only the agent's part is taken out, by git's three-way merge. Without git, or
   when both changed the same line, the whole file is left to the person.
 - The tick for git's state shows when a branch or commit moved, or when this chat may have changed `.git`; not when git
-  only refreshed its own notes. Other option: always. It would be there after each `git status`.
+  only refreshed its own notes. Other option: always. It would be there after each `git status`. The app's own lines in
+  `.git/info/exclude` don't count either, and its look for uncommitted changes leaves git's index as it is.
 - Above 200 files it shows folders, and 200 rows of an open one with "Show more".
 - A file over 200,000 bytes has no lines in the shown diff, as large as the diff may be. It comes back all the same.
 - Names that look like keys (`.env`, `*.pem`, `id_rsa` and such, a fixed list) are shown without content.
