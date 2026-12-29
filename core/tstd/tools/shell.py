@@ -518,8 +518,9 @@ async def _drain(
         )
 
 
-def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
-    """Whether *command* runs in the interactive sandbox (TD-5138).
+def _sandbox_for(session: Session, command: str, tool_call_id: str, outside: bool = False) -> bool:
+    """Whether *command* runs in the interactive sandbox (TD-5138). *outside*: the agent asked
+    for it to run on the computer (TD-5592).
 
     Raises:
         ValueError: The sandbox applies but this host cannot run it, or
@@ -529,9 +530,14 @@ def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
     """
     promised = tool_call_id in session.bwrap_promised
     session.bwrap_promised.discard(tool_call_id)
-    sandboxed = shell_sandbox.applies(
-        session.boundary_config.sandbox, command, autonomy=session.contained
-    )
+    section, defaults = session.boundary_config.sandbox, session.sandbox_defaults
+    sandboxed = shell_sandbox.applies(section, command, autonomy=session.contained)
+    if sandboxed and outside and not shell_sandbox.may_leave(section, defaults):
+        raise ValueError(
+            "refused: this computer's settings let no command run outside the closed-off space"
+        )
+    asked = {"command": command, "outside": outside}
+    sandboxed = sandboxed and not shell_sandbox.leaves(section, defaults, asked)
     if promised and not sandboxed:
         raise ValueError(
             "refused: this command was allowed to run without asking because it would run "
@@ -636,6 +642,7 @@ async def run_shell(
     policy: ShellPolicy | None = None,
     background: bool = False,
     on_timeout: OnTimeout = "kill",
+    outside: bool = False,
 ) -> str:
     """Run *command* in the session's workspace and return its result.
 
@@ -643,7 +650,8 @@ async def run_shell(
     the process group on timeout or cancel, and returns the exit code with
     capped output.  Non-zero exits are normal results, not errors.
     *background* starts a job instead and returns its id; *on_timeout*
-    ``"background"`` turns a timeout into that job (TD-5137).
+    ``"background"`` turns a timeout into that job (TD-5137). *outside* runs it on the
+    computer where commands run in the chat's closed-off space (TD-5592).
 
     Raises:
         ValueError: Refusals — no session, invalid timeout, allowlist
@@ -664,7 +672,7 @@ async def run_shell(
         return "stopped — command not started"
 
     # A background job runs in the sandbox too: it is the same call.
-    sandboxed = _sandbox_for(session, command, tool_call_id)
+    sandboxed = _sandbox_for(session, command, tool_call_id, outside)
     # TD-5479: the chat's scratch folder exists before the guard looks at
     # ``.tst`` and before the sandbox binds the folder writable.
     await asyncio.to_thread(ensure_scratch, session.scratch_path)

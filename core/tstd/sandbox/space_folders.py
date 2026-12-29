@@ -17,12 +17,15 @@ import os
 import re
 import shutil
 import stat
+import tempfile
+from collections.abc import Collection
 from pathlib import Path
 
 from ..shell_sandbox import CACHES_AT, SpaceFolders
 from ..undo_git import repository_of
 
 FOLDER_NAME = "box"
+_GONE = ".gone-"
 
 #: Where each package manager keeps what it downloads, in :data:`CACHES_AT`.
 CACHE_ENV: dict[str, str] = {
@@ -102,16 +105,37 @@ def take_away(folder: Path) -> None:
     shutil.rmtree(folder, onerror=_writable)
 
 
-def left_over(data_dir: Path) -> list[Path]:
-    """The ``/tmp`` of every chat: at the engine's start, what one that crashed left behind."""
-    return [*(data_dir / FOLDER_NAME).glob("*/tmp/*")]
+def set_aside(data_dir: Path) -> Path | None:
+    """At the engine's start, before a chat opens a space: the ``/tmp`` of each chat that the
+    last engine left, moved where nobody finds it, for :func:`clear_out` to delete."""
+    box = data_dir / FOLDER_NAME
+    old = [*box.glob("*/tmp"), *box.glob(f"{_GONE}*")]
+    if not old:
+        return None
+    gone = Path(tempfile.mkdtemp(prefix=_GONE, dir=box))
+    for number, folder in enumerate(old):
+        with contextlib.suppress(OSError):
+            folder.rename(gone / str(number))
+    return gone
+
+
+def clear_out(data_dir: Path, gone: Path | None, workspaces: Collection[Path]) -> None:
+    """Delete what :func:`set_aside` moved, and the downloads of each project that has no chat
+    any more. *workspaces* are the folders of all chats."""
+    if gone is not None:
+        take_away(gone)
+    kept = {project_folder(data_dir, workspace) for workspace in workspaces}
+    for folder in (data_dir / FOLDER_NAME).glob(f"[!{_GONE[0]}]*"):
+        if folder not in kept and not (folder / "tmp").exists():
+            take_away(folder)
 
 
 __all__ = [
     "CACHE_ENV",
     "FOLDER_NAME",
-    "left_over",
+    "clear_out",
     "project_folder",
+    "set_aside",
     "space_folders",
     "take_away",
 ]

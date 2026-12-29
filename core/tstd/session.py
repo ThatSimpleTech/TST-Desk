@@ -1881,7 +1881,10 @@ class Session:
         command = arguments.get("command")
         if tool_name != "shell" or self.contained or not isinstance(command, str):
             return None
-        applies = shell_sandbox.applies(self.boundary_config.sandbox, command, autonomy=False)
+        section = self.boundary_config.sandbox
+        applies = shell_sandbox.applies(
+            section, command, autonomy=False
+        ) and not shell_sandbox.leaves(section, self.sandbox_defaults, arguments)
         view = approval_view(cached_status(), applies=applies)
         if view is None:
             return None

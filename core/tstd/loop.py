@@ -226,6 +226,7 @@ from .tools.consult import offered_tools
 from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
 from .tools.results import ToolResult as DispatchResult
+from .tools.shell_offer import shell_offered
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
 from .turn_fold import FoldState, fold_long_turn
@@ -3514,7 +3515,7 @@ async def agent_loop(
                 config.loop.review,
             )
             tool_definitions = steps.offered(
-                offered_tools(turn_tool_definitions, tier, config.consult)
+                offered_tools(shell_offered(turn_tool_definitions, session), tier, config.consult)
             )
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
             if (

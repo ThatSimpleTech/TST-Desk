@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .data_version import read_only
 from .logging import get_logger
 from .sandbox import egress, reprobe
 from .sandbox.chat_box import BoxEnded, ChatBox
@@ -67,7 +68,7 @@ class ClosedSpace:
 
     def _data_dir(self) -> Path:
         persist = self._session.persist_dir
-        if persist is not None:  # <data>/sessions/<id>
+        if persist is not None and read_only() is None:  # <data>/sessions/<id>
             return persist.parent.parent
         if self._own is None:
             self._own = Path(tempfile.mkdtemp(prefix="tstd-space-"))

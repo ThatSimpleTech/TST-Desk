@@ -735,6 +735,11 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                         "description": "At the timeout: kill (default) or keep it as a job. "
                         "An unattended run and a delegated task cannot keep one: it is killed",
                     },
+                    "outside": {
+                        "type": "boolean",
+                        "description": "Run it on the computer instead of in the closed-off "
+                        "space; the user may be asked first",
+                    },
                 },
                 "required": ["command"],
             },

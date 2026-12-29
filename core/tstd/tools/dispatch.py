@@ -1165,6 +1165,8 @@ class ToolDispatcher:
             return decision
         command = arguments.get("command")
         section = session.boundary_config.sandbox
+        if shell_sandbox.leaves(section, session.sandbox_defaults, arguments):
+            return decision  # TD-5592: it runs on the computer, so the usual rules hold
         if (
             not session.contained
             and isinstance(command, str)

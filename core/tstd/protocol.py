@@ -998,6 +998,24 @@ class SetAwakeOnBattery(ClientMessage):
     enabled: bool
 
 
+#: @guide Whether commands run in a closed-off space (Linux), and the websites they reach
+#: from there. Machine-wide; writes `sandbox` and `closed_space.websites` in config.yaml,
+#: and open chats follow. A field left out stays as it is. Acked with `setup_state`, refused
+#: where bubblewrap can't hold every wall. Loopback only (TD-5592).
+class SetClosedSpace(ClientMessage):
+    """Turn the closed-off space for commands on or off, or save its websites (TD-5592).
+
+    Machine-wide, no session. On writes ``sandbox.default``, ``auto_allow`` and ``network`` in
+    config.yaml, and the app's list of websites when there is none yet; off writes ``default``
+    only. The daemon answers with ``setup_state``. Only the computer itself may send it.
+    """
+
+    type: Literal["set_closed_space"] = "set_closed_space"
+    enabled: bool | None = None
+    #: The whole list: names as in ``pypi.org``, or ``name:port``.
+    websites: list[str] | None = None
+
+
 #: @guide Turn hold-to-talk dictation on or off. Machine-wide; writes `speech.enabled`
 #: in config.yaml, the setting the microphone reads (TD-5538). Default off. Acked with
 #: `setup_state` (TD-4701).
@@ -7222,7 +7240,8 @@ class ReadAloudInfo(BaseModel):
 #: @own this_device_full_trust
 #: @guide Onboarding state, and the ack for `set_api_key` / `set_preset` / `set_engine`
 #: / `set_tier_slug` / `refresh_model_cards` / `set_skip_all_approvals` /
-#: `set_load_global_memory` / `set_coworker` / `set_awake_on_battery` / `set_voice` /
+#: `set_load_global_memory` / `set_coworker` / `set_awake_on_battery` /
+#: `set_closed_space` / `set_voice` /
 #: `set_cu_indicators` /
 #: `set_workspace_pin` / `set_remote_attach` / `rotate_remote_token` / `cancel_pairing`
 #: / `remove_remote_device` / `set_mcp_server` / `delete_mcp_server` / `set_mcp_secret`
@@ -7328,6 +7347,12 @@ class SetupState(DaemonEvent):
     #: TD-5598: the computer stays awake on battery too while an agent works. Additive;
     #: null from an engine that never keeps it awake.
     awake_on_battery: bool | None = None
+    #: TD-5592: commands run in a closed-off space. Additive; null from an engine without it.
+    closed_space: bool | None = None
+    #: The websites commands reach from there; before it was ever on, what they will be.
+    closed_space_websites: list[str] = Field(default_factory=list)
+    #: Why it can't be turned on here, as a sentence; empty when it can.
+    closed_space_missing: str = ""
     #: TD-3402: Screen-pane glow / agent cursor. Additive, default on.
     cu_glow: bool = True
     cu_agent_cursor: bool = True
@@ -9465,6 +9490,7 @@ ClientMessageT = Annotated[
     | SetLoadGlobalMemory
     | SetCoworker
     | SetAwakeOnBattery
+    | SetClosedSpace
     | SetVoice
     | SetCuIndicators
     | SetCuPolicy
@@ -9859,6 +9885,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_judgments",
         "set_coworker",
         "set_awake_on_battery",
+        "set_closed_space",
         "set_voice",
         "set_cu_indicators",
         "set_cu_policy",

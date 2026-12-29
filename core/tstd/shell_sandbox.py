@@ -40,10 +40,10 @@ import shlex
 import struct
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -217,6 +217,30 @@ def excluded(section: SandboxSection, command: str) -> bool:
 def applies(section: SandboxSection, command: str, *, autonomy: bool) -> bool:
     """True when *command* must run inside the sandbox."""
     return bool(section.enabled) and not autonomy and not excluded(section, command)
+
+
+def may_leave(section: SandboxSection, defaults: SandboxDefaults | None) -> bool:
+    """Whether a command can ask to run outside the space (TD-5592).
+
+    Not where the sandbox is off, and not where this computer requires it for every command.
+    """
+    must = defaults is not None and (defaults.locked or defaults.default == "require")
+    return bool(section.enabled) and not must
+
+
+def leaves(
+    section: SandboxSection, defaults: SandboxDefaults | None, arguments: Mapping[str, Any]
+) -> bool:
+    """Whether a shell call runs on the computer though the space is on: it says so, or it is
+    a ``git push``, which sends the project away and needs the person's sign-in."""
+    from .autonomy.destructive import read_danger
+
+    if not may_leave(section, defaults):
+        return False
+    command = arguments.get("command")
+    return arguments.get("outside") is True or (
+        isinstance(command, str) and "push" in command and read_danger(command).pushes
+    )
 
 
 def unavailable_reason() -> str | None:

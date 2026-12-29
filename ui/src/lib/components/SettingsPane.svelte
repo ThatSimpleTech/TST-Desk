@@ -41,6 +41,7 @@
 	import SettingsBackground from './SettingsBackground.svelte';
 	import StartAndStop from './StartAndStop.svelte';
 	import SettingsLook from './SettingsLook.svelte';
+	import ClosedSpaceSettings from './ClosedSpaceSettings.svelte';
 	import CuPolicyPane from './CuPolicyPane.svelte';
 	import SettingsBrowserLogins from './SettingsBrowserLogins.svelte';
 	import SettingsJudgments from './SettingsJudgments.svelte';
@@ -344,6 +345,9 @@
 						sessionId={session.sessionId}
 						canSkipAll={onComputer || phoneMay('approval_switches')}
 					/>
+					{#if settings.closedSpace !== null && (onComputer || settings.thisDeviceFullTrust)}
+						<SheetGroup><ClosedSpaceSettings /></SheetGroup>
+					{/if}
 					{#if onComputer || settings.thisDeviceFullTrust}<SheetGroup><TrustedFolders /></SheetGroup>{/if}
 				{:else if settings.section === 'mcp'}
 					<SettingsMcp canManage={onComputer || phoneMayManageMcp} />

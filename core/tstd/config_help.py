@@ -67,6 +67,7 @@ SECTION_TITLES: dict[str, str] = {
     "voice": "Voice",
     "read_aloud": "Read aloud",
     "power": "Power",
+    "closed_space": "Closed-off space",
     "mcp": "MCP",
     "hooks": "Hooks",
     "lsp": "Language servers",
@@ -190,6 +191,11 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.voice": "An optional speech-to-text endpoint for hold-to-talk dictation.",
     "ModelConfig.read_aloud": "Where the read-aloud voice is downloaded from, the first time "
     "it is used.",
+    "ModelConfig.closed_space": "What commands reach from the closed-off space (Linux).",
+    "ClosedSpaceConfig.websites": (
+        "Websites that commands in the closed-off space may reach when sandbox.network is "
+        "allowlist, as in pypi.org. A listed website can also receive data."
+    ),
     "ModelConfig.power": "When the computer stays awake while an agent works.",
     "ModelConfig.mcp": "MCP servers you list, and when their tool schemas wait behind tool_search.",
     "ModelConfig.network": "How this computer reaches the network: a CA file to trust as "

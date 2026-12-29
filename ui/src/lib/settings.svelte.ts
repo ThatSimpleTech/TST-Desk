@@ -173,6 +173,11 @@ export const settings = $state({
 	/** The computer stays awake on battery too while an agent works (TD-5598).
 	 *  Null until the engine says; one that never keeps it awake never does. */
 	awakeOnBattery: null as boolean | null,
+	/** Commands run in a closed-off space (TD-5592); null until the engine says, and from one
+	 *  without it. The websites they reach, and why it can't be turned on here ("" when it can). */
+	closedSpace: null as boolean | null,
+	closedSpaceWebsites: [] as string[],
+	closedSpaceMissing: "",
 	/** Screen-pane glow (TD-3402). Default on; from setup_state. */
 	cuGlow: true,
 	/** Screen-pane agent cursor (TD-3402). Default on; from setup_state. */
@@ -325,6 +330,9 @@ export function resetSettings(): void {
 	settings.loadGlobalMemory = false;
 	settings.coworkerEnabled = true;
 	settings.awakeOnBattery = null;
+	settings.closedSpace = null;
+	settings.closedSpaceWebsites = [];
+	settings.closedSpaceMissing = "";
 	settings.cuGlow = true;
 	settings.cuAgentCursor = true;
 	settings.cuShowOnRealDisplay = true;
@@ -552,6 +560,9 @@ function reduce(event: DaemonEventUnion): void {
 		settings.loadGlobalMemory = event.load_global_memory ?? false;
 		settings.coworkerEnabled = event.coworker_enabled ?? true;
 		settings.awakeOnBattery = event.awake_on_battery ?? null;
+		settings.closedSpace = event.closed_space ?? null;
+		settings.closedSpaceWebsites = event.closed_space_websites ?? [];
+		settings.closedSpaceMissing = event.closed_space_missing ?? "";
 		settings.cuGlow = event.cu_glow ?? true;
 		settings.cuAgentCursor = event.cu_agent_cursor ?? true;
 		settings.cuShowOnRealDisplay = event.cu_show_on_real_display ?? true;
@@ -950,6 +961,16 @@ export function setCoworker(enabled: boolean): void {
 /** Keep the computer awake on battery too while an agent works (TD-5598). Acked with setup_state. */
 export function setAwakeOnBattery(enabled: boolean): void {
 	sendToDaemon({ type: "set_awake_on_battery", enabled });
+}
+
+/** Run commands in a closed-off space, or no longer (TD-5592). Acked with setup_state. */
+export function setClosedSpace(enabled: boolean): boolean {
+	return sendToDaemon({ type: "set_closed_space", enabled });
+}
+
+/** Save the websites that commands reach from there (TD-5592). Acked with setup_state. */
+export function saveClosedSpaceWebsites(websites: string[]): boolean {
+	return sendToDaemon({ type: "set_closed_space", websites });
 }
 
 /** Turn hold-to-talk dictation on or off (TD-4701). Acked with setup_state. */

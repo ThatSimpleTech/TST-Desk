@@ -122,6 +122,7 @@ from .delegate_worktree import (
 from .dispatch import ToolDispatcher
 from .registry import Tool, ToolRegistry
 from .results import HandlerFailed, HandlerOutput, HandlerRefusal
+from .shell_offer import shell_offered
 
 # The child's kinds, tools and cap live in ``delegate_child``; they are
 # re-exported so callers keep one import path.
@@ -717,7 +718,7 @@ async def _child_loop(
     ]
 
     provider = await _provider_for(runtime.provider_factory, worker_cfg)
-    tool_defs = child_registry.to_provider_definitions()
+    tool_defs = shell_offered(child_registry.to_provider_definitions(), child) or []
     # TD-5195: children run at the session's effort when their tier takes it.
     router = parent.router
     extra_body = worker_cfg.extra_body

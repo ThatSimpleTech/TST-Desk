@@ -111,6 +111,8 @@ class Danger:
     shown: list[str] = field(default_factory=list)
     #: ``git push --force``, and ``git clean``, which deletes what git doesn't know.
     force_push: bool = False
+    #: ``git push`` of any kind: it sends the project to another computer.
+    pushes: bool = False
     cleans: bool = False
     #: It installs a package for the whole computer.
     installs: bool = False
@@ -346,6 +348,7 @@ def _read_part(part: Part, here: str, root: Path | None, danger: Danger) -> None
     danger.privileged |= own.privileged
     danger.disk_tool |= own.disk_tool
     danger.force_push |= own.force_push
+    danger.pushes |= own.pushes
     danger.cleans |= own.cleans
     danger.installs |= _installs(program, args)
 
@@ -368,6 +371,7 @@ def _read_git(args: list[str], own: Danger) -> None:
         return
     forced = "f" in _letters(rest) or "--force" in rest
     if command == "push":
+        own.pushes = True
         # `+main` and `--mirror` force the branches they name.
         own.force_push = forced or any(
             arg == "--mirror" or arg.startswith(("+", "--force-with-lease")) for arg in rest

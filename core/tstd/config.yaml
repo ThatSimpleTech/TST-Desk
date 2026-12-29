@@ -466,6 +466,12 @@ sandbox:
   auto_allow: false # inside a full sandbox, a command that would ask runs
   hidden_paths: []  # more paths no sandboxed command may read
 
+# The websites that sandboxed commands may reach with `sandbox.network: allowlist`,
+# for every workspace (TD-5592): names as in pypi.org, or name:port. Settings writes
+# the app's list of package registries here when it turns the closed-off space on.
+closed_space:
+  websites: null
+
 # How stubbornly to retry a retryable provider failure (429, 5xx including
 # Cloudflare's 520-524 pages, transport). The default, 5, spends 6 attempts in
 # about half a minute. 3 spends 4 attempts in roughly 8 seconds — fine for a

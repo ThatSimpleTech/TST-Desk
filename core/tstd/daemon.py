@@ -33,6 +33,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticSerializationError
 
 from . import (
+    closed_space_setting,
     cu_gate,
     cu_stopfile,
     data_backup,
@@ -598,6 +599,7 @@ from .protocol import (
     SetAwakeOnBattery,
     SetBrainEveryMessage,
     SetBranch,
+    SetClosedSpace,
     SetConfigValue,
     SetCoworker,
     SetCredential,
@@ -728,7 +730,7 @@ from .replay_frames import replay_parts
 from .request_adapt import RefusedSettings
 from .rewind_handlers import preview_restore, restore_files
 from .router import TierRouter
-from .sandbox import Enforcement, egress
+from .sandbox import Enforcement, egress, space_folders
 from .sandbox import current_status as sandbox_status
 from .sandbox import reprobe as sandbox_reprobe
 from .sandbox.proxy import EgressDecision
@@ -802,6 +804,7 @@ from .session_lifecycle import (
     delete_session,
     finish_deletions,
     folder_trust_local,
+    follow_sandbox_defaults,
     move_session,
     reload_session_boundary,
     reload_session_policy,
@@ -1113,6 +1116,7 @@ _FORMS = frozenset(
         "save_job",
         "save_job_template",
         "set_api_key",
+        "set_closed_space",
         "set_credential",
         "set_email_notify",
         "set_engine",
@@ -1144,6 +1148,7 @@ _WRITES_CONFIG = frozenset(
         "remove_remote_device",
         "set_api_key",
         "set_awake_on_battery",
+        "set_closed_space",
         "set_brain_every_message",
         "set_credential",
         "set_email_notify",
@@ -2393,6 +2398,11 @@ class Daemon:
             load_global_memory=self.load_global_memory,
             coworker_enabled=self.coworker_enabled,
             awake_on_battery=self.config.power.stay_awake == "always",
+            closed_space=closed_space_setting.is_on(self.config),
+            closed_space_websites=closed_space_setting.websites(self.config),
+            closed_space_missing=closed_space_setting.why_not(
+                await asyncio.to_thread(sandbox_status)
+            ),
             cu_glow=self.cu_indicators.glow,
             cu_agent_cursor=self.cu_indicators.agent_cursor,
             cu_show_on_real_display=self.cu_indicators.show_on_real_display,
@@ -2647,6 +2657,7 @@ class Daemon:
         self._drop_provider_clients()
         self._reprice_open_sessions()
         self._open_sessions_follow_vision()
+        self._open_sessions_follow_sandbox()
 
     def _write_config(self, write: Callable[[], object]) -> None:
         """Run a writer of config.yaml that no reload follows.
@@ -2693,6 +2704,13 @@ class Daemon:
             await self._mcp.reload(self.config.mcp)
         # The asking window asks for its own ``setup_state``, as after an edit.
         await self._tell_other_windows_the_catalog()
+
+    def _open_sessions_follow_sandbox(self) -> None:
+        """Open chats run their next command where the setting now says (TD-5592)."""
+        websites = tuple(self.config.closed_space.websites or ())
+        for sess in self.session_registry.all_sessions():
+            if (sess.sandbox_defaults, sess.space_websites) != (self.config.sandbox, websites):
+                follow_sandbox_defaults(sess, self.config.sandbox, websites)
 
     def _reprice_open_sessions(self) -> None:
         """Open chats price their next calls from the new catalog (TD-5468).
@@ -4408,6 +4426,9 @@ class Daemon:
         if engaged:
             self.set_computer_use_killed(True, write_file=False)
             self._cu_reason = reason
+        old_spaces = None
+        if read_only() is None:  # a newer version's folder is left as it is
+            old_spaces = await asyncio.to_thread(space_folders.set_aside, self.data_dir)
         await self.ws_server.start()
         self._remember_remote_port()
         if self.start_heartbeat is not None:
@@ -4434,6 +4455,9 @@ class Daemon:
         self._tasks.append(
             asyncio.create_task(self._undo.expire_daily(self._shutdown_event), name="undo-expiry")
         )
+        self._tasks.append(
+            asyncio.create_task(self._clear_out_spaces(old_spaces), name="spaces-clear-out")
+        )
         # TD-5294: probe the sandbox once off the loop, so the first shell
         # call and approval card read a cached answer.
         self._tasks.append(
@@ -4441,6 +4465,19 @@ class Daemon:
         )
         self._arm_phone_permission_expiry()
         await self._shutdown_event.wait()
+
+    async def _clear_out_spaces(self, gone: Path | None) -> None:
+        """What the closed-off spaces of the last run left, and of projects without a chat."""
+        if read_only() is not None:
+            return
+        chats = [Path(record.workspace_path) for record in self._session_store.records()]
+        try:
+            await asyncio.to_thread(space_folders.clear_out, self.data_dir, gone, chats)
+        except OSError as e:
+            log.warning(
+                "old files of the closed-off spaces could not be deleted",
+                extra={"extra_fields": {"error": str(e)}},
+            )
 
     async def _shutdown(self) -> None:
         """Graceful shutdown: cancel tasks, close sockets, flush.
@@ -4994,6 +5031,7 @@ class Daemon:
         # read as trusted (TD-5158).
         sess.trust_store = self.workspace_trust
         sess.sandbox_defaults = self.config.sandbox
+        sess.space_websites = tuple(self.config.closed_space.websites or ())
         if loaded is not None and loaded.events:
             sess.event_log.replace(loaded.events)
             # TD-5140: a replay-only session holds no proposal either.
@@ -6675,6 +6713,9 @@ class Daemon:
 
         if isinstance(msg, SetAwakeOnBattery):
             return await self._handle_set_awake_on_battery(msg)
+
+        if isinstance(msg, SetClosedSpace):
+            return await self._handle_set_closed_space(msg)
 
         if isinstance(msg, SetVoice):
             return await self._handle_set_voice(msg)
@@ -8423,6 +8464,7 @@ class Daemon:
         # TD-5113: every config load below goes through the trust gate.
         sess.trust_store = self.workspace_trust
         sess.sandbox_defaults = self.config.sandbox
+        sess.space_websites = tuple(self.config.closed_space.websites or ())
         await self._follow_project_config(sess)
         error = reload_session_boundary(sess, sess.workspace_path)
         if error is not None:
@@ -10604,6 +10646,27 @@ class Daemon:
             return build_error("managed_by_policy", refused)
         try:
             write_stay_awake(self.config_path, msg.enabled)
+            self._reload_user_config()
+        except (ConfigEditRefused, ConfigError) as e:
+            return build_error("bad_request", str(e))
+        return (await self._setup_state_event()).model_dump_json()
+
+    async def _handle_set_closed_space(self, msg: SetClosedSpace) -> str:
+        """The switch "Run commands in a closed-off space", and its websites (TD-5592)."""
+        keys = [] if msg.websites is None else ["closed_space.websites"]
+        if msg.enabled is not None:
+            keys += ["sandbox.default", "sandbox.auto_allow", "sandbox.network"]
+        refused = managed_guard.locked_refusal(self.config, keys)
+        if refused is not None:
+            return build_error("managed_by_policy", refused)
+        if msg.enabled:
+            missing = closed_space_setting.why_not(await asyncio.to_thread(sandbox_reprobe))
+            if missing:
+                return build_error("bad_request", missing)
+        try:
+            closed_space_setting.write_setting(
+                self.config_path, self.config, msg.enabled, msg.websites
+            )
             self._reload_user_config()
         except (ConfigEditRefused, ConfigError) as e:
             return build_error("bad_request", str(e))
