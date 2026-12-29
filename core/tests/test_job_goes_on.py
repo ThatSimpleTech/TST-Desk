@@ -41,6 +41,7 @@ from tstd.scheduler.slot import CUT_OFF
 from tstd.scheduler.store import delete_job, get_job, jobs_path, list_jobs, save_job
 from tstd.session import Session
 from tstd.session_persist import SessionPersist
+from tstd.turn_card import NO_TEST
 from tstd.turn_seal import CUT_BY_RESTART, INTERRUPTED_BY_RESTART
 
 SLOT = "2026-08-21T07:45:00+00:00"
@@ -120,6 +121,19 @@ def _begun(work: Path) -> list[str]:
     return log.read_text().splitlines() if log.exists() else []
 
 
+#: What a run is told as that ran a command and tested nothing (TD-5607).
+READ = f"{NO_TEST}\nThe inbox is read."
+
+
+async def test_a_run_that_nothing_cut_is_told_in_the_same_words(data: Path, work: Path) -> None:
+    _save(data, work)
+    script = [_call("shell", command="echo begun >> log.txt"), _say("The inbox is read.")]
+    async with _daemon(data, script) as (daemon, _):
+        line = await _settled(data)
+        assert (line.status, line.summary) == ("ok", READ)
+        await _until(lambda: _told(daemon) == [("window", READ)])
+
+
 # ── the run goes on ──────────────────────────────────────────────────────
 
 
@@ -147,7 +161,7 @@ async def test_a_run_cut_in_an_action_goes_on_and_is_told_once(
         assert (job.last_status, job.last_session_id) == ("ok", first.id)
         assert not job.run_open and job.running is None
         assert datetime.fromisoformat(str(job.next_run)) > datetime.now(UTC)
-        await _until(lambda: _told(daemon) == [("window", "The inbox is read.")])
+        await _until(lambda: _told(daemon) == [("window", READ)])
         assert not session.scheduled_run and session.reports_to is None
         chats = await daemon.session_registry.list_sessions()
         assert [chat.id for chat in chats] == [first.id]
@@ -191,8 +205,8 @@ async def test_a_run_that_had_ended_gets_its_receipt(
         runs.unlink()
     async with _daemon(copy, []) as (daemon, mock):
         line = await _settled(copy)
-        assert (line.status, line.summary) == ("ok", "The inbox is read.") and not mock.calls
-        assert _told(daemon) == [("window", "The inbox is read.")]
+        assert (line.status, line.summary) == ("ok", READ) and not mock.calls
+        assert _told(daemon) == [("window", READ)]
 
 
 async def test_a_message_that_was_never_sent_is_sent(
@@ -366,7 +380,7 @@ async def test_a_run_that_waits_for_a_yes_waits_on_with_its_card(
         assert _job(data).last_status == "waiting" and _told(daemon) == []
         assert session.resolve_approval(_of(session, ApprovalRequest)[-1].tool_call_id, True)
         line = await _settled(data)
-        assert (line.status, line.summary) == ("ok", "The inbox is read.")
+        assert (line.status, line.summary) == ("ok", READ)
         assert _begun(work) == ["begun"]
         assert _job(data).parked_session_id is None
 
@@ -408,7 +422,7 @@ async def test_after_a_second_crash_at_one_step_the_job_waits_for_its_person(
         assert _told(daemon)[0][1].startswith("7:45 AM job is waiting for you: TST Desk crashed")
         await session.resume()
         line = await _settled(data)
-        assert (line.status, line.summary) == ("ok", "I leave it.")
+        assert (line.status, line.summary) == ("ok", f"{NO_TEST}\nI leave it.")
         assert _begun(work) == ["begun", "begun"]
 
 

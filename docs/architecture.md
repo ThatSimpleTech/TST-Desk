@@ -623,6 +623,17 @@ the alert that a pause has, and goes on when the person resumes it. A stop of TS
 itself is no crash, and neither is one while the turn only waited. `held`, `wait_for`
 and `waiting` belong to a turn that waits.
 
+What stands behind such a turn is kept beside it (TD-5587). `queued.json` has the messages
+that waited, and `queued-<id>.json` the pictures of one: they follow when the turn is over,
+unless it was stopped, is paused or had its second crash. `run.json` is an unattended run: its
+charter, its start, its turns and its drift checks (`autonomy/kept.py`). The checks before
+a run are made again at its return. A scheduled run stands in its job as `running`: the
+chat, the slot and when it began (`scheduler/slot.py`); how long it worked is in
+`turn.json`. At start the scheduler joins that chat's turn, before it looks what is due,
+and writes the one receipt.
+A run that waited for an approval is parked again with its card. An older version drops
+`running`: the job is due again then, as before.
+
 The file goes when the turn has ended, and first of all when the person stops the
 turn. The cut turn is sealed instead when there is no such file (an older version, a
 Grok chat), when it cannot be read or does not fit the conversation, when the folder
