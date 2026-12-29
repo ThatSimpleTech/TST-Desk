@@ -20,10 +20,9 @@ from tstd.cli import _visible_event_line
 from tstd.cli_turn import _TurnReader as _Reader
 from tstd.config import LoopConfig, LoopEnforcement
 from tstd.mock import MockProvider, Script
-from tstd.protocol import TurnComplete, TurnNeed, TurnOutcome
+from tstd.protocol import TurnCard, TurnComplete, TurnNeed, TurnOutcome
 from tstd.router import TierRouter
 from tstd.session import Session
-from tstd.turn_outcome import ending_line
 
 GOAL = {"request": "Build the page", "quality": "Loads fast", "check": "Open it"}
 
@@ -289,66 +288,13 @@ async def test_a_plan_has_no_outcome(tmp_path: Path) -> None:
     assert ended.outcome is None
 
 
-def test_the_ending_in_one_line() -> None:
-    assert ending_line("checked", []) == "Done and checked"
-    assert ending_line("unchecked", []) == "Done, not checked"
-    failed = [{"kind": "unsettled", "text": "pytest -q", "reason": "exited with code 1"}]
-    assert ending_line("unchecked", failed) == (
-        "Done, not checked: has not passed: pytest -q (exited with code 1)"
-    )
-    left = [
-        {"kind": "blocked", "text": "Deploy", "reason": "No login"},
-        {"kind": "open", "text": "Footer", "reason": None},
-        {"kind": "check", "text": "pytest -q", "reason": "E  assert 1\n2 failed"},
-        {"kind": "goal", "text": "None was written", "reason": None},
-    ]
-    assert ending_line("needs_you", left) == (
-        "Needs you: check still fails: pytest -q (2 failed); "
-        "blocked: Deploy (No login); not done: Footer; no goal: None was written"
-    )
-    short = [{"kind": "short", "text": "Footer", "reason": "Fell short: no phone number"}]
-    assert ending_line("unchecked", short) == (
-        "Done, not checked: left as done: Footer (Fell short: no phone number)"
-    )
-    assert ending_line(None, []) is None
-
-
-def test_a_long_list_is_counted_after_the_first_five() -> None:
-    needs = [{"kind": "open", "text": f"Item {n}", "reason": None} for n in range(1, 8)]
-    line = ending_line("needs_you", needs) or ""
-    assert line.endswith("not done: Item 5; and 2 more")
-
-
-def test_what_an_earlier_job_left_comes_after_the_ending() -> None:
-    """The same check fails for this job, or is only named once more: the line tells which."""
-    red = [{"kind": "unsettled", "text": "npm test", "reason": "exited with code 1"}]
-    old = [{"kind": "unsettled", "text": "npm run lint", "reason": "gave no result"}, *red]
-    assert ending_line("checked", [], old) == (
-        "Done and checked. From before: npm test has not passed (exited with code 1); "
-        "npm run lint has not passed (gave no result)."
-    )
-    assert ending_line("unchecked", red, old[:1]) == (
-        "Done, not checked: has not passed: npm test (exited with code 1). "
-        "From before: npm run lint has not passed (gave no result)."
-    )
-
-
 NOT_RUN = "Not run: npm run deploy"
-
-
-def test_what_never_ran_is_said_with_and_without_an_ending() -> None:
-    red = [{"kind": "unsettled", "text": "npm test", "reason": None}]
-    assert ending_line(None, [], [], NOT_RUN) == NOT_RUN
-    assert ending_line("unchecked", [], [], NOT_RUN) == f"Done, not checked. {NOT_RUN}"
-    assert ending_line("checked", [], red, NOT_RUN) == (
-        f"Done and checked. From before: npm test has not passed. {NOT_RUN}"
-    )
 
 
 # ── Where it is said ─────────────────────────────────────────────────────
 
 
-def _ended(outcome: TurnOutcome | None) -> TurnComplete:
+def _ended(outcome: TurnOutcome | None, card: TurnCard | None = None) -> TurnComplete:
     needs = [TurnNeed(kind="blocked", text="Deploy", reason="No login")]
     return TurnComplete(
         session_id="s1",
@@ -358,22 +304,33 @@ def _ended(outcome: TurnOutcome | None) -> TurnComplete:
         duration=0.1,
         outcome=outcome,
         needs=needs if outcome == "needs_you" else [],
+        before=[TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")],
+        card=card,
         seq=1,
     )
 
 
-ENDINGS: list[tuple[TurnOutcome, str]] = [
-    ("checked", "Done and checked"),
-    ("unchecked", "Done, not checked"),
-    ("needs_you", "Needs you: blocked: Deploy (No login)"),
+ENDINGS: list[tuple[TurnOutcome, TurnCard, str]] = [
+    ("checked", TurnCard(state="done"), "Done"),
+    (
+        "unchecked",
+        TurnCard(state="unchecked", line="No test shows yet that it is right."),
+        "Done, not checked: No test shows yet that it is right.",
+    ),
+    (
+        "needs_you",
+        TurnCard(state="needs_you", line="Which login is for the host?", more=1),
+        "Needs you: Which login is for the host? 1 more thing.",
+    ),
 ]
 
 
-@pytest.mark.parametrize(("outcome", "line"), ENDINGS)
-async def test_the_alert_and_the_command_line_say_it(
-    outcome: TurnOutcome, line: str, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(("outcome", "card", "line"), ENDINGS)
+async def test_the_alert_and_the_command_line_say_what_the_card_says(
+    outcome: TurnOutcome, card: TurnCard, line: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    event = _ended(outcome)
+    """And no more: not the step, not its note, and not what is left from before (TD-5607)."""
+    event = _ended(outcome, card)
     assert message_for(event) == line
     assert _visible_event_line(event.model_dump()) == line
 
@@ -384,22 +341,10 @@ async def test_the_alert_and_the_command_line_say_it(
     assert done is not None
     assert done.exit_code == 0
     assert done.as_json()["outcome"] == outcome
+    assert done.as_json()["card"] == card.model_dump()
+    # Who reads the JSON has all of it.
     assert done.as_json()["needs"] == [n.model_dump() for n in event.needs]
-
-
-async def test_what_is_from_before_is_in_the_alert_and_on_the_command_line(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    before = [TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")]
-    event = _ended("checked").model_copy(update={"before": before})
-    line = "Done and checked. From before: npm test has not passed (exited with code 1)."
-    assert message_for(event) == line
-    assert _visible_event_line(event.model_dump()) == line
-    text = _Reader(session_id="s1", output="text", ours=True, content=None)
-    done = await text.feed(None, event.model_dump())
-    assert capsys.readouterr().err.strip() == line
-    assert done is not None
-    assert done.as_json()["before"] == [need.model_dump() for need in before]
+    assert done.as_json()["before"] == [n.model_dump() for n in event.before]
 
 
 async def test_the_alert_and_the_command_line_say_what_never_ran(
@@ -407,8 +352,8 @@ async def test_the_alert_and_the_command_line_say_what_never_ran(
 ) -> None:
     event = _ended(None).model_copy(update={"not_run": NOT_RUN})
     assert message_for(event) == NOT_RUN
-    done_job = _ended("checked").model_copy(update={"not_run": NOT_RUN})
-    assert message_for(done_job) == f"Done and checked. {NOT_RUN}"
+    done_job = _ended("checked", TurnCard(state="done")).model_copy(update={"not_run": NOT_RUN})
+    assert message_for(done_job) == f"Done. {NOT_RUN}"
     assert _visible_event_line(event.model_dump()) == NOT_RUN
     text = _Reader(session_id="s1", output="text", ours=True, content=None)
     done = await text.feed(None, event.model_dump())

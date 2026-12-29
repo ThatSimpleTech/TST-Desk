@@ -18,7 +18,7 @@ from .protocol import (
 )
 from .protocol import SessionState as SessionStateEvent
 from .questions import question_text
-from .turn_outcome import ending_of
+from .turn_card import card_line_of
 
 GOES_ON = "The work goes on by itself when it answers."
 _PAUSED_FALLBACK = "The chat is waiting for you"
@@ -40,10 +40,9 @@ def message_for(event: DaemonEvent) -> str | None:
         if event.failed:
             detail = event.error_code or "The turn did not finish"
             return f"Turn failed: {detail}"
-        # TD-5521: a job says how it ended, and what it leaves for the person;
-        # any turn says what never ran (TD-5579), in the words of the chat.
-        ending = ending_of(event)
-        return ending or "Turn complete: The agent finished a turn"
+        # A job says how it ended in the words of its card (TD-5607); any turn says
+        # what never ran (TD-5579), as the chat does.
+        return card_line_of(event) or "Turn complete: The agent finished a turn"
     if isinstance(event, ProviderRetry):
         # Once per outage: the turn goes on by itself, so nobody has to act.
         if event.waiting is None or event.waiting.tries != 1:

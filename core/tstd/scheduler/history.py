@@ -27,10 +27,11 @@ from pydantic import ConfigDict, ValidationError, field_validator
 from ..data_version import read_only
 from ..late_model import BaseModel
 from ..logging import get_logger
-from ..protocol import TurnOutcome
+from ..protocol import CardState, TurnOutcome
 from .models import (
     DeliveryStatus,
     JobValidationError,
+    KnownCard,
     KnownOutcome,
     RunStatus,
     normalize_next_run,
@@ -76,6 +77,7 @@ class HistoryClose:
     status: RunStatus | None
     summary: str | None
     outcome: TurnOutcome | None = None
+    card: CardState | None = None
 
 
 class JobRun(BaseModel):
@@ -89,6 +91,8 @@ class JobRun(BaseModel):
     status: RunStatus
     # As ``Job.last_outcome`` (TD-5521).
     outcome: KnownOutcome = None
+    # As ``Job.last_card`` (TD-5607).
+    card: KnownCard = None
     summary: str | None = None
     session_id: str | None = None
     # 1-based try and the budget for this slot (TD-3814). Null when the
@@ -181,6 +185,7 @@ def append_run(
     note: str | None = None,
     deleted: bool = False,
     outcome: TurnOutcome | None = None,
+    card: CardState | None = None,
 ) -> JobRun:
     """Append one run and drop the oldest past the cap.
 
@@ -198,6 +203,7 @@ def append_run(
         trigger=trigger,
         status=status,
         outcome=outcome,
+        card=card,
         summary=summary,
         session_id=session_id,
         attempt=attempt,
@@ -256,6 +262,7 @@ def close_waiting_run(
     scheduled_for: str | None,
     note: str | None = None,
     outcome: TurnOutcome | None = None,
+    card: CardState | None = None,
 ) -> HistoryClose:
     """Rewrite the parked line, or append one if it was never written.
 
@@ -274,22 +281,24 @@ def close_waiting_run(
                 trigger=trigger,
                 status=status,
                 outcome=outcome,
+                card=card,
                 summary=summary,
                 session_id=session_id,
                 note=note,
             )
             runs.append(record)
             _write_capped(path, runs)
-            return HistoryClose(True, record.status, record.summary, record.outcome)
+            return _closed(record, flipped=True)
         current = runs[index]
         if current.status != "waiting":
-            return HistoryClose(False, current.status, current.summary, current.outcome)
+            return _closed(current, flipped=False)
         record = JobRun(
             started_at=current.started_at,
             scheduled_for=current.scheduled_for,
             trigger=current.trigger,
             status=status,
             outcome=outcome,
+            card=card,
             summary=summary,
             session_id=current.session_id,
             attempt=current.attempt,
@@ -300,7 +309,11 @@ def close_waiting_run(
         )
         runs[index] = record
         _save(path, runs)
-        return HistoryClose(True, record.status, record.summary, record.outcome)
+        return _closed(record, flipped=True)
+
+
+def _closed(run: JobRun, *, flipped: bool) -> HistoryClose:
+    return HistoryClose(flipped, run.status, run.summary, run.outcome, run.card)
 
 
 def delete_history(data_dir: str | Path, job_id: str) -> None:

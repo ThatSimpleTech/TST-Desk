@@ -3574,6 +3574,23 @@ export interface TurnNeed {
   reason?: string | null;
 }
 
+/** What the card at the end of a turn says in its title (TD-5607): "Needs you", "Not
+ *  finished", "Waiting", "Done, not checked" and "Done". */
+export type CardState = "needs_you" | "not_finished" | "waiting" | "unchecked" | "done";
+
+/** The card that ends a turn, made by the engine alone (TD-5607).
+ *
+ *  Every place that tells the person how a turn ended shows this, and none has words of its
+ *  own: `state` is the title and `line` the one plain sentence below it, null when the
+ *  title says all. `needs_you` asks them something and `waiting` says what comes without
+ *  them, both in the agent's words. `more` counts what else is asked of them. */
+export interface TurnCard {
+  state: CardState;
+  line: string | null;
+  /** How many more things there are of the kind ("2 more things"). */
+  more: number;
+}
+
 /** What went wrong at the model's provider, for the window's card (TD-5530).
  *
  *  `detail` is the sentence for it and `raw` the provider's own reply, cut short, when it
@@ -3614,6 +3631,9 @@ export type TurnOutcome = "checked" | "unchecked" | "needs_you";
  *  a turn that was no job (a question answered), one that failed on an error or was
  *  stopped, plan mode, unattended steps, the grok engine and older daemons.
  *
+ *  `card` is the title and the sentence the person is shown for all of that (TD-5607),
+ *  `null` when there is nothing to say.
+ *
  *  `not_loaded` names the project files the turn started without, because the folder's
  *  trust card was unanswered or declined (TD-5529): "AGENTS.md and 2 more". `null` when it
  *  had them all.
@@ -3640,6 +3660,9 @@ export interface TurnComplete extends DaemonEvent {
   /** What an earlier job left and what says nothing of this one: checks, steps, a plan, an
    *  unclear end. It may come with a turn that has no outcome. */
   before?: TurnNeed[];
+  /** What the person is shown of the ending (TD-5607). Null for a turn without a card, and
+   *  absent from an older engine. */
+  card?: TurnCard | null;
   /** The project files this turn started without (TD-5529): "AGENTS.md and 2 more". */
   not_loaded?: string | null;
   /** What never ran because no goal was written (TD-5524): "Not run: npm run deploy". */
@@ -3979,7 +4002,7 @@ export type GoalAnswer = "closer" | "not_closer" | "not_sure" | "needs_user" | "
  *  nothing was undone, or what was not. A `not_sure` step waits for its check, unless
  *  `kept`: no change was seen since the last not sure, so it is left as it is. An item that
  *  falls short is reopened; `kept`, it stays done, since nothing changed after it was
- *  reopened last (TD-5521). */
+ *  reopened last (TD-5521). `waits`, with `needs_user`: `reason` comes without the user. */
 export interface GoalCheck extends DaemonEvent {
   type: "goal_check";
   session_id: string;
@@ -3990,6 +4013,9 @@ export interface GoalCheck extends DaemonEvent {
   /** On a goal: what the chat's jobs left missing without a clear end. Absent from an older
    *  daemon. */
   left?: string | null;
+  /** With `needs_user`: `reason` is not theirs to give, it comes by itself (TD-5607).
+   *  Absent from an older engine. */
+  waits?: boolean;
   kept: boolean;
   undone: string[];
   undo_note: string | null;
@@ -4707,6 +4733,10 @@ export interface SessionSummary {
   /** How its last turn ended when that was not well, also once the chat was opened
    *  (TD-5522), until it runs again. Additive: null is no such ending. */
   ended?: SessionEnding | null;
+  /** The title of the card its last turn ended with (TD-5607), until it runs again: the
+   *  row's word, in place of what `attention` and `ended` say of `needs_you`. Null when it
+   *  had none, and absent from an older engine. */
+  card?: CardState | null;
   /** Its turn waits for the model server and goes on by itself when that answers
    *  (`provider_retry.waiting`): `busy`, with nothing for the person to do. Additive: False
    *  in an older engine's list. */
@@ -6440,6 +6470,9 @@ export interface JobEntry {
   /** How the job of an `ok` run ended (TD-5521), as on `turn_complete`. null when the turn
    *  was no job, and on every other status. */
   last_outcome?: TurnOutcome | null;
+  /** The title of the card that run ended with (TD-5607): what the row shows. Null without
+   *  one, and absent from an older engine. */
+  last_card?: CardState | null;
   last_summary: string | null;
   last_session_id: string | null;
   /** One address when `deliver_to` is email (TD-3820). */
@@ -6500,6 +6533,8 @@ export interface JobRunEntry {
   status: "ok" | "failed" | "missed" | "waiting" | "skipped";
   /** As `JobEntry.last_outcome` (TD-5521). */
   outcome?: TurnOutcome | null;
+  /** As `JobEntry.last_card` (TD-5607). */
+  card?: CardState | null;
   summary: string | null;
   session_id: string | null;
   /** 1-based try and the budget (retries + 1) when the job retries (TD-3814). Null on a job

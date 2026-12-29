@@ -31,7 +31,7 @@ import { bindHeldAsks, held } from "./held-asks-store.svelte.js";
 import { projects } from "./projects.svelte.js";
 import type { HeldAsk } from "./protocol";
 import fixtures from "./protocol-fixtures.json";
-import { needLine } from "./turn-ending";
+import { leftGroups } from "./turn-ending";
 
 const [PUBLISH, DATABASE] = fixtures.asks_waiting.asks as unknown as HeldAsk[];
 const WRITE: HeldAsk = { ...PUBLISH, id: "tc-2", tool_name: "fs_write", summary: "Write notes.md", decision_class: "B", arguments: { path: "notes.md", content: "One" }, diff: "@@ -0,0 +1 @@\n+One\n" };
@@ -206,8 +206,10 @@ it("counts what the button will do", () => {
 	expect(goLabel([PUBLISH], set(false))).toBe("Refuse it and go on");
 });
 
-it("names what waits in the line that ends the turn", () => {
-	expect(needLine({ kind: "ask", text: "Run `npm publish` and 1 more", reason: null })).toBe(
-		"Waits for your answer: Run `npm publish` and 1 more",
-	);
+it("names what waits on the Plan pane, behind the card that ends the turn", () => {
+	const text = "Run `npm publish` and 1 more";
+	const card = { state: "needs_you", line: "May the agent run npm publish?", more: 1 } as const;
+	expect(leftGroups({ card, needs: [{ kind: "ask", text, reason: null }], before: [] }, [])).toEqual([
+		{ title: "Also left", rows: [{ label: "Waits for your answer", text, code: false, reason: null }] },
+	]);
 });

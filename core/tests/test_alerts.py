@@ -23,6 +23,7 @@ from tstd.protocol import (
     QuestionOption,
     QuestionRequest,
     SessionState,
+    TurnCard,
     TurnComplete,
     TurnNeed,
 )
@@ -93,9 +94,17 @@ def test_an_approval_asks_with_the_command_alone() -> None:
 @pytest.mark.parametrize(
     ("event", "kind", "title"),
     [
-        (_turn(outcome="checked"), "ended", "Done and checked"),
-        (_turn(outcome="unchecked"), "ended", "Done, not checked"),
-        (_turn(outcome="needs_you"), "needs_you", "Needs you"),
+        (_turn(outcome="checked", card=TurnCard(state="done")), "ended", "Done"),
+        (
+            _turn(outcome="unchecked", card=TurnCard(state="unchecked")),
+            "ended",
+            "Done, not checked",
+        ),
+        (
+            _turn(outcome="needs_you", card=TurnCard(state="needs_you")),
+            "needs_you",
+            "Needs you",
+        ),
         (_turn(), "ended", "Turn complete"),
         (_turn(failed=True, error_code="auth_failed"), "failed", "Turn failed"),
         (_summary(DOD_MET), "ended", "Unattended run complete"),
@@ -126,9 +135,36 @@ def test_a_stop_and_a_second_try_ring_nobody() -> None:
         assert message_for(event) is None
 
 
-def test_an_ending_is_its_title_until_the_card_has_a_sentence() -> None:
+@pytest.mark.parametrize(
+    ("card", "kind", "title", "text"),
+    [
+        (
+            TurnCard(state="needs_you", line="Which day?", more=2),
+            "needs_you",
+            "Needs you",
+            "Which day? 2 more things.",
+        ),
+        (
+            TurnCard(state="not_finished", line="A test still fails."),
+            "ended",
+            "Not finished",
+            "A test still fails.",
+        ),
+        (TurnCard(state="waiting", line="The parcel."), "ended", "Waiting", "The parcel."),
+        (TurnCard(state="done"), "ended", "Done", ""),
+        (None, "ended", "Turn complete", ""),
+    ],
+)
+def test_an_ending_says_what_its_card_says(
+    card: TurnCard | None, kind: str, title: str, text: str
+) -> None:
+    """The outcome is what the loop and an older window need: the card decides (TD-5607)."""
     needs = [TurnNeed(kind="check", text="pytest")]
-    assert ending_card(_turn(outcome="needs_you", needs=needs)) == ("Needs you", "")
+    event = _turn(outcome="needs_you" if card else None, needs=needs, card=card)
+    said = alert_for(event)
+    assert said is not None
+    assert (said.kind, said.title) == (kind, title)
+    assert ending_card(event) == (title, text)
 
 
 @pytest.mark.parametrize("reason", ["breaker:no_dod_progress", "breaker:drift", "iteration cap 3"])

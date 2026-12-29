@@ -211,7 +211,7 @@
 				{#if reply.notes.length + reply.after.length > 0}<WorkNotes messageId={message.id} notes={reply.notes} after={reply.after} />{/if}
 				{#each reply.closing as part, i (i)}
 					{#if part.kind === "ending"}
-						<TurnEndingRow ending={part.ending} />
+						<TurnEndingRow ending={part.ending} messageId={message.id} />
 					{:else if part.kind === "not_run"}
 						<p class="closing-note not-run" data-part="message-note" role="note">{part.text}</p>
 					{:else if part.kind === "not_loaded"}
@@ -411,6 +411,7 @@
 
 	.moved.corrected {
 		margin-top: var(--space-4);
+		font-weight: var(--weight-semibold);
 	}
 
 	.row {

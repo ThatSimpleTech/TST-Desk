@@ -444,7 +444,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A new turn, from this pane or another device: the cut one is no
       // longer the last, so its Continue goes (TD-5019).
       state.lastTurnError = null;
-      state.lastTurnOutcome = null;
+      state.lastTurnCard = null;
       // TD-5508: the row we sent with this id. What came while it was on its
       // way (the rest of an earlier turn) sits after it, so it moves to where
       // its turn begins.
@@ -708,7 +708,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         pushPart(row, { kind: "not_run", text: event.not_run }, clockOf(event));
       }
       sealInFlightAssistant(state, clockOf(event));
-      state.lastTurnOutcome = event.outcome ?? null;
+      state.lastTurnCard = ending?.card ?? null;
       state.review = null;
       wait.end();
       // The turn is provably over; the session itself stays alive.

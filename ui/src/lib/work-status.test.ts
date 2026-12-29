@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
-import type { DaemonEventUnion, TaskListItem } from "./protocol";
+import type { CardState, DaemonEventUnion, TaskListItem, TurnCard } from "./protocol";
 
 vi.mock("./connection-status.svelte.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./connection-status.svelte.js")>()),
@@ -52,6 +52,8 @@ function session(): { state: ChatState; apply: (...events: DaemonEventUnion[]) =
 	return { state, apply: (...events) => events.forEach((e) => store.applyEvent(e)) };
 }
 
+const card = (state: CardState): TurnCard => ({ state, line: null, more: 0 });
+
 describe("the status of a chat", () => {
 	it("says nothing while nothing has run, however alive the engine is", () => {
 		const { state, apply } = session();
@@ -85,7 +87,7 @@ describe("the status of a chat", () => {
 		apply(loop("review_clean", 2), end({ outcome: "checked", needs: [] }));
 		expect(workStatus(state)).toMatchObject({
 			label: "Done",
-			line: "Done and checked",
+			line: "Done",
 			live: false,
 		});
 	});
@@ -119,13 +121,16 @@ describe("the status of a chat", () => {
 
 	it.each([
 		["a plain answer", {}, "Done", "Done"],
-		["a job not checked", { outcome: "unchecked" }, "Done", "Done, not checked"],
-		["a job that needs the person", { outcome: "needs_you" }, "Waiting for you", "Waiting for you"],
+		["a job not checked", { outcome: "unchecked", card: card("unchecked") }, "Done, not checked", "Done, not checked"],
+		["a job that needs the person", { outcome: "needs_you", card: card("needs_you") }, "Needs you", "Needs you"],
+		["a job that is not finished", { outcome: "needs_you", card: card("not_finished") }, "Not finished", "Not finished"],
+		["a job that waits for something else", { outcome: "needs_you", card: card("waiting") }, "Waiting", "Waiting"],
+		["a job of an older engine", { outcome: "needs_you" }, "Needs you", "Needs you"],
 		[
 			"a job whose own check fails",
-			{ outcome: "needs_you", failed: true, error_code: "stop_check_failed" },
-			"Waiting for you",
-			"Waiting for you",
+			{ outcome: "needs_you", card: card("not_finished"), failed: true, error_code: "stop_check_failed" },
+			"Not finished",
+			"Not finished",
 		],
 		["a model error", { failed: true, error_code: "auth_failed" }, "Failed", "Failed"],
 		["Stop", { error_code: "stopped" }, "Stopped", "Stopped"],
@@ -137,6 +142,18 @@ describe("the status of a chat", () => {
 		// The engine goes on living; the status does not go back to running.
 		apply(running);
 		expect(workStatus(state)?.label).toBe(label);
+	});
+
+	it.each([
+		["needs_you", "warning"],
+		["not_finished", "danger"],
+		["waiting", "muted"],
+		["unchecked", "success"],
+		["done", "success"],
+	] as const)("draws %s in its colour (TD-5607)", (state, tone) => {
+		const { state: chat, apply } = session();
+		apply(running, turn(), end({ outcome: "needs_you", card: card(state) }));
+		expect(workStatus(chat)?.tone).toBe(tone);
 	});
 
 	it("says it checks while the review after the turn reads the changes", () => {

@@ -5,7 +5,7 @@
 // (TD-5466). A `goal_check` event is the agent's answer about a step, an item
 // or the whole work against that goal: it is for the app (TD-5607).
 
-import type { GoalNote, TodoNote } from "./chat-message";
+import type { ChatMessage, GoalNote, TodoNote } from "./chat-message";
 import type { GoalCheck, TodoLoop } from "./protocol";
 
 export function todoFromEvent(event: TodoLoop): TodoNote {
@@ -30,6 +30,7 @@ export function goalFromEvent(event: GoalCheck): GoalNote {
     reason: event.reason ?? null,
     item: event.item ?? null,
     kept: event.kept ?? false,
+    ...(event.waits ? { waits: true } : {}),
     undone: event.undone ?? [],
     undoNote: event.undo_note ?? null,
   };
@@ -39,6 +40,27 @@ export function goalFromEvent(event: GoalCheck): GoalNote {
  *  shows of the agent's answers about its work (TD-5607). */
 export function undoneLabel(note: GoalNote): string {
   return `Took the last step back: ${note.undone.join(", ")}${note.reason ? ` (${note.reason})` : ""}`;
+}
+
+const COMPARED: Record<GoalNote["answer"], string> = {
+  closer: "Met",
+  not_closer: "Not met",
+  needs_user: "Needs you",
+  not_sure: "Not sure",
+  unanswered: "The agent did not answer",
+};
+
+/** How the work stood against the goal when the agent last compared the two (TD-5607), for
+ *  the Plan pane. Null when it did not, or a new goal was set since. */
+export function comparedWith(messages: readonly Pick<ChatMessage, "parts">[]): string | null {
+  for (const part of messages.flatMap((message) => message.parts ?? []).reverse()) {
+    if (part.kind === "todo" && part.todo.kind.startsWith("goal_")) return null;
+    if (part.kind !== "goal" || part.goal.scope !== "goal") continue;
+    const { answer, waits, reason } = part.goal;
+    const word = waits ? "Waiting" : COMPARED[answer];
+    return answer !== "closer" && reason ? `${word}: ${reason}` : word;
+  }
+  return null;
 }
 
 function items(n: number): string {
