@@ -5003,7 +5003,8 @@ so prefer exact commands for `auto`, and use `never` for what must not run.
 
 **Dangerously skip permissions** (skip-all) is not a key in this file. Settings → Policy
 has a machine-wide toggle that lives in the user data dir as `approvals.yaml`, so a clone
-cannot carry it. While it is on, every `ask` runs as auto — including `shell` and Class C —
+cannot carry it. What a command or an editor writes into that file while TST Desk runs is put
+back. With the toggle on, every `ask` runs as auto — including `shell` and Class C —
 and caps do not pause. That includes writes to paths that run code later (§4.1, TD-5108):
 skip-all does not ask for them, as Claude Code's bypass mode does not. The daemon's own git
 still never runs a repo's fsmonitor command, a hook or a filter driver, but a `gpg.program`
@@ -5025,7 +5026,8 @@ start at "Ask me". The last choices are in `approvals.yaml` beside the machine-w
 that switch is on, both places say "Work freely (all chats)". A policy file that pins
 `policy.skip_all` to `false` (`docs/managed-policy.md`) keeps every chat and job asking.
 A phone needs the same permission as for the switch ("Skip approvals") to choose "Work freely";
-"Ask me" it may always choose. In a Grok chat the choice answers each question Grok asks, so
+"Ask me" it may always choose. A job that already works freely it may change and start with
+"Unattended runs" alone, and that run then asks nothing. In a Grok chat the choice answers each question Grok asks, so
 going back to "Ask me" counts at once. A Grok that was started while all chats worked freely
 asks nothing until it is started again.
 

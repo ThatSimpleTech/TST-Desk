@@ -18588,6 +18588,7 @@ needed a yes waited for one through the night. And a tool of an MCP server asked
       a policy file that pins the switch off keeps all chats and jobs asking
 - [x] One line says at the first use what a chat that works freely does and what can't be undone
 - [x] The same work in a whole job: four cards in a chat that asks, none in a chat or a scheduled job that works freely
+- [x] A command of a chat that works freely can't turn the switch for all chats on through its file
 - [ ] "Ask me once, at the end" (the message has its place already) and undo for what commands change
 
 **Size:** 8 · **Depends on:** TD-804, TD-5149, TD-5263 · **Status:** In review
@@ -18611,6 +18612,10 @@ was the end of the work. Only a turn that was waiting for its model server went 
 - [x] Cost, tokens, the caps on calls and hours, the steps, the review rounds and the audit log go on as one turn
 - [x] A turn that can't go on is closed as before: a damaged or unknown file, a folder that is gone, an older version in
       between, a chat on the Grok engine
+- [x] TST Desk may die at any moment: a message the chat shows is one the agent has, with its pictures, or it waits for
+      Send. A message sent into a running turn counts too
+- [x] What one helper found isn't lost because another one was still at work. A helper's open card goes when its run is
+      gone, and a crash in what the person approved for a helper counts as one
 - [ ] An unattended run and a scheduled run go on, too. Their turns are written down with their `kind`, and closed as
       before until then
 - [ ] An update waits for the end of the step

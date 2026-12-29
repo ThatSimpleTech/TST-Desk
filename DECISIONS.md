@@ -24521,7 +24521,8 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 
 - The person's own messages and the endings of turns and chats go to a window after they are on the disk; the pieces
   of an answer still go at once. What comes after a message that is being saved waits with it, because a window takes
-  the numbers in order. Other option: save everything first. Each piece would wait for the disk.
+  the numbers in order. Other option: save everything first. Each piece would wait for the disk. (TD-5587 took it: the
+  wait is a few milliseconds.)
 - A Stop that comes between a message and the start of its turn is for that turn. One that lands as a turn ends is for
   the turn that ended, as before, and doesn't stop the next one.
 - After Stop no further call of the same batch begins, and the fixed wait of 0.05 s before each call is gone: the loop
@@ -24784,6 +24785,14 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   person would believe that their choice stands.
 - The line at the first use is shown once on each device and kept in the window, not in the engine. Other option: once
   for each project. The line says the same everywhere.
+- While the engine runs it goes by the `approvals.yaml` it knows and puts back what something else writes there, after
+  each call and when it stops. The tools that write files were refused there, a command was not: one line from a chat
+  that works freely let every chat work freely from the next start. Whoever edits the file by hand does it while TST
+  Desk is off. What stays open: a command that still runs after TST Desk has stopped. Only a closed-off space that has
+  the app's own data outside ends that.
+- The menu says that "never" rules and limits hold, not "your rules": a rule that says ask is what "Work freely" lifts.
+- A phone with "Unattended runs" alone may change and start a job that works freely, as before. The switch on the
+  Devices page says so now.
 
 ## 2026-12-29 — TD-5587: a cut turn goes on by itself (Class B)
 
@@ -24810,6 +24819,21 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - After a restart the chat shows an open card at once, and the turn opens it a moment later. An answer that comes in
   between is kept until then. Other option: the error "no pending approval", and the card again. Whoever pressed
   Approve and went away would find the work standing still.
+- A person's message is saved in the conversation first, then in the log, and then leaves the queue. So the agent has
+  whatever the chat shows, pictures too. Each message in the conversation names its line in the log; when TST Desk died
+  between the two, the start adds the line, or holds the message if the turn can't go on. Other option: the log first
+  and the text put back from the queue, as before. The queue has no pictures, and nobody looked there for a message
+  sent into a running turn: 5 of 135 were lost in a trial with many hard stops.
+- A result is in the log as soon as its call has ended, also while calls before it still run. In the conversation it
+  keeps the order of the calls, as the model servers ask.
+- A window is told an event when it is saved, the pieces of an answer too, which TD-5574 had left out. Since a turn goes
+  on by itself, a piece that was shown and not saved stayed beside the whole answer, and its number went to another
+  event. Measured on a busy computer (load 40): half of the pieces wait less than 0.7 ms with one chat and 11 ms with
+  thirty at once, 99 of 100 less than 31 ms. Other option: the window reads the whole chat again after each start.
+- `turn.json` has a checksum. Other option: check the kind of each of its hundred values. A file that isn't what TST
+  Desk wrote is damaged, whatever is wrong in it.
+- A helper's open card gets its end at the start: "Not run: TST Desk restarted while this call waited for approval."
+  So do its other open calls, and an open card of a turn that is closed there.
 
 ## 2026-12-28 — TD-5588: three small leaks of cost (Class B)
 

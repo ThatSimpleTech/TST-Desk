@@ -19,14 +19,27 @@ from pathlib import Path
 
 from .git_raw import GitRawError, checked_git, run_git
 from .logging import get_logger
-from .protocol import DaemonEvent, TurnRetried, UserTurn, WorkerJobs, WorkerResult
+from .protocol import (
+    ApprovalRequest,
+    DaemonEvent,
+    ToolCall,
+    ToolResult,
+    TurnRetried,
+    UserTurn,
+    WorkerJobs,
+    WorkerResult,
+)
 from .session import Session
 from .tools.shell import sanitized_env
+from .turn_retry import last_turn
+from .turn_seal import CUT_BY_RESTART, CUT_CODE
 from .worker_jobs import LIVE_STATES, note_head
 from .worktree import BRANCH_PREFIX, SessionWorktree, WorktreeError, changes
 from .worktree_close import name_list, park
 
 log = get_logger("tstd.worker_restore")
+
+CUT_AT_CARD = "Not run: TST Desk restarted while this call waited for approval."
 
 
 async def _settle_folder(path: Path, branch: str | None, task: str) -> str:
@@ -99,6 +112,47 @@ def _untold(session: Session, events: Sequence[DaemonEvent]) -> dict[str, str]:
         for worker, summary in owed.items()
         if not any(isinstance(text, str) and text.startswith(note_head(worker)) for text in told)
     }
+
+
+def calls_left_open(events: Sequence[DaemonEvent], *, sealed: bool) -> list[ToolCall]:
+    """The calls that nothing will ever answer, because their run died with the old daemon
+    (TD-5587): a helper's, and in a turn that ended there, *sealed*, the agent's own that had
+    a card. Their cards stayed open in the chat for good."""
+    mine = last_turn(events) if sealed else None
+    left: dict[str, ToolCall] = {}
+    cards: set[str] = set()
+    for event in events:
+        if isinstance(event, ToolCall):
+            if event.worker_id is not None or (mine is not None and event.seq > mine.seq):
+                left[event.tool_call_id] = event
+                cards.discard(event.tool_call_id)
+        elif isinstance(event, ApprovalRequest):
+            cards.add(event.tool_call_id)
+        elif isinstance(event, ToolResult):
+            left.pop(event.tool_call_id, None)
+    return [c for ident, c in left.items() if c.worker_id is not None or ident in cards]
+
+
+async def close_calls(session: Session, calls: Sequence[ToolCall]) -> None:
+    """Answer *calls* in the chat, as a helper that is stopped answers its own."""
+    place = session.turn_place
+    asked = tuple(place.file.asks) if place is not None else ()
+    for call in calls:
+        waited = call.tool_call_id in asked
+        await session.event_log.add(
+            ToolResult(
+                session_id=session.id,
+                tool_call_id=call.tool_call_id,
+                status="error",
+                output=CUT_AT_CARD if waited else CUT_BY_RESTART,
+                error_code="approval_stopped" if waited else CUT_CODE,
+                worker_id=call.worker_id,
+                parent_call_id=call.parent_call_id,
+                seq=1,
+            )
+        )
+        if place is not None:
+            await place.card_closed(call.tool_call_id)
 
 
 async def restore_workers(session: Session, events: Sequence[DaemonEvent]) -> int:
