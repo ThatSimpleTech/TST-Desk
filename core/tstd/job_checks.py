@@ -313,7 +313,7 @@ class JobChecks(WorkChecks):
 
     def _checked(self, code: int | None, command: str) -> None:
         read, code = read_run(command, code, self._output, self._root)
-        line = read or CheckLine({0: (command,)})
+        own, line = code, read or CheckLine({0: (command,)})
         found = line.read(code)
         self._ran_now(command, line, found, code)
         # What an inline script did in another job is over, whatever a pipe hides now.
@@ -365,7 +365,8 @@ class JobChecks(WorkChecks):
                 self._keep(left)
             else:
                 self._leave(left)
-                self._passed_since(found.passed_since)
+                if not own:  # else the line says itself that it failed
+                    self._passed_since(found.passed_since)
 
     def _ran_now(self, command: str, line: CheckLine, found: Reading, code: int | None) -> None:
         by_tool = self._call is not None and self._call[0] == command

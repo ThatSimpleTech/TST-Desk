@@ -195,7 +195,8 @@ class CheckLine:
         if self.told is None:
             return said
         said = self.told.over(said)
-        if code and self._leaves_by_itself() and not (said.failed or said.unended or said.hidden):
+        its_own = self._leaves_by_itself() or self._waits()
+        if code and its_own and not (said.failed or said.unended or said.hidden):
             # `npm test || exit 1; [ -f dist/app.js ] || exit 1`: the tests passed, and the
             # line itself says that something is wrong.
             return replace(said, failed=frozenset({LINE_ITSELF}), guessed=True)
@@ -246,6 +247,12 @@ class CheckLine:
     def _leaves_by_itself(self) -> bool:
         """Whether the line can end with a code that is not one of its commands'."""
         return any(part.words[:1] in (("exit",), ("return",), ("false",)) for part in self.found)
+
+    def _waits(self) -> bool:
+        """Whether it asks how something ended that it left running: ``wait $p``. A server
+        that it stopped by itself may end with any code."""
+        programs = {word for part in self.found for word in part.words[:1]}
+        return "wait" in programs and "kill" not in programs
 
     def _unended(self, failed: frozenset[int], code: int) -> tuple[frozenset[int], str]:
         """Those of *failed* whose code says that they never ran to an end, and why."""

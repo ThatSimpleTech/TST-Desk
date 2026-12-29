@@ -247,15 +247,29 @@ async def test_a_line_that_leaves_with_a_code_of_its_own_did_not_pass(session: S
 
 
 @needs_bash
-async def test_what_bash_sent_to_a_file_has_the_code_of_the_line(session: Session) -> None:
-    """``&>`` leaves nothing running there, so the code is that of the last command."""
+@pytest.mark.parametrize(
+    ("command", "reason"),
+    [
+        # `&>` leaves nothing running there, so the code is that of the last command.
+        ("npm test 0 && python3 missing.py &> made", "exited with code 2: python3 missing.py"),
+        # Another check passed later, and the line still ends with the code of the first.
+        (
+            "bad=0; npm test 3 || bad=1; pytest 0 || bad=1; exit $bad",
+            "exited with code 3: npm test 3",
+        ),
+        # What it left running failed.
+        ("python3 missing.py & p=$!; npm test 0 | cat; wait $p", "exited with code 2"),
+    ],
+)
+async def test_a_line_that_ends_with_a_failure_failed(
+    session: Session, command: str, reason: str
+) -> None:
     root = Path(session.workspace_path)
     checks = JobChecks(session)
-    command = "npm test 0 && python3 missing.py &> made"
     output = await run_shell(session, command)
     ran = ToolResult("1", "shell", "success", output)
     checks.track([("shell", {"command": command}, ran)], root)
-    assert [check.reason for check in checks.failing] == ["exited with code 2: python3 missing.py"]
+    assert [check.reason for check in checks.failing] == [reason]
 
 
 @needs_bash

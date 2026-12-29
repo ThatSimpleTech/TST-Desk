@@ -13,7 +13,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .plain_checks import CHECK_PROGRAMS, TASK_RUNNERS, known_check
+from .plain_checks import CHECK_PROGRAMS, TASK_RUNNERS, known_check, plainly_a_check
 from .policy_shell_words import SHELLS, program_name
 
 
@@ -153,6 +153,9 @@ def _taken(words: Sequence[str]) -> list[str]:
         behind = list(words[k:])
         starts = any(_behind(behind, runner) for runner in _RUNNERS)
         if starts or behind[0] in SHELLS or known_check(behind):
+            return behind
+        # `docker run node:20 ./run_tests.sh`: with a folder it is a file, and no service.
+        if behind[0].startswith("./") and plainly_a_check([program_name(behind[0])]):
             return behind
     return []
 
