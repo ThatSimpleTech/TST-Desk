@@ -13,8 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class AlertReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (!AlertWish(alertsFolder(context)).on) return
         val desk = AlertDesk.of(context)
+        if (!AlertWish(alertsFolder(context)).on) return desk.off()
         if (intent.action == AlertNotices.ACTION_SWIPED) {
             desk.swiped = true
             return

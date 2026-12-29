@@ -20,6 +20,7 @@ import java.io.PrintWriter
  */
 class AlertService : Service() {
     private lateinit var desk: AlertDesk
+    private var inFront = false
 
     private val networks = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = desk.look("network")
@@ -34,6 +35,8 @@ class AlertService : Service() {
     override fun onCreate() {
         super.onCreate()
         desk = AlertDesk.of(this)
+        // Before anybody else can stop this service: one that ends without having been in front takes the app with it.
+        inFront = stayInFront()
         desk.service = this
         val manager = getSystemService(ConnectivityManager::class.java)
         // Under Tailscale as well: with it on, the app's own network is Tailscale's and stays when Wi-Fi goes.
@@ -48,11 +51,11 @@ class AlertService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!stayInFront() || !AlertWish(alertsFolder(this)).on) {
+        if (!inFront || !AlertWish(alertsFolder(this)).on) {
             stopSelf()
             return START_NOT_STICKY
         }
-        desk.look("start")
+        desk.look("start") { if (desk.refused) stopSelf() }
         return START_STICKY
     }
 

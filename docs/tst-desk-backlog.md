@@ -18633,3 +18633,27 @@ in the wrong moment was lost, and a cancelled turn read as cut off.
 - [x] Whole jobs for five faults that no job had noticed, and two tests that wait for the right moment
 
 **Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
+
+### TD-5599 — Answer on the phone's alert, without Google: the phone
+
+Away from the computer, a person learned only from a chat service that the agent waits, and had to open the app, find
+the chat and answer there. The phone app now has a connection of its own for this, and the answer is on the alert.
+
+- [x] Settings, "This device": the switch "Alerts from this computer", off at first. Android asks twice: for notices
+      and for running in the background. The switch says how the connection stands, and what is missing
+- [x] An alert for a command has Approve, Deny and Open; one that is not whole in the notice Deny and Open; a
+      dangerous one no buttons. A command wider than one row rings without a pop-up and is whole when unfolded
+- [x] On a locked phone Approve asks for finger, face or PIN. Android 8 to 11 through a small screen of its own
+- [x] A press goes out only on a line that has just answered. "Not sent." means that it never arrives later, "Not
+      confirmed." that it may have counted, and then the phone looks again and says what is true
+- [x] Answered elsewhere, the alert leaves. Pressed here and ended otherwise, it says how it ended
+- [x] The phone looks at its line every 15 minutes, when the network changes and when the app opens, and dials again
+- [x] A tap opens the chat, also when the app was closed. A chat that is gone is said to be gone
+- [x] Paired anew, the alerts take the new key; "Forget this computer" and a removed phone end them; an older TST Desk
+      on the computer is named as such
+- [x] No library was added, and the web view sends no usage numbers to Google
+- [ ] Two nights and the ten-minute test on a real phone: nothing here has been tried on one yet
+
+The messages and the computer's side are the engine's half of this story.
+
+**Size:** 8 · **Depends on:** TD-5441, TD-5507 · **Status:** In review

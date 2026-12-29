@@ -69,6 +69,13 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
         notices.leaveQuiet()
     }
 
+    /** The switch is off. */
+    fun off() {
+        service?.stopSelf()
+        stop()
+        notices.clear()
+    }
+
     /** After a restart of the phone or an update of the app no notice is left. */
     fun begun() = memory.forget()
 
@@ -121,7 +128,7 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
         if (state != LinkState.ON) return showQuiet()
         memory.toldRefused = false
         // Known again after all, or Android had refused the service before.
-        if (service == null) AlertService.start(context) else showQuiet()
+        if (service == null && wish.on) AlertService.start(context) else showQuiet()
     }
 
     private fun showQuiet() {
@@ -134,7 +141,7 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
         if (!memory.toldRefused) notices.refused()
         memory.toldRefused = true
         noLook(context)
-        context.stopService(Intent(context, AlertService::class.java))
+        service?.stopSelf()
     }
 
     override fun awake(): AutoCloseable {

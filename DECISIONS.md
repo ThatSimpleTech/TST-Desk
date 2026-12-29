@@ -24821,3 +24821,32 @@ Left as it was:
 - Files kept as `.damaged-…` stay as they are when a chat is deleted, and the guide says that they can hold its title.
   Other option: delete them. They are the only copy of what was damaged.
 - The name of a usage export has microseconds, and the file is owner-only like the audit export.
+
+## 2026-12-29 — TD-5599: the phone's side of its alerts (Class B)
+
+- The alerts run in a process of their own (`:alerts`). Other option: in the app's. There the page and its busy
+  connection would stay awake with them all night. The two talk through small files and broadcasts inside the app.
+- That process never makes a key and never changes what the app has saved. It reads a copy of the saved computer,
+  sealed with the same key in the phone's key store. Other option: read the app's own store. Android doesn't promise
+  that two processes see the same there.
+- The times that the plan left open: ten seconds to reach the computer; after a lost line new tries at once, then
+  after 2, 5, 15 and 60 seconds and each minute from there while the phone is awake. The phone is kept awake for at
+  most 15 of these seconds, and an alarm that finds no computer tries once. Other option: try on all night. A computer
+  that is off would empty the phone.
+- "One row" is half of the smaller side of the screen, and Approve needs a command that fits in ten such rows. Android
+  doesn't tell an app how wide a row of its notice is. Other option: guess closer. Then a cut command could pass as
+  whole.
+- An alert that was shown is remembered (500 of them) and doesn't ring again when the line comes back. After a restart
+  of the phone or an update of the app the notices are gone, so what is still open rings once more.
+- A fourth kind of notice, "Finished or failed", so that a person can silence endings and still hear questions.
+- Of each chat only the newest ending stands. Other option: all of them, one below the other.
+- Whether an alert leaves by itself depends on the call that waits for it, not on its kind. A pause also needs the
+  person, but the computer names it only until the phone has shown it.
+- After "Not confirmed" the notice always ends with a sentence about what became of the question, also when it went as
+  pressed. Other option: just leave. The person was told that it is uncertain.
+- When the computer refuses the phone, the service ends until the phone is paired again. Only opening the app or a
+  restart of the phone asks once more. Other option: ask each 15 minutes. It would do nothing for good.
+- Alerts need a paired phone. One attached the older way, with the computer's own token, is told to pair. The key goes
+  only to an address in the home network or in Tailscale, as the app does it.
+- What the app did is in a list of 500 lines for `adb`, in memory only: times and kinds, no command, no key. Without
+  it nobody can tell after a night why an alert was late.

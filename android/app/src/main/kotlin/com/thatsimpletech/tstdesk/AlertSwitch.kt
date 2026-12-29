@@ -167,8 +167,11 @@ class AlertSwitch(private val activity: Activity, private val tellPage: (String)
         fun turnOff(context: Context) {
             AlertWish(alertsFolder(context)).write(false, null)
             AlertDesk.noLook(context)
-            context.stopService(Intent(context, AlertService::class.java))
             context.getSystemService(NotificationManager::class.java).cancelAll()
+            // The service ends itself. Stopped from here while it still starts, it would take the app with it.
+            context.sendBroadcast(
+                Intent(context, AlertReceiver::class.java).setAction(ACTION_OPENED).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+            )
         }
 
         /** The saved computer has changed ([AttachVault]). Paired anew: the alerts take the new key. Forgotten: they end. */
