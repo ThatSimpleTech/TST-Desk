@@ -263,7 +263,7 @@ async def test_what_still_runs_is_read_and_only_a_test_runs_again(
     await job.reply({REPORT: "done"})
     note = await job.reply(_shell("pwd"), text="Yes, it is right.")
     ends = ", or run it again." if again else f", but {NOT_TWICE}."
-    assert "the last one has not finished. Read it with shell_job_output until it ends" in note
+    assert "the last one has not finished. Wait for its end with wait_for" in note
     assert note.endswith(ends)
 
 
