@@ -181,6 +181,8 @@ class AssembledPrompt:
         steering: The underlying :class:`AssembledSteering` from the
             context assembler.  Carried so the loop can emit the
             instruction stack and detect steering changes (TD-509).
+        has_skills: The user has skills the model may load: the brain's
+            prompt lists them, and the call offers ``load_skill`` (TD-5595).
     """
 
     tier: TierName
@@ -190,6 +192,7 @@ class AssembledPrompt:
     prefix_tokens: int
     steering_tokens: int
     steering: AssembledSteering
+    has_skills: bool = False
 
     def for_replies_of(self, max_output_tokens: int) -> str:
         """*text* with what one reply may hold (TD-5557), for the agent that runs the turn.
@@ -369,16 +372,16 @@ class PromptAssembler:
         # already-loaded bodies so an active skill never vanishes after handoff.
         skill_parts: list[str] = []
         names = loaded_skills if loaded_skills is not None else []
-        if tier == "brain" or (tier == "worker" and names):
+        catalog = ""
+        if tier in ("brain", "worker"):
             discovered = list_workspace_skills(
                 self._workspace,
                 self._home_dir,
                 claude_global_fallback=self._claude_global_fallback,
             )
-            if tier == "brain":
-                catalog = render_skill_catalog(discovered)
-                if catalog:
-                    skill_parts.append(catalog)
+            catalog = render_skill_catalog(discovered)
+            if catalog and tier == "brain":
+                skill_parts.append(catalog)
             bodies = render_loaded_skills(discovered, names)
             if bodies:
                 skill_parts.append(bodies)
@@ -408,6 +411,7 @@ class PromptAssembler:
             prefix_tokens=heuristic_count(prefix).count,
             steering_tokens=steering_tokens,
             steering=context.steering,
+            has_skills=bool(catalog),
         )
         self.last_assembled = assembled
         return assembled

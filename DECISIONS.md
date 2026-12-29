@@ -25199,6 +25199,53 @@ Room:
 - A turn that changes nothing gets no list. Only the settings that compare nothing at the end still ask at the third
   call. Other option: ask nobody. There the list is all that holds a long turn together.
 
+## 2026-12-29 — TD-5595: a tool's large picture has its final form when it joins the chat (Class B)
+
+- From 200 kB on, a tool's picture becomes a JPEG of quality 85 with the same number of pixels, if that is smaller.
+  Other options: send all of them as they came, or make the older ones smaller later (TD-5556). Then the request gets
+  too big, or what was sent changes and the provider reads the chat again.
+- Under 200 kB it stays. Small text on plain ground is smaller as a PNG, and easier to read, so a close-up keeps
+  every pixel.
+- Colour is kept at half the detail, as in most photos. Read by a text recognizer, letters of 9 to 13 px come out as well
+  as before, but for red ones on blue: those are read far worse. Full colour detail costs half as much again and does
+  not mend that.
+- A picture that is partly see-through stays: a JPEG would have to choose what is behind it.
+- What the user attaches is not touched. The step of TD-5556 stays for chats that still get too big.
+
+## 2026-12-29 — TD-5595: a small start for models that take in little at once (Class B)
+
+- Up to 32,768 tokens the browser tools wait behind the search, too: they are some 600 tokens, and the list says what
+  they are for. Other option: keep them, for a first request of 47 % instead of 41 % at 16,000 tokens.
+- The waiting tools are grouped by purpose, with their names. One line for each would take as much as the tools the
+  model starts with. A tool in no group keeps its own line, so a new one is never lost.
+- The folders take 3 % of the window. A list of files that fits in there stays a list of files.
+- `exit_plan_mode` and `load_skill` are never named in the list of waiting tools. That list stands at the start of the
+  request: a line that came later would have the whole chat read again.
+- The sentence about a small window stands below 32,000 tokens, not up to 32,768: there it would say of itself that it
+  goes better from 32,000 up. Under 12,000 tokens it says "questions and single files". It is a sentence, not a lock.
+- With `tools.core_set: false` every tool goes in every request, also to a small model, as that setting says.
+
+## 2026-12-29 — TD-5596: small calls that keep a provider's memory while a turn waits (Class B)
+
+- Only models that passed a paid test have a line in `keep_prompt_warm`: today Kimi K3.2 Flash on OpenRouter. Whether a
+  hit starts the five minutes anew differs from provider to provider, and where it doesn't the calls cost and save
+  nothing. Other option: every model with a price for remembered text.
+- The list is a setting of its own and not a field of `prompt_caching`, because such a rule also sends a marker, and may
+  move the model to another API. There is no switch in Settings; `prompt_cache: false` turns it off, too.
+- The calls of one wait end when the next would bring them to what reading the chat once costs more: 28 with that
+  model's prices. A wait nobody can know the length of costs at most twice that way.
+- Counted is from the end of the last answer, as the provider does: in the recorded chats 14 requests came over 300
+  seconds after the last one was asked for but sooner after its answer, and the 12 up to 295 seconds were remembered.
+- Less than half of the chat remembered, more than 50 tokens of answer or a refusal turn it off for that server and
+  model until the next start, and not in `config.yaml`. Not "nothing remembered": a provider that has forgotten the chat
+  still knows the start that other chats share. The one miss by chance in some two thousand calls does it as well.
+- A small call that is under way when the tool ends is given up, and what it cost is not known then. The turn's next
+  request would otherwise wait for it, or for its slot. With the prices above it is a fiftieth of a cent.
+- It takes no place in the line for a server's slots. All taken, it looks again after five seconds for as long as the
+  provider can still remember.
+- Such a request is marked `aside`: what the server refuses about `max_tokens: 1` is not learned (TD-5516), or the limit
+  would be left out of the chat's own requests.
+
 ## 2026-12-29 — TD-5597: what the user said once holds, also after a summary (Class B)
 
 - The agent files a rule and the app checks that the words stand in a message of the user's. What is kept is the

@@ -48,6 +48,7 @@ SECTION_TITLES: dict[str, str] = {
     "model_refresh": "Model refresh",
     "vision_models": "Models that take images",
     "prompt_caching": "Prompt caching",
+    "keep_prompt_warm": "Keeping the prompt while a turn waits",
     "shell": "Shell",
     "sandbox": "Shell sandbox",
     "provider_retry": "Provider retries",
@@ -105,9 +106,10 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.tools": "Which tools go in every request to the model.",
     "ToolsConfig.core_set": (
         "On: each request carries the core tools (files, shell, web, todo list, ask_user, "
-        "load_skill, send_file) and, while the app's browser is there, the browser tools; the "
-        "others are listed by name and load when the agent asks for them. Off: every tool goes "
-        "in every request."
+        "send_file) and, while the app's browser is there, the browser tools; the others are "
+        "listed by name and load when the agent asks for them. A model with a window of 32,768 "
+        "tokens or less starts with files, shell, todo list and ask_user only. Off: every tool "
+        "goes in every request."
     ),
     "LoopConfig.goal_check": (
         "With enforce: per_item asks once per todo item, when it is marked done, and takes "
@@ -149,6 +151,10 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.prompt_caching": "Models that keep a prompt for the next request only when "
     "asked to, by the host they are on. Most servers do it by themselves and need no rule. "
     "The first rule that fits counts.",
+    "ModelConfig.keep_prompt_warm": "Models whose server is asked again for one word every "
+    "few minutes while a command, an approval or a question takes long, so that it does not "
+    "forget the chat and read it again at the full price. Only models it was measured with, "
+    "by the host they are on. Empty: never.",
     "ModelConfig.shell": "The read-only shell list: commands that run without asking.",
     "ModelConfig.sandbox": "The shell sandbox for every workspace on this computer (Linux).",
     "SandboxDefaults.default": (
@@ -234,7 +240,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "what a prompt_caching rule names, else chat, until the server refuses it and names "
     "responses.",
     "TierConfig.prompt_cache": "Ask the server to keep the chat so far, so the next step "
-    "reads it at the cache price. Only for a model a prompt_caching rule fits.",
+    "reads it at the cache price. Only for a model a prompt_caching rule fits. Off also "
+    "stops the calls of keep_prompt_warm.",
     "TierConfig.input_price": ("Dollars per million prompt tokens not served from cache.", USD),
     "TierConfig.output_price": ("Dollars per million completion tokens.", USD),
     "TierConfig.cache_read_price": ("Dollars per million prompt tokens served from cache.", USD),
@@ -316,6 +323,11 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "input price. For a host whose model list has no cache prices.",
     "PromptCachingRule.cache_write_share": "Price of storing a prompt token as a share of "
     "the input price. For a host whose model list has no cache prices.",
+    "KeepPromptWarmRule.host": "The endpoint's host name.",
+    "KeepPromptWarmRule.models": "Model names on it, with wildcards * and ?. The provider/ "
+    "prefix and case are ignored.",
+    "KeepPromptWarmRule.seconds": "How long after one call the next goes out. Shorter than "
+    "what the server remembers a prompt for; most forget after 300 seconds.",
     "LocalServerConfig.name": "The server's name in the list.",
     "LocalServerConfig.base_url": "Its OpenAI-compatible root on this computer (loopback only).",
 }

@@ -779,6 +779,18 @@ class PromptCachingRule(BaseModel):
     cache_write_share: float | None = Field(default=None, ge=0)
 
 
+class KeepPromptWarmRule(BaseModel):
+    """Models on one host whose prompt is kept warm while a turn waits (TD-5596)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = Field(min_length=1)
+    # Patterns as in ``vision_models``.
+    models: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    # From one small call to the next. Shorter than what the provider remembers for.
+    seconds: float = Field(default=240, gt=0, allow_inf_nan=False)
+
+
 class ProjectContextConfig(BaseModel):
     """Pinned-file budget on the brain prompt (TD-2805)."""
 
@@ -2115,11 +2127,13 @@ class ToolsConfig(BaseModel):
     """Which tools every request carries (TD-5483).
 
     ``core_set`` on: the core builtins (files, shell and its jobs, the web,
-    the todo list, ask_user, load_skill, send_file) go in every request, and the
-    browser tools while the browser is there; every other tool is named in
+    the todo list, ask_user, send_file) go in every request, and the browser
+    tools while the browser is there; every other tool is named in
     ``tool_search``'s description and loads when the model asks for it, or
-    when plan mode, Ultracode or an ``@worker`` message needs it. Off sends
-    every tool, as before. A tier's ``deferred_tools`` applies either way.
+    when plan mode, a skill, Ultracode or an ``@worker`` message needs it. A
+    model with a small window starts with fewer (:mod:`tstd.small_window`).
+    Off sends every tool, as before. A tier's ``deferred_tools`` applies
+    either way.
     One build can run each, so they can be compared.
     """
 
@@ -2229,6 +2243,9 @@ class ModelConfig(BaseModel):
     # rule that fits counts. The shipped list is in config.yaml; the loader
     # fills it into older copies.
     prompt_caching: list[PromptCachingRule] = Field(default_factory=list)
+    # Whose prompt is kept warm while a turn waits (TD-5596, keep_warm.py): only
+    # models it was measured with. The shipped list is in config.yaml, as above.
+    keep_prompt_warm: list[KeepPromptWarmRule] = Field(default_factory=list)
     shell: ShellConfig = Field(default_factory=ShellConfig)
     sandbox: SandboxDefaults = Field(default_factory=SandboxDefaults)
     provider_retry: ProviderRetryConfig = Field(default_factory=ProviderRetryConfig)
@@ -2290,6 +2307,8 @@ class ModelConfig(BaseModel):
                 data = {**data, "vision_models": []}
             if data.get("prompt_caching") is None and "prompt_caching" in data:
                 data = {**data, "prompt_caching": []}
+            if data.get("keep_prompt_warm") is None and "keep_prompt_warm" in data:
+                data = {**data, "keep_prompt_warm": []}
         return data
 
     @model_validator(mode="after")
@@ -2669,6 +2688,7 @@ FILLED_FROM_SHIPPED: tuple[str, ...] = (
     "local_servers",
     "vision_models",
     "prompt_caching",
+    "keep_prompt_warm",
 )
 
 

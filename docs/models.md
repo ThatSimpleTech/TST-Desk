@@ -267,6 +267,17 @@ This looks at Ollama on this computer or on your own network. Other local
 servers are left as they are: set `context_window` to what you started
 them with.
 
+### A model that takes in less than 32,000 tokens
+
+It works, and nothing is blocked. When you add it, and in Settings → Model,
+TST Desk says what it is good for: with 16,000 tokens small jobs on a few
+files, with 8,000 questions and single files. Up to 32,768 tokens the agent
+starts with the main tools (files, shell, its list, questions to you) and
+looks up the others when it needs them, and it is told the folders of a
+large project instead of every file. So at 16,000 tokens about 40 % of what
+a request may hold is used before your first message, also in a project of
+3,000 files. At 8,000 it is about 80 %.
+
 ## Prompt caching for Claude models
 
 A long chat sends the same opening (the tools, the instructions, the
@@ -289,6 +300,16 @@ runs such a model. By hand it is `prompt_cache: false` on the role.
 
 A gateway of your own that passes the marker on needs a rule: see
 `prompt_caching` in [configuration.md](configuration.md).
+
+### A long wait in the middle of a turn
+
+A provider forgets a chat after some five minutes. When a build runs longer,
+or an approval waits for you, the next step would read the whole chat again at
+the full price. For Kimi K3.2 Flash on OpenRouter TST Desk keeps it awake: it
+sends the last request again every four minutes and asks for one word. That
+costs a 29th of reading the chat anew and ends before it costs more. It is on
+for that one model, because it was measured with it. To add a model or to turn
+it off, see `keep_prompt_warm` in [configuration.md](configuration.md).
 
 ## Grok as one of your models
 

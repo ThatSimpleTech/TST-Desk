@@ -18875,6 +18875,47 @@ app counted the edits and not what was there afterwards.
 
 **Size:** 8 · **Depends on:** TD-5571, TD-5585 · **Status:** In review
 
+### TD-5595 — Screenshots that fit, and a small start for small models
+
+A screenshot is about a megabyte, and every request carries the whole chat. After some twenty the host refused the
+request as too big. The older ones were made smaller then, and the provider read the chat again at full price.
+
+- [x] A tool's picture of 200 kB and more joins the chat as a JPEG with the same number of pixels, once, if that is
+      smaller. It never changes after that
+- [x] A picture that is partly see-through, moves, is damaged or of a rare kind stays as it came. So do a file on the
+      disk and what the user attaches
+- [x] Helpers get the same
+- [x] A whole job with thirty screenshots of a megabyte each: every request begins as the one before it
+- [x] A model with a window of 32,768 tokens or less starts with files, shell, its list and questions to the user, and
+      finds the other tools by what they are for. The tools for background commands come when one starts
+- [x] It is told the folders of a large project and how many files each holds, in 3 % of its window
+- [x] For every model `exit_plan_mode` is sent only in plan mode, and `load_skill` only when there is a skill
+- [x] When a model is added and in Settings → Model one sentence says what less than 32,000 tokens are good for.
+      Nothing is blocked
+- [x] The first request to a 16,000 token model in a project of 3,000 files takes less than half of what it may hold,
+      and a whole job reads, edits, checks and ends there without a fold
+
+**Size:** 8 · **Depends on:** TD-5556, TD-5588 · **Status:** In review
+
+### TD-5596 — A long wait doesn't cost the whole chat again
+
+A provider remembers a chat for some five minutes. While a build runs longer, or an approval waits, it forgets, and the
+next step reads everything again at the full price. In the recorded chats 42 of 42 waits over five minutes lost it.
+
+- [x] While a tool runs, the user is asked or background workers are waited for, the last request goes out again every
+      four minutes with room for one word. The answer is thrown away, and the chat shows nothing of it
+- [x] What the calls cost is in the chat's sum, under its spend cap and in the audit log, and not in the turn's cost
+- [x] They end before they cost as much as reading the chat once, on Stop, after the computer slept, and when a call
+      fails
+- [x] Where a call finds the chat forgotten, gets a long answer or is refused, the model gets no more of them until TST
+      Desk starts again. What a server refuses about such a call changes nothing about the chat's own requests
+- [x] The call never waits for a server's slot and never holds the turn up
+- [x] Only for models in `keep_prompt_warm`. The list has the one that passed a paid test, Kimi K3.2 Flash on OpenRouter
+- [ ] Between two messages of the user nothing is kept: nobody knows whether there will be a next one
+- [ ] A helper's own steps are not kept, and neither is a turn that waits on after a restart
+
+**Size:** 5 · **Depends on:** TD-5588, TD-5595 · **Status:** In review
+
 ### TD-5597 — What the user said once holds for the whole job, also after the chat was shortened
 
 A long chat is shortened for the model. Its summary was written from the newest messages, and the oldest, with what

@@ -135,6 +135,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `workflow` | mapping | see below | Limits for the `workflow` tool, which runs workers side by side while a session's Ultracode switch is on (TD-5195). Omitted means the defaults: 3 at once, 8 a call. |
 | `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197), while Settings → About → Check online in the background is on. Omitted means on, every 24 hours. |
 | `prompt_caching` | list of rules | the shipped list | Hosts and models that keep a prompt for the next request only when asked to (TD-5526, §2 `prompt_caching`): Claude models on OpenRouter and with a key from Anthropic. TST Desk asks by itself where a rule matches. Set `[]` to never ask. Omitted in an older user copy is filled from the shipped file at load. |
+| `keep_prompt_warm` | list of rules | the shipped list | Models whose server is asked again for one word every few minutes while a turn waits long, so that it does not forget the chat (TD-5596, §2 `keep_prompt_warm`). The shipped list has one model, Kimi K3.2 Flash on OpenRouter. Set `[]` to never do it. Omitted in an older user copy is filled from the shipped file at load. |
 | `vision_models` | list of name patterns | the shipped list | Model names that take images, for a tier with no `vision` line whose server has not said (TD-5435, §2 `vision_models`). Set `[]` to stop matching names. Omitted in an older user copy is filled from the shipped file at load. |
 | `shell` | mapping | see below | The read-only shell list (TD-5103): commands that run without asking. Omitted in an older user copy means the whole built-in list, on. Config can shrink it or switch it off, never add to it. |
 | `remote` | mapping | see below | Opt-in Tailscale bind. Omitted in an older user copy is filled from the shipped file at load. Empty `bind` is loopback only. |
@@ -460,7 +461,7 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
 | `accessibility` | mapping | see below | Element-level desktop tools on the accessibility tree (TD-5220). Off by default. |
 | `stop_shortcut` | string | `Ctrl+Alt+Super+Period` | System-wide shortcut that stops computer use on the whole machine, even while TST Desk is in the background (TD-5224): ⌃⌥⌘. on macOS, Ctrl+Alt+Super+. elsewhere. It creates the same stop-file as the title-bar Stop, so every computer-use client halts. It only engages: resume is a click in TST Desk, because an agent can press key combos. Modifiers `Ctrl`, `Alt`/`Option`, `Super`/`Cmd`, `Shift` joined with `+`, then one key (`Period`, `F12`, `KeyS`, …). Empty turns it off. Read at launch. Not available in a Wayland session. |
 | `local_worker_preset` | string | *empty* | After this session has used a `desktop_` or `browser_` tool, the worker *client* uses that named preset's worker tier (loopback URL + optional slug). Brain stays on the active preset. Empty never remaps. The name is a preset key, not a model slug. Lead-turns, `set_tier`, and escalation are unchanged. |
-| `max_prompt_images` | int ≥ -1 | `-1` | How many `image_url` parts a completion may keep; `-1` is unlimited. Oldest images (screenshots, and images `fs_read` returned) are dropped first. `1` matches gateway-model (`--limit-mm-per-prompt image:1`). After a host refuses a request as too big, this cap stays as set: the session instead learns how many bytes of images that host took and fits later requests to it (TD-5456, TD-5480). When a request is over that, every image but the newest two and those the model has not answered yet is made smaller in one step (long side 1280 px, JPEG), so the requests after it send the earlier messages unchanged and the host's prompt cache holds until the room is used up (TD-5556). If that is not enough, those are made smaller as well, and only then are the oldest dropped, never the newest two. It also caps the page images one PDF read returns (at most 5), and `0` makes `fs_read` treat every tier as text-only (TD-5130). |
+| `max_prompt_images` | int ≥ -1 | `-1` | How many `image_url` parts a completion may keep; `-1` is unlimited. Oldest images (screenshots, and images `fs_read` returned) are dropped first. `1` matches gateway-model (`--limit-mm-per-prompt image:1`). A tool's picture of 200 kB and more joins the chat as a JPEG with the same number of pixels (quality 85), when that is smaller, so nothing that was sent has to change later (TD-5595). After a host refuses a request as too big, this cap stays as set: the session instead learns how many bytes of images that host took and fits later requests to it (TD-5456, TD-5480). When a request is over that, every image but the newest two and those the model has not answered yet is made smaller in one step (long side 1280 px, JPEG), so the requests after it send the earlier messages unchanged and the host's prompt cache holds until the room is used up (TD-5556). If that is not enough, those are made smaller as well, and only then are the oldest dropped, never the newest two. It also caps the page images one PDF read returns (at most 5), and `0` makes `fs_read` treat every tier as text-only (TD-5130). |
 
 #### Comparing with DeskDive
 
@@ -1509,7 +1510,7 @@ the two.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `load_skill`, `send_file` and `tool_search`, and the `browser_*` tools whenever TST Desk's own browser is there (the app is running), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`; Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 42 tools (about 35,200 characters, 8,800 tokens) to 15 (about 19,200 characters, 4,800 tokens); in the app with the browser there, from 50 tools (about 37,600 characters, 9,400 tokens) to 23 (about 21,700 characters, 5,400 tokens), and with computer use on as well, from 56 to 23. A model with a window of 32,768 tokens or less finds `send_file` through `tool_search`; there every definition counts. |
+| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `send_file` and `tool_search`, and the `browser_*` tools whenever TST Desk's own browser is there (the app is running), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`, and the first skill the agent may use loads `load_skill`: before that neither is sent or named (TD-5595). Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 42 tools (about 35,200 characters, 8,800 tokens) to 14 (about 18,700 characters, 4,700 tokens); in the app with the browser there, from 50 tools (about 37,600 characters, 9,400 tokens) to 22 (about 21,100 characters, 5,300 tokens), and with computer use on as well, from 56 to 22. A model with a window of 32,768 tokens or less starts with `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `task_list`, `ask_user` and `tool_search`, whose description names the others, the browser's too, by what they are for; the tools for background commands load when one starts (TD-5595). |
 
 <!-- verify: model -->
 ```yaml
@@ -1676,6 +1677,58 @@ prompt_caching:
 
 Your list replaces the shipped one, so repeat the shipped rules you still
 need.
+
+### `keep_prompt_warm`
+
+A server that keeps a prompt forgets it after some five minutes. A build, an
+approval or a question to you often takes longer, and then the next step reads
+the whole chat again at the full price. For the models listed here TST Desk
+sends the last request again every `seconds` while the turn waits, with room
+for one word of answer (`max_tokens: 1`), and throws the answer away
+(TD-5596):
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `host` | string | *required* | The host name in the tier's address, such as `openrouter.ai`. |
+| `models` | list of name patterns | *required* | The models, by name without the `provider/` prefix, ignoring case. `*` and `?` are wildcards. |
+| `seconds` | float > 0 | `240` | How long after one call the next goes out. Shorter than what the server keeps a prompt for: most say 300 seconds. |
+
+The calls count toward the chat's spend and its spend cap, not toward the cost
+of the turn, and the audit log has each of them with the source `keep`.
+Nothing of them shows in the chat. They go out while a command or another tool
+runs, while an approval or a question waits for you, and while the turn waits
+for its background workers; not between two of your messages, and not for the
+steps of a helper.
+
+They end by themselves:
+
+- when the next one would bring them to what reading the chat once costs more.
+  With the shipped model that is after 28 calls, some 110 minutes;
+- when you press Stop, when the chat's spend cap is reached, when the computer
+  slept, and when the call fails for a while (a rate limit, a server that is
+  down);
+- for that model until TST Desk starts again, when a call found less than half
+  of the chat remembered, was answered with more than 50 tokens or was refused.
+
+A tier is only kept when its `cache_read_price` is above zero and below its
+`input_price`; `prompt_cache: false` turns it off for the tier. When every slot
+of the server is taken (`model_concurrency`), the call waits for none.
+
+The shipped list has the models it was measured with. With Kimi K3.2 Flash on
+OpenRouter 98.6 % of a chat of 17,650 tokens were still remembered after 20
+minutes, and nothing without the calls; one of them cost a 29th of reading the
+chat anew. A server that does not start its five minutes anew when a prompt is
+read gains nothing by it: there the first calls find nothing and end.
+
+<!-- verify: model -->
+```yaml
+keep_prompt_warm:
+  - host: openrouter.ai
+    models: [kimi-k3.2-flash]
+    seconds: 240
+```
+
+Your list replaces the shipped one here too.
 
 ### `vision_models`
 
@@ -3503,7 +3556,7 @@ for a session with the `set_tier` message.
 | `output_price` | float ≥ 0 | *required* | Dollars per **million** completion tokens. |
 | `cache_read_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens served from cache. |
 | `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh fills it in when the host's list has it, or a `prompt_caching` rule knows it and the entry has none (TD-5526). |
-| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. No effect on a model without a rule. |
+| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. `false` also stops the calls of `keep_prompt_warm` (§2). No effect on a model without a rule. |
 | `context_window` | int > 0 | *required* | The compaction budget — see below. For a model added from Ollama, the walkthrough's test writes the window Ollama reports for it. |
 | `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking, or stops inside a tool call, is asked once more with a larger cap, and a larger cap that worked is where the session's later calls to that model start; see "A reply that spends the whole cap thinking" below (TD-5233, TD-5461). |
 | `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |
