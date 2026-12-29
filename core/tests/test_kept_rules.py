@@ -14,9 +14,11 @@ from typing import Any
 import pytest
 
 from tests.chat_turns import GOAL, Chat, call, listed, say, write
-from tests.machine_helpers import Fleet, ask, recv_until, window
+from tests.machine_helpers import FakeKeychain, Fleet, ask, recv_until, window
 from tests.test_delegate import _bind_runtime, _parent_dispatcher, _workspace
 from tests.test_ending_table import project
+from tests.test_two_daemons import VIEWER as VIEWER_FEATURES
+from tests.test_two_daemons import _for, _open, _pair, _until
 from tstd.compaction import compact_on_request
 from tstd.context.tokens import HeuristicTokenCounter
 from tstd.goal_end import question, review_part
@@ -381,6 +383,48 @@ async def test_the_window_edits_and_removes_a_rule(
             frame = await ask(ws, remove, "task_list")
             assert frame["rules"] is None
             assert [r["text"] for r in frame["lifted"]] == [CSS, "no css"]
+    finally:
+        await fleet.close()
+
+
+async def test_a_chat_of_a_paired_computer_has_all_three(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its rules are edited and removed there, and its older messages come from there."""
+    FakeKeychain().install(monkeypatch)
+    fleet = Fleet(monkeypatch)
+    try:
+        there = await fleet.start(tmp_path / "b")
+        here = await fleet.start(tmp_path / "a")
+        async with window(there) as screen, window(here, VIEWER_FEATURES) as hub:
+            sid = await _open(screen, tmp_path / "ws")
+            session = there.session_registry.get(sid)
+            assert session is not None
+            session.rules = [CSS, "Add a page"]
+            session.conversation += [
+                ChatMessage(role="system", content="PROMPT"),
+                ChatMessage(role="user", content="the first question"),
+                ChatMessage(role="assistant", content="the answer"),
+                ChatMessage(role="user", content="the second question"),
+            ]
+            remote = f"{sid}:{await _pair(hub, there)}"
+            await hub.send(json.dumps({"type": "attach", "session_id": remote, "from_seq": 1}))
+
+            async def has(*rules: str) -> None:
+                mine = _for(remote, "task_list")
+                await _until(hub, lambda f: mine(f) and f.get("rules") == list(rules))
+
+            await has(CSS, "Add a page")
+            about = {"session_id": remote, "text": CSS}
+            await hub.send(json.dumps({"type": "edit_rule", **about, "new_text": "no css"}))
+            await has("no css", "Add a page")
+            await hub.send(json.dumps({"type": "remove_rule", **about, "text": "no css"}))
+            await has("Add a page")
+            assert session.rules == ["Add a page"]
+            older = {"type": "load_history", "session_id": remote, "part": "t1"}
+            await hub.send(json.dumps(older))
+            part = await _until(hub, _for(remote, "history_part"))
+            assert [m["text"] for m in part["messages"]] == ["the first question", "the answer"]
     finally:
         await fleet.close()
 
