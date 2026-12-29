@@ -171,6 +171,14 @@
 		box-shadow: var(--shadow-md);
 	}
 
+	/* Narrow (the composer's own breakpoint): against the bar, which spans the
+	   card, as the attach menu; from this chip it ran off the screen. */
+	@media (max-width: 639px) {
+		.asks {
+			position: static;
+		}
+	}
+
 	.item {
 		display: flex;
 		align-items: center;

@@ -18,7 +18,6 @@
 	}
 	let { choice, origin, job, onpick }: Props = $props();
 
-	const uid = $props.id();
 	let shown = $derived(shownChoice(choice, settings.skipAllApprovals));
 	let closed = $derived(choice === 'free' ? '' : freeClosed());
 	let agentsUnderSwitch = $derived(settings.skipAllApprovals && origin === 'agent');
@@ -33,7 +32,6 @@
 		data-part="field job-permissions"
 		value={shown}
 		aria-label={job === undefined ? undefined : `Permissions: ${job}`}
-		aria-describedby={job === undefined ? `${uid}-line` : undefined}
 		onchange={(e) => pick(e.currentTarget.value as ShownChoice)}
 	>
 		{#if shown === 'all' || agentsUnderSwitch}
@@ -50,7 +48,7 @@
 	<label class="field" data-part="scheduled-field form-field">
 		<span data-part="field-label">Permissions</span>
 		{@render select()}
-		<span class="hint" data-part="scheduled-hint hint" id="{uid}-line">
+		<span class="hint" data-part="scheduled-hint hint">
 			{#if shown === 'free'}{FREE_LINE}{:else if closed}{closed}{:else if shown === 'ask'}A run waits for you when it needs a yes.{/if}
 		</span>
 	</label>
