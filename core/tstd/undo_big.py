@@ -106,6 +106,7 @@ class BigFiles:
         self.folder = pack.folder / "big"
         self.closing = threading.Event()
         self.told_room = False
+        self._copying: int | None = None  # the file whose copy is being made, until it is dropped
         for path in self.folder.glob("*.half"):  # a copy that a kill cut off
             path.unlink()
         self._sweep()
@@ -279,12 +280,17 @@ class BigFiles:
         if not room_for(self.folder, st.st_size):
             return "room"
         half = self.folder / f"{file}.half"
+        self._copying = file
+
+        def over() -> bool:
+            return stopped() or self._copying is None
+
         try:
-            hashed = _copy(os.fsencode(source), half, st, stopped)
+            hashed = _copy(os.fsencode(source), half, st, over)
         except OSError as e:
             return "room" if e.errno == errno.ENOSPC else "lost"
         if hashed is None:
-            return "stopped" if stopped() else "lost"
+            return "stopped" if over() else "lost"
         with self.pack.lock:
             still = self.pack.db.execute(
                 "select 1 from big where file=? and state='link'", (file,)
@@ -318,6 +324,8 @@ class BigFiles:
                 self.pack.db.executemany(
                     "delete from big where id=?", [(n,) for (n,) in rows if n not in live]
                 )
+            if self._copying not in self.links():
+                self._copying = None  # it ends at its next piece, and leaves nothing
             self._sweep()
 
 

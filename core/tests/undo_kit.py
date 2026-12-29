@@ -85,3 +85,14 @@ class Project:
                     with open(full, "rb") as handle:
                         found[rel] = ("file", stat.S_IMODE(st.st_mode), handle.read())
         return found
+
+
+def fill(p: Project) -> None:
+    """Files of the usual kinds, one in a folder of its own, and an empty folder."""
+    p.write("readme.md", "hello\n")
+    p.write("src/main.py", "print('one')\n")
+    p.write("src/deep/er/util.py", "x = 1\n")
+    p.write("data.bin", bytes(range(256)) * 40)
+    p.write(".env", "NAME=value\n")
+    p.write("empty.txt", b"")
+    (p.top / "hollow").mkdir()

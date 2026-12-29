@@ -5,7 +5,8 @@ from __future__ import annotations
 import errno
 import os
 import sys
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -234,6 +235,31 @@ def test_closing_waits_for_a_copy_and_leaves_no_half(
     project.turn()
     settle(project)
     assert bigs(project)[0].stat().st_nlink == 1
+
+
+def test_freeing_up_stops_the_copy_of_what_goes(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy, begun, go_on, ended = undo_big._copy, threading.Event(), threading.Event(), []
+
+    def slow(
+        source: bytes, target: Path, st: os.stat_result, stopped: Callable[[], bool]
+    ) -> bytes | None:
+        def in_the_middle() -> bool:
+            begun.set()
+            go_on.wait(10)
+            return stopped()
+
+        ended.append(copy(source, target, st, in_the_middle))
+        return ended[-1]
+
+    monkeypatch.setattr(undo_big, "_copy", slow)
+    project.turn()
+    assert begun.wait(10)
+    project.store.free_up()
+    go_on.set()
+    settle(project)
+    assert ended == [None] and bigs(project) == []
 
 
 def test_a_clone_where_the_disk_can(tmp_path: Path) -> None:

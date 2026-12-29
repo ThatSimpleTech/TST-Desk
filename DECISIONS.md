@@ -24516,3 +24516,37 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - Other events take the waiting pieces with them into the log. Other option: they wait too. A Stop or a question
   would come a tenth of a second late.
 - Answers from the Grok CLI are not joined: it hands over its text in its own way, and that wasn't measured.
+
+## 2026-12-29 — TD-5585: the undo store, a look at the project before and after each call (Class B)
+
+- An own store, not a hidden git repository: faster in all four folders of the trial (50,000 small files: 2.4 s
+  against 15.6 s), repositories inside the project are covered, and git need not be installed.
+- A look goes by size, times and inode; a file is read only when one of them moved. Not noticed: a program that writes
+  into a file of 16 MB or more and then sets the old time again.
+- Who changed a file can't be seen from outside; only which calls ran. One call alone is taken for the one who did it,
+  unless something speaks against it: the change came after the call's end, the person had changed the same file since
+  the last message, there was no look before the call. Other option: everything a command did is uncertain. Then
+  nothing would be ticked, and undo would be a list to go through by hand. The price: a file that the person saves
+  while a command runs, for the first time since the last message, is taken for the command's.
+- After a crash the changes of an open call are uncertain. Other option: the call's. But the person may have worked on
+  before the app was opened again.
+- One index for each folder and one pack for each repository. The pack is chosen at a folder's first look and stays, so
+  a folder that becomes a repository later keeps its history.
+- The bytes are written first and entered in the database afterwards. A kill leaves bytes that nobody names, and the
+  next start cuts them off. The disk is not waited for (`synchronous=normal`): after a power cut the last contents may
+  be missing. Each is checked against its hash when it is read, so they count as lost and are never wrong.
+- A big file that is put back is cloned or linked, not copied: at once and without room. Until the copy behind the
+  scenes is made, writing over it in place loses the older content, as at the first look.
+- Folders that a tool fills again are left out by the list that a chat's own copy uses already (`worktree_results`).
+  When such a folder comes to light, by a lost mark or by rights that a command gave, its files count as met for the
+  first time, not as new: undo would delete them otherwise.
+- `.git` goes back as a whole or not at all, but for what other copies of the repository need: their own records and
+  the branches they stand on. Other option: really all of it. Another chat's commits would be gone from its branch, and
+  a copy made since would no longer be a repository.
+- When a look fills the disk, what it took in is dropped again, and the next try comes with the next message or when
+  a tenth more room is free than before that look. Other option: try at each command. A folder that doesn't fit would
+  then be copied up to the last byte before every command.
+- The freeing up by button writes files of the pack anew that hold anything dead; the daily one only those more than
+  half dead.
+- Not restored: owner, extended attributes, access lists, hard links between files, and modification times (big files
+  keep theirs).
