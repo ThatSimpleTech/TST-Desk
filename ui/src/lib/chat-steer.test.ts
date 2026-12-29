@@ -357,6 +357,38 @@ describe("a waiting message no tool batch took", () => {
     expect(state.queued).toEqual([]);
   });
 
+  // TD-5587: that engine has it in its queue, and the next start goes on with it. An
+  // ordinary row would be sent once more when the turn ends.
+  it.each([false, true])("stays sent when the engine stops, with its server away: %s", (away) => {
+    const { store, state, sent } = running();
+    store.sendUserMessage("steer");
+    store.sendQueuedNow(state.queued[0].id);
+    if (away) {
+      const since = "2026-10-20T10:00:00Z";
+      const waiting = { code: "connection_error", since, tries: 1, next_try: "2026-10-20T10:05:00Z" };
+      store.applyEvent({ type: "provider_retry", session_id: "s1", attempt: 2, of: 2, waiting, seq: 41 } as unknown as DaemonEventUnion);
+    }
+    const reason = "daemon shutdown";
+    store.applyEvent({ type: "session_state", session_id: "s1", state: "cancelled", reason, seq: 42 });
+    expect(state.queued.map((q) => [q.text, q.waiting])).toEqual([["steer", true]]);
+    const steer = sent.findLast((m) => m.type === "user_message");
+    if (steer?.type !== "user_message" || steer.message_id == null) throw new Error("no message id");
+    store.applyEvent({
+      type: "queued_messages",
+      session_id: "s1",
+      messages: [],
+      following: [{ queued_id: steer.message_id, content: "steer", images_dropped: 0 }],
+      seq: 43,
+    });
+    expect(state.queued).toEqual([]);
+    expect(state.following.map((r) => r.text)).toEqual(["steer"]);
+    store.applyEvent(userTurn(steer.message_id, "steer", steerPoint()));
+    store.applyEvent(turnComplete());
+    expect(state.following).toEqual([]);
+    expect(state.messages.filter((m) => m.role === "user" && m.text === "steer")).toHaveLength(1);
+    expect(sent.filter((m) => m.type === "user_message")).toHaveLength(2);
+  });
+
   it("goes back to the composer when the daemon refuses it", () => {
     const { store, state } = running();
     store.sendUserMessage("steer");
