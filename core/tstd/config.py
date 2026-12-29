@@ -2106,7 +2106,7 @@ class ToolsConfig(BaseModel):
     """Which tools every request carries (TD-5483).
 
     ``core_set`` on: the core builtins (files, shell and its jobs, the web,
-    the todo list, ask_user, load_skill) go in every request, and the
+    the todo list, ask_user, load_skill, send_file) go in every request, and the
     browser tools while the browser is there; every other tool is named in
     ``tool_search``'s description and loads when the model asks for it, or
     when plan mode, Ultracode or an ``@worker`` message needs it. Off sends

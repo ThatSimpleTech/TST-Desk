@@ -55,10 +55,12 @@ SUMMARY_CHARS = 100
 #: what a coding turn uses on most steps, what the base prompt names (files,
 #: shell, the web), what the loop asks for on any turn (the todo list,
 #: ask_user) and ``load_skill``, which the skill catalog names. Shell's job
-#: tools go with shell, whose description names them. The ``browser_*``
-#: tools are core too while the loop offers them (:func:`is_browser_tool`),
-#: so the model reaches for TST Desk's own browser rather than writing a
-#: browser script of its own.
+#: tools go with shell, whose description names them. ``send_file`` hands over
+#: what was made: looked up when the work was done, it changed the start of the
+#: request, and the provider read the whole chat again (TD-5588). The
+#: ``browser_*`` tools are core too while the loop offers them
+#: (:func:`is_browser_tool`), so the model reaches for TST Desk's own browser
+#: rather than writing a browser script of its own.
 CORE_TOOLS = frozenset(
     {
         "fs_read",
@@ -74,8 +76,14 @@ CORE_TOOLS = frozenset(
         "task_list",
         "ask_user",
         "load_skill",
+        "send_file",
     }
 )
+
+#: Up to this window every tool counts (TD-5588): those of :data:`CORE_TOOLS`
+#: in :data:`BEHIND_THE_SEARCH_WHEN_SMALL` wait behind ``tool_search`` there.
+SMALL_WINDOW = 32_768
+BEHIND_THE_SEARCH_WHEN_SMALL = frozenset({"send_file"})
 
 #: What the loop's notes tell the model to call (TD-5483).
 PLAN_TOOLS = ("exit_plan_mode",)
@@ -85,6 +93,13 @@ ULTRACODE_TOOLS = ("workflow", *DELEGATE_TOOLS)
 
 def _name(definition: ToolDefinition) -> str | None:
     return definition.function.name if definition.function is not None else None
+
+
+def core_tools(context_window: int) -> frozenset[str]:
+    """The builtins every request to a model with *context_window* carries."""
+    if context_window <= SMALL_WINDOW:
+        return CORE_TOOLS - BEHIND_THE_SEARCH_WHEN_SMALL
+    return CORE_TOOLS
 
 
 def catalog_text(tools: Sequence[Tool], budget: int = CATALOG_BUDGET_CHARS) -> str:
@@ -131,23 +146,23 @@ def deferred_builtins(
     patterns: Sequence[str],
     exclude: frozenset[str],
     *,
-    core_set: bool = False,
+    core: frozenset[str] | None = None,
 ) -> frozenset[str]:
     """Names in *definitions* a tier defers by pattern (TD-5173), and with
-    *core_set* every one outside :data:`CORE_TOOLS` and the browser tools
+    *core* (:func:`core_tools`) every one outside it and the browser tools
     (TD-5483).
 
     ``tool_search`` itself and MCP tools (*exclude*) never match: the first
     is how the rest are found, the second have their own rule.
     """
-    if not patterns and not core_set:
+    if not patterns and core is None:
         return frozenset()
     out = set()
     for definition in definitions:
         name = _name(definition)
         if name is None or name == TOOL_SEARCH_NAME or name in exclude:
             continue
-        if (core_set and name not in CORE_TOOLS and not is_browser_tool(name)) or any(
+        if (core is not None and name not in core and not is_browser_tool(name)) or any(
             fnmatchcase(name, pattern) for pattern in patterns
         ):
             out.add(name)
@@ -241,7 +256,10 @@ class McpToolDeferral:
             return None
         names = {_name(d) for d in definitions}
         builtin = deferred_builtins(
-            definitions, tier_cfg.deferred_tools, self._mcp_names, core_set=self._core_set
+            definitions,
+            tier_cfg.deferred_tools,
+            self._mcp_names,
+            core=core_tools(tier_cfg.context_window) if self._core_set else None,
         )
         defer_mcp = TOOL_SEARCH_NAME in names and self._defers(tier, tier_cfg, counter, definitions)
         if TOOL_SEARCH_NAME not in names or not (defer_mcp or builtin):
