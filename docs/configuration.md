@@ -135,6 +135,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `workflow` | mapping | see below | Limits for the `workflow` tool, which runs workers side by side while a session's Ultracode switch is on (TD-5195). Omitted means the defaults: 3 at once, 8 a call. |
 | `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197), while Settings → About → Check online in the background is on. Omitted means on, every 24 hours. |
 | `prompt_caching` | list of rules | the shipped list | Hosts and models that keep a prompt for the next request only when asked to (TD-5526, §2 `prompt_caching`): Claude models on OpenRouter and with a key from Anthropic. TST Desk asks by itself where a rule matches. Set `[]` to never ask. Omitted in an older user copy is filled from the shipped file at load. |
+| `keep_prompt_warm` | list of rules | the shipped list | Models whose server is asked again for one word every few minutes while a turn waits long, so that it does not forget the chat (TD-5596, §2 `keep_prompt_warm`). The shipped list has one model, Kimi K3.2 Flash on OpenRouter. Set `[]` to never do it. Omitted in an older user copy is filled from the shipped file at load. |
 | `vision_models` | list of name patterns | the shipped list | Model names that take images, for a tier with no `vision` line whose server has not said (TD-5435, §2 `vision_models`). Set `[]` to stop matching names. Omitted in an older user copy is filled from the shipped file at load. |
 | `shell` | mapping | see below | The read-only shell list (TD-5103): commands that run without asking. Omitted in an older user copy means the whole built-in list, on. Config can shrink it or switch it off, never add to it. |
 | `remote` | mapping | see below | Opt-in Tailscale bind. Omitted in an older user copy is filled from the shipped file at load. Empty `bind` is loopback only. |
@@ -371,28 +372,68 @@ is not empty.
 The browser (TD-1710, TD-5471): `browser` picks the browser the
 `browser_*` tools drive.
 
-- `panel`, the default, is TST Desk's own browser, shown on the Browser tab
-  of the right-hand panel. Each chat has its own tab (a delegated worker gets
-  its own too), and you can browse there as well, for example to sign in
-  once. Logins are kept in the browser's own saved profile, apart from TST
-  Desk's window and from Chrome, for every chat and across restarts. The
-  daemon reaches it over `browser.sock` in the data dir, a Unix socket only
-  your user can open, which the TST Desk app serves; nothing listens on the
-  network. The tools are offered only while the app answers there (checked
-  once a turn), so with no TST Desk window running (`tst` on its own, or on
-  Windows and Linux, where the panel is not built yet) they are not offered,
-  and a call that still comes is refused with the reason. Deleting a chat
-  closes its tab.
+- `panel`, the default, is TST Desk's own browser. **On macOS** it is shown on
+  the Browser tab of the right-hand panel. Each chat has its own tab (a
+  delegated worker gets its own too), and you can browse there as well, for
+  example to sign in once. Logins are kept in the browser's own saved profile,
+  apart from TST Desk's window and from Chrome, for every chat and across
+  restarts. The daemon reaches it over `browser.sock` in the data dir, a Unix
+  socket only your user can open, which the TST Desk app serves; nothing
+  listens on the network. The tools are offered only while the app answers
+  there (checked once a turn), and a call that still comes is refused with the
+  reason. Deleting a chat closes its tab. Pages from the disk, and pages that
+  `browser_check` looks at, open in the agent's Chrome instead (below), out of
+  sight; the panel keeps the page it has.
+- **On Windows and Linux** `panel` is the agent's Chrome alone: there is no
+  live page in the side panel yet. The pictures the agent takes are in the
+  Screen pane.
 - `playwright` is a headless Chromium with a persistent profile under the
   user data dir, when Playwright is installed. Without it there is no real
   browser: the tools are not offered, and a call is refused with
   `no_real_browser` instead of reporting a page it never opened (CU-09).
+  `browser_check` is not offered with it, and a page from the disk is opened
+  as a `file:` address, so hidden files are not kept back there.
 - `mock` is the in-process stand-in the tests drive, and it is never offered
   to a model. A `config.yaml` written before TD-5471 says `mock`, the old
   default, which never opened a page; it loads as `panel`, and the file is
   not changed.
 
-The tools: `browser_read` returns the page's URL, title and visible text (up
+**The agent's Chrome** (TD-5591) is the Google Chrome, Microsoft Edge,
+Chromium or Brave that is already on the computer, started on its own beside
+yours: without a window, with an empty profile that is thrown away, over a
+pipe and not a port. Yours is not touched, and it is signed in nowhere.
+Settings, Computer use, names it, or says why there is none: a browser from
+Snap or Flatpak can't be used, nor one that a company's rule
+(`RemoteDebuggingAllowed`) keeps from being driven. The first time the agent
+uses it the window says so in one line. Nothing is downloaded for it.
+
+- Each chat has one page there at a time, and a delegated worker one of its
+  own. The page closes when the turn ends, with whatever runs in it.
+- A page from the disk is served to that Chrome from its folder, under an
+  address that only it knows, so modules, `fetch` and workers do what they do
+  on a server. It can read that folder and what is below, and nothing else of
+  the disk. Files and folders in it whose names begin with a dot (`.env`,
+  `.git`) are kept back, and a note tells the agent which ones the page asked
+  for. `node_modules/.pnpm` is one of them, so a page that loads pnpm's
+  packages from the disk doesn't work; built files or a development server
+  do. When the page itself lies in a hidden folder (`.output/public`), what is
+  beside it is there.
+- A page can reach the internet and servers on this computer, as in any
+  browser.
+
+`browser_check` looks at a page the agent has built. One call opens it (a
+file, a folder with an `index.html`, or an address) at one or more window
+sizes, goes through steps there (click, type, key, scroll, wait, run code,
+expect, picture) and gives back what wasn't true, the page's own errors,
+content that is wider than the window, and pictures. A page that didn't open
+(an answer of 404 or 500 too), a step that couldn't be done and an `expect`
+that isn't true are a failed check, like a command that ends with 1: the job
+is not done until the same page passes. A look without an `expect` at a page
+that stays blank because its script failed counts as no check. Without the agent's
+Chrome the tool is not offered. In a run with the network off it is refused,
+as every tool that can reach the network is.
+
+The other tools: `browser_read` returns the page's URL, title and visible text (up
 to 12,000 characters) and the clickable elements in view (up to 200), each
 with its centre point for `browser_click`, and says when either is cut. It
 also lists the files the chat's tab has downloaded (the newest 20, as full
@@ -400,7 +441,7 @@ paths): a link that downloads saves the file to your Downloads folder.
 `browser_screenshot` saves an image of the page. `browser_navigate` opens any
 address the model gives: `http(s)://`, `file://`, `about:` and `data:`; a
 plain path such as `/Users/you/page.html` is opened as that file. Or it takes
-`go`: `back`, `forward` or `reload`. On Windows and Linux the tools also say when
+`go`: `back`, `forward` or `reload`. In the agent's Chrome the tools also say when
 the server answered 400 or higher, or when the page is blank because one of its
 scripts failed (`no_page`); that counts as no check of the work. `browser_sign_in`
 types a saved login into the page's sign-in form (below). `browser_type` types
@@ -427,7 +468,11 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
   is a read of that file: inside the workspace it runs, outside it asks as
   `fs_read` does there (Class C, never always-allowed), and an unattended run
   refuses it. The page itself may read only the workspace (when it is inside
-  it) or its own folder.
+  it) or its own folder; `browser_check` gives it its own folder, or the
+  wider one the agent names. What the page can read is judged by the same
+  rules, and when it lies outside the workspace the question names the whole
+  folder: "The page can read everything in the folder /home/ana/notes, except
+  hidden files."
 - **Ask once per signed-in site.** The model's first action (open, click,
   type, `browser_pick`, `browser_sign_in`) on a site where you are signed in
   asks, Class B. A site counts as signed in when a password was typed there in
@@ -454,13 +499,14 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
 | `command` | string or list | *empty* | Argv for the computer-use MCP sidecar. A string is split with the shell; a list is used as-is. Empty or omitted is mock-only. With `backend: deskdive`, empty runs `deskdive mcp` from `PATH`. |
 | `backend` | `tst-cu-mcp` or `deskdive` | `tst-cu-mcp` | Which desktop server runs the `desktop_*` tools: TST Desk's own, or DeskDive, an outside one, for comparing the two. See [Comparing with DeskDive](#comparing-with-deskdive). Read at start. |
 | `skip_unchanged_frames` | bool | `false` | `true`: when a screenshot finds the screen the same as in the model's last one, the model gets a short note instead of the same image again. The note says the screen was just captured and is the same, and that `desktop_screenshot` with `fresh: true` sends the picture anyway. `false`: every screenshot has its picture. Works with both backends. A chat reads it when it opens. |
-| `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own in the side panel, headless Playwright, or the test stand-in, which is never offered. See above. |
+| `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own (the side panel on macOS, and the agent's Chrome), headless Playwright, or the test stand-in, which is never offered. See above. |
+| `browser_program` | string | *empty* | Full path of the Chrome, Edge, Chromium or Brave for the agent, when it lies in an odd place. Empty: the usual places are looked through. In this file only, not in Settings. Read at start. |
 | `browser_asks` | bool | `false` | `true` puts the approval card back on browser actions (open, click, type, scroll, `browser_pick`). Off, they run without asking. |
 | `grounding` | mapping | see below | Local vision model for click targeting (TD-3902). |
 | `accessibility` | mapping | see below | Element-level desktop tools on the accessibility tree (TD-5220). Off by default. |
 | `stop_shortcut` | string | `Ctrl+Alt+Super+Period` | System-wide shortcut that stops computer use on the whole machine, even while TST Desk is in the background (TD-5224): ⌃⌥⌘. on macOS, Ctrl+Alt+Super+. elsewhere. It creates the same stop-file as the title-bar Stop, so every computer-use client halts. It only engages: resume is a click in TST Desk, because an agent can press key combos. Modifiers `Ctrl`, `Alt`/`Option`, `Super`/`Cmd`, `Shift` joined with `+`, then one key (`Period`, `F12`, `KeyS`, …). Empty turns it off. Read at launch. Not available in a Wayland session. |
 | `local_worker_preset` | string | *empty* | After this session has used a `desktop_` or `browser_` tool, the worker *client* uses that named preset's worker tier (loopback URL + optional slug). Brain stays on the active preset. Empty never remaps. The name is a preset key, not a model slug. Lead-turns, `set_tier`, and escalation are unchanged. |
-| `max_prompt_images` | int ≥ -1 | `-1` | How many `image_url` parts a completion may keep; `-1` is unlimited. Oldest images (screenshots, and images `fs_read` returned) are dropped first. `1` matches gateway-model (`--limit-mm-per-prompt image:1`). After a host refuses a request as too big, this cap stays as set: the session instead learns how many bytes of images that host took and fits later requests to it (TD-5456, TD-5480). When a request is over that, every image but the newest two and those the model has not answered yet is made smaller in one step (long side 1280 px, JPEG), so the requests after it send the earlier messages unchanged and the host's prompt cache holds until the room is used up (TD-5556). If that is not enough, those are made smaller as well, and only then are the oldest dropped, never the newest two. It also caps the page images one PDF read returns (at most 5), and `0` makes `fs_read` treat every tier as text-only (TD-5130). |
+| `max_prompt_images` | int ≥ -1 | `-1` | How many `image_url` parts a completion may keep; `-1` is unlimited. Oldest images (screenshots, and images `fs_read` returned) are dropped first. `1` matches gateway-model (`--limit-mm-per-prompt image:1`). A tool's picture of 200 kB and more joins the chat as a JPEG with the same number of pixels (quality 85), when that is smaller, so nothing that was sent has to change later (TD-5595). After a host refuses a request as too big, this cap stays as set: the session instead learns how many bytes of images that host took and fits later requests to it (TD-5456, TD-5480). When a request is over that, every image but the newest two and those the model has not answered yet is made smaller in one step (long side 1280 px, JPEG), so the requests after it send the earlier messages unchanged and the host's prompt cache holds until the room is used up (TD-5556). If that is not enough, those are made smaller as well, and only then are the oldest dropped, never the newest two. It also caps the page images one PDF read returns (at most 5), and `0` makes `fs_read` treat every tier as text-only (TD-5130). |
 
 #### Comparing with DeskDive
 
@@ -1353,8 +1399,8 @@ compare the ways of running a turn.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work (a change without one comes back unrun; ignored twice, one request offers only `task_list`, and if that brings no goal the app writes it from the user's own message and the work goes on; in a chat the model may also answer in words, and the ending then says what did not run, TD-5524; in a chat that has had a goal, the first five replies of a turn that change something run without one, so a small follow-up needs no goal and no list; with `review: basic`, and under `end_check`, a chat is asked for a goal only once), and is asked whether the work meets it, as `goal_check` sets; a change with no todo list yet asks for one, starting with every item the user's message names (such a follow-up at the sixth reply with changes; a turn that changes nothing is not asked, TD-5594, but with `review: basic`, and under `end_check`, the third tool call asks, too); the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between ends it as "Needs you", with the open items named; "continue" goes on with them); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. Whether a round changed something is read from the files, at its start and at its end (TD-5594): what it put in and took out again is no change, and a page built of files in the scratch folder is one. Where nobody can look (the first look takes more than 3 seconds, the disk is full, the file lies outside the project), the round's own calls say it. With `review: punch_list` a job of one item gets no review round: once the item is done and a check passed on the files as they are, its end is compared with the goal, and that is all. When it changed a page, a picture or a document, the model must also have looked at it after the last change, or the review comes. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more; an unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`). `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
-| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item does its own part of the goal, to the goal's quality (what other items still have to do does not count against it), and which check it ran or what falls short (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. An exit code that the command prints last (`npm test; echo "exit=$?"`) is the check's own. After a pipe that is the code of its last command; the first one's, `${PIPESTATUS[0]}`, counts only with bash, since no other shell knows it, and the shell tool runs `/bin/sh`, which on many systems is not bash. A check is a shell command the read-only list does not cover (tests, a build, a script), a browser or desktop tool, or a look: reading, listing or searching with the file tools, or a command of the read-only list that exits 0. After edits to known files the look has to be at one of them or at a folder that holds one (a search that finds nothing, or whose filter leaves the file out, shows none); with no edit since the last check, or after a delegate or a workflow, any look counts. A look never makes up for a check that failed since the last edit, nor for a test or a build that still runs in the background, and it is no check for how the job ends (below). A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note, once for each change; nothing is undone. When the model marks the same item done again (the same text, or the same words in another order) and no change was seen since it was reopened, it stays done, its note keeps what fell short, and the comparison with the goal at the end of the job names it; until that says the goal is met, this job, and a later one that goes on with the same list, ends at best as "Done, not checked". Marked done anew once something has changed, it is asked about again, and a yes settles it too; where only a check was missing, so does a test or a build that passes later. It is not asked about with the items that are marked done after it. A change is an edit after which the files are not as before, a delegate or workflow that took effect, or a check that ended differently than its own last run (the first check counts, and so does the first that fails after others passed). Files in the chat's scratch folder or in a temp folder outside the workspace are none, and a command that does not say which files it changes (`git checkout`, `tar`) counts each time. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone, what its commands changed too, unless the model says why it stays (a file that something else changed as well is left alone and named), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs or the model answers no: then it has said what is missing and may work on it. An edit in the same reply as that not sure still runs: it was written before a check was asked for, and in `per_change` it joins the step that waits. A look that finds nothing, or that a file is not there, lets edits run as well, and so does the item's own check when the app named it and it was run word for word, or, once an edit came back for want of an item's check, any look; none of these is a check for a yes. An item that stays done lets edits run too. In `per_change`, a step answered not sure stays open until its check or the next change, whose batch joins it: the answer after that is for both, and not closer undoes both. A look lets edits run and asks nothing again. Not sure once more, with no change seen since the last not sure (a change as above), leaves the step as it is, and the work goes on; the next question about a step comes with the next change. |
+| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work (a change without one comes back unrun; ignored twice, one request offers only `task_list`, and if that brings no goal the app writes it from the user's own message and the work goes on; in a chat the model may also answer in words, and the ending then says what did not run, TD-5524; in a chat that has had a goal, the first five replies of a turn that change something run without one, so a small follow-up needs no goal and no list; with `review: basic`, and under `end_check`, a chat is asked for a goal only once), and is asked whether the work meets it, as `goal_check` sets; a change with no todo list yet asks for one, starting with every item the user's message names (such a follow-up at the sixth reply with changes; a turn that changes nothing is not asked, TD-5594, but with `review: basic`, and under `end_check`, the third tool call asks, too); the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between ends it as "Needs you", with the open items named; "continue" goes on with them); and when every item is done or blocked, review rounds check each item again until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. Whether a round changed something is read from the files, at its start and at its end (TD-5594): what it put in and took out again is no change, and a page built of files in the scratch folder is one. Where nobody can look (the first look takes more than 3 seconds, the disk is full, the file lies outside the project), the round's own calls say it. With `review: punch_list` a job of one item gets no review round: once the item is done and a check passed on the files as they are, its end is compared with the goal, and that is all. When it changed a page, a picture or a document, the model must also have looked at it after the last change, or the review comes. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more; an unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`). `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
+| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item does its own part of the goal, to the goal's quality (what other items still have to do does not count against it), and which check it ran or what falls short (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). One case is left out (TD-5609): a step that did something the app cannot read (a script, `git push`, a tool of a connected service), edited nothing, ran no test, build or lint, used no browser or desktop tool, and was looked at afterwards is not made old by a report that another step writes: a new document (`.md`, `.rst`, `.adoc`, `.tex`, `.org`) in the project's own folder, where no other of its kind lies besides the likes of `README.md`. What counts as looked at is a file or a folder that was read, a page that was fetched, or a command that says it only asks (`git log`, `./mail --sent`), and not a second script. Any other edit since then, or a script that another step ran, makes it old. The report itself still needs its check. Where the app asks for a check, it names the step's own only when every word of it says that it tests, builds, lints or only looks; a script of the project's own (`./run_tests.sh`) only where the step edited something. A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. An exit code that the command prints last (`npm test; echo "exit=$?"`) is the check's own. After a pipe that is the code of its last command; the first one's, `${PIPESTATUS[0]}`, counts only with bash, since no other shell knows it, and the shell tool runs `/bin/sh`, which on many systems is not bash. A check is a shell command the read-only list does not cover (tests, a build, a script), a browser or desktop tool, or a look: reading, listing or searching with the file tools, or a command of the read-only list that exits 0. After edits to known files the look has to be at one of them or at a folder that holds one (a search that finds nothing, or whose filter leaves the file out, shows none); with no edit since the last check, or after a delegate or a workflow, any look counts. A look never makes up for a check that failed since the last edit, nor for a test or a build that still runs in the background, and it is no check for how the job ends (below). A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note, once for each change; nothing is undone. When the model marks the same item done again (the same text, or the same words in another order) and no change was seen since it was reopened, it stays done, its note keeps what fell short, and the comparison with the goal at the end of the job names it; until that says the goal is met, this job, and a later one that goes on with the same list, ends at best as "Done, not checked". Marked done anew once something has changed, it is asked about again, and a yes settles it too; where only a check was missing, so does a test or a build that passes later. It is not asked about with the items that are marked done after it. A change is an edit after which the files are not as before, a delegate or workflow that took effect, or a check that ended differently than its own last run (the first check counts, and so does the first that fails after others passed). Files in the chat's scratch folder or in a temp folder outside the workspace are none, and a command that does not say which files it changes (`git checkout`, `tar`) counts each time. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone, what its commands changed too, unless the model says why it stays (a file that something else changed as well is left alone and named), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs or the model answers no: then it has said what is missing and may work on it. An edit in the same reply as that not sure still runs: it was written before a check was asked for, and in `per_change` it joins the step that waits. A look that finds nothing, or that a file is not there, lets edits run as well, and so does the item's own check when the app named it and it was run word for word, or, once an edit came back for want of an item's check, any look; none of these is a check for a yes. An item that stays done lets edits run too. In `per_change`, a step answered not sure stays open until its check or the next change, whose batch joins it: the answer after that is for both, and not closer undoes both. A look lets edits run and asks nothing again. Not sure once more, with no change seen since the last not sure (a change as above), leaves the step as it is, and the work goes on; the next question about a step comes with the next change. |
 | `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) starts with the whole when the result is visual (TD-5555): a fresh screenshot of the view a person opens on, compared with the last one, and a todo item for each change that would make it clearly better, surroundings included. After a small change to something that exists it only sees whether that fits the rest. It then re-reads the request and adds any missing item, and checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5502): a round with none is asked once to run its checks or fix what the command found. Reading files alone is no check, and neither is a command that failed, was refused, ran out of time or is still running in the background; one sent to the background counts once `shell_job_output` shows it ended with 0. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
 | `review_rounds` | integer, 0 or more | `5` | Used by `enforcement: enforce`. The most review rounds a turn gets: after that many, the turn ends even when the last round still changed files (TD-5485), and as "Needs you" when an item is still open or blocked, or a test, build, lint or type check that failed has not passed since (TD-5521). Some models keep making small edits round after round, and a round that changes the work otherwise earns another. The same command line run again in a later round is no change, nor is what the round put in and took out again. `0` means no limit. |
 
@@ -1408,10 +1454,9 @@ asked not to.
   same step gets a place of its own on the list, and so does one whose step is finished. What only stands before a
   colon ("Review: prices", "Review: contact page") does not make two steps the same.
 - `Goal: waiting, <what>`: nothing is left to do now, and what is missing comes without you, such as a letter. The
-  job ends in the same way. Nothing in the app wakes the agent for it, so the ending says "Write to me when it is
-  finished."
+  job ends in the same way. Nothing in the app wakes the agent for it, so the card "Waiting" has "Go on now".
 - A blocked step has its reason in `note` and one sentence to you: `ask` says what you are to decide, give or do,
-  `waits_for` what else it waits for. The ending says that sentence, or the reason when there is none.
+  `waits_for` what else it waits for. The card says that sentence.
 - An item that stayed done though it fell short (see `goal_check`) is named in that question with its
   reason. `Goal: met` settles it; without that, the job's ending names it as "Left as done".
 - No such line: the agent is asked for it twice (once in a turn without a list). Then the job ends at
@@ -1474,9 +1519,25 @@ done from here is `blocked`. The last two say why. A step that is still open and
 agent sends its list again stays on it. The end of the turn names what was dropped, and an approved
 plan with no step on the list is named as "Left open" too.
 
+**The card at the end** is a title and at most one plain sentence (TD-5607). The first of these that fits is shown:
+
+| Title | When | The sentence |
+|---|---|---|
+| Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more |
+| Not finished | the goal is not met, a check fails, a file has two versions, a file was never written, or steps are open | what is missing in the agent's words, or one of the app's own, such as "A test still fails, so it may not work." |
+| Waiting | what is missing comes without you (`waits_for`) | what it waits for, with "Go on now", because nothing wakes the agent |
+| Done, not checked | nothing shows that the result is right | why, such as "notes.md was changed after the last test." |
+| Done | a check passed after the last change | none, or "One part was left out." or "An older test still fails." |
+
+A plain answer has no card. A turn that failed, was cut off or was stopped says so as before. The card names no
+step and repeats neither the goal nor a reason of the app's own. All of that is one tap on the title away, in the
+Plan pane: each step with its question and its reason, the checks that failed, the files changed since, and what is
+left from an earlier job. The notice, the alerts, a mail, the row of a scheduled job, the list of chats, the line
+above the message box, a screen reader and `tst run` say the same title and sentence.
+
 **What the end of a turn leads to** depends on whose the steps are that are not done
 (`core/tstd/turn_end.py` has the whole table). Nothing here waits for you: the turn ends, and
-its ending names what is open:
+its card says it, and the Plan pane names what is open:
 
 - Steps the agent put on its list, or took up: it is sent back to them, and the turn ends as
   "Needs you" when it ends again and did nothing in between.
@@ -1502,14 +1563,14 @@ loop:
 
 Which tools go in every request to the model (TD-5483). TST Desk has about 57 builtin tools,
 about 42,000 characters of definitions. Most turns use a few of them, and the rest still cost
-prompt tokens on every call. With the core set on, a request carries only the core tools, TST Desk's own browser tools while
-the browser is there, and `tool_search`; every other tool is named in `tool_search`'s description
+prompt tokens on every call. With the core set on, a request carries only the core tools, the browser tools while
+the agent has a browser, and `tool_search`; every other tool is named in `tool_search`'s description
 with a one-line summary, and the agent loads the ones it needs. One setting picks the behaviour, so one build can compare
 the two.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `wait_for`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `load_skill`, `send_file` and `tool_search`, and the `browser_*` tools whenever TST Desk's own browser is there (the app is running), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`; Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 42 tools (about 35,200 characters, 8,800 tokens) to 15 (about 19,200 characters, 4,800 tokens); in the app with the browser there, from 50 tools (about 37,600 characters, 9,400 tokens) to 23 (about 21,700 characters, 5,400 tokens), and with computer use on as well, from 56 to 23. A model with a window of 32,768 tokens or less finds `send_file` through `tool_search`; there every definition counts. |
+| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `wait_for`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `send_file` and `tool_search`, and the `browser_*` tools whenever the agent has a browser (on macOS the app is running, on Windows and Linux a Chrome, Edge, Chromium or Brave is installed; `browser_check` wherever one is), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`, and the first skill the agent may use loads `load_skill`: before that neither is sent or named (TD-5595). Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 42 tools (about 35,200 characters, 8,800 tokens) to 14 (about 18,700 characters, 4,700 tokens); in the app with the browser there, from 50 tools (about 37,600 characters, 9,400 tokens) to 22 (about 21,100 characters, 5,300 tokens), and with computer use on as well, from 56 to 22. `browser_check` (TD-5591) came later: one tool more in each of these, with about 2,000 characters, 500 tokens. A model with a window of 32,768 tokens or less starts with `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `task_list`, `ask_user` and `tool_search`, whose description names the others, the browser's too, by what they are for; the tools for background commands load when one starts (TD-5595). |
 
 <!-- verify: model -->
 ```yaml
@@ -1676,6 +1737,58 @@ prompt_caching:
 
 Your list replaces the shipped one, so repeat the shipped rules you still
 need.
+
+### `keep_prompt_warm`
+
+A server that keeps a prompt forgets it after some five minutes. A build, an
+approval or a question to you often takes longer, and then the next step reads
+the whole chat again at the full price. For the models listed here TST Desk
+sends the last request again every `seconds` while the turn waits, with room
+for one word of answer (`max_tokens: 1`), and throws the answer away
+(TD-5596):
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `host` | string | *required* | The host name in the tier's address, such as `openrouter.ai`. |
+| `models` | list of name patterns | *required* | The models, by name without the `provider/` prefix, ignoring case. `*` and `?` are wildcards. |
+| `seconds` | float > 0 | `240` | How long after one call the next goes out. Shorter than what the server keeps a prompt for: most say 300 seconds. |
+
+The calls count toward the chat's spend and its spend cap, not toward the cost
+of the turn, and the audit log has each of them with the source `keep`.
+Nothing of them shows in the chat. They go out while a command or another tool
+runs, while an approval or a question waits for you, and while the turn waits
+for its background workers; not between two of your messages, and not for the
+steps of a helper.
+
+They end by themselves:
+
+- when the next one would bring them to what reading the chat once costs more.
+  With the shipped model that is after 28 calls, some 110 minutes;
+- when you press Stop, when the chat's spend cap is reached, when the computer
+  slept, and when the call fails for a while (a rate limit, a server that is
+  down);
+- for that model until TST Desk starts again, when a call found less than half
+  of the chat remembered, was answered with more than 50 tokens or was refused.
+
+A tier is only kept when its `cache_read_price` is above zero and below its
+`input_price`; `prompt_cache: false` turns it off for the tier. When every slot
+of the server is taken (`model_concurrency`), the call waits for none.
+
+The shipped list has the models it was measured with. With Kimi K3.2 Flash on
+OpenRouter 98.6 % of a chat of 17,650 tokens were still remembered after 20
+minutes, and nothing without the calls; one of them cost a 29th of reading the
+chat anew. A server that does not start its five minutes anew when a prompt is
+read gains nothing by it: there the first calls find nothing and end.
+
+<!-- verify: model -->
+```yaml
+keep_prompt_warm:
+  - host: openrouter.ai
+    models: [kimi-k3.2-flash]
+    seconds: 240
+```
+
+Your list replaces the shipped one here too.
 
 ### `vision_models`
 
@@ -2172,7 +2285,7 @@ Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `
 
 The time a run is for is written down before the run begins (TD-5579). When that cannot be saved, as on a full disk, the job does not run and says why once; it runs when there is room again. When TST Desk is killed or cannot save before a run ends, the job goes on to its next time instead of running again, and its card says `cut off`. Quitting TST Desk during a run leaves the job due at the next start.
 
-What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. A text that the done-check sent back says so, and a job whose done-check still fails at the end opens with that (TD-5579). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
+What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. A text that the done-check sent back says so (TD-5579), but not when the done-check still fails at the end: then the card says how the job ended, and the Plan pane why. Above the report stands the sentence of the card that the run ended with, and its title beside or above that (§2 `loop`, TD-5607). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
 
 `tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. When it runs out the command fails with `timeout` and the turn goes on in its chat, unless its model server is failing just then: such a turn is stopped, so that nothing is done after the command gave up. The command does not wait for a model server that is down ("When the model server stays away"). The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 
@@ -3504,7 +3617,7 @@ for a session with the `set_tier` message.
 | `output_price` | float ≥ 0 | *required* | Dollars per **million** completion tokens. |
 | `cache_read_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens served from cache. |
 | `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh fills it in when the host's list has it, or a `prompt_caching` rule knows it and the entry has none (TD-5526). |
-| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. No effect on a model without a rule. |
+| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. `false` also stops the calls of `keep_prompt_warm` (§2). No effect on a model without a rule. |
 | `context_window` | int > 0 | *required* | The compaction budget — see below. For a model added from Ollama, the walkthrough's test writes the window Ollama reports for it. |
 | `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking, or stops inside a tool call, is asked once more with a larger cap, and a larger cap that worked is where the session's later calls to that model start; see "A reply that spends the whole cap thinking" below (TD-5233, TD-5461). |
 | `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |

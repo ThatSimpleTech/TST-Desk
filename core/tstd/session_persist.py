@@ -32,6 +32,7 @@ from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
 from .reply_sides import has_been_asked, show_again, sort_log
 from .store_recovery import keep_damaged, note_kept, set_aside
 from .tools.typed_text import mask_typed_json
+from .turn_card import with_cards
 from .turn_seal import began_before, ends_by_cancel
 from .valid_text import valid_json, valid_json_text
 
@@ -780,11 +781,14 @@ class SessionPersist:
                 "session conversation could not be read",
                 extra={"extra_fields": {"path": str(path / _CONVERSATION), "error": str(e)}},
             )
-            return LoadedSession(events=sort_log(events), conversation=None, unread=True)
-        # An older version's replies hold lines that are for the app (TD-5607). The file stays.
+            shown = with_cards(sort_log(events))
+            return LoadedSession(events=shown, conversation=None, unread=True)
+        # An older version's replies hold lines that are for the app, and its endings have no
+        # card (TD-5607). The file stays.
         goal = has_been_asked(conversation or ())
         show_again(conversation or ())
-        return LoadedSession(events=sort_log(events, goal=goal), conversation=conversation)
+        shown = with_cards(sort_log(events, goal=goal))
+        return LoadedSession(events=shown, conversation=conversation)
 
     def rebuild_conversation(
         self, session_id: str, events: list[DaemonEvent]

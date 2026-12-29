@@ -518,6 +518,10 @@ def wire_messages(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
 CACHE_CONTROL = {"type": "ephemeral"}
 
 
+#: The answer to a call made ``aside`` when its server has no slot free.
+SERVER_BUSY = "server_busy"
+
+
 @dataclass
 class ChatCompletionRequest:
     """A chat completion request to the OpenAI-compatible API."""
@@ -548,6 +552,10 @@ class ChatCompletionRequest:
     # server's slots (TD-5269) and False as it leaves it, so a caller with
     # a time limit of its own can leave the wait out of it (TD-5512).
     on_line: Callable[[bool], None] | None = field(default=None, compare=False, repr=False)
+    # Not sent. True for a call that nobody waits for (TD-5596, keep_warm.py): it stands
+    # in no line for its server's slots but comes back with ``SERVER_BUSY``, and what the
+    # server refuses about it is not learned, since the chat's own calls are made otherwise.
+    aside: bool = False
     # The next request starts with this one's messages, and its model keeps
     # a prompt only when asked to (TD-5526, prompt_caching.py). Off for a
     # one-off call: storing costs more than plain input, and nothing would
@@ -1569,6 +1577,12 @@ class ProviderClient:
         async def _attempt() -> ChatCompletionResponse | ProviderError:
             # One slot for this one exchange (TD-5269): the wait before a
             # retry is spent outside it.
+            if request.aside and self.gate is not None and self.gate.locked():
+                return ProviderError(
+                    code=SERVER_BUSY,
+                    message="Every slot of the model server is taken.",
+                    retryable=True,
+                )
             async with self._slot(request.on_line):
                 return await _exchange()
 
@@ -1579,6 +1593,8 @@ class ProviderClient:
             call = self._open(request, stream=False)
             while True:
                 answer = await _send(call)
+                if request.aside:
+                    return answer
                 if not isinstance(answer, ProviderError):
                     call.accepted()
                     return answer

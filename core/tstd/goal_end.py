@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Literal
 from .held_asks import is_answer
 from .late import late_re as re
 from .protocol import TaskListItem
-from .todo_notes import NOTE_PREFIX
+from .todo_notes import NOTE_PREFIX, unless_twice
 from .verdict import SIGNS
 
 if TYPE_CHECKING:
@@ -331,8 +331,9 @@ def _checks_part(checks: Sequence[LeftCheck]) -> str:
     names = "; ".join(f"`{check.command}` ({check.reason})" for check in checks)
     return (
         f"\nNot passed when the last job ended, and not run since: {names}. Run each now so that "
-        "its own exit code shows. If one still fails and the user's message means that work too, "
-        "fix what it finds; if not, tell the user in one line what does not work."
+        f"its own exit code shows{unless_twice(checks)}. If one still fails and the user's message "
+        "means that work too, fix what it finds; if not, tell the user in one line what does not "
+        "work."
     )
 
 
@@ -603,7 +604,8 @@ def _leaves_nothing(below: Sequence[str]) -> bool:
     return all(_names_nothing(line) or (not headed and _adds_nothing(line)) for line in below)
 
 
-def _unfilled(rest: str) -> bool:
+def is_form(rest: str) -> bool:
+    """Whether *rest* is the form as the agent was given it, with nothing filled in."""
     said = rest.lstrip(" ,")
     return _UNFILLED.fullmatch(said) is not None or _UNFILLED_OLD.search(said) is not None
 
@@ -638,7 +640,7 @@ def read_goal(reply: str) -> GoalSaid | None:
     unless it says that nothing is missing.
     """
     line = _goal_line(reply)
-    if line is None or _unfilled(line["rest"]):
+    if line is None or is_form(line["rest"]):
         return None
     rest = line["rest"]
     if line["not_met"] or line["needs_user"] or line["waiting"]:
@@ -696,7 +698,7 @@ def goal_span(reply: str) -> tuple[int, int, str] | None:
     if line is None:
         return None
     words = ""
-    if line["met"] and not _adds_nothing(line["rest"]) and not _unfilled(line["rest"]):
+    if line["met"] and not _adds_nothing(line["rest"]) and not is_form(line["rest"]):
         if re.match(r"[*_`]*\s*\w", line["rest"]):
             return None  # "Goal: met by Ana in minute 80" is a line of the report
         words = _LEAD.sub("", line["rest"]).strip()

@@ -99,7 +99,8 @@ def test_manifest_install_permission_and_private_readonly_provider() -> None:
     permissions = {p.get(f"{_ANDROID_NS}name") for p in tree.iter("uses-permission")}
     assert "android.permission.REQUEST_INSTALL_PACKAGES" in permissions
     assert not [p for p in permissions if p and p.endswith("_EXTERNAL_STORAGE")]
-    assert list(tree.iter("receiver")) == []
+    # TD-5599: the alerts' own receiver is the only one; the next test looks at it.
+    assert [r.get(f"{_ANDROID_NS}name") for r in tree.iter("receiver")] == [".AlertReceiver"]
     providers = list(tree.iter("provider"))
     assert len(providers) == 1
     provider = providers[0]
@@ -109,14 +110,59 @@ def test_manifest_install_permission_and_private_readonly_provider() -> None:
     assert provider.get(f"{_ANDROID_NS}grantUriPermissions") == "true"
 
 
+def test_manifest_alerts_stay_inside_the_app() -> None:
+    """TD-5599: nobody else can press Approve, and Android's rules for the service are met."""
+    manifest_path = ANDROID / "app" / "src" / "main" / "AndroidManifest.xml"
+    tree = ElementTree.parse(manifest_path)
+    parts = {
+        part.get(f"{_ANDROID_NS}name"): part
+        for kind in ("activity", "service", "receiver", "provider")
+        for part in tree.iter(kind)
+    }
+    outside = {name for name, part in parts.items() if part.get(f"{_ANDROID_NS}exported") == "true"}
+    assert outside == {".MainActivity"}
+    for name in (".AlertService", ".AlertReceiver", ".ApproveActivity"):
+        assert parts[name].get(f"{_ANDROID_NS}process") == ":alerts"
+    assert parts[".AlertService"].get(f"{_ANDROID_NS}foregroundServiceType") == "connectedDevice"
+    permissions = {p.get(f"{_ANDROID_NS}name") for p in tree.iter("uses-permission")}
+    # Without the second one Android ends an app that starts a connectedDevice service.
+    assert {
+        "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+        "android.permission.CHANGE_NETWORK_STATE",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+    } <= permissions
+    heard = {a.get(f"{_ANDROID_NS}name") for a in parts[".AlertReceiver"].iter("action")}
+    assert heard == {
+        "android.intent.action.BOOT_COMPLETED",
+        "android.intent.action.MY_PACKAGE_REPLACED",
+    }
+
+
+def test_the_web_view_sends_no_usage_numbers() -> None:
+    manifest_path = ANDROID / "app" / "src" / "main" / "AndroidManifest.xml"
+    meta = {
+        m.get(f"{_ANDROID_NS}name"): m.get(f"{_ANDROID_NS}value")
+        for m in ElementTree.parse(manifest_path).iter("meta-data")
+    }
+    assert meta["android.webkit.WebView.MetricsOptOut"] == "true"
+
+
 def test_page_callbacks_include_file_and_key_callbacks() -> None:
     source = (PKG / "PairLink.kt").read_text(encoding="utf-8")
     assert 'const val FILE_CALLBACK = "__tstDeskOnFile"' in source
     assert 'const val FILES_KEY_CALLBACK = "__tstDeskOnFilesKey"' in source
     callbacks = re.search(r"PAGE_CALLBACKS = setOf\(([^)]*)\)", source)
     assert callbacks is not None
-    names = {name.strip() for name in callbacks.group(1).split(",")}
-    assert names == {"SCAN_CALLBACK", "PAIR_LINK_CALLBACK", "FILE_CALLBACK", "FILES_KEY_CALLBACK"}
+    names = {name.strip() for name in callbacks.group(1).split(",") if name.strip()}
+    assert names == {
+        "SCAN_CALLBACK",
+        "PAIR_LINK_CALLBACK",
+        "FILE_CALLBACK",
+        "FILES_KEY_CALLBACK",
+        "ALERTS_CALLBACK",
+        "OPEN_CHAT_CALLBACK",
+    }
 
 
 def test_version_0_2_5_code_16() -> None:

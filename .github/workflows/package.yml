@@ -142,6 +142,10 @@ jobs:
           for i in $(seq 1 100); do [ -f "$DATA2/port.json" ] && break; sleep 0.1; done
           kill $PID2 || true
           test -f "$DATA2/port.json"
+          # TD-5591: the packed engine opens a page in the runner's own Chrome.
+          LOOK=$(mktemp -d)
+          "$SIDECAR" --page-check "$LOOK" || { cat "$LOOK/page-check.json"; exit 1; }
+          cat "$LOOK/page-check.json"
           # TD-5228: the pinned agent-desktop CLI and its helper sit beside
           # tstd, signed along with the app (ad-hoc here, run-tauri.mjs), and
           # the CLI runs from there. Signing changes the bytes, so the release
@@ -170,6 +174,10 @@ jobs:
           for i in $(seq 1 100); do [ -f "$DATA/port.json" ] && break; sleep 0.1; done
           kill $PID || true
           test -f "$DATA/port.json"
+          # TD-5591: the packed engine opens a page in the runner's own Chrome.
+          LOOK=$(mktemp -d)
+          "$PWD/$BIN" --page-check "$LOOK" || { cat "$LOOK/page-check.json"; exit 1; }
+          cat "$LOOK/page-check.json"
           # TD-5221: the pinned agent-desktop CLI and its helper sit beside
           # tstd, the CLI's digest is the daemon's pin, and it runs from there.
           test -x extracted/usr/bin/agent-desktop-linux-clipboard-owner
@@ -365,6 +373,11 @@ jobs:
           while (-not (Test-Path (Join-Path $data2 "port.json")) -and (Get-Date) -lt $deadline2) { Start-Sleep -Milliseconds 100 }
           Stop-Process -Id $proc2.Id -Force -ErrorAction SilentlyContinue
           if (-not (Test-Path (Join-Path $data2 "port.json"))) { throw "sidecar did not serve with no Python on PATH" }
+          # TD-5591: the packed engine opens a page in the runner's own Chrome.
+          $look = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))
+          $run = Start-Process $sidecar.FullName -ArgumentList "--page-check `"$look`"" -PassThru -Wait
+          Get-Content (Join-Path $look "page-check.json")
+          if ($run.ExitCode -ne 0) { throw "the packed engine could not look at a page" }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

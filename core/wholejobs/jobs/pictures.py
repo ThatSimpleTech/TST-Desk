@@ -27,7 +27,9 @@ def data_url(png: bytes) -> str:
 
 def pictures(request: Request) -> list[str]:
     """The pictures a request shows the model."""
-    parts = [p for m in request.messages if isinstance(m["content"], list) for p in m["content"]]
+    parts = [
+        p for m in request.messages if isinstance(m.get("content"), list) for p in m["content"]
+    ]
     return [p["image_url"]["url"] for p in parts if p["type"] == "image_url"]
 
 

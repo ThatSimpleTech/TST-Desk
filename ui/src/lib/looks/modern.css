@@ -606,12 +606,12 @@
 	color: var(--color-ink);
 }
 
-/* Done and stopped are the resting state: the word is enough. */
-:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) {
+/* Done, stopped and waiting for something else are at rest: the word is enough. */
+:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"], [data-state~="waits"]) {
 	color: var(--color-ink-muted);
 }
 
-:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) [data-part~="facts-dot"] {
+:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"], [data-state~="waits"]) [data-part~="facts-dot"] {
 	display: none;
 }
 
@@ -853,7 +853,7 @@
 	line-height: 16px;
 }
 
-:root[data-look="modern"] [data-part~="rail-row"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"], [data-state~="failed"], [data-state~="cut_off"], [data-state~="working"]) [data-part~="rail-row-state"] {
+:root[data-look="modern"] [data-part~="rail-row"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"], [data-state~="failed"], [data-state~="cut_off"], [data-state~="not_finished"], [data-state~="waits"], [data-state~="working"]) [data-part~="rail-row-state"] {
 	color: var(--color-ink);
 }
 
@@ -2068,7 +2068,7 @@
 	   the word "grok" where the model's name follows. */
 	:root[data-look="modern"] [data-part~="foot"][data-state~="no-bar"] [data-part~="screen-stop-reason"],
 	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] [data-part~="facts-chip"]:has(+ [data-part~="facts-chip"]),
-	:root[data-look="modern"] [data-part~="foot"][data-state~="no-done"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) {
+	:root[data-look="modern"] [data-part~="foot"][data-state~="no-done"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"], [data-state~="waits"]) {
 		position: absolute;
 		width: 1px;
 		height: 1px;
@@ -2092,7 +2092,7 @@
 		justify-content: flex-start;
 	}
 
-	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] > [data-part~="facts"] > :is([data-part~="facts-status"]:not([data-state~="done"], [data-state~="stopped"]), [data-part~="reading-stop"], [data-part~="facts-chip"] + [data-part~="facts-chip"]) {
+	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] > [data-part~="facts"] > :is([data-part~="facts-status"]:not([data-state~="done"], [data-state~="stopped"], [data-state~="waits"]), [data-part~="reading-stop"], [data-part~="facts-chip"] + [data-part~="facts-chip"]) {
 		flex: 0 1 auto;
 		min-width: 2.5rem;
 	}
@@ -2345,10 +2345,10 @@
 	}
 
 	/* The marks: what waits for the person, and what went wrong. */
-	:root[data-look="modern"] [data-part~="dot"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"], [data-state~="failed"], [data-state~="cut_off"]),
+	:root[data-look="modern"] [data-part~="dot"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"], [data-state~="failed"], [data-state~="cut_off"], [data-state~="not_finished"]),
 	:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="waiting"], [data-state~="failed"], [data-state~="cut_off"]) [data-part~="facts-dot"],
 	:root[data-look="modern"] [data-part~="banner-dot"],
-	:root[data-look="modern"] :is([data-part~="turn-ending"][data-state~="needs_you"], [data-part~="code-page-needs"], [data-part~="charter-confirm"], [data-part~="connect-offer"], [data-part~="scheduled-card-run"][data-state~="needs-you"], [data-part~="scheduled-history-when"][data-state~="needs-you"])::before {
+	:root[data-look="modern"] :is([data-part~="turn-ending"]:is([data-state~="needs_you"], [data-state~="not_finished"]), [data-part~="code-page-needs"], [data-part~="charter-confirm"], [data-part~="connect-offer"], [data-part~="scheduled-card-run"][data-state~="needs-you"], [data-part~="scheduled-history-when"][data-state~="needs-you"])::before {
 		background: CanvasText !important;
 		box-shadow: none;
 		forced-color-adjust: none;

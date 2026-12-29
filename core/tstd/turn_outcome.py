@@ -6,6 +6,9 @@ thing the person sees. The loop already knows better, so the turn's end says
 which of the three it was, and lists what is left with its reason. It is a
 report, made once the turn is over: it stops nothing and sends nothing back.
 
+The next job reads the list, and so does the panel. What a person is told of it is
+the card made from it (``turn_card.py``, TD-5607).
+
 Only a job has an outcome: a turn that wrote a file or set out to, worked from a
 list, or was judged by a done-check. A question and its answer have none, and
 neither do plan mode, unattended steps and helpers, which have their own ends.
@@ -13,13 +16,13 @@ neither do plan mode, unattended steps and helpers, which have their own ends.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from .goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY
-from .protocol import TaskListItem, TurnComplete, TurnNeed, TurnOutcome
+from .protocol import TaskListItem, TurnNeed, TurnOutcome
 from .unmerged import UNMERGED
 from .work_checks import named_files, shown_file
 
@@ -32,30 +35,6 @@ if TYPE_CHECKING:
 #: What a need shows of a done-check's item, or of what a reply named as missing.
 NEED_TEXT_CHARS = 200
 _REASON_CHARS = 500
-# How many a one-line text names before it counts the rest; the chat lists all.
-_LINE_NEEDS = 5
-
-#: Heads what an earlier job left, after this one's own ending.
-FROM_BEFORE = ". From before: "
-
-_TITLES = {
-    "checked": "Done and checked",
-    "unchecked": "Done, not checked",
-    "needs_you": "Needs you",
-}
-_NEED_WORDS = {
-    "goal": "no goal",
-    "blocked": "blocked",
-    "open": "not done",
-    "check": "check still fails",
-    "unsettled": "has not passed",
-    "short": "left as done",
-    "dropped": "dropped",
-    "left": "left open",
-    "unclear": "not clear",
-    "changed": "files changed after the last check passed",
-    "ask": "waits for your answer",
-}
 #: Needs that wait for nobody: they are named, and never make it "Needs you".
 NAMED_ONLY = frozenset({"dropped", "left", "unclear"})
 #: Those that are commands: the rest of what an earlier job left is work.
@@ -323,73 +302,9 @@ def _left(kind: Literal["check", "unsettled"], checks: Iterable[LeftCheck]) -> l
     return [TurnNeed(kind=kind, text=check.command, reason=check.reason) for check in checks]
 
 
-def outcome_title(outcome: str | None) -> str | None:
-    """How a job ended, in its title alone. None for a turn that was no job."""
-    return _TITLES.get(outcome or "")
-
-
 def waits_for_answer(ending: TurnEnding | None, need: TurnNeed | None) -> TurnEnding | None:
     """*ending* of a turn that leaves *need*, what the chat held for the end (TD-5593)."""
     if need is None:
         return ending
     before = ending.before if ending is not None else []
     return TurnEnding("needs_you", [need, *(ending.needs if ending is not None else [])], before)
-
-
-def ending_line(
-    outcome: str | None,
-    needs: Iterable[Mapping[str, Any]],
-    before: Iterable[Mapping[str, Any]] = (),
-    not_run: str | None = None,
-) -> str | None:
-    """The ending in one line of plain text, for an alert, a receipt and the command line.
-
-    *needs*, *before* and *not_run* are the event's as JSON has them, which is
-    what a client reads.
-    """
-    title = outcome_title(outcome)
-    if title is None:
-        return not_run
-    # What failed goes first, so that the cut never takes it. That the agent did not
-    # answer is in the chat: here "not checked" says enough, unless there is a reason.
-    told = [need for need in needs if need.get("text") != NO_ANSWER or need.get("reason")]
-    left = _in_one_line([_need_line(need) for need in sorted(told, key=_no_failure)])
-    line = f"{title}: {left}" if left else title
-    old = _in_one_line([_before_line(need) for need in sorted(before, key=_no_failure)])
-    line = f"{line}{FROM_BEFORE}{old}." if old else line
-    return f"{line.rstrip('.')}. {not_run}" if not_run else line
-
-
-def _in_one_line(lines: list[str]) -> str:
-    more = len(lines) - _LINE_NEEDS
-    return "; ".join([*lines[:_LINE_NEEDS], *([f"and {more} more"] if more > 0 else [])])
-
-
-def _no_failure(need: Mapping[str, Any]) -> bool:
-    """False for a check that ran to its end and failed."""
-    failed = str(need.get("reason") or "").startswith("exited with")
-    return need.get("kind") != "check" and not (need.get("kind") == "unsettled" and failed)
-
-
-def _need_line(need: Mapping[str, Any]) -> str:
-    words = _NEED_WORDS.get(str(need.get("kind")), "left")
-    return f"{words}: {need.get('text')}{_in_brackets(need)}"
-
-
-def _before_line(need: Mapping[str, Any]) -> str:
-    kind = need.get("kind")
-    how = "has not passed" if kind in CHECKS else "is still open"
-    how = "is blocked" if kind == "blocked" else how
-    return f"{need.get('text')} {how}{_in_brackets(need)}"
-
-
-def _in_brackets(need: Mapping[str, Any]) -> str:
-    # A check's report can run over many lines; the last says how it ended.
-    reason = str(need.get("reason") or "").strip().rpartition("\n")[2]
-    return f" ({reason})" if reason else ""
-
-
-def ending_of(event: TurnComplete) -> str | None:
-    """:func:`ending_line` for the event itself."""
-    needs, before = ([need.model_dump() for need in left] for left in (event.needs, event.before))
-    return ending_line(event.outcome, needs, before, event.not_run)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -81,6 +82,10 @@ class Tool:
             arguments (``browser_navigate`` to a ``file:`` address,
             TD-5471). Classified and guarded as a file tool's read of that
             path, whatever ``mutates`` says; ``None`` when it reads none.
+        paths_in: The arguments with every relative path that ``read_path``
+            goes by joined to the workspace, as ``path_fields`` are
+            (``browser_check``, whose ``open`` may also be an address,
+            TD-5591).
     """
 
     name: str
@@ -106,6 +111,7 @@ class Tool:
     # TD-5123: the user marked this MCP tool read-only in config.
     read_only: bool = False
     read_path: Callable[[Mapping[str, Any]], str | None] | None = None
+    paths_in: Callable[[Mapping[str, Any], Path], dict[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         """Validate basic invariants."""

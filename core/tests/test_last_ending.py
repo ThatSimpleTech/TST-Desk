@@ -22,7 +22,7 @@ from tests.test_ending_table import BUILD, LINT, PIPED, TEST, project
 from tstd.mock import Script
 from tstd.protocol import DaemonEvent, TodoLoop, ToolCall, ToolResult, TurnComplete, UserTurn
 from tstd.todo_loop import FREE_CHANGES
-from tstd.turn_outcome import ending_of
+from tstd.turn_card import card_line_of
 
 __all__ = ["project", "told"]
 PAGE = "Build the shop page with the prices of all our cakes."
@@ -264,9 +264,7 @@ async def test_another_job_names_it_once_and_apart(
     ended = await chat.send(NEXT_JOB, *_next(goal=goal))
     left = [("unsettled", check)]
     assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], left)
-    assert ending_of(ended) == (
-        f"Done and checked. From before: {check} has not passed (exited with code 1)."
-    )
+    assert card_line_of(ended) == "Done: An older test still fails."
     assert _rounds(chat) == 1
     third = _next(goal=goal, path="hours.py")
     ended = await chat.send("Then add our opening hours to the footer.", *third)

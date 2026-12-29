@@ -191,8 +191,10 @@ async def test_drift_twice_in_a_row_stops_and_notifies(tmp_path: Path) -> None:
     assert session.autonomy_stop_reason == DRIFT_STOP
     assert should_notify(session.autonomy_stop_reason)
     assert _queued(session) == 2
-    assert notified
-    assert any(DRIFT_STOP in item or "breaker:" in item for item in notified)
+    # The message says that the run waits, as the window's card does, and names no breaker.
+    (text,) = notified
+    assert text.startswith("Autonomy stopped: The run is waiting for you\n")
+    assert "breaker" not in text
 
 
 # ── Clean check resets the streak ────────────────────────────────────────

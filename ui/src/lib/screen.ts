@@ -10,6 +10,7 @@ export const BROWSER_TOOLS = new Set([
 	"browser_scroll",
 	"browser_screenshot",
 	"browser_wait",
+	"browser_check",
 ]);
 
 export const DESKTOP_TOOLS = new Set([
@@ -32,8 +33,9 @@ export function isCuTool(name: string): boolean {
 	return BROWSER_TOOLS.has(name) || DESKTOP_TOOLS.has(name);
 }
 
-/** Capture cannot actuate — Design may stay on during a screenshot. */
-const CU_CAPTURE = new Set(["browser_screenshot", "desktop_screenshot"]);
+/** Capture cannot actuate — Design may stay on during a screenshot. A page check clicks, but
+ *  only in a page of the agent's own, out of sight (TD-5591). */
+const CU_CAPTURE = new Set(["browser_screenshot", "desktop_screenshot", "browser_check"]);
 
 export function isActuatingCuTool(name: string): boolean {
 	return isCuTool(name) && !CU_CAPTURE.has(name);

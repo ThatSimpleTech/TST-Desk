@@ -7,6 +7,7 @@ the file tools' folder rules govern (the owner's second guardrail).
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections.abc import Mapping
@@ -15,6 +16,8 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 _DRIVE = re.compile(r"[A-Za-z]:[\\/]")
+#: ``localhost:3000/shop``: a server on this computer, though no ``http://`` stands before it.
+LOCAL_SERVER = re.compile(r"(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)")
 
 
 def local_address(url: str, *, windows: bool = sys.platform == "win32") -> str:
@@ -28,6 +31,15 @@ def local_address(url: str, *, windows: bool = sys.platform == "win32") -> str:
         return url
     path = Path(url).expanduser()
     return path.as_uri() if path.is_absolute() else url
+
+
+def in_folder(asked: str, folder: str | Path, *, windows: bool = sys.platform == "win32") -> str:
+    """*asked* as given, except a path like ``dist/index.html``, which is one below *folder*."""
+    asked = asked.strip()
+    whole = local_address(asked, windows=windows) != asked or asked.startswith(("//", "\\\\"))
+    if not asked or whole or LOCAL_SERVER.match(asked) or urlsplit(asked).scheme:
+        return asked
+    return os.path.join(folder, asked)
 
 
 def local_file(url: str, *, windows: bool = sys.platform == "win32") -> str | None:

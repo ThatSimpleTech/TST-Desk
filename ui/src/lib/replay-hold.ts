@@ -167,7 +167,7 @@ export function createReplayHold(deps: ReplayHoldDeps): ReplayHold {
 
     take(event) {
       if (event.type === "error" && event.code === "session_not_found") {
-        // It names no chat. If it was the one being opened, nothing comes.
+        // An older engine names no chat. If it was the one being opened, nothing comes.
         for (const [id, hold] of holds) if (hold.events.length === 0) show(id, hold, "late");
         return false;
       }

@@ -1917,7 +1917,7 @@
 
 /* ---- What a turn ends with ---- */
 
-:root[data-look="retro"] [data-part~="turn-ending"][data-state~="needs_you"] {
+:root[data-look="retro"] [data-part~="turn-ending"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="not_finished"]) {
 	border: 0;
 	background: var(--color-lifted);
 	box-shadow: var(--retro-raised-thin);

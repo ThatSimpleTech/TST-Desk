@@ -108,6 +108,7 @@ from dataclasses import astuple, replace
 from hashlib import sha256
 from itertools import groupby
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from .branch_log import branch_events
@@ -214,6 +215,7 @@ from .todo_notes import (
     ADVICE_OPEN_QUESTION,
     ADVICE_QUESTION,
     ADVICE_RUN,
+    CARRY_ON_FROM,
     CHANGED_SINCE_PASS,
     CHECK_NOT_RUN,
     CHECK_SAYS_NOTHING,
@@ -226,6 +228,8 @@ from .todo_notes import (
     REVIEW_TEXTS,
     checks_left_text,
     left_before_text,
+    unless_twice,
+    with_page_check,
 )
 from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
@@ -233,10 +237,10 @@ from .turn_end import Left, Move, Reply, Turn, left_on, met_closes, next_move
 from .turn_retry import calls_of_last_turn, last_turn
 from .unmerged import UnmergedFiles
 from .work_checks import (
-    ACTS_ON_SCREEN,
     EDIT_TOOLS,
     GATE_CODE,
     ShellChecks,
+    acts_on_screen,
     changes_the_work,
     is_change,
     is_check,
@@ -364,9 +368,13 @@ def _advised(note: str, advice: str, closing: str = "") -> str:
 
 
 def sent_back_text(
-    items: Sequence[TaskListItem], older: Container[str] = (), advice: str = ""
+    items: Sequence[TaskListItem],
+    older: Container[str] = (),
+    advice: str = "",
+    begun: Mapping[str, str] = MappingProxyType({}),
 ) -> str:
-    """The note that sends the model back to the next open item, none of *older*."""
+    """The note that sends the model back to the next open item, none of *older*. One of
+    *begun* already did something: see :func:`tstd.task_list.pinned_text`."""
     opened = open_items(items, older)
     numbers = ", ".join(str(n) for n, _ in opened)
     count = len(opened)
@@ -375,14 +383,16 @@ def sent_back_text(
         f"still open ({numbers})."
     )
     found = next_open(items, older)
+    carry_on = "Carry on with it."
     if found is not None:
         n, item = found
         text += f" Next: {n}. {item.content}"
-        if item.check:
-            text += f" (check: {item.check})"
+        if check := begun.get(item.content, item.check):
+            text += f" (check: {check})"
         text += "."
+        carry_on = CARRY_ON_FROM if item.content in begun else carry_on
     text += (
-        " Carry on with it. If an item cannot be done from here, mark it blocked with the "
+        f" {carry_on} If an item cannot be done from here, mark it blocked with the "
         "reason in note; waiting for a go-ahead you already have is not a reason. If it is no "
         "longer wanted, or another item covers it, mark it dropped with the reason in note."
     )
@@ -473,7 +483,10 @@ def _with_list(
         review_round = loop.review_round if isinstance(loop, TurnTodoLoop) else 0
         tail = "It is not being worked while plan mode is on." if planning else None
         older = loop.older if isinstance(loop, TurnTodoLoop) else frozenset()
-        text = pinned_text(items, review_round, session.work_goal, tail=tail, older=older)
+        begun = steps.begun() if steps is not None else {}
+        text = pinned_text(
+            items, review_round, session.work_goal, tail=tail, older=older, begun=begun
+        )
     else:
         text = ""
     left = loop.left_before() if isinstance(loop, TurnTodoLoop) else None
@@ -1340,7 +1353,7 @@ class TurnTodoLoop:
         if self.compares and self.had_goal and self.change_replies <= FREE_CHANGES:
             return
         self.list_asked = True
-        ask = self.texts.list_ask
+        ask = with_page_check(self.texts.list_ask, self.session.page_checks)
         await self._note(messages, f"{ask} {OLDER_STAY}" if self.older_open() else ask)
         await self._event("list_asked")
 
@@ -1349,7 +1362,8 @@ class TurnTodoLoop:
         self.tool_calls += len(ran)
         self.work_calls += sum(name != "task_list" for name, _, _ in ran)
         self.acted_on_screen = self.acted_on_screen or any(
-            name in ACTS_ON_SCREEN and took_effect(result) for name, _, result in ran
+            acts_on_screen(name, arguments) and took_effect(result)
+            for name, arguments, result in ran
         )
         changes = [run for run in ran if is_change(run[0], run[1], root)]
         self.changed = self.changed or any(took_effect(result) for _, _, result in changes)
@@ -2009,7 +2023,10 @@ class TurnTodoLoop:
             return ""
         await self._event("advice_given", model=adviser.model, advice=advice)
         failing = self._failing()
-        again = ADVICE_RUN.format(command=failing[-1].command) if failing else ADVICE_CHECK
+        again = ADVICE_CHECK
+        if failing:
+            left = failing[-1]
+            again = ADVICE_RUN.format(command=left.command, unless=unless_twice([left]))
         return note.format(model=adviser.model, advice=advice, check=again)
 
     def _blocked(self) -> bool:
@@ -2191,7 +2208,7 @@ class TurnTodoLoop:
         if await self._helped(messages):
             return True
         await self._put_needs(said, more=not self._blocked())
-        await self._record("needs_user", said.what)
+        await self._record("needs_user", said.what, waits=said.waits)
         return False
 
     async def _not_met(self, messages: list[ChatMessage], what: str) -> TodoEnd:
@@ -2318,8 +2335,11 @@ class TurnTodoLoop:
         await set_task_list(session, items, goal)
         return next(n for n, item in enumerate(items, 1) if item.content == content), content
 
-    async def _record(self, answer: GoalAnswer, reason: str | None, *, named: bool = False) -> None:
-        """Log the comparison's *answer*. *named*: the ending names each part of *reason*."""
+    async def _record(
+        self, answer: GoalAnswer, reason: str | None, *, named: bool = False, waits: bool = False
+    ) -> None:
+        """Log the comparison's *answer*. *named*: the ending names each part of *reason*.
+        *waits*: *reason* comes without the user."""
         self.goal_answer, self.reason_named = answer, named
         # A note named what the job this turn goes on with left; it says nothing of others'.
         mine = self.unclear is not None
@@ -2334,6 +2354,7 @@ class TurnTodoLoop:
                 answer=answer,
                 reason=reason or None,
                 left=left,
+                waits=waits,
                 seq=1,
             )
         )
@@ -2377,7 +2398,9 @@ class TurnTodoLoop:
         self.sent_back = True
         self.calls_since_end = 0
         older = self._older | self._let_go
-        await self._note(messages, sent_back_text(self.session.task_list, older, advice))
+        steps = self.session.goal_steps
+        begun = steps.begun() if steps is not None else {}
+        await self._note(messages, sent_back_text(self.session.task_list, older, advice, begun))
         await self._event("sent_back")
         self._question = None  # the agent has work to do
 

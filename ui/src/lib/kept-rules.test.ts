@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
 	sent: [] as ClientMessageUnion[],
 }));
 
-vi.mock("./connection-status.svelte.js", () => ({
+vi.mock("./connection-status.svelte.js", async (original) => ({
+	...(await original<typeof import("./connection-status.svelte.js")>()),
 	onEvent: (handler: (e: DaemonEventUnion) => void) => {
 		mocks.handlers.push(handler);
 		return () => {

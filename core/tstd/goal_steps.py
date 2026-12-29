@@ -113,7 +113,9 @@ from .late import jsonschema
 from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage, ToolDefinition
+from .run_again import may_run_again
 from .sent_back import SentBack, asks_the_person, last_turn_left_calls_unrun
+from .step_actions import StepActions
 from .step_back import step_back
 from .step_checks import LOOKS, SHOWED_NOTHING, StepChecks
 from .task_list import (
@@ -127,7 +129,7 @@ from .task_list import (
     set_task_list,
 )
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
-from .todo_notes import PUNCH_CHECK_GUIDE
+from .todo_notes import NOT_TWICE, PUNCH_CHECK_GUIDE, with_page_check
 from .tools.task_list import TASK_LIST_TOOL
 from .verdict import NOT_FAILED_TO, SIGNS
 from .work_checks import EDIT_TOOLS, NOT_ENDED, is_change, took_effect
@@ -188,19 +190,19 @@ UNDONE = (
 )
 
 CHECK_FIRST = (
-    NOTE_PREFIX + " Not run: you answered not sure, so run the check first{check}, before any "
+    NOTE_PREFIX + " Not run: you answered not sure, so check the result first{check}, before any "
     "more edits."
 )
 
-#: Per item (TD-5481): what a "yes" rests on.
+#: Per item (TD-5481): what a "yes" rests on. Each only looks at the result: a step that
+#: sent the letters is not to run again (TD-5609).
 CHECK_KINDS = (
-    "a command such as the tests, a build or the app; a screenshot, the better check for a "
-    "page; or a look at what you edited: read, search or list it"
+    "tests, a build or the app; a screenshot of a page; or read, search or list what you edited"
 )
 
 #: Per item: an edit while a "yes" with no check behind it waits for one.
 NO_CHECK_YET = (
-    NOTE_PREFIX + " Not run: no check has run since your last edit. Run the check first{check}, "
+    NOTE_PREFIX + " Not run: no check has run since your last edit. Check the result first{check}, "
     "before any more edits."
 )
 
@@ -265,8 +267,8 @@ def item_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
 def item_check_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
     """Per item (TD-5481): the one question for items marked done."""
     return (
-        f"{_marked_done(goal, items)} A yes needs a check that passed after your last edit; a no "
-        f"or not sure reopens it. {_NEXT_LINE}{_SAY_CHECK}"
+        f"{_marked_done(goal, items)} A yes needs a check that passed after your last edit and "
+        f"does nothing twice; a no or not sure reopens it. {_NEXT_LINE}{_SAY_CHECK}"
     )
 
 
@@ -355,21 +357,27 @@ def read_answer(text: str, scope: Scope) -> tuple[GoalAnswer, str, bool] | None:
 _REQUEST_REFUSED = frozenset({400, 422})
 
 
-def _yes_needs(run: str, shortfall: str | None) -> str:
-    """What a "yes" with no passed check behind it is told; *run* names the check."""
+def _yes_needs(run: str, shortfall: str | None, files: str | None, *, again: bool) -> str:
+    """What a "yes" with no passed check behind it is told (TD-5609). *run* is the item's
+    check when it changes nothing, else "", *files* are the edited ones, and *again*: the
+    last check was a test or a build, which may run once more."""
+    look = f"with something that changes nothing ({CHECK_KINDS}); {NOT_TWICE}."
     if shortfall is None:
-        return (
-            f" Yes needs a check run after your last edit, and none ran ({CHECK_KINDS}). "
-            f"Run {run} now."
-        )
+        edit = f"your last edit ({files})" if files else "your last edit"
+        now = f"Run its check ({run}) now." if run else f"Check the result now {look}"
+        return f" Yes needs a check after {edit}, and none ran. {now}"
     text = f" Yes needs a check that passes after your last edit, and the last one {shortfall}. "
     if shortfall == NOT_ENDED:
-        return text + "Wait for its end with wait_for, or run it again."
+        or_else = ", or run it again" if again else f", but {NOT_TWICE}"
+        return f"{text}Wait for its end with wait_for{or_else}."
     if shortfall == SHOWED_NOTHING:
-        return text + f"Look at what you changed, or run another check ({CHECK_KINDS})."
+        return f"{text}Look at what you changed, or check it {look}"
+    then = f"run a check of the result that passes and changes nothing; {NOT_TWICE}"
+    if again:
+        then = f"run {f'its check ({run})' if run else 'it'} again"
     return (
-        text + f"Fix what it found, then run {run} again. If it cannot pass, mark the item "
-        "blocked with the reason in note."
+        f"{text}Fix what it found, then {then}. If it cannot pass, mark the item blocked with "
+        "the reason in note."
     )
 
 
@@ -467,7 +475,8 @@ class TurnGoalSteps:
         """*retry*: it is a failed turn, tried again. *place* is where a restart cut the turn off
         while it waited, as :meth:`TurnTodoLoop.place` has it."""
         self.session = session
-        self._no_goal = NO_GOAL if review == "basic" else PUNCH_NO_GOAL
+        no_goal = NO_GOAL if review == "basic" else PUNCH_NO_GOAL
+        self._no_goal = with_page_check(no_goal, session.page_checks)
         self.turn_id = turn_id
         self.gate = mode in ("enforce", "end_check")
         self.asks_steps = mode == "enforce"
@@ -521,6 +530,8 @@ class TurnGoalSteps:
         # A "yes" per item needs a check that passed after the last edit.
         self._loop = session.todo_loop
         self._checks = StepChecks(session, self._loop.work.files if self._loop else None)
+        # What each step did itself: another step's file does not make it old (TD-5609).
+        self._actions = StepActions()
         # Items by their text: how much had changed when each was reopened, and
         # what the ones left as done since then fall short in.
         self._reopened_at: dict[str, int] = {}
@@ -583,6 +594,7 @@ class TurnGoalSteps:
         files.edited |= failed._checks.files.edited
         self._checks = failed._checks
         self._checks.files = files
+        self._actions = failed._actions
         self._reopened_at = dict(failed._reopened_at)
         self._short = dict(failed._short)
         self._said_no = list(failed._said_no)
@@ -604,6 +616,7 @@ class TurnGoalSteps:
             "short": {name: list(short) for name, short in self._short.items()},
             "carried": sorted(self._carried),
             "checks": self._checks.place(),
+            "actions": self._actions.place(),
             "sent_back": self.sent_back.place(),
         }
 
@@ -627,6 +640,7 @@ class TurnGoalSteps:
         self._short = {name: ShortStep(*short) for name, short in place.get("short", {}).items()}
         self._carried = frozenset(place.get("carried", ()))
         self._checks.stand_at(place.get("checks", {}))
+        self._actions.stand_at(place.get("actions", {}))
         self.sent_back = SentBack.at(place.get("sent_back", {}))
         if midway := place.get("midway"):
             for name in _MIDWAY:
@@ -680,6 +694,7 @@ class TurnGoalSteps:
 
     def renamed(self, old: str, new: str) -> None:
         """The list knows *new* as the step it had as *old*: what is known of it goes along."""
+        self._actions.renamed(old, new)
         if old in self._reopened_at:
             self._reopened_at[new] = self._reopened_at.pop(old)
         if old in self._short:
@@ -810,7 +825,7 @@ class TurnGoalSteps:
         """The pending question, worded for its scope."""
         goal = self.session.work_goal
         if self.pending == "item":
-            if self.per_change:
+            if self.per_change or self._standing(self.pending_items) == self.pending_items:
                 return item_question(goal, self.pending_items)
             return item_check_question(goal, self.pending_items)
         return step_question(goal)
@@ -998,6 +1013,7 @@ class TurnGoalSteps:
         # A check ends the wait for one; a look at the work is one here.
         if self._checks.track(ran, root) or self._ran_as_told(ran):
             self.needs_check = self._items_wait = False
+        self._actions.track(ran, self._before, self.session.task_list, root, self._checks.files)
         self._told_again = self._told_again or self._held_back
         if any(is_change(name, arguments, root) for name, arguments, _ in ran):
             self._never_ran = ""
@@ -1115,7 +1131,7 @@ class TurnGoalSteps:
             self.acted = True
             await self._record("step", answer, reason)
             self._held.append(
-                f"{NOTE_PREFIX} Run the check now{self._check_hint()}, before any more edits."
+                f"{NOTE_PREFIX} Check the result now{self._check_hint()}, before any more edits."
             )
             return
         self.needs_check = False
@@ -1142,6 +1158,23 @@ class TurnGoalSteps:
             text + " The open item's note records what did not work, so try something else."
         )
 
+    def _standing(self, names: Sequence[str]) -> list[str]:
+        """Those of *names* that no edit since made old: each did something and was looked at,
+        and then another step wrote its report (TD-5609)."""
+        if not self.unchecked or self.shortfall is not None:
+            return []
+        return [name for name in names if self._actions.stands(name)]
+
+    async def _accept(self, names: Sequence[str], stay: Sequence[str], reason: str) -> None:
+        """A yes about *names*. To the same work that was a no a moment ago, that of *stay*,
+        it settles nothing."""
+        for name in names:
+            if name not in stay:
+                self._short.pop(name, None)
+                if name in self._said_no:
+                    self._said_no.remove(name)
+        await self._record("item", "closer", reason, item="; ".join(names)[:200])
+
     async def _act_on_items(
         self, answer: GoalAnswer, reason: str, messages: list[ChatMessage]
     ) -> None:
@@ -1155,18 +1188,18 @@ class TurnGoalSteps:
         unchecked = answer == "closer" and not self.per_change and self.unchecked
         unchecked, self._looked_at = unchecked and not self._looked_at, False
         shortfall = self.shortfall if unchecked else None
+        if unchecked and (standing := self._standing(names)):
+            await self._accept(standing, stay, reason)
+            names = [name for name in names if name not in standing]
+            stay = [name for name in stay if name in names]
+            if not names:
+                return
         if unchecked:
             answer = "not_sure"
             said = f"Yes, but the last check {shortfall}" if shortfall else _UNCHECKED
             reason = f"{said}: {reason}"[:_REASON_CHARS] if reason else said
         if answer == "closer":
-            # A yes to the same work that was a no a moment ago settles nothing.
-            for name in names:
-                if name not in stay:
-                    self._short.pop(name, None)
-                    if name in self._said_no:
-                        self._said_no.remove(name)
-            await self._record("item", answer, reason, item="; ".join(names)[:200])
+            await self._accept(names, stay, reason)
             return
         if answer == "not_closer":
             # It said what is missing, so it may work on it.
@@ -1177,12 +1210,13 @@ class TurnGoalSteps:
             if group:
                 await self._record("item", answer, reason, item="; ".join(group)[:200], kept=kept)
         label = "Fell short" if answer == "not_closer" else "Not sure it does its part"
-        checks = {item.content: item.check for item in self.session.task_list}
+        checks = {item.content: item.check for item in self.session.task_list if item.check}
+        may_run = {name: ch for name, ch in checks.items() if self._may_run(ch, [name])}
 
         def why(name: str) -> str:
             if unchecked:
                 text = f"The last check {shortfall}" if shortfall else _NO_CHECK_NOTE
-                return f"{text}. Check: {checks[name]}" if checks.get(name) else text
+                return f"{text}. Check: {may_run[name]}" if name in may_run else text
             return f"{label}: {reason}" if reason else label
 
         def told(item: TaskListItem) -> TaskListItem:
@@ -1220,11 +1254,15 @@ class TurnGoalSteps:
             self._wait_for_a_check(NO_CHECK_YET if unchecked else CHECK_FIRST, to_run)
         self.acted = True
         text = f"{NOTE_PREFIX} Reopened: {'; '.join(back)}."
+        run = may_run.get(back[0], "") if len(back) == 1 else ""
         if unchecked:
-            run = f"its check ({to_run[0]})" if len(back) == 1 and to_run else "the check"
-            text += _yes_needs(run, shortfall)
+            # What has not ended was begun in the background, and nobody read its end.
+            ended = [self._checks.last_line or ""]
+            last = self._checks.unread if shortfall == NOT_ENDED else ended
+            again = bool(last) and all(self._may_run(command, back) for command in last)
+            text += _yes_needs(run, shortfall, self._checks.names_since, again=again)
         else:
-            text += " Run its check, then finish it."
+            text += f" Check the result ({run or NOT_TWICE}), then finish it."
         self._held.append(text)
 
     async def _note_on_open_item(self, text: str) -> None:
@@ -1265,8 +1303,19 @@ class TurnGoalSteps:
         return reads or name in LOOKS
 
     def _check_hint(self) -> str:
-        check = self._open_check()
-        return f" ({check})" if check else ""
+        check, found = self._open_check(), self._next_open()
+        of = [found[1].content] if found is not None and found[1].check else []
+        return f" ({check if self._may_run(check, of) else NOT_TWICE})"
+
+    def begun(self) -> dict[str, str]:
+        """The open steps that already did something, or were marked done and came back, each
+        with its check, "" for one that may not run again: it may be what the step did."""
+        return {
+            item.content: check if self._may_run(check, [item.content]) else ""
+            for item in self.session.task_list
+            if item.status in UNFINISHED and (item.kept_open or self._actions.acted(item.content))
+            for check in [item.check or ""]
+        }
 
     def _open_check(self) -> str:
         """The check to run now: the open item's, or else the goal's."""
@@ -1275,6 +1324,12 @@ class TurnGoalSteps:
             return found[1].check
         goal = self.session.work_goal
         return goal.check if goal is not None else ""
+
+    def _may_run(self, check: str, steps: Sequence[str]) -> bool:
+        """Whether the app may tell the agent to run *check* once more for *steps*. A script
+        named for a check may where all of them edited something: then it is no step's work."""
+        edited = bool(steps) and all(map(self._actions.edited, steps))
+        return may_run_again(check, scripts=edited)
 
     def _clear(self) -> None:
         self.pending = None

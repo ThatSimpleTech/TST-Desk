@@ -210,7 +210,7 @@
 			serverWait: chat.serverWait !== null,
 			agentWait: chat.agentWait,
 			error: chat.lastTurnError,
-			outcome: chat.lastTurnOutcome,
+			card: chat.lastTurnCard,
 			undelivered,
 			caughtUp: chat.caughtUp && ws.state === "connected",
 		});

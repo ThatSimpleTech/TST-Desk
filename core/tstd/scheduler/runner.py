@@ -15,7 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, NamedTuple, Protocol
 
 from .. import folder_trust
 from ..approval_record import TST_DESK, Approver
@@ -23,11 +23,12 @@ from ..config import ModelConfig
 from ..data_writes import write_off_loop
 from ..local_time import sent_now
 from ..logging import get_logger
-from ..protocol import ChatPermissions, TurnComplete, TurnOutcome, UserTurn
+from ..protocol import CardState, ChatPermissions, TurnComplete, TurnOutcome, UserTurn
 from ..reply_retry import shown_deltas
 from ..server_wait import FirstToWait
 from ..session import QueuedUserMessage, Session
-from ..turn_outcome import CHECKS, NAMED_ONLY, ending_of
+from ..turn_card import below_title
+from ..turn_outcome import CHECKS, NAMED_ONLY
 from .calendar import begin_tick, consider_calendar, note_unreadable, skip_for_calendar
 from .email_delivery import deliver_job, final_assistant_text
 from .history import JobRun, append_run
@@ -97,6 +98,8 @@ class TurnResult:
     # How the job ended, as its ``turn_complete`` says (TD-5521). None when
     # the turn was no job.
     outcome: TurnOutcome | None = None
+    # The title of the card it ended with (TD-5607).
+    card: CardState | None = None
     # It stopped with items of its list still open, where the loop has it
     # work them off (TD-5521). In the other modes an open item says nothing.
     left_open: bool = False
@@ -414,7 +417,7 @@ async def run_manual_job(
         result.summary,
         now,
         body=result.report,
-        outcome=result.outcome,
+        card=result.card,
         started_at=remembered.started_at,
     )
     if stamped is not None and result.starts_next:
@@ -455,6 +458,7 @@ async def stamp_run(
             summary=result.summary if settled is None else settled.receipt,
             session_id=result.session_id,
             outcome=result.outcome,
+            card=result.card,
         )
 
     return await write_off_loop(transform_job, data_dir, job_id, mutate)
@@ -570,7 +574,7 @@ async def _run_one(
         settled.receipt,
         now,
         body=result.report,
-        outcome=result.outcome,
+        card=result.card,
         started_at=remembered.started_at,
     )
     if stamped is not None and result.starts_next:
@@ -668,6 +672,7 @@ async def _remember_run(
         trigger=trigger,
         status=status,
         outcome=result.outcome,
+        card=result.card,
         summary=result.summary,
         session_id=result.session_id,
         attempt=attempt,
@@ -844,14 +849,15 @@ async def _await_scheduled_turn(
     stopped = code == STOPPED_ERROR_CODE
     text = final_assistant_text(session.event_log.all_events)
     report = None if stopped else _with_reason(session, text) or None
-    outcome, left = job_ending(session)
+    ending = job_ending(session)
     return TurnResult(
         summary,
         ok=not failed,
         session_id=session_id,
         error_code=code,
-        report=f"{left}\n\n{report}" if left and report else report,
-        outcome=outcome,
+        report=f"{ending.head}\n\n{report}" if ending.head and report else report,
+        outcome=ending.outcome,
+        card=ending.card,
         left_open=host.config.loop.enforcement == "enforce" and _left_open(session),
     )
 
@@ -879,21 +885,29 @@ def turn_summary(session: Session) -> str:
     return turn_outcome(session)[0]
 
 
-def job_ending(session: Session) -> tuple[TurnOutcome | None, str | None]:
-    """How the job of the turn just finished ended, and what it left (TD-5521).
+class JobEnding(NamedTuple):
+    """How the job of a turn ended (TD-5521), each None when it failed or was no job."""
 
-    What it left is one line, and None unless the job ended as "Needs you", a
-    check that failed never passed again, its own or an earlier job's, files changed
-    after the last check that passed, or a step stayed done though it fell short.
-    Nobody watched it, so its receipt has to open with that line. The outcome is None
-    too when the turn failed or was no job.
+    outcome: TurnOutcome | None = None
+    #: The title of its card (TD-5607), and what stands below it.
+    card: CardState | None = None
+    head: str | None = None
+    #: It names something of the work itself, so it is a receipt also with no reply at all.
+    left: bool = False
+
+
+def job_ending(session: Session) -> JobEnding:
+    """How the job of the turn just finished ended.
+
+    Nobody watched it, so its receipt opens with the sentence of its card. The title stands
+    beside the receipt in the window, and above it in a message (``deliver_job``).
     """
     event = _finished_turn(session)
-    if event is None:
-        return None, None
+    if event is None or event.card is None:
+        return JobEnding(event.outcome if event is not None else None)
     left = any(need.kind in CHECKS for need in event.before)
     left = left or any(need.kind not in NAMED_ONLY for need in event.needs)
-    return event.outcome, ending_of(event) if left else None
+    return JobEnding(event.outcome, event.card.state, below_title(event) or None, left)
 
 
 def _left_open(session: Session) -> bool:
@@ -940,8 +954,9 @@ def turn_outcome(session: Session) -> tuple[str, bool, str | None]:
     if failed_code is None and chat_ended(session):
         return STOPPED_SUMMARY, True, STOPPED_ERROR_CODE
     text = final_assistant_text(session.event_log.all_events)
-    if failed_code is None and (left := job_ending(session)[1]):
-        return f"{left}\n{text}".rstrip(), False, None
+    ending = job_ending(session)
+    if failed_code is None and ending.head and (ending.left or text):
+        return f"{ending.head}\n{text}".rstrip(), False, None
     text = _with_reason(session, text)
     if text:
         return text, failed_code is not None, failed_code
