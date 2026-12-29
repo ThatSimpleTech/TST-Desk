@@ -203,7 +203,7 @@ def test_a_message_held_over_a_restart_keeps_its_zone(clock: Clock) -> None:
 async def test_a_held_message_is_dated_when_it_is_sent(tmp_path: Path, clock: Clock) -> None:
     session = Session(str(tmp_path))
     queued = QueuedUserMessage(display="x", provider="x", sent=SentAt(WED, CHICAGO))
-    await session.restore_held([queued])
+    await session.restore_queue([queued])
     clock.now = THU
     assert await session.send_held(queued.id)
     taken = await session.wait_for_user_message()

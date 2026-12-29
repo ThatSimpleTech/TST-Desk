@@ -2721,8 +2721,8 @@ export interface UserMessageAccepted extends DaemonEvent {
 /** One message a restart left held (TD-5155).
  *
  *  `content` is the text the `user_turn` will show. `images_dropped` counts attached images
- *  that were not kept: image bytes are never written to the queue file, so a held message
- *  goes out without them. */
+ *  that were not kept: the message goes out without them. They are kept, unless their file
+ *  is gone, an older version wrote the queue, or the chat is on the Grok engine. */
 export interface QueuedMessageEntry {
   queued_id: string;
   content: string;
@@ -2732,9 +2732,9 @@ export interface QueuedMessageEntry {
 /** The session's held messages, in order, whole each time (TD-5155).
  *
  *  A message the daemon accepted but no turn had started when it stopped comes back here
- *  instead of being sent: the person picks `send_queued` or `remove_queued`. Logged when
- *  the list changes and after a restart that left any, so the latest one in a replay is the
- *  list. */
+ *  instead of being sent, unless the turn it waited behind goes on by itself: the person
+ *  picks `send_queued` or `remove_queued`. Logged when the list changes and after a restart
+ *  that left any, so the latest one in a replay is the list. */
 export interface QueuedMessages extends DaemonEvent {
   type: "queued_messages";
   session_id: string;

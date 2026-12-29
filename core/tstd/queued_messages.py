@@ -8,15 +8,21 @@ message's own id, so a stop in between is settled on restore: a message
 whose turn is in the log already ran, and one that only the conversation has
 gets its line in the log, when the turn goes on (TD-5587).
 
-What a restart finds is brought back *held*: logged as ``queued_messages``
-and sent only when the person picks Send (AGENTS §2.3, TD-5018). Image
-bytes are never written here. A held message keeps its text, counts the
-images it lost, and tells the model they were dropped.
+When the turn that a restart cut goes on by itself, the messages that waited
+behind it follow it, as they would have without the restart (TD-5587). After a
+Stop, a pause or a second crash, and when that turn cannot go on, they come back
+*held*: logged as ``queued_messages`` and sent only when the person picks Send
+(AGENTS §2.3, TD-5018). A held one stays held until then, whatever comes after.
+
+The pictures of a message are in a file of their own beside the queue, written
+once (``SessionPersist.save_queue``). A message whose pictures are not there any
+more keeps its text, counts them, and tells the model that they were dropped.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -30,12 +36,14 @@ from .protocol import (
     QueuedMessages,
     RunPermissions,
     RunRule,
+    SessionState,
     SteerPoint,
     TurnAttachment,
     UserTurn,
 )
 from .provider import ChatMessage
 from .session import QueuedUserMessage, Session
+from .turn_seal import SHUTDOWN_REASON
 
 log = get_logger("tstd.queued_messages")
 
@@ -65,7 +73,8 @@ def _flatten(provider: str | list[dict[str, Any]]) -> tuple[str, int]:
 
 
 def queue_rows(messages: Sequence[QueuedUserMessage]) -> list[dict[str, Any]]:
-    """The queue file's rows: text only, with dropped images counted."""
+    """The queue file's rows. ``parts`` has a message with its pictures, which the file
+    itself does not get: there it is text only, with the pictures counted as dropped."""
     rows: list[dict[str, Any]] = []
     for message in messages:
         text, images = _flatten(message.provider)
@@ -77,6 +86,16 @@ def queue_rows(messages: Sequence[QueuedUserMessage]) -> list[dict[str, Any]]:
                 "images_dropped": message.images_dropped + images,
             }
         )
+        if images:
+            rows[-1]["parts"] = message.provider
+        # TD-5587: which ones wait for Send, which are for the running turn, and which
+        # came from a ``tst run`` that has ended with the engine.
+        if message.held:
+            rows[-1]["held"] = True
+        if message.steer_into is not None:
+            rows[-1]["joins"] = message.steer_into
+        if not message.wait_for_server:
+            rows[-1]["command"] = True
         # TD-5132: a held message keeps its diff comments, so the turn it
         # starts after a restart still carries them.
         if message.line_comments:
@@ -151,6 +170,15 @@ def _sent(row: dict[str, Any]) -> SentAt | None:
         return None
 
 
+def _with_pictures(row: dict[str, Any], provider: str, dropped: int) -> tuple[Any, int]:
+    """A row's message as the model gets it, and how many of its pictures are lost."""
+    parts = row.get("parts")
+    if not isinstance(parts, list) or not all(isinstance(part, dict) for part in parts):
+        return provider, dropped
+    images = _flatten(parts)[1]
+    return (parts, dropped - images) if 0 < images <= dropped else (provider, dropped)
+
+
 def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage]:
     """Rows back as messages. A row missing a field is skipped and logged."""
     messages: list[QueuedUserMessage] = []
@@ -174,10 +202,12 @@ def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage
             # under a wider gate than the person sent it with.
             log.warning("dropping queued message whose deny rules are unreadable")
             continue
+        content, dropped = _with_pictures(row, provider, dropped)
+        joins = row.get("joins")
         messages.append(
             QueuedUserMessage(
                 display=display,
-                provider=provider,
+                provider=content,
                 id=ident,
                 images_dropped=dropped,
                 line_comments=_line_comments(row),
@@ -186,6 +216,9 @@ def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage
                 attachments=_attachments(row),
                 autonomy_step=row.get("autonomy_step") is True,
                 sent=_sent(row),
+                held=row.get("held") is True,
+                steer_into=joins if isinstance(joins, str) else None,
+                wait_for_server=row.get("command") is not True,
             )
         )
     return messages
@@ -242,10 +275,29 @@ def missing_lines(
     return lines
 
 
+def nobody_paused(events: Sequence[DaemonEvent]) -> bool:
+    """Whether the turn was not paused when TST Desk stopped. *events* are those before."""
+    # A quit logs its own cancel on top of what the chat was in.
+    states = (
+        e.state
+        for e in reversed(events)
+        if isinstance(e, SessionState) and e.reason != SHUTDOWN_REASON
+    )
+    return next(states, "") != "paused"
+
+
 async def restore_queue(
-    sess: Session, rows: Sequence[dict[str, Any]], events: Sequence[DaemonEvent]
-) -> None:
-    """Hold what the last daemon left queued, and log the list (TD-5155).
+    sess: Session,
+    rows: Sequence[dict[str, Any]],
+    events: Sequence[DaemonEvent],
+    *,
+    goes_on: bool = False,
+) -> list[QueuedUserMessage]:
+    """Take over what the last daemon left queued (TD-5155). Returns the messages that
+    follow the turn that goes on, for :meth:`Session.follow_turn`; the others are held.
+
+    *goes_on*: the turn that was cut goes on and nobody has to let it (TD-5587). What was
+    held before stays held, and so does what a ``tst run`` sent.
 
     Runs after the persist hooks are attached. A message whose
     ``user_turn`` is in *events* already started, so it is not held again.
@@ -253,18 +305,37 @@ async def restore_queue(
     last list named messages that are gone, so a replay never shows a row
     the daemon no longer has.
     """
+    if sess.engine == "grok":  # it is sent the text, so its pictures are lost
+        rows = [{name: value for name, value in row.items() if name != "parts"} for row in rows]
     started = {e.turn_id for e in events if isinstance(e, UserTurn)}
-    held = [m for m in messages_from_rows(rows) if m.id not in started]
-    if rows:
-        await sess.restore_held(held)
     last = next((e for e in reversed(events) if isinstance(e, QueuedMessages)), None)
-    if held or (last is not None and last.messages):
+    named = {m.queued_id for m in last.messages} if last is not None else set()
+    held: list[QueuedUserMessage] = []
+    follow: list[QueuedUserMessage] = []
+    for message in messages_from_rows(rows):
+        if message.id in started:
+            continue
+        theirs = message.wait_for_server and message.run_permissions is None
+        if goes_on and theirs and not message.held and message.id not in named:
+            follow.append(message)
+        else:
+            held.append(replace(message, held=True, steer_into=None, wait_for_server=True))
+    if rows:
+        await sess.restore_queue(held, follow)
+    if held or named:
         await sess.log_held_messages()
-    if held:
+    if held or follow:
         log.info(
-            "held queued messages after restart",
-            extra={"extra_fields": {"session_id": sess.id, "held": len(held)}},
+            "queued messages after a restart",
+            extra={
+                "extra_fields": {
+                    "session_id": sess.id,
+                    "held": len(held),
+                    "follow": len(follow),
+                }
+            },
         )
+    return follow
 
 
 async def keep_held_visible(sess: Session) -> None:

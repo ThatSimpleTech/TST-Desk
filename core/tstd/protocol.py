@@ -295,10 +295,12 @@ _UUID = r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
 #: turn waits for its model server. What waited before goes in first, so messages are
 #: read in the order they came. A pause at a cap waits for `resume`. The message is
 #: written to the session's `queued.json` before the handler returns and leaves it once
-#: its `user_turn` is saved, so a restart before the turn starts brings it back held
-#: (TD-5155). A message that cannot be written is refused with `message_not_saved` and
-#: not queued; a window from TD-5158 on puts its text back in the composer, and the
-#: daemon's text makes no such claim, since older windows and APKs do not (TD-5160).
+#: its `user_turn` is saved, so a restart before the turn starts loses nothing (TD-5155):
+#: the message follows the turn that was cut, when that goes on by itself (TD-5587), and
+#: comes back held otherwise. A message that cannot be written is refused with
+#: `message_not_saved` and not queued; a window from TD-5158 on puts its text back in the
+#: composer, and the daemon's text makes no such claim, since older windows and APKs do
+#: not (TD-5160).
 #: With `only_if_idle: true` (additive; `tst run` into an existing session sets it) a
 #: session that already owes a turn refuses it with `session_busy`, checked in the same
 #: step that queues it (TD-5160). With `wait_for_server: false` (additive; `tst run`
@@ -4112,8 +4114,9 @@ class QueuedMessageEntry(BaseModel):
     """One message a restart left held (TD-5155).
 
     ``content`` is the text the ``user_turn`` will show. ``images_dropped``
-    counts attached images that were not kept: image bytes are never
-    written to the queue file, so a held message goes out without them.
+    counts attached images that were not kept: the message goes out without
+    them. They are kept, unless their file is gone, an older version wrote the
+    queue, or the chat is on the Grok engine.
     """
 
     queued_id: str
@@ -4124,7 +4127,8 @@ class QueuedMessageEntry(BaseModel):
 #: @always messages
 #: @guide The messages a restart left held, in order, whole each time (TD-5155):
 #: `queued_id`, `content` (what the `user_turn` will show) and `images_dropped`
-#: (attached images the queue file did not keep). Logged after a restart that left any
+#: (attached images that are not there any more). What follows a turn that goes on by
+#: itself is not in it (TD-5587). Logged after a restart that left any
 #: and on every `send_queued` or `remove_queued`, and logged again when the log window
 #: trimmed the last one away, so the latest in a replay is the list. Nothing in it is
 #: sent until the person picks Send.
@@ -4132,9 +4136,10 @@ class QueuedMessages(DaemonEvent):
     """The session's held messages, in order, whole each time (TD-5155).
 
     A message the daemon accepted but no turn had started when it stopped
-    comes back here instead of being sent: the person picks ``send_queued``
-    or ``remove_queued``. Logged when the list changes and after a restart
-    that left any, so the latest one in a replay is the list.
+    comes back here instead of being sent, unless the turn it waited behind
+    goes on by itself: the person picks ``send_queued`` or ``remove_queued``.
+    Logged when the list changes and after a restart that left any, so the
+    latest one in a replay is the list.
     """
 
     type: Literal["queued_messages"] = "queued_messages"

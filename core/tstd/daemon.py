@@ -702,7 +702,9 @@ from .provider_refresh import RefreshingProvider, _close_client
 from .questions import answer as answer_question
 from .queued_messages import (
     keep_held_visible,
+    messages_from_rows,
     missing_lines,
+    nobody_paused,
     not_in_the_log,
     queue_rows,
     restore_queue,
@@ -7792,14 +7794,12 @@ class Daemon:
             )
         elif no_log:
             await sess.event_log.add(ChatRecovered(session_id=session_id, lost="log", seq=1))
-        # TD-5155: messages accepted before the stop come back held.
-        await restore_queue(sess, rows, events)
-        # TD-5508: and are known by their ids, as is every message before
-        # them. The queue and the log cover an id whose own line was not saved.
+        # TD-5508: every message accepted before the stop is known by its id.
+        # The queue and the log cover an id whose own line was not saved.
         sess.accepted.restore(
             await asyncio.to_thread(self._session_persist.load_accepted, session_id)
         )
-        sess.accepted.restore(m.id for m in sess.held_messages)
+        sess.accepted.restore(m.id for m in messages_from_rows(rows))
         sess.accepted.restore(e.turn_id for e in events if isinstance(e, UserTurn))
         # TD-5122: the task list is the newest one the log kept.
         restore_task_list(sess, loaded.events)
@@ -7840,8 +7840,15 @@ class Daemon:
             if self._audit_writer is not None:
                 self._audit_writer.knows(sess.id, lost)
             await close_calls(sess, lost)
+        # TD-5155: those that no turn had started yet follow the turn that goes on, or wait
+        # for the person (TD-5587).
+        waits = stood is not None and stood.waiting is not None
+        follow = await restore_queue(
+            sess, rows, events, goes_on=goes_on and not waits and nobody_paused(events)
+        )
         if goes_on:
             sess.run_last_turn(resumed=True)
+            sess.follow_turn(follow)
         log.info(
             "revived session",
             extra={
@@ -7911,9 +7918,9 @@ class Daemon:
             return
         if stood.step.get("again"):
             return  # tried again: it was there before
-        text = next((r.get("provider") for r in rows if r.get("id") == stood.turn_id), None)
+        queued = next((m for m in messages_from_rows(rows) if m.id == stood.turn_id), None)
         turn = last_turn(sess.event_log.all_events)
-        said = text if isinstance(text, str) else turn.content if turn is not None else ""
+        said = queued.provider if queued else turn.content if turn is not None else ""
         sess.conversation.append(ChatMessage(role="user", content=said))
         await sess.conversation_changed()
 

@@ -273,7 +273,7 @@ async def test_a_stale_list_in_the_log_is_cleared(tmp_path: Path) -> None:
 # ── The queue file itself ────────────────────────────────────────────
 
 
-def test_images_are_not_kept_and_the_model_is_told() -> None:
+def test_images_that_are_gone_are_counted_and_the_model_is_told() -> None:
     parts: list[dict[str, Any]] = [
         {"type": "text", "text": "what is in this?"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
@@ -282,6 +282,10 @@ def test_images_are_not_kept_and_the_model_is_told() -> None:
         display="what is in this?\n\n[Images attached: a.png]", provider=parts
     )
     (row,) = queue_rows([message])
+    # TD-5587: with its pictures it comes back as it was, and is written the same again.
+    (whole,) = messages_from_rows([row])
+    assert whole == message and queue_rows([whole]) == [row]
+    assert row.pop("parts") == parts  # in a file of their own (``save_queue``)
     assert "base64" not in json.dumps(row)
     assert row["images_dropped"] == 1
     assert row["provider"] == f"what is in this?\n\n{dropped_note(1)}"

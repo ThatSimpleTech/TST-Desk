@@ -25,15 +25,15 @@ def _turns(window: Window) -> list[str]:
 
 
 @job(
-    "What was sent while the model worked is there after a hard stop, and waits for the person.",
+    "What was sent while the model worked is there after two hard stops, and waits for the person.",
     may_swap=WOKEN,
 )
-async def waiting_messages_after_a_hard_stop(j: Job) -> None:
+async def waiting_messages_after_two_hard_stops(j: Job) -> None:
     j.model.will(
         say("Hello."),
         say("One. ", wait("never"), "Two.", asked="Count to two."),
         # The cut turn goes on by itself: the same question again, and nobody pressed anything.
-        say("One, two.", asked="Count to two."),
+        say("One and ", wait("never"), "two.", asked="Count to two."),
         say("Watered.", asked="Water the roses."),
         say("Yes.", asked="Is that all?"),
         say("Really.", asked="Really?"),
@@ -52,13 +52,20 @@ async def waiting_messages_after_a_hard_stop(j: Job) -> None:
     true((j.data / "port.json").exists(), "the hard stop took the port file away: it was none")
 
     (row,) = await _again(j, window)
-    equal((row["attention"], row["busy"]), (None, False), "the chat's mark in the list")
+    equal((row["attention"], row["busy"]), (None, True), "the chat's mark in the list")
     await window.show(window.chat)
-    equal(window.all("turn_complete")[-1]["failed"], False, "how the turn that was cut off ended")
-    equal(window.answer(), "One, two.", "its answer, with nothing twice")
+    await window.sees("One and ")
     equal(len(window.all("turn_resumed")), 1, "the lines that say it goes on")
+    equal(window.all("queued_messages"), [], "messages that wait for the person already")
+    await j.saved("One and ")
+    await j.engine.kill()
+
+    await _again(j, window)
+    await window.show(window.chat)
     held = window.all("queued_messages")[-1]["messages"]
     equal([message["content"] for message in held], texts, "the messages that wait")
+    await window.stop()
+    await window.wait("turn_complete", error_code="stopped")
     (row,) = (await window.ask("list_sessions", "session_list"))["sessions"]
     equal(row["attention"], None, "the mark of a chat that was opened")
 

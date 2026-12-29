@@ -11,7 +11,7 @@ import bisect
 import contextlib
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Sequence
 from contextlib import AbstractAsyncContextManager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -174,6 +174,8 @@ class QueuedUserMessage:
     # ``tst run``: somebody waits for the command, so the turn does not wait
     # for a model server that is down. It ends with the server's error.
     wait_for_server: bool = True
+    # A restart brought it back, and it waits for the person's Send (TD-5155).
+    held: bool = False
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:
@@ -2308,11 +2310,21 @@ class Session:
             self._waiting = kept
             await self._write_queue()
 
-    async def restore_held(self, held: list[QueuedUserMessage]) -> None:
-        """Hold what a restart brought back; nothing is sent (TD-5155)."""
+    async def restore_queue(
+        self, held: Sequence[QueuedUserMessage], follow: Sequence[QueuedUserMessage] = ()
+    ) -> None:
+        """What a restart brought back: *held* waits for the person (TD-5155), *follow* for
+        the turn that goes on (TD-5587; :meth:`follow_turn`)."""
         async with self._queue_lock:
             self.held_messages = list(held)
+            self._waiting = [*follow, *self._waiting]
             await self._write_queue()
+
+    def follow_turn(self, follow: Sequence[QueuedUserMessage]) -> None:
+        """These wait behind the turn that a restart cut and that goes on, in their order."""
+        self._open_turns += len(follow)
+        for queued in follow:
+            self._user_message_queue.put_nowait(queued)
 
     async def send_held(self, queued_id: str) -> bool:
         """Queue a held message for the loop, as if just sent. False if not held."""
@@ -2323,7 +2335,7 @@ class Session:
             self.held_messages = [m for m in self.held_messages if m.id != queued_id]
             # Send on a held row is always a click, so mid-turn it steers,
             # as Send now does (TD-5112).
-            found = self._for_the_turn(found)
+            found = self._for_the_turn(replace(found, held=False))
             if found.steer_into is not None:
                 self.try_server_now()
             if found.sent is not None:
