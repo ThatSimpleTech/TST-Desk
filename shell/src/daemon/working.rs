@@ -31,6 +31,29 @@ impl DaemonHandle {
     }
 }
 
+impl DaemonHandle {
+    /// What the scheduled jobs of this computer are asked to do. They don't
+    /// run while the app is quit (TD-5603).
+    pub(crate) async fn scheduled_jobs(&self) -> Vec<String> {
+        let Some(conn) = self.conn_info() else {
+            return Vec::new();
+        };
+        let asked = ask(&conn, "list_jobs", "job_list");
+        match tokio::time::timeout(ANSWER_TIME, asked).await {
+            Ok(Ok(list)) => jobs_ahead(&list),
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn jobs_ahead(list: &serde_json::Value) -> Vec<String> {
+    let rows = list["jobs"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    rows.iter()
+        .filter(|job| job["paused"] != true && !job["next_run"].is_null())
+        .filter_map(|job| job["instruction"].as_str().map(String::from))
+        .collect()
+}
+
 /// The agents of this computer that are in the middle of a turn.
 pub(super) async fn count(engine: &ConnInfo) -> Result<usize, String> {
     let list = ask(engine, "list_sessions", "session_list").await?;
@@ -75,6 +98,17 @@ fn count_working(list: &serde_json::Value) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_jobs_that_would_have_run() {
+        let list = serde_json::json!({"type": "job_list", "jobs": [
+            {"id": "1", "instruction": "Check the backups", "next_run": "2026-01-02T09:00:00Z", "paused": false},
+            {"id": "2", "instruction": "Switched off", "next_run": "2026-01-02T09:00:00Z", "paused": true},
+            {"id": "3", "instruction": "Ran once", "next_run": null, "paused": false},
+        ]});
+        assert_eq!(jobs_ahead(&list), ["Check the backups"]);
+        assert!(jobs_ahead(&serde_json::json!({"type": "job_list"})).is_empty());
+    }
 
     #[test]
     fn counts_the_turns_that_would_be_cut_off() {

@@ -503,7 +503,13 @@ async fn run_supervision(h: DaemonHandle) {
                 }
             }
             () = h.asked_to_stop() => {
-                if !ours {
+                // "Stop everything" also ends one that nobody else looks after.
+                let everything = h.stop_work.load(Ordering::SeqCst);
+                if !ours && everything && replace::nobody_has_it(pid).await {
+                    pid = daemon_pid::leader_of(pid);
+                    watch = ChildWatch::TakenOver;
+                }
+                if matches!(watch, ChildWatch::Attached) {
                     // Another window's engine, and maybe its agents at work.
                     log::info!("leaving tstd (pid {pid}) to the window that started it");
                     let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;

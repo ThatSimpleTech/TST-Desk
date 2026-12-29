@@ -10,6 +10,7 @@ mod cu_cf;
 pub mod cu_identity;
 pub mod daemon;
 mod edit_menu;
+mod finishing;
 mod nav_guard;
 mod open_check;
 mod quick_entry;
@@ -116,6 +117,12 @@ fn set_coworker_indicator(app: tauri::AppHandle, label: Option<String>) {
     }
 }
 
+/// Settings: end everything (TD-5603).
+#[tauri::command]
+fn stop_everything(app: tauri::AppHandle) {
+    quit_question::stop_everything(&app);
+}
+
 fn emit_window_visibility(app: &tauri::AppHandle, visible: bool) {
     let _ = app.emit(WINDOW_VISIBILITY_EVENT, visible);
 }
@@ -145,6 +152,7 @@ pub(crate) fn show_any_window(app: &tauri::AppHandle) {
     if webview_watch::window_withheld() {
         return;
     }
+    finishing::window_shown(app);
     let windows = app.webview_windows();
     match show_target(windows.keys().map(String::as_str), is_quitting()) {
         ShowTarget::Existing(label) => {
@@ -189,6 +197,7 @@ fn open_desk_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     if webview_watch::window_withheld() {
         return Ok(());
     }
+    finishing::window_shown(app);
     let n = WINDOW_SEQ.fetch_add(1, Ordering::SeqCst);
     let label = format!("desk-{n}");
     WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
@@ -204,6 +213,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let new_win = MenuItem::with_id(h, "tray-new-window", "New window", true, None::<&str>)?;
     let quit = MenuItem::with_id(h, "tray-quit", "Quit TST Desk", true, None::<&str>)?;
     let menu = Menu::with_items(h, &[&show, &new_win, &quit])?;
+    app.manage(tray::QuitItem(quit));
     let Some(icon) = app.default_window_icon().cloned() else {
         log::warn!("no default window icon; tray not created");
         return Ok(());
@@ -217,6 +227,8 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "tray-new-window" => {
                 let _ = open_desk_window(app);
             }
+            // The item then says "Stop everything and quit".
+            "tray-quit" if finishing::is_on() => stop_and_quit(app),
             "tray-quit" => quit_question::quit(app),
             _ => {}
         })
@@ -232,6 +244,12 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+/// Quits without a question, and what was at work ends for good.
+pub(crate) fn stop_and_quit(app: &tauri::AppHandle) {
+    app.state::<DaemonHandle>().stop_everything();
+    request_quit(app);
 }
 
 /// Quits without a question; a person's Quit is [`quit_question::quit`].
@@ -463,6 +481,7 @@ pub fn run() {
             received_files::received_file_finish,
             received_files::received_file_discard,
             quit_app,
+            stop_everything,
             set_coworker_indicator,
             set_tray_tooltip,
             new_desk_window,
@@ -498,6 +517,13 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Focused(true))
+                && finishing::is_on()
+                && window.label() != quick_entry::WINDOW_LABEL
+            {
+                // Brought back from the task bar, where nothing else says so.
+                finishing::window_shown(window.app_handle());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if is_quitting() {
                     return;

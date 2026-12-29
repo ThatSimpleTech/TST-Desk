@@ -228,6 +228,25 @@ async fn stop_everything_says_that_nothing_goes_on_later() {
     }
 }
 
+/// `tst` started it, so a plain quit leaves it; "everything" means it too.
+#[tokio::test]
+async fn stop_everything_ends_an_engine_that_nobody_else_has() {
+    for everything in [false, true] {
+        let folder = Folder::new();
+        let mut engine = folder.engine(VERSION, None, false).await;
+        let (window, told) = folder.window();
+        until("connected", || connected(&told) == 1).await;
+        assert_eq!(window.child_pid(), None);
+        match everything {
+            true => window.stop_everything(),
+            false => window.request_shutdown(),
+        }
+        window.wait_for_done().await;
+        assert_eq!(engine.try_wait().unwrap().is_some(), everything);
+        assert_eq!(folder.heard("shutdown").len(), usize::from(everything));
+    }
+}
+
 /// The engine of today, and any from before TD-5603.
 #[tokio::test]
 async fn an_engine_that_does_not_know_the_option_is_started_without_it() {

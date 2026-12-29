@@ -215,7 +215,7 @@ impl Updater {
             return Err("this update opens in the system installer".into());
         }
         self.allow_install(app, &staged.version)?;
-        if !crate::quit_question::may_leave(app, crate::quit_question::Leaving::Update).await {
+        if !crate::quit_question::may_update(app).await {
             return Ok(self.snapshot());
         }
         let payload = staged.payload.clone();
