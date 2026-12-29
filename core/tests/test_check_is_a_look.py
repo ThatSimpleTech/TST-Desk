@@ -332,6 +332,9 @@ async def test_done_and_looked_at(tmp_path: Path, did: list[_Call]) -> None:
         [_shell(SEND)],
         [_shell(f"{SEND} | tail -3")],
         [_shell("./pay.sh ann"), _shell("./pay.sh bob")],
+        [_shell("timeout 60 ./pay.sh ann"), _shell("timeout 60 ./pay.sh bob")],
+        [_shell("TO=1 ./pay.sh ann"), _shell("cd . && ./pay.sh bob")],
+        [_shell("python3 tools/pay.py ann"), _shell("python3 tools/pay.py bob")],
         [_shell(SEND), LOOK, _shell("git push")],
         [("mail__send", {"to": "ann"}), ("mail__send", {"to": "bob"})],
         # It only looked, and acted on nothing.
