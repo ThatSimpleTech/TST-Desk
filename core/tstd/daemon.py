@@ -763,6 +763,7 @@ from .session_lifecycle import (
     boundary_update_event,
     config_source,
     delete_session,
+    finish_deletions,
     folder_trust_local,
     move_session,
     reload_session_boundary,
@@ -856,6 +857,10 @@ _WAITS_FOR_PERSON = frozenset({"awaiting_approval", "paused"})
 _RUNS_HELPERS = frozenset({"delegate", "workflow"})
 # How long a pushed session list waits for more changes to join it.
 _LIST_PUSH_SECONDS = 0.05
+# After a deleted chat's words could not be taken out of the search file: how long
+# until the next try, twice as long after each, and the longest (TD-5606).
+_WORDS_AGAIN_S = 60.0
+_WORDS_AGAIN_MAX_S = 3600.0
 # A replay sent event by event lets the other chats have their turn after this
 # many (TD-5578): some 5 ms of the engine's time.
 _REPLAY_TURN = 100
@@ -1721,6 +1726,7 @@ class Daemon:
         # (TD-5023).
         self._drain = DrainHold()
         self._tasks: list[asyncio.Task[Any]] = []
+        self._words_clearing: asyncio.Task[None] | None = None
         self.session_registry = SessionRegistry()
         self._session_store = SessionStore(self.data_dir)
         drop_unfinished(self.data_dir)
@@ -4084,6 +4090,7 @@ class Daemon:
             # start-up fix): a long-used install took longer than the host's
             # wait to revive every chat before it listened. A chat that is
             # used first is revived first, alone.
+            await self._finish_deletions()
             self._prepare_restore()
 
             # A signal during start already requested shutdown. Do not
@@ -4470,8 +4477,21 @@ class Daemon:
 
     def _clear_deleted_words(self) -> None:
         """Take the words of deleted chats out of the search file, beside the work (TD-5569)."""
-        clearing = asyncio.to_thread(self._session_index.clear_words)
-        self._tasks.append(asyncio.create_task(clearing, name="deleted-words"))
+        if self._words_clearing is not None:
+            self._words_clearing.cancel()  # it waits to try again; now is sooner
+        self._words_clearing = asyncio.create_task(self._clear_until_gone(), name="deleted-words")
+        self._tasks.append(self._words_clearing)
+
+    async def _clear_until_gone(self) -> None:
+        """Try again while the file still notes such words (TD-5606): with the disk
+        full, they stayed until the next deletion, quit or start."""
+        pause = _WORDS_AGAIN_S
+        while True:
+            await asyncio.to_thread(self._session_index.clear_words)
+            if not await asyncio.to_thread(self._session_index.words_left):
+                return
+            await asyncio.sleep(pause)
+            pause = min(2 * pause, _WORDS_AGAIN_MAX_S)
 
     def _close_session_index(self) -> None:
         self._session_index.flush()
@@ -4630,6 +4650,15 @@ class Daemon:
                 )
             self._restore_progress = (done, total)
             self._start_step(f"reviving {done}/{total}")
+
+    async def _finish_deletions(self) -> None:
+        """Chats whose deletion a hard stop cut off go before anything lists them (TD-5606)."""
+        if read_only() is not None:  # UPGRADE-02: a newer version's folder
+            return
+        for record in await finish_deletions(self._session_store, self._session_persist):
+            worktree = SessionWorktree.from_record(record.worktree)
+            if worktree is not None:
+                self._tasks.append(asyncio.create_task(settle(worktree), name="worktree-settle"))
 
     def _prepare_restore(self) -> None:
         """Every stored chat waits to be revived; nothing is read yet."""

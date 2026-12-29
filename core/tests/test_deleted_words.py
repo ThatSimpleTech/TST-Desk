@@ -7,6 +7,8 @@ the next deletion. Read from outside: the bytes of every file of the folder.
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import os
 import random
 import shutil
@@ -19,7 +21,8 @@ from typing import Any
 import pytest
 
 from tests.machine_helpers import Fleet, ask, eventually, window
-from tstd import session_index
+from tstd import daemon as daemon_module
+from tstd import deletion_note, session_index
 from tstd.protocol import AssistantDelta, AssistantRetract, DaemonEvent, UserTurn
 from tstd.session_index import INDEX_FILE, SessionIndex
 
@@ -137,6 +140,50 @@ def test_chats_of_any_size_deleted_in_any_order_leave_no_word(tmp_path: Path) ->
         assert len(gone) > 8
     finally:
         index.close()
+
+
+@pytest.mark.parametrize("seed", [0, 5, 6, 8])
+def test_no_word_stays_in_a_small_file(tmp_path: Path, seed: int) -> None:
+    """TD-5606: merging the word lists left the marks of deleted words in some small files."""
+    rng = random.Random(seed)
+    index = SessionIndex(tmp_path)
+    seqs = dict.fromkeys(("k0", "k1", "k2"), 0)
+
+    def write(sid: str, messages: int) -> None:
+        for _ in range(messages):
+            seqs[sid] = seq = seqs.get(sid, 0) + 1
+            words = [f"{sid}w{rng.randrange(10**6)}" for _ in range(rng.randint(3, 25))]
+            index.observe(_user(sid, seq, " ".join(words)))
+
+    for sid in list(seqs):
+        write(sid, rng.randint(1, 10))
+    for n in range(3):
+        write(f"gone{n}", rng.randint(1, 20))
+        index.remove(f"gone{n}")
+        assert _holding(tmp_path, "gone") == [], n
+    index.close()
+
+
+def test_a_deletion_by_an_earlier_version_is_noted_in_the_file(tmp_path: Path) -> None:
+    """TD-5606: it deletes the rows and knows no note; the note went on saying "none"."""
+    index = SessionIndex(tmp_path)
+    _fill(index)
+    index.remove("another")
+    index.close()
+    conn = sqlite3.connect(tmp_path / INDEX_FILE)
+    with conn:
+        conn.execute("DELETE FROM messages WHERE session_id = 'gone'")
+        conn.execute("DELETE FROM indexed_sessions WHERE session_id = 'gone'")
+    conn.close()
+    assert _holding(tmp_path, "zebrafinch")
+
+    after = SessionIndex(tmp_path)
+    assert after.words_left()
+    after.clear_words()
+    assert not after.words_left()
+    assert _holding(tmp_path, "zebrafinch") == []
+    assert _hits(after, "hedgehog7") == {("kept", 7)}
+    after.close()
 
 
 @pytest.mark.parametrize("another_deleted", [False, True])
@@ -266,6 +313,37 @@ async def test_a_deletion_is_answered_before_the_words_are_cleared(
         await eventually(lambda: not _holding(data, "zebrafinch"))
 
 
+async def test_the_words_go_once_there_is_room_again(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5606: with the disk full they stayed until the next deletion, quit or start."""
+    data = tmp_path / "data"
+    monkeypatch.setattr(daemon_module, "_WORDS_AGAIN_S", 0.05, raising=False)
+    monkeypatch.setattr(daemon_module, "_WORDS_AGAIN_MAX_S", 0.1, raising=False)
+    tries, room = [], threading.Event()
+    real = session_index._drop_words
+
+    def full(conn: sqlite3.Connection) -> None:
+        tries.append(1)
+        if not room.is_set():
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(conn)
+
+    monkeypatch.setattr(session_index, "_drop_words", full)
+    daemon = await fleet.start(data)
+    async with window(daemon) as ws:
+        sid = await _open_chat(ws, tmp_path / "ws")
+        daemon._session_index.observe(_user(sid, 900, "the shed key is zebrafinch"))
+        await ask(ws, {"type": "delete_session", "session_id": sid}, "session_list")
+        await eventually(lambda: len(tries) > 1)
+        assert _holding(data, "zebrafinch")
+        room.set()
+        await eventually(lambda: not _holding(data, "zebrafinch"))
+        assert daemon._words_clearing is not None
+        await asyncio.wait_for(daemon._words_clearing, 20)  # and no try after that
+        assert not list(data.glob(f"{INDEX_FILE}.*"))
+
+
 async def test_the_first_start_after_the_update_clears_what_was_deleted_before_it(
     tmp_path: Path, fleet: Fleet
 ) -> None:
@@ -322,3 +400,86 @@ async def test_a_chat_is_listed_until_its_folder_is_gone(
         assert [row["session_id"] for row in listed["sessions"]] == [sid]
         listed = await ask(ws, {"type": "delete_session", "session_id": sid}, "session_list")
         assert listed["sessions"] == []
+
+
+@pytest.mark.parametrize("step", ["noted", "folder", "row"])
+async def test_a_start_finishes_a_deletion_that_a_hard_stop_cut_off(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """TD-5606: the chat was still listed and could not be opened, or its title stayed."""
+    data, stopped = tmp_path / "data", tmp_path / "stopped"
+    daemon = await fleet.start(data)
+    store, persist = daemon._session_store, daemon._session_persist
+    copied: list[str] = []
+
+    def hard_stop(at: str) -> None:
+        if at == step and not copied:
+            copied.append(at)
+            shutil.copytree(data, stopped)  # the files as a power cut would leave them
+
+    remove, write = persist.remove, store._persist_sync
+
+    def folder(session_id: str) -> None:
+        hard_stop("noted")
+        remove(session_id)
+        hard_stop("folder")
+
+    def row(payload: list[dict[str, object]]) -> None:
+        write(payload)
+        if not payload:
+            hard_stop("row")
+
+    async with window(daemon) as ws:
+        sid = await _open_chat(ws, tmp_path / "ws")
+        await eventually((data / "sessions" / sid).is_dir)
+        rename = {"type": "rename_session", "session_id": sid, "title": "the shed zebrafinch"}
+        await ask(ws, rename, "session_list")
+        monkeypatch.setattr(persist, "remove", folder)
+        monkeypatch.setattr(store, "_persist_sync", row)
+        await ask(ws, {"type": "delete_session", "session_id": sid}, "session_list")
+    await fleet.stop(daemon)
+    assert copied and _holding(stopped, "zebrafinch")
+    assert _holding(data, "zebrafinch") == [] and not (data / "deleting.json").exists()
+
+    after = await fleet.start(stopped)
+    async with window(after) as ws:
+        listed = await ask(ws, {"type": "list_sessions"}, "session_list")
+        assert listed["sessions"] == []
+    assert _holding(stopped, "zebrafinch") == []
+    assert not (stopped / "sessions" / sid).exists() and not (stopped / "deleting.json").exists()
+
+
+async def test_a_deletion_that_failed_is_not_done_later_by_itself(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    daemon = await fleet.start(data)
+
+    def stuck(_session_id: str) -> None:
+        raise PermissionError("the folder is in use")
+
+    async with window(daemon) as ws:
+        sid = await _open_chat(ws, tmp_path / "ws")
+        await eventually((data / "sessions" / sid).is_dir)
+        monkeypatch.setattr(daemon._session_persist, "remove", stuck)
+        await ask(ws, {"type": "delete_session", "session_id": sid}, "error")
+    await fleet.stop(daemon)
+    daemon = await fleet.start(data)
+    async with window(daemon) as ws:
+        listed = await ask(ws, {"type": "list_sessions"}, "session_list")
+        assert [row["session_id"] for row in listed["sessions"]] == [sid]
+
+
+def test_only_a_plain_name_is_taken_for_a_chat_being_deleted(tmp_path: Path) -> None:
+    file = tmp_path / deletion_note.DELETING_FILE
+    file.write_text('["a1", "", ".", "..", "../b", "/etc", 7, null]')
+    assert deletion_note.being_deleted(tmp_path) == ["a1"]
+    for damaged in ("", "{", '{"a": 1}', "7"):
+        file.write_text(damaged)
+        assert deletion_note.being_deleted(tmp_path) == []
+    deletion_note.note(tmp_path, "a2")
+    deletion_note.note(tmp_path, "a3")
+    deletion_note.drop(tmp_path, "a2")
+    assert deletion_note.being_deleted(tmp_path) == ["a3"]
+    deletion_note.drop(tmp_path, "a3")
+    assert list(tmp_path.iterdir()) == []

@@ -110,6 +110,10 @@ END;
 CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.id, old.text);
 END;
+-- In the file, so that a version before TD-5569 that deletes a chat notes it too.
+CREATE TRIGGER IF NOT EXISTS indexed_sessions_ad AFTER DELETE ON indexed_sessions BEGIN
+    INSERT OR REPLACE INTO meta(key, value) VALUES ('{_DELETED_WORDS}', 'left');
+END;
 INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '{SCHEMA_VERSION}');
 """
 
@@ -830,8 +834,10 @@ class SessionIndex:
 
 def _drop_words(conn: sqlite3.Connection) -> None:
     """Leave no word of a deleted row in the file. FTS5 only marks one as deleted
-    until its lists are merged, and SQLite leaves the bytes of what it frees."""
-    conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('optimize')")
+    until its lists are merged, and SQLite leaves the bytes of what it frees.
+    The lists are made anew from the rows: merged into one, a small list could
+    keep the marks, and with them the words (TD-5606)."""
+    conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
     conn.commit()
     conn.execute("VACUUM")
 
