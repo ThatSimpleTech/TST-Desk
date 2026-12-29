@@ -870,8 +870,8 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
     more a line is read, the more of an agent's own scratch work it shows.
 
     In the chat's closed-off space (TD-5592) nothing outside can be written, no key read and no
-    right raised, and ``/tmp`` is its own. There it counts when all of the project would go, or
-    what git doesn't know.
+    right raised, and ``/tmp`` is its own. There it counts when all of the project would go, what
+    git doesn't know, or the original's git, which a chat's own copy shares; and a forced push.
     """
     command = _shell_command(req)
     if command is None:
@@ -879,7 +879,9 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
     root = boundary.workspace_root
     danger = _read_danger(command, root)
     if req.in_space:
-        return danger.cleans or (root is not None and _takes_all(danger, boundary, root))
+        if danger.cleans or danger.force_push:
+            return True
+        return root is not None and _reaches_past_walls(danger, boundary, root)
     if danger.privileged or danger.disk_tool or danger.force_push or danger.cleans:
         return True
     if danger.installs and not boundary.container:
@@ -906,14 +908,25 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
     return any(_is_stored_key(place) for place in _shell_places(shown, boundary, root))
 
 
-def _takes_all(danger: Danger, boundary: Boundary, root: Path) -> bool:
-    """Whether a command deletes or overwrites the project's folder, or one that it lies in."""
+def _reaches_past_walls(danger: Danger, boundary: Boundary, root: Path) -> bool:
+    """Whether a command in the closed-off space deletes or overwrites what is open there though
+    it isn't work in the project: all of the project, or git's folders outside it (TD-5592)."""
+    from ..sandbox.git_walls import git_walls  # local import: only a command in there needs it
+
     whole = canonical_path(root)
-    places = (canonical_path(p) for p in _shell_places(danger.targets, boundary, root))
-    above = (canonical_path(p) for p in _shell_places(danger.search_roots, boundary, root))
-    return any(p == whole or p in whole.parents for p in places) or any(
-        p in whole.parents for p in above
-    )
+
+    def places(names: Iterable[str]) -> list[Path]:
+        return [canonical_path(p) for p in _shell_places(names, boundary, root)]
+
+    if any(whole.is_relative_to(p) for p in places(danger.targets)):
+        return True
+    named = places([*danger.targets, *danger.search_roots, *danger.written])
+    outside = [p for p in named if not p.is_relative_to(whole)]
+    if any(whole.is_relative_to(p) for p in outside):
+        return True
+    walls = git_walls(root) if outside else None
+    shared = [p for p in walls.open if not p.is_relative_to(whole)] if walls else []
+    return any(p.is_relative_to(s) or s.is_relative_to(p) for p in outside for s in shared)
 
 
 def _read_only_entries(req: DecisionRequest, boundary: Boundary) -> tuple[str, ...]:

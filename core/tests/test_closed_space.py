@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import socket
+import subprocess
 import sys
 import urllib.request
 from collections.abc import AsyncIterator
@@ -213,6 +214,19 @@ async def test_work_in_the_project_does_not_ask(tmp_path: Path, folder: Path, aw
         assert os.listdir(away) == [] and cards(chat) == []
 
 
+def asks_always(project: Path, command: str, in_space: bool) -> bool:
+    """Whether the class of *command* is the one that no setting lets through."""
+    request = DecisionRequest(
+        tool_name="shell",
+        arguments={"command": command},
+        is_mutation=True,
+        side_effect_class="ask",
+        in_space=in_space,
+    )
+    judge = DecisionClassifier(Boundary(workspace_root=project))
+    return judge.classify(request).decision_class is DecisionClass.C
+
+
 @pytest.mark.parametrize(
     ("command", "inside", "outside"),
     [
@@ -232,6 +246,7 @@ async def test_work_in_the_project_does_not_ask(tmp_path: Path, folder: Path, aw
         ("find / -delete", True, True),
         ("git clean -fd", True, True),
         ("echo x > .envrc", True, True),
+        ("git push --force", True, True),  # stays inside where nothing may leave
     ],
 )
 def test_what_the_walls_hold_is_no_reason_to_ask(
@@ -239,17 +254,30 @@ def test_what_the_walls_hold_is_no_reason_to_ask(
 ) -> None:
     """A yes to such a card let nothing out: the command failed all the same."""
     monkeypatch.setenv("HOME", "/home/person")
-    judge = DecisionClassifier(Boundary(workspace_root=Path("/home/person/work")))
-    for in_space, asks in ((True, inside), (False, outside)):
-        request = DecisionRequest(
-            tool_name="shell",
-            arguments={"command": command},
-            is_mutation=True,
-            side_effect_class="ask",
-            in_space=in_space,
-        )
-        found = judge.classify(request).decision_class
-        assert (found is DecisionClass.C) is asks, in_space
+    work = Path("/home/person/work")
+    assert asks_always(work, command, in_space=True) is inside
+    assert asks_always(work, command, in_space=False) is outside
+
+
+def test_a_copy_asks_before_it_deletes_the_originals_git(tmp_path: Path) -> None:
+    """The space of a chat's own copy can write there: both have one store of commits."""
+    main, copy = tmp_path / "main", tmp_path / "copy"
+    who = ["-c", "user.name=A", "-c", "user.email=a@b.c"]
+    for args in (
+        ["init", "-q", "-b", "main", str(main)],
+        ["-C", str(main), *who, "commit", "-q", "--allow-empty", "-m", "one"],
+        ["-C", str(main), "worktree", "add", "-q", str(copy)],
+    ):
+        subprocess.run(["git", *args], check=True)
+    for command, asks in {
+        "rm -rf ../main/.git/objects": True,
+        "rm -rf ../main": True,
+        "echo x > ../main/.git/refs/heads/main": True,
+        "rm -rf ../main/src": False,  # not open there: it fails
+        "rm -rf ../main/.git/hooks": False,
+        "git commit -m two": False,
+    }.items():
+        assert asks_always(copy, command, in_space=True) is asks, command
 
 
 async def test_its_own_tmp_does_not_ask_and_what_no_wall_holds_does(
