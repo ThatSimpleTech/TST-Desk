@@ -18530,3 +18530,60 @@ the test of such a quit failed in 5 of 40 runs.
 - [x] A test holds that write back and quits meanwhile; without the change it fails
 
 **Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
+
+### TD-5605 — What three reviews of the repairs found in the engine
+
+Three readers tried to break the seven repair parts. They found work that could still be lost, a "Done and checked"
+that was none, and commands no rule saw. What the parts had left for later is here too.
+
+Chats and work:
+
+- [x] A chat's file that can't be read just now is left as it is and read again later. It was taken for damaged or
+      empty, and the agent's memory was made anew for good
+- [x] A memory made anew keeps the messages from before an edit, or the chat says that some may be missing
+- [x] A Stop that came too late leaves the next message alone, and a helper's result is told after a restart
+- [x] What a newer version saved with a chat is kept
+- [x] A check before a merge that is cut off gives back the files it had put aside
+- [x] Closing a chat's copy names a person's files in a virtualenv, and a stash in a submodule or on another branch
+- [x] Two chats that write one note don't mix its parts. A note that git ignores reaches new copies, and an empty one
+      doesn't stop a merge
+- [x] A file whose name looks like a key can be merged. A check that needs husky doesn't stop a merge where husky
+      isn't installed
+
+Commands and keys:
+
+- [x] `never` and `ask` rules, and the question before a dangerous command, see what `find -exec`, `env -S`, `flock`,
+      `watch`, `parallel`, `git submodule foreach` or a shell fed with a text runs
+- [x] A line with thousands of names or braces holds up no other chat and ends no turn
+- [x] The value after `--client-secret`, `--password=`, `--pass` and flags like them is hidden, in a list too
+- [x] More stand-ins such as `ghp_your_token` and `$API_KEY` are asked for, not stored as the key
+- [x] Rows of the audit log from a run without the key store are not called changed
+- [x] A search page that answers with an error in JSON is not "No search results"
+- [x] An instruction file in a code page nobody can tell is left out, not garbled
+
+How a job ends:
+
+- [x] A question that needs no answer doesn't end it as "Needs you", and "then finish the rest" takes up the open steps
+- [x] Files git couldn't merge are named again in the next job while they are open
+- [x] `(npm test; rc=$?); exit $rc`, `sh -c` without `set -e` and lines like them give no false pass
+- [x] A file that a script, `find -delete` or `xargs rm` takes away is a change, in a project with git
+- [x] `sed … -i` and an `awk` that writes are no looks
+- [x] A pass that speaks of failing tests ("no longer fail") counts, one that says they fail now doesn't
+- [x] The report the done-check took after all goes out as it is
+- [x] A job that ends in "Needs you" is mailed once, and one that is too late says that it is skipped
+- [x] Replies of one turn stand apart in `tst run` and `tst attach`
+
+For developers: the benchmarks run by themselves, and the whole job `window-that-stops-reading` gives its window a
+fixed room in the kernel. That room could grow to 32 MB, everything fitted in, and nothing was cut off.
+
+**Still open: a file that is removed after the tests in a folder without git.** There nobody knows which files were
+part of the work. The undo store (TD-5585) will know. What the to-do loop needs from it:
+
+- the names of the files that are gone now and were there before the last passed check began. A file that the check
+  made itself and that is cleared away is no change
+- the same for the lines of a background command, up to when its end is read
+- for each of them, whose change it was, or that this isn't certain
+- "nothing is gone" told apart from "I can't tell": no point was made, or the folder is one that is left out
+- names only, no content, and from the looks that are made around each call anyway: the loop asks after each one
+
+**Size:** 8 · **Depends on:** TD-5571, TD-5574, TD-5579, TD-5580, TD-5581 · **Status:** In review

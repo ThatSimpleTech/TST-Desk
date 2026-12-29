@@ -24660,3 +24660,66 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The name of the time zone on Windows comes from the ICU library that is part of it since version 1903 of Windows 10.
   Other option: a table of names. It would have to be kept up to date. An older Windows has the distance from UTC, as
   before.
+
+## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
+
+Chats:
+
+- A log that can't be read refuses the message and is tried again with the next one. Other option: go on without it.
+  New events would get numbers that the file already has.
+- After a lost log the numbers go on from the clock. Other option: from 1. A window that stayed open would drop what
+  comes, because it has seen higher numbers.
+- Where an older version threw the log's beginning away, the chat says that messages from before an edit may be
+  missing. Nobody can tell any more which ones.
+
+Copies, notes and keys:
+
+- While a repository's own check runs, the files that are in no commit are kept in the copy's git folder: a new one as
+  a second name for the same bytes, a changed one as a copy. They are put back only when the check was cut off. What
+  a check changed that ended by itself stays, since many checks tidy files on purpose.
+- In a virtualenv `bin/` is judged file by file. Other option: leave it out as a whole, as before. A person's script
+  lay there and went with the copy. A tool that adds programs of its own there can cause one question more.
+- A husky check without husky doesn't run, and the merge says so. Other option: refuse the merge. A fresh copy never
+  has husky, and nothing in the window would help.
+- A merge that is refused for anything but a conflict takes the copy's commit back, so that a file can still be left
+  out. After a conflict the branch keeps it: it is what a person merges by hand.
+- Two versions of a note are joined by heading and code block, not by line. Notes that git ignores are carried into new
+  copies only, not into one that is in use.
+- What follows a flag for a key is hidden as after `--password`. Still shown, as before: an assignment such as
+  `password=Tulip-77/x` without the dashes, `mysql -pX` and `curl -u name:X`.
+- Rows of the audit log that are unsigned or signed with the data folder's key stay a failed row in Doctor, but it
+  first says that no change was found, and when this is expected. The export calls them "unchecked". Other option: call
+  them fine. Nobody can tell whether they are.
+- SearXNG that found nothing because all its engines were blocked is an error. Other option: "no results", with a
+  remark. The agent would take it for an answer.
+- A text that is not UTF-8 is read as Windows-1252 only when it looks like that. Other option: guess more code pages.
+  A wrong guess puts wrong rules in force.
+
+Commands:
+
+- What another program is given to run is seen by `never` and `ask` rules and by the check for dangerous commands.
+  `auto` rules go by the line as it stands, as before, so nobody is asked about more ordinary work. The globs for
+  commands outside the sandbox go by the same reading as `never`.
+- Which files git keeps is asked before and after a line that may take some away without naming them. Other option:
+  look at the folder itself. Most of what comes and goes there is made by tools, and only git says what is work.
+- If the tests themselves remove a file that git keeps, that is a change after the pass, and the agent is asked to run
+  them again. The second run removes nothing and counts.
+
+How a job ends:
+
+- "Finish the rest" only makes open steps part of the job again, not blocked ones.
+- A conflict from the job before counts in this one when the message names no other work or names the file. Else it is
+  told once at the end, as before.
+- What is set in a shell of its own is not known outside of it. `npm test; rc=$?; bash -c "exit $rc"` is therefore
+  "not known", though it is right. A false pass is worse.
+- A pass counts as "not reviewed" when a sentence begins by saying that tests fail now. Other option: any words about
+  failing tests. "The tests no longer fail" was held back.
+- A fault that was mended, words from a file, and what the person wanted hold no report back.
+- A job that needs the person sends its report only. The alert says the same in fewer words.
+
+Left as it was:
+
+- The first message after a start takes 0.06 to 0.08 s more computing time, for the web client (`httpx`), and the first
+  tool call 0.05 s more, for `jsonschema`. Nobody notices that beside a model's first word. Loading them ahead would
+  take back the memory TD-5572 saved.
+- `gawk '{ … }' -i inplace FILE` is no change of the file: behind the program gawk takes `-i` for the name of a file.
