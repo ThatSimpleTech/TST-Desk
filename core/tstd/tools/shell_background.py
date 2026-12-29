@@ -61,6 +61,7 @@ def _new_job(session: Session, command: str, proc: asyncio.subprocess.Process) -
     job = jobs.new_job(command, lambda: _kill_and_reap(proc), running_call(), proc.pid)
     job.full = FullOutput(session.scratch_path, job.job_id)
     containers.stays(proc)
+    job.container = containers.row(proc)
     return job
 
 

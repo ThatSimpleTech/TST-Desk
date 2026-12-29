@@ -156,6 +156,8 @@ class ShellJob:
     #: The number of its process, and that process as a start after a crash finds it.
     pid: int | None = None
     process: LeftProcess | None = None
+    #: Its container, in an unattended run (``autonomy/containers.py``), for the same start.
+    container: dict[str, str] | None = None
     #: It outlived its command's time, or the agent waited for it: it is to end by itself.
     expected: bool = False
     #: The turn is over, and the chat goes on once this ends (:meth:`ShellJobs.leave`).
@@ -386,7 +388,11 @@ class ShellJobs:
         """Keep which processes run, so that a start after a crash can end them, and whether
         the chat waits for one, so that a start goes on with it."""
         running = [j for j in self._jobs.values() if j.status == "running" and j.process]
-        rows = [{"job_id": j.job_id, **j.process.row()} for j in running if j.process]
+        rows = [
+            {"job_id": j.job_id, **j.process.row(), "container": j.container}
+            for j in running
+            if j.process
+        ]
         rows += [one for jobs in self._of_helpers.values() for one in jobs]
         waits = any(j.awaited and (j.status == "running" or j.untold) for j in self.list())
         row = {"jobs": rows, "waits": waits} if rows or waits else None
