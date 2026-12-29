@@ -94,6 +94,14 @@ describe("the choice under the message box", () => {
 		expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
 	});
 
+	it("says which rules hold in a chat that works freely: never, not ask", async () => {
+		await tick();
+		chip()!.click();
+		await tick();
+		const free = rows().find((row) => text(row).includes("Work freely"))!;
+		expect(text(free)).toContain('Runs without asking. "Never" rules and limits still hold');
+	});
+
 	it("sends the choice for this chat and follows the engine's answer, not the click", async () => {
 		await tick();
 		await pick("Work freely");

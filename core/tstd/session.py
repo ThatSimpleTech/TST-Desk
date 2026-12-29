@@ -68,7 +68,6 @@ from .protocol import (
     ToolResult,
     TurnAttachment,
     TurnComplete,
-    UserTurn,
     WorkerJobInfo,
     WorkerResult,
     WorkGoal,
@@ -503,7 +502,13 @@ class SessionEventLog:
 
     @property
     def shown_seq(self) -> int:
-        """The last number a window may be told: all before it that has to be saved is."""
+        """The last number a window may be told: that event and all before it are saved.
+
+        A kill between the two lost a message that the person had seen in the chat
+        (TD-5574). And with a piece of an answer shown and not saved, the engine counts on
+        from before it after the restart: the window kept the piece, and took the first
+        lines of what came next for ones it had (TD-5587).
+        """
         return min(self._unsaved) - 1 if self._unsaved else self._seq
 
     def _wake(self) -> None:
@@ -524,7 +529,7 @@ class SessionEventLog:
             event.ts = time.time()
         share_repeated(event)
         self._events.append(event)
-        if self._subscribers and _saved_first(event):
+        if self._subscribers:
             self._unsaved.add(event.seq)
         self._wake()
 
@@ -671,15 +676,6 @@ class SessionEventLog:
         """
         if not self._events and self._seq == 0:
             self._seq = int(time.time() * 1000)
-
-
-def _saved_first(event: DaemonEvent) -> bool:
-    """Whether *event* goes to disk before any window is told (TD-5574): the person's own
-    messages and how a turn or a chat ended. A kill between the two lost a message the
-    person had seen in the chat. An answer's pieces are shown at once, as they come."""
-    if isinstance(event, SessionStateEvent):
-        return event.state in ("complete", "failed", "cancelled")
-    return isinstance(event, UserTurn | ConversationReset | TurnComplete)
 
 
 def _without_place(event: DaemonEvent) -> str:
@@ -1650,6 +1646,9 @@ class Session:
             raise
         finally:
             await self.workers.asking(worker.id, False)
+            if self.turn_place is not None:
+                # TD-5587: before its call runs, so a crash in it counts as one.
+                await self.turn_place.card_closed(tool_call_id)
 
     async def _drop_opening_card(
         self,

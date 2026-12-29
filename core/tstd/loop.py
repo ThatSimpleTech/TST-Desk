@@ -1699,10 +1699,10 @@ async def _dispatch_and_append_results(
     A call in *refused* comes back unrun with its text (TD-5466).
     *collected* receives the results in call order.
 
-    Each result is in the chat as soon as its call and those before it have
-    ended, and saved then when the call must not run twice: a restart in the
-    middle finds every call that ran (TD-5587). *left* is what such a restart
-    left of these calls.
+    Each result is in the chat's log as soon as its call has ended, and in the
+    conversation once those before it have too: a restart in the middle finds
+    every call that ran, also one that others were still running beside
+    (TD-5587). *left* is what such a restart left of these calls.
     """
     # Build (tool_call_id, name, arguments) list for batch dispatch
     dispatch_items: list[tuple[str, str, dict[str, Any]]] = []
@@ -1741,21 +1741,19 @@ async def _dispatch_and_append_results(
     upcoming = next(in_order, None)
     one_by_one = asyncio.Lock()
 
-    async def append_ended() -> bool:
+    def append_ended() -> bool:
         """Append the results that are next in call order. Whether there were any."""
         nonlocal upcoming
         found = False
         while upcoming is not None and upcoming[0] in ended:
             call_id, _, arguments = upcoming
             upcoming = next(in_order, None)
-            r = ended.pop(call_id)
-            await append(r, arguments)
+            append(ended.pop(call_id), arguments)
             found = True
         return found
 
-    async def append(r: DispatchResult, args: Mapping[str, Any]) -> None:
-        """Append one result as a tool role message and emit its events."""
-        results.append(r)
+    async def say(r: DispatchResult) -> None:
+        """Log what came back for a call, unless the log has it."""
         if r.tool_call_id not in left.logged:
             await session.event_log.add(
                 ToolResultEvent(
@@ -1796,7 +1794,12 @@ async def _dispatch_and_append_results(
                     seq=1,
                 )
             )
+        if place is not None:
+            place.has_result(r.tool_call_id, r.error_code)
 
+    def append(r: DispatchResult, args: Mapping[str, Any]) -> None:
+        """Append one result as a tool role message."""
+        results.append(r)
         if r.tool_call_id not in left.told:
             messages.append(
                 ChatMessage(
@@ -1815,8 +1818,6 @@ async def _dispatch_and_append_results(
                 waiting=r.status == "success" and polls_running(session, r.name, args),
             )
         )
-        if place is not None:
-            place.has_result(r.tool_call_id, r.error_code)
 
     async def on_result(r: DispatchResult) -> None:
         async with one_by_one:
@@ -1831,18 +1832,22 @@ async def _dispatch_and_append_results(
                 if told is not r or told.error_code == STOPPED_CODE:
                     await place.was_cut()
                 r = told
+            await say(r)
             ended[r.tool_call_id] = r
             # After the last one the conversation is saved in any case, below.
-            if await append_ended() and must_stay and upcoming is not None:
+            if append_ended() and must_stay and upcoming is not None:
                 await session.conversation_changed()
 
-    await append_ended()
+    for call_id, _, _ in dispatch_items:
+        if call_id in ended:
+            await say(ended[call_id])
+    append_ended()
     if to_run:
         await dispatcher.dispatch_many(to_run, session, on_result=on_result)
         # A call that no other one waits for any more, when one before it was left out.
         for call_id, _, arguments in dispatch_items:
             if call_id in ended:
-                await append(ended.pop(call_id), arguments)
+                append(ended.pop(call_id), arguments)
     if collected is not None:
         collected.extend(results)
     if top:
@@ -3146,20 +3151,26 @@ async def agent_loop(
             provider_content = with_ultracode_note(provider_content)
         if prompt_hooks is None:
             # TD-5530: the message is in the conversation from the first try,
-            # its files and notes with it, and a goal it set is set.
-            goal_command = None
+            # its files and notes with it, and a goal it set is set. Not when a
+            # restart cut the turn before that (TD-5587).
+            if cut_step is None or not cut_step.began_with_message:
+                goal_command = None
             if not queued.resumed:
                 await stands.at("start", n=len(messages), again=True)
                 await session.event_log.add(
                     TurnRetried(session_id=session.id, turn_id=queued.id, seq=1)
                 )
+            await session.conversation_changed()
         else:
             # TD-5134: session_start's context rides on the first turn after it.
             hook_context = "\n\n".join([*session.hooks.pending_context, prompt_hooks.context])
             session.hooks.pending_context = []
             provider_content = with_hook_context(provider_content, hook_context.strip())
             await stands.at("start", n=len(messages))
-            messages.append(ChatMessage(role="user", content=provider_content))
+            messages.append(ChatMessage(role="user", content=provider_content, turn_id=queued.id))
+            # TD-5587: before the chat shows it, so that whatever it shows the agent has,
+            # pictures too. A restart in between adds the line (``not_in_the_log``).
+            await session.conversation_changed()
             await session.event_log.add(
                 UserTurn(
                     session_id=session.id,
@@ -3174,7 +3185,6 @@ async def agent_loop(
             )
         if goal_command is not None and goal_command.kind == "set":
             await set_goal(session, goal_command.text, "set")
-        await session.conversation_changed()
         # TD-5155: the turn is on disk, so the queue file lets it go.
         await session.user_turn_logged(queued)
 

@@ -11,6 +11,7 @@ import asyncio
 import json
 import shutil
 import sqlite3
+import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -200,6 +201,7 @@ class Moments:
         self._data, self._work, self._into = data, work, into
         self.taken: list[tuple[str, Path]] = []
         self.open = False
+        self._one = threading.Lock()  # two files can be written at once
 
     def begin(self) -> None:
         self.open = True
@@ -207,11 +209,12 @@ class Moments:
     def take(self, what: str) -> None:
         if not self.open:
             return
-        copy = self._into / str(len(self.taken))
-        skip = shutil.ignore_patterns("*.tmp", "audit*", "*.db*")
-        shutil.copytree(self._data, copy / "d", ignore=skip)
-        shutil.copytree(self._work, copy / "ws")
-        self.taken.append((what, copy))
+        with self._one:
+            copy = self._into / str(len(self.taken))
+            skip = shutil.ignore_patterns("*.tmp", "audit*", "*.db*")
+            shutil.copytree(self._data, copy / "d", ignore=skip)
+            shutil.copytree(self._work, copy / "ws")
+            self.taken.append((what, copy))
 
 
 @pytest.fixture
@@ -620,10 +623,10 @@ async def test_a_turn_of_no_chat_is_closed_as_before(tmp_path: Path, work: Path,
         first = await _asked(daemon, work, "Go.")
         await _at_the_long_one(first, work)
         copy = _crash(data, tmp_path / "copy")
-    file = copy / "sessions" / first.id / "turn.json"
-    row = json.loads(file.read_text())
-    assert row["kind"] == "chat"
-    file.write_text(json.dumps({**row, "kind": kind}))
+    disk = SessionPersist(copy)
+    row = disk.load_turn(first.id)
+    assert isinstance(row, dict) and row["kind"] == "chat"
+    disk.save_turn(first.id, {**row, "kind": kind})
     async with _daemon(copy, []) as (daemon, mock):
         await daemon._ensure_restored(first.id)
         assert [t.error_code for t in _turns(_chat(daemon, first.id))] == [INTERRUPTED_BY_RESTART]
@@ -761,7 +764,7 @@ async def test_a_paused_turn_is_paused_again_until_the_person_resumes_it(
         assert calls == 40
 
 
-@pytest.mark.parametrize("what", ["folder gone", "damaged", "newer", "not the turn"])
+@pytest.mark.parametrize("what", ["folder gone", "damaged", "wrong", "newer", "not the turn"])
 async def test_what_cannot_go_on_is_closed_and_the_chat_opens(
     tmp_path: Path, work: Path, what: str
 ) -> None:
@@ -776,8 +779,12 @@ async def test_what_cannot_go_on_is_closed_and_the_chat_opens(
         shutil.rmtree(work)
     elif what == "damaged":
         file.write_text('{"v": 1, "turn_id"')
+    elif what == "wrong":  # good JSON, and not what was written
+        file.write_text(json.dumps({**row, "spent": {**row["spent"], "calls": "x"}}))
     else:
-        file.write_text(json.dumps({**row, **({"v": 99} if what == "newer" else {"turn_id": "x"})}))
+        del row["sum"]
+        changed = {"v": 99} if what == "newer" else {"turn_id": "x"}
+        SessionPersist(copy).save_turn(first.id, {**row, **changed})
     async with _daemon(copy, []) as (daemon, mock):
         await daemon._ensure_restored(first.id)
         session = _chat(daemon, first.id)

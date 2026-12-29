@@ -10,6 +10,7 @@ tombstone, not an empty thread pretending to be the old one.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -172,7 +173,8 @@ def chat_message_to_dict(message: ChatMessage) -> dict[str, Any]:
     Plus ``steer`` on a user message that joined a running turn (TD-5112),
     which the wire never carries, so a restored conversation still knows
     where its turns start, and ``check`` on a done-check's feedback
-    (TD-5124), so it still knows which user messages the window numbers.
+    (TD-5124), so it still knows which user messages the window numbers. And
+    ``turn_id``, the id of the ``user_turn`` that shows a message (TD-5587).
     """
     from .provider import ChatCompletionRequest
 
@@ -186,6 +188,8 @@ def chat_message_to_dict(message: ChatMessage) -> dict[str, Any]:
         row["steer"] = True
     if message.check:
         row["check"] = True
+    if message.turn_id is not None:
+        row["turn_id"] = message.turn_id
     for call, saved in zip(message.tool_calls or (), row.get("tool_calls") or (), strict=True):
         for name, value in (call.kept or {}).items():
             saved.setdefault(name, value)
@@ -277,6 +281,9 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
     check = data.get("check", False)
     if not isinstance(check, bool):
         raise ValueError("check must be a boolean")
+    turn_id = data.get("turn_id")
+    if turn_id is not None and not isinstance(turn_id, str):
+        raise ValueError("turn_id must be a string")
     return ChatMessage(
         role=role,
         content=content,
@@ -285,6 +292,7 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
         reasoning_details=reasoning_details,
         steer=steer,
         check=check,
+        turn_id=turn_id,
         kept=_unknown(data, _MESSAGE_FIELDS),
     )
 
@@ -595,6 +603,8 @@ class SessionPersist:
     def save_turn(self, session_id: str, row: dict[str, Any] | None) -> None:
         """Replace the file that says where the open turn stands; None removes it (TD-5587).
 
+        ``sum`` tells :meth:`load_turn` that the rest is what was written here.
+
         Raises:
             OSError: The file could not be written or removed.
         """
@@ -617,10 +627,11 @@ class SessionPersist:
                     path.unlink(missing_ok=True)
                 return
             if self._folder(session_id):
-                _replace_with(path, json.dumps(row))
+                _replace_with(path, json.dumps({**row, "sum": _sum(row)}))
 
     def load_turn(self, session_id: str) -> object:
-        """What that file holds, or None when there is none or it cannot be read.
+        """What that file holds, or None when there is none, it cannot be read, or it is not
+        as it was written: a turn that took up a wrong place failed, and the chat with it.
 
         The turn that a damaged one was about is sealed, as before there was this file, and
         its end removes it: it held nothing of the person's.
@@ -628,13 +639,16 @@ class SessionPersist:
         return self._load_row(session_id, _TURN)
 
     def load_asks(self, session_id: str) -> object:
-        """What waits for the person at the end; None when nothing does or the file cannot
-        be read: the agent asks again when it needs it."""
+        """What waits for the person at the end; None when nothing does, the file cannot be
+        read, or it is not as it was written: the agent asks again when it needs it."""
         return self._load_row(session_id, _ASKS)
 
     def _load_row(self, session_id: str, name: str) -> object:
         try:
-            return json.loads((self.dir_for(session_id) / name).read_text(encoding="utf-8"))
+            row = json.loads((self.dir_for(session_id) / name).read_text(encoding="utf-8"))
+            if not isinstance(row, dict) or row.pop("sum", None) != _sum(row):
+                raise ValueError("not as it was written")
+            return row
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as e:  # ValueError: bad JSON or not UTF-8
@@ -978,6 +992,11 @@ class SessionPersist:
                 "failed to write session snapshot",
                 extra={"extra_fields": {"path": str(path), "error": str(e)}},
             )
+
+
+def _sum(row: dict[str, Any]) -> str:
+    """The same for *row* before it is written and after it is read."""
+    return hashlib.sha256(json.dumps(row).encode()).hexdigest()
 
 
 def _salvage(line: str) -> tuple[int | None, str, float | None]:

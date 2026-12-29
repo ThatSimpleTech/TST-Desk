@@ -34,6 +34,7 @@ from tstd.protocol import (
 )
 from tstd.provider import ChatCompletionRequest, StreamChunk, content_as_text
 from tstd.session import Session
+from tstd.session_persist import SessionPersist
 from tstd.tools import Tool
 
 __all__ = ["lines"]
@@ -419,8 +420,14 @@ async def test_stop_leaves_the_list_as_it_is(tmp_path: Path, folder: Path) -> No
         assert (folder / "one.txt").exists()
 
 
-@pytest.mark.parametrize("damage", ["{", '{"v": 9}', '{"v": 1, "waiting": [{"key": "x"}]}', "[]"])
-async def test_a_damaged_list_asks_again(tmp_path: Path, folder: Path, damage: str) -> None:
+@pytest.mark.parametrize(
+    "damage",
+    ["{", "[]", "a yes nobody gave", {"v": 9}, {"v": 1, "waiting": [{"key": "x"}]}],
+    ids=str,
+)
+async def test_a_damaged_list_asks_again(
+    tmp_path: Path, folder: Path, damage: str | dict[str, Any]
+) -> None:
     """And never allows anything."""
     data = tmp_path / "data"
     async with at_end(data, folder, Scripted(run("touch one.txt"), say("Waits."))) as (_, chat):
@@ -429,7 +436,15 @@ async def test_a_damaged_list_asks_again(tmp_path: Path, folder: Path, damage: s
         sid = chat.id
     [kept] = data.rglob("asks.json")
     assert kept.stat().st_mode & 0o077 == 0
-    kept.write_text(damage, encoding="utf-8")
+    if isinstance(damage, dict):
+        SessionPersist(data).save_asks(sid, damage)
+    elif damage == "a yes nobody gave":
+        row = json.loads(kept.read_text(encoding="utf-8"))
+        yes = {row["waiting"][0]["key"]: ["window", ""]}
+        row["answered"] = {"message": "m", "allowed": yes, "refused": []}
+        kept.write_text(json.dumps(row), encoding="utf-8")
+    else:
+        kept.write_text(damage, encoding="utf-8")
     async with desk(data, Scripted(run("touch one.txt"), say("Waits."))) as d:
         chat = await d.reopen(sid)
         assert listed(chat) == [], "the chat no longer offers what the engine does not know"
