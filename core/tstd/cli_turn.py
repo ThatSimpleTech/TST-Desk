@@ -62,7 +62,7 @@ from .cli_questions import prompt_questions
 from .cli_questions import summary as question_summary
 from .logging import REDACTED
 from .turn_outcome import ending_line
-from .turn_report import LiveText, TurnReport, go_on, holds
+from .turn_report import CORRECTED, LiveText, TurnReport, go_on, holds
 
 Status = Literal["success", "refused", "approval_needed", "error"]
 Output = Literal["text", "json", "ndjson"]
@@ -268,10 +268,13 @@ class _TurnReader:
 
     def show(self, event: dict[str, Any]) -> None:
         """Text mode: a delta that came before the agent took the turn for over."""
+        if self.report.aside:
+            return  # the report has it, when nothing else was said
         response = event.get("response_id")
         if response != self.live_response:
-            # The app asks about a step only after a call.
-            self.write(self.live.close(asked=bool(self.tool_names)))
+            # The app asks about a step only after a call, and an engine that sorts its replies
+            # (TD-5607) has taken the answer out.
+            self.write(self.live.close(asked=bool(self.tool_names) and not self.report.clean))
             self.live_response = response
             self.apart = not self.report.continues
         self.write(self.live.feed(str(event.get("delta") or "")))
@@ -289,8 +292,12 @@ class _TurnReader:
         self.finished = True
         self.release()
         self.write(self.live.let_go())
+        corrected = self.report.corrected and bool(self.shown)
         for part in self.report.parts():
             if not holds(self.shown, part):
+                if corrected:
+                    self.write_below(CORRECTED)
+                    corrected = False
                 self.write_below(go_on(self.shown, part))
         self.end_line()
 

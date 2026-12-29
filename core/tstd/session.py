@@ -105,6 +105,8 @@ if TYPE_CHECKING:
     from .cost import CostTracker, PriorSpend
     from .fallback import TurnBackups
     from .goal_steps import TurnGoalSteps
+    from .quiet_reply import QuietReply
+    from .reply_sides import ReplySides
     from .router import TierName, TierRouter
     from .scheduler.line import JobTurn
     from .scheduler.proposals import ParkedSchedule
@@ -261,6 +263,14 @@ def _ends(event: DaemonEvent, stream: object) -> bool:
     # The reply's own tool call ends the text before it; one a worker made,
     # relayed onto this log, comes between its chunks.
     return isinstance(event, ToolCall) and event.worker_id is None
+
+
+#: The streams of one reply: its thinking, what it holds for the app (TD-5607), its answer.
+_REPLY_STREAMS: tuple[tuple[str, str | None], ...] = (
+    ("assistant_reasoning", None),
+    ("assistant_reasoning", "app"),
+    ("assistant_delta", None),
+)
 
 
 def _same_reply(stream: object, other: object) -> bool:
@@ -470,8 +480,8 @@ class SessionEventLog:
         came only with the turn's end. A note the app writes whole is a reply
         without an id."""
         events: list[DaemonEvent] = []
-        for kind in ("assistant_reasoning", "assistant_delta"):
-            stream = (kind, response_id, None)
+        for kind, side in _REPLY_STREAMS:
+            stream = (kind, response_id, side)
             text = self._key_streams.flush(stream)
             self._key_streams.end(stream)
             last = self._stream_events.pop(stream, None)
@@ -561,13 +571,14 @@ class SessionEventLog:
         streams = self._key_streams
         stream: tuple[str, str | None, str | None] | None = None
         if isinstance(event, AssistantDelta | AssistantReasoning):
-            stream = (event.type, event.response_id, None)
+            for_app = isinstance(event, AssistantReasoning) and event.for_app
+            stream = (event.type, event.response_id, "app" if for_app else None)
         elif isinstance(event, ShellOutput):
             stream = ("shell", event.tool_call_id, event.stream)
         elif isinstance(event, AssistantRetract):
-            for kind in ("assistant_delta", "assistant_reasoning"):
-                streams.end((kind, event.response_id, None))
-                self._stream_events.pop((kind, event.response_id, None), None)
+            for kind, side in _REPLY_STREAMS:
+                streams.end((kind, event.response_id, side))
+                self._stream_events.pop((kind, event.response_id, side), None)
         # A stream lets its held text go just before an event that ends it
         # (the turn's end; a command's result for its output; a tool call for
         # the reply's text before it), read as the end of its text. Another
@@ -794,6 +805,10 @@ class Session:
         # TD-5459: the running turn's todo loop, so each request can pin
         # the list with its review round. None between turns.
         self.todo_loop: TurnTodoLoop | None = None
+        # TD-5607: what a reply of the model may hold for the app, once it was
+        # asked, and how the reply was sorted that the output cap cut last.
+        self.reply_sides: ReplySides | None = None
+        self.cut_reply: QuietReply | None = None
         # TD-5466: the running turn's goal steps, so each request can pin
         # an open step question. None between turns.
         self.goal_steps: TurnGoalSteps | None = None

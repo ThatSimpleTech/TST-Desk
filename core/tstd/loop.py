@@ -189,6 +189,7 @@ from .reply_retry import (
     stream_reply,
     text_cut,
 )
+from .reply_sides import SortedReply, sorting_of
 from .router import TierName, TierRouter
 from .scratch import ensure_scratch
 from .server_wait import no_server, waits, waits_to_start
@@ -845,6 +846,7 @@ async def _stream_and_parse(
     guard: ReplyGuard | None = None,
     cache_prompt: bool = False,
     on_retry: Callable[[ProviderError], None] | None = None,
+    sorting: SortedReply | None = None,
 ) -> StreamResult:
     """Call the provider, stream deltas, and accumulate tool calls.
 
@@ -857,6 +859,9 @@ async def _stream_and_parse(
 
     *response_id* stamps every delta and reasoning chunk this call
     emits, so a stall can withdraw exactly this response (TD-5159).
+
+    *sorting* keeps what the agent writes for the app out of the text the
+    person reads (TD-5607); ``content`` has all of it.
 
     Returns:
         A :class:`StreamResult` of ``(collected_content, tool_calls, failed,
@@ -978,7 +983,9 @@ async def _stream_and_parse(
             # the text out of the chat.
             if chunk.delta.content:
                 collected_content += chunk.delta.content
-                if emit_events:
+                if sorting is not None:
+                    await sorting.feed(pieces, chunk.delta.content)
+                elif emit_events:
                     await pieces.write(
                         AssistantDelta(
                             session_id=session.id,
@@ -1026,6 +1033,10 @@ async def _stream_and_parse(
         # task was scheduled to close it, and the server kept generating
         # meanwhile. Closing here hangs up before the turn moves on (TD-5158).
         try:
+            if sorting is not None:
+                await sorting.close(
+                    pieces, calls=bool(tool_calls), cut=failed or finish_reason == LENGTH_FINISH
+                )
             await pieces.close()
         finally:
             await hang_up(stream)
@@ -1085,6 +1096,8 @@ async def _stream_and_parse(
         cause,
         retry_after,
         taken,
+        sorting.less_than(collected_content) if sorting is not None else None,
+        sorting is not None and sorting.corrects,
     )
 
 
@@ -1201,16 +1214,17 @@ async def _stream_turn_reply(
         async def run() -> StreamResult:
             notices.clear()  # each call has its own tries
             # JOURNEY1-10: say who writes this response, before its text.
-            await session.event_log.add(
-                AssistantModel(
-                    session_id=session.id,
-                    response_id=response_id,
-                    tier=tier,
-                    model=model_slug,
-                    continues=continues,
-                    seq=1,
-                )
+            author = AssistantModel(
+                session_id=session.id,
+                response_id=response_id,
+                tier=tier,
+                model=model_slug,
+                continues=continues,
+                clean=True,
+                seq=1,
             )
+            await session.event_log.add(author)
+            sides = sorting_of(session, author, messages)
             result = await _stream_and_parse(
                 provider,
                 model_slug,
@@ -1225,7 +1239,11 @@ async def _stream_turn_reply(
                 guard=guard,
                 cache_prompt=caching(config, cfg) is True,
                 on_retry=heard,
+                sorting=sides,
             )
+            if not result.failed:
+                cut = result.finish_reason == LENGTH_FINISH and not result.tool_calls
+                session.cut_reply = sides.quiet if cut else None
             await asyncio.gather(*notices)
             last_trip[0] = (
                 result.error_msg.rsplit(": ", 1)[-1] if result.error_code == GUARDED_CODE else None
@@ -1290,6 +1308,11 @@ async def _stream_turn_reply(
             # Once: the session echoes now, so this call does not come back here.
             return await again(raise_cap=raise_cap)
     return result
+
+
+def _partial_reply(text: str, reply: StreamResult) -> ChatMessage:
+    """What a reply that broke off had said, as the conversation keeps it."""
+    return ChatMessage(role="assistant", content=text, shown=reply.shown, corrects=reply.corrects)
 
 
 def _learn_echo(
@@ -4042,7 +4065,7 @@ async def agent_loop(
                 if session.stop_turn_requested or error_msg == "stopped":
                     partial = (collected_content or "").strip()
                     if partial:
-                        messages.append(ChatMessage(role="assistant", content=partial))
+                        messages.append(_partial_reply(partial, reply))
                         await session.conversation_changed()
                     await _finish_stopped_turn(session, tier, turn_start, tracker)
                     break
@@ -4083,7 +4106,7 @@ async def agent_loop(
                     # TD-5524: the request for the goal alone was refused, not
                     # the work: it brought no goal, and the turn goes on.
                     if partial := (collected_content or "").strip():
-                        messages.append(ChatMessage(role="assistant", content=partial))
+                        messages.append(_partial_reply(partial, reply))
                         await session.conversation_changed()
                     await steps.on_refused(messages)
                     if not steps.gave_up_on_goal:
@@ -4317,6 +4340,8 @@ async def agent_loop(
                         role="assistant",
                         content=collected_content or None,
                         tool_calls=provider_tool_calls,
+                        shown=reply.shown,
+                        corrects=reply.corrects,
                         reasoning_details=reasoning_details,
                         reasoning_content=(
                             None
@@ -4387,6 +4412,8 @@ async def agent_loop(
                     ChatMessage(
                         role="assistant",
                         content=collected_content or "",
+                        shown=reply.shown,
+                        corrects=reply.corrects,
                         reasoning_details=reasoning_details,
                     )
                 )

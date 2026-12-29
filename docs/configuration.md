@@ -1342,6 +1342,16 @@ is missing the app asks for only `Goal: met`: a reply that is only that line goe
 with the question, and the reply before it stands. So does a reply that says the same as the one before
 it, or nothing but the app's own words: only its line about the goal counts, when the app had asked for it.
 
+These lines are between the agent and the app (TD-5607). Once the app has asked, neither the line about the goal
+nor the first line that answers a question about a step is in the chat, in a chat opened again, in a copied reply or
+one read aloud, in the search, a notice, a mail, Telegram or the report of a scheduled job. Both stand in the
+reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end and
+has changed nothing since. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
+corrected report below that line. The chat keeps the first one and shows the new one under "This replaces the
+reply above:", and only the new one is sent on. What the agent did after its report is folded below it, under
+"From the last check". What the agent says of its steps in its own words, anywhere else, is not taken out: it is
+asked not to.
+
 - `Goal: met`, also as "Goal met", "The goal is met", "Goal: achieved", "completed" or "done", and
   "Objetivo: cumplido": the turn may end, an approved plan it carried out is closed, and so are the items the app
   itself put on the list for this job. One it put there for an earlier job is for the agent to tick. The same line
@@ -1358,8 +1368,7 @@ it, or nothing but the app's own words: only its line about the goal counts, whe
   names only such a step again, it is told so once more: your message may ask for it after all. The time after that
   this job has all it needs, and it counts as met. Anything else goes on the list then.
 - `Goal: needs the user, <what>`: the agent is told once that the request, and a plan you approved, is
-  its go-ahead. When it says so again, the turn ends as "Needs you" with that on the list as blocked, and
-  the chat keeps the first of the two lines.
+  its go-ahead. When it says so again, the turn ends as "Needs you" with that on the list as blocked.
   When it names only a step from before your message, by that step's own words, and gives no reason or the one the
   step had, this job has all it needs: it counts as met. The step's words end at a dash, comma, colon or bracket, or at
   an "and" that only an explanation follows ("and I can't put it right"); the rest is the reason. Other
@@ -1374,6 +1383,11 @@ it, or nothing but the app's own words: only its line about the goal counts, whe
   Each need on the line goes to the step it shares the most words with. A step takes one of them; a second need of the
   same step gets a place of its own on the list, and so does one whose step is finished. What only stands before a
   colon ("Review: prices", "Review: contact page") does not make two steps the same.
+- `Goal: waiting, <what>`: nothing is left to do now, and what is missing comes without you, such as a letter. The
+  job ends in the same way. Nothing in the app wakes the agent for it, so the ending says "Write to me when it is
+  finished."
+- A blocked step has its reason in `note` and one sentence to you: `ask` says what you are to decide, give or do,
+  `waits_for` what else it waits for. The ending says that sentence, or the reason when there is none.
 - An item that stayed done though it fell short (see `goal_check`) is named in that question with its
   reason. `Goal: met` settles it; without that, the job's ending names it as "Left as done".
 - No such line: the agent is asked for it twice (once in a turn without a list). Then the job ends at
@@ -1382,8 +1396,8 @@ it, or nothing but the app's own words: only its line about the goal counts, whe
 
 A turn that changed something without a list, or whose changes came back unrun, is compared with your
 message in the same way, once. The comparison names the steps the agent dropped in the turn, with its
-reasons. No other wording in a reply is read as an answer. The chat shows each comparison as one line on
-the reply.
+reasons. No other wording in a reply is read as an answer. The chat shows no comparison, only a step that was taken
+back, with its files.
 
 When all a turn's changes came back unrun and none was made after that, `Goal: met` is answered once:
 the change was never made. When nothing follows, the turn ends as "Done, not checked" and names under

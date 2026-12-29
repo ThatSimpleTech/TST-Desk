@@ -47,6 +47,7 @@ from .protocol import (
 )
 from .protocol import SessionState as SessionStateEvent
 from .provider import ChatMessage, content_as_text
+from .reply_sides import PLACE_KEY, sides_of
 from .tools.results import TURN_STOPPED
 from .tools.results import ToolResult as CallResult
 from .turn_retry import last_turn
@@ -179,11 +180,13 @@ class TurnPlace:
         """The turn is at *step* now: a restart does it from here."""
         if self._keep is None:
             return
+        sides = sides_of(self._session)  # it reads the step that a restart found
         self.file.step = {"at": at, "seq": self._session.event_log.last_seq, **step}
         loop = self._session.todo_loop
         if at != "start" and loop is not None:
             # A copy: the loop goes on changing its lists while the calls run.
-            self.file.place = json.loads(json.dumps(loop.place(midway=at == "batch")))
+            place = json.loads(json.dumps(loop.place(midway=at == "batch")))
+            self.file.place = {**place, PLACE_KEY: sides.place()}
         self.file.spent = {**self.spending(), "key": self.audit_key}
         if at != "batch":
             self.file.asks = []
@@ -596,9 +599,15 @@ async def take_up(session: Session, place: TurnPlace) -> None:
 
 
 def shown_as(events: Sequence[DaemonEvent]) -> str | None:
-    """The ``response_id`` that the turn's last answer has in the chat."""
+    """The ``response_id`` that the turn's last answer has in the chat, also when all of it
+    was for the app (TD-5607): the report above it stays when the app takes that back."""
     for event in reversed(events):
-        if isinstance(event, AssistantDelta) and event.response_id is not None:
+        if isinstance(event, UserTurn) and event.steer is None:
+            return None
+        if not isinstance(event, AssistantDelta | AssistantReasoning):
+            continue
+        said = isinstance(event, AssistantDelta) or event.for_app
+        if said and event.response_id is not None:
             return event.response_id
     return None
 

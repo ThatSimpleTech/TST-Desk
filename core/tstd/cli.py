@@ -42,6 +42,7 @@ from .logging import user_data_dir
 from .protocol import PROTOCOL_VERSION
 from .provider import RetryConfig, worst_case_retry_seconds
 from .turn_outcome import ending_line
+from .turn_report import CORRECTED
 from .ws import read_port_file
 
 if TYPE_CHECKING:
@@ -480,6 +481,10 @@ async def _stream_attached(ws: Any, session_id: str) -> int:
                 continue
             if typ == "assistant_model":
                 continues = bool(event.get("continues"))
+                if event.get("corrects"):
+                    _finish_assistant_line(printed)
+                    printed = False
+                    print(CORRECTED)
             if typ == "assistant_delta":
                 text = str(event.get("delta") or "")
                 apart = (apart or event.get("response_id") != response) and not continues

@@ -131,6 +131,10 @@ class StreamResult(NamedTuple):
     retry_after: float | None = None
     # The provider's mark on a request the server took and then failed.
     taken: bool = False
+    # What of ``content`` the chat shows when that is less (TD-5607), and whether
+    # it takes the place of the report above it.
+    shown: str | None = None
+    corrects: bool = False
 
 
 def new_response_id() -> str:

@@ -21,9 +21,9 @@ from tests.test_shell_tools import _python
 from tests.test_work_points import Job, Ran, _puts, _run, _write, data, posix, root
 from tstd.mock import Script
 from tstd.no_page import say_no_page
-from tstd.protocol import TaskListItem, UserTurn
+from tstd.protocol import AssistantDelta, TaskListItem, UserTurn
 from tstd.todo_loop import TurnTodoLoop
-from tstd.todo_notes import PUNCH_LIST_ASK
+from tstd.todo_notes import NOTE_PREFIX, PUNCH_LIST_ASK
 from tstd.undo_store import close_all
 
 __all__ = ["data", "project", "root", "told"]
@@ -64,6 +64,23 @@ async def test_a_job_of_one_step_ends_after_its_check(chat: Chat) -> None:
     # The tick asks for the comparison with the goal, and not about the step.
     assert len(chat.mock.calls) == 5
     assert "You marked" not in chat.said()
+
+
+@posix
+@pytest.mark.parametrize("before", [[], [say("I will run the tests now.")]], ids=["", "promised"])
+async def test_the_closing_words_are_the_report(chat: Chat, before: list[Script]) -> None:
+    """No reply stands when the tick asks, so the person reads what comes with the goal line,
+    also when it tells of the check, and the line itself is for the app (TD-5607)."""
+    closing = say("The total is right now, and the tests pass.\n\nGoal: met")
+    ended = await chat.send(
+        "Fix the total.", _begin(), write(), *before, shell(TEST), DONE, closing
+    )
+    assert (ended.outcome, _reviews(chat)) == ("checked", 0)
+    told = [e.delta for e in chat.session.event_log.all_events if isinstance(e, AssistantDelta)]
+    shown = "".join(told).removeprefix("I will run the tests now.")
+    assert shown.strip() == "The total is right now, and the tests pass."
+    asks = [note for note in chat.said().split(NOTE_PREFIX) if "Before you end, compare" in note]
+    assert ["The user has had no reply yet." in note for note in asks] == [not before]
 
 
 @posix

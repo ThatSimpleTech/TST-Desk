@@ -285,6 +285,11 @@ class ChatMessage:
     # showed it, so it is not one of the window's numbered user turns.
     # Kept with the conversation, never sent.
     check: bool = False
+    # What the chat shows of an assistant message when that is less than ``content``
+    # (TD-5607), "" for nothing; the rest is for the app. ``corrects``: it takes the place
+    # of the report above it. Kept with the conversation, never sent.
+    shown: str | None = None
+    corrects: bool = False
     # The ``turn_id`` of the ``user_turn`` that shows this message (TD-5587): a restart
     # tells by it which messages of the queue file the agent has. Says nothing of what the
     # message is, so two that read the same are equal. Kept with the conversation, never sent.
@@ -292,6 +297,11 @@ class ChatMessage:
     # What a newer version saved with the message and this one does not know
     # (TD-5605): saved again as it was, never sent.
     kept: dict[str, Any] | None = None
+
+
+def shown_text(message: ChatMessage) -> str:
+    """What the chat shows of *message*, one of the agent's (TD-5607)."""
+    return content_as_text(message.content) if message.shown is None else message.shown
 
 
 def _prefix_content(prefix: str, content: MessageContent | None) -> MessageContent:

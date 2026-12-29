@@ -5,7 +5,7 @@
 // `turn_complete`; this only words it. A turn that was no job has none, but
 // can still name steps of the list.
 
-import type { TurnEnding } from "./chat-message";
+import type { ChatMessage, TurnEnding } from "./chat-message";
 import type { TurnComplete, TurnNeed, TurnOutcome } from "./protocol";
 
 const TITLES: Record<TurnOutcome, string> = {
@@ -19,6 +19,12 @@ export function endingFromEvent(event: TurnComplete): TurnEnding | null {
   const before = event.before ?? [];
   if (event.outcome == null && needs.length === 0 && before.length === 0) return null;
   return { outcome: event.outcome ?? null, needs, before };
+}
+
+/** Whether the newest message is a job's reply that says how the job ended. */
+export function jobEnded(messages: readonly Pick<ChatMessage, "parts">[]): boolean {
+  const parts = messages[messages.length - 1]?.parts ?? [];
+  return parts.some((part) => part.kind === "ending" && part.ending.outcome !== null);
 }
 
 export function endingTitle(ending: { outcome: TurnOutcome }): string {

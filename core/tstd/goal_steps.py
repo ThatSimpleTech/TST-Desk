@@ -220,7 +220,10 @@ def goal_line(goal: WorkGoal | None) -> str:
 
 #: How every such question ends: what the answer means stands above it, and below it
 #: nothing but the lines themselves.
-_FIRST_LINE = "Answer on the first line of your next reply, with one of these lines:\n"
+_FIRST_LINE = (
+    "Weigh it in your thinking. What the user should read goes below the first line of your next "
+    "reply. Answer on that line, which only TST Desk reads, with one of these lines:\n"
+)
 _SAY_CLOSER = "Closer, <why>\nNot closer, <why>\nNot closer, keep: <why>\nNot sure, <why>"
 
 
@@ -240,7 +243,10 @@ _SAY_WHY = "Yes, <why>\nNo, <why>\nNot sure, <why>"
 _SAY_CHECK = (
     "Yes, <the check that passed>\nNo, <what falls short>\nNot sure, <what is still to check>"
 )
-_NEXT_LINE = "First line of your next reply:\n"
+_NEXT_LINE = (
+    "Weigh it in your thinking. First line of your next reply, which only TST Desk reads (what the "
+    "user should read goes below it):\n"
+)
 
 
 def _marked_done(goal: WorkGoal | None, items: Sequence[str]) -> str:
@@ -789,14 +795,18 @@ class TurnGoalSteps:
             await self._leave_unanswered(self.pending)
         return True
 
+    def waits_for_answer(self) -> bool:
+        """Whether the next reply is to answer the question about a step or an item."""
+        return self.active() and self.asks_steps and self.pending is not None
+
     def pending_line(self) -> str | None:
         """The open question as one line for the pinned block, or None."""
         if not self.active() or not self.asks_steps or self.pending is None:
             return None
         if self.pending == "item":
             return (
-                f"{NOTE_PREFIX} Still to answer, on the first line of your next reply: the "
-                "question about what you marked done."
+                f"{NOTE_PREFIX} Still to answer, on the first line of your next reply, which "
+                "only TST Desk reads: the question about what you marked done."
             )
         return (
             f"{NOTE_PREFIX} Still to answer. Did your last change bring the project closer to "

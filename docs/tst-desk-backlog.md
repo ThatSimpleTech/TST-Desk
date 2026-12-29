@@ -18996,6 +18996,33 @@ in the wrong moment was lost, and a cancelled turn read as cut off.
 
 **Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
 
+### TD-5607 — The reply is the result, the card is one sentence
+
+At the end of a job the app asks the agent whether the goal is met, and after a step whether it did its part. The
+answers stood in the chat, and so did the agent's talk about its steps and checks. The person saw "Goal: met", a
+second report that said the same, and a comparison nobody had asked for. Now the reply holds the result and nothing
+else. The app still asks and still reads the answers, and the to-do loop decides as before.
+
+- [x] No line about the goal, and no answer about a step or an item, in the chat, a chat opened again, its older
+      messages, a copied reply, reading aloud, the search, a notice, a mail, Telegram or a scheduled report. Also when
+      the line comes in pieces, is cut and continued, is bold, in a code block, or in Spanish or German
+- [x] What the agent writes about its checks in the last check goes to the reply's thinking and the chat's log. The
+      agent's own conversation keeps every word
+- [x] A corrected report stands below the first one, under "This replaces the reply above:", and only it is sent on
+- [x] What was done after the report is folded below it: "From the last check"
+- [x] The chat shows no comparison with the goal, only a step that was taken back, with its files
+- [x] When the job has ended, the strip above the message box doesn't repeat a step and a count
+- [x] The agent is asked to weigh the goal in its thinking, to say what works, what doesn't and what it needs, and to
+      put a new report below "New reply:"
+- [x] A blocked step has `ask` (what the person must decide, give or do) or `waits_for`, a sentence that the ending
+      says. For what comes by itself it adds "Write to me when it is finished.", because nothing wakes the agent
+- [x] A restart at any moment from the report to the turn's end keeps the report. An older log opens as before
+- [x] The banner of a paused chat and the card of a run that stopped don't say how the work got on
+- [ ] The card: a title and one sentence, with the rest in the panel
+- [ ] The same for jobs without a person at the window, for helpers and for Grok
+
+**Size:** 13 · **Depends on:** TD-5466, TD-5555, TD-5587, TD-5589 · **Status:** In progress
+
 ### TD-5608 — Checks and merges: no "passed" for a line nobody can follow, and a merge without a check that can't run
 
 Lines like `eval 'npm test'; echo ok` or `f; return` read as passed tests although nobody could tell which command

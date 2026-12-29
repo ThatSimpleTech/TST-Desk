@@ -18,6 +18,8 @@ from .chat_history_rows import typed_text
 from .earlier_messages import Earlier, EarlierRow, settled, turns_before
 from .protocol import (
     AssistantDelta,
+    AssistantModel,
+    AssistantReasoning,
     AssistantRetract,
     ConversationReset,
     DaemonEvent,
@@ -37,12 +39,14 @@ class _Step:
     """One reply of the model: its text, its calls and their results."""
 
     def __init__(self) -> None:
-        self.parts: list[tuple[str | None, str]] = []
+        #: The response, the text, and whether that is for the app (TD-5607).
+        self.parts: list[tuple[str | None, str, bool]] = []
+        self.corrects = False
         self.calls: list[ToolCall] = []
         self.results: dict[str, str] = {}
 
     def messages(self) -> list[ChatMessage]:
-        text = "".join(part for _, part in self.parts)
+        text = "".join(part for _, part, _ in self.parts)
         if not text.strip() and not self.calls:
             return []
         calls = [
@@ -52,7 +56,14 @@ class _Step:
             )
             for call in self.calls
         ]
-        said = ChatMessage(role="assistant", content=text or None, tool_calls=calls or None)
+        shown = "".join(part for _, part, for_app in self.parts if not for_app)
+        said = ChatMessage(
+            role="assistant",
+            content=text or None,
+            tool_calls=calls or None,
+            shown=None if shown == text else shown,
+            corrects=self.corrects,
+        )
         return [
             said,
             *(
@@ -97,13 +108,19 @@ def rebuilt(events: Sequence[DaemonEvent], earlier: Earlier | None) -> Rebuilt:
             steer = open_turn and event.steer is not None
             messages.append(ChatMessage(role="user", content=event.content, steer=steer))
             open_turn = True
-        elif isinstance(event, AssistantDelta):
+        elif isinstance(event, AssistantDelta) or (
+            isinstance(event, AssistantReasoning) and event.for_app
+        ):
             if step.calls:
                 messages += step.messages()
                 step = _Step()
-            step.parts.append((event.response_id, event.delta))
+            for_app = isinstance(event, AssistantReasoning)
+            step.parts.append((event.response_id, event.delta, for_app))
+        elif isinstance(event, AssistantModel) and event.corrects:
+            step = _corrected(step, event.response_id, messages)
         elif isinstance(event, AssistantRetract):
             step.parts = [part for part in step.parts if part[0] != event.response_id]
+            step.corrects = step.corrects and bool(step.parts)
         elif isinstance(event, ToolCall):
             if step.calls and len(step.results) >= len(step.calls):
                 messages += step.messages()
@@ -120,6 +137,17 @@ def rebuilt(events: Sequence[DaemonEvent], earlier: Earlier | None) -> Rebuilt:
     if not any(message.role == "user" for message in messages):
         return Rebuilt([])
     return Rebuilt(messages, gaps)
+
+
+def _corrected(step: _Step, response_id: str, messages: list[ChatMessage]) -> _Step:
+    """The step of a corrected report, which is a message of its own (TD-5607); what *step*
+    held before it goes to *messages*."""
+    own = [part for part in step.parts if part[0] == response_id]
+    step.parts = [part for part in step.parts if part[0] != response_id]
+    messages += step.messages()
+    new = _Step()
+    new.parts, new.corrects = own, True
+    return new
 
 
 def _before(events: Sequence[DaemonEvent], earlier: Earlier | None) -> list[ChatMessage]:

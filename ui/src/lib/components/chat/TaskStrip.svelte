@@ -4,7 +4,8 @@
 	// there; on a wide window the Plan pane has it as well. Until opened: how
 	// far along, and the item in progress, under what is happening now while a
 	// turn runs (TD-5522). It stays through the review of a finished list and
-	// goes when the turn ends; the Plan pane still has the finished list.
+	// goes when the job has ended, whatever is left on it (TD-5607): the reply
+	// says what that is, and the Plan pane still has the list.
 	//
 	// Modern on a phone says two things, a line each (TD-5567): what happens now
 	// with the short count at its end, and the task. The long count, with what is
@@ -17,8 +18,11 @@
 	import Icon from '../Icon.svelte';
 	import TaskListView from '../TaskListView.svelte';
 
-	let { items, status = null }: { items: readonly TaskListItem[]; status?: WorkStatus | null } =
-		$props();
+	let {
+		items,
+		status = null,
+		ended = false
+	}: { items: readonly TaskListItem[]; status?: WorkStatus | null; ended?: boolean } = $props();
 
 	let open = $state(false);
 	let current = $derived(currentTask(items));
@@ -27,7 +31,7 @@
 	let summaryId = $derived(`task-strip-${uid}`);
 </script>
 
-{#if showTaskStrip(items, live)}
+{#if showTaskStrip(items, live, ended)}
 	<section class="strip" data-part="tasks" aria-label="Task progress">
 		<button
 			class="head"

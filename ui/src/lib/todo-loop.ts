@@ -3,7 +3,7 @@
 // back to an open item, or starts or ends a review round (before TD-5580 also
 // when it paused the turn), and when the agent writes or changes its goal
 // (TD-5466). A `goal_check` event is the agent's answer about a step, an item
-// or the whole work against that goal.
+// or the whole work against that goal: it is for the app (TD-5607).
 
 import type { GoalNote, TodoNote } from "./chat-message";
 import type { GoalCheck, TodoLoop } from "./protocol";
@@ -35,56 +35,10 @@ export function goalFromEvent(event: GoalCheck): GoalNote {
   };
 }
 
-function why(note: GoalNote): string {
-  return note.reason ? `: ${note.reason}` : "";
-}
-
-/** The comparison of the whole work with the goal, before the turn ends. */
-function comparedLabel(note: GoalNote): string {
-  switch (note.answer) {
-    case "closer":
-      return "Compared with the goal: met";
-    case "not_closer":
-      return `Compared with the goal: not met, now on the list${why(note)}`;
-    case "needs_user":
-      return `Compared with the goal: needs you${why(note)}`;
-    case "not_sure":
-      return `Compared with the goal: not sure${why(note)}`;
-    case "unanswered":
-      return "Not compared with the goal: the agent did not answer";
-  }
-}
-
-/** The answer's one line. */
-export function goalLabel(note: GoalNote): string {
-  if (note.scope === "goal") return comparedLabel(note);
-  if (note.answer === "unanswered") {
-    return note.scope === "step"
-      ? "Step not compared with the goal: the agent did not answer"
-      : "Finished items not checked against the goal: the agent did not answer";
-  }
-  if (note.scope === "item") {
-    const name = note.item ? `“${note.item}”` : "Item";
-    if (note.answer === "closer") return `${name} does its part of the goal${why(note)}`;
-    const short = note.answer === "not_closer";
-    if (note.kept) {
-      const left = "left as done (no change seen since it was reopened)";
-      return `${name} ${short ? "falls short" : "not sure"}, ${left}${why(note)}`;
-    }
-    return `${name} ${short ? "falls short, reopened" : "not sure, reopened to check"}${why(note)}`;
-  }
-  if (note.answer === "closer") return `Step brought it closer to the goal${why(note)}`;
-  if (note.answer === "not_sure") {
-    const next = note.kept
-      ? "still not sure, left as it is (nothing changed since)"
-      : "not checked yet; the check runs next";
-    return `Step ${next}${why(note)}`;
-  }
-  if (note.kept) return `Step not closer, kept${why(note)}`;
-  if (note.undone.length > 0) {
-    return `Step not closer, undone: ${note.undone.join(", ")}${why(note)}`;
-  }
-  return `Step not closer${note.undoNote ? `; nothing undone (${note.undoNote})` : ""}${why(note)}`;
+/** That a step was undone (TD-5466): the person's files changed. It is all that the chat
+ *  shows of the agent's answers about its work (TD-5607). */
+export function undoneLabel(note: GoalNote): string {
+  return `Took the last step back: ${note.undone.join(", ")}${note.reason ? ` (${note.reason})` : ""}`;
 }
 
 function items(n: number): string {

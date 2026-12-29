@@ -331,7 +331,7 @@ class TestLoop:
         turn = await wait_for_turn(session, 1, 8.0)
         assert isinstance(turn, TurnComplete)
         assert turn.failed is False
-        assert _deltas(session) == "All done.Goal: met"
+        assert _deltas(session) == "All done."  # the answer to the app isn't shown (TD-5607)
         assert all("Progress check" not in _request_text(call) for call in _brain_calls(mock))
         assert _pause_reason(session) == ""
         assert not [e for e in session.event_log.all_events if isinstance(e, ApprovalRequest)]

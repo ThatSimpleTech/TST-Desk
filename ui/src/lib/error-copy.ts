@@ -504,7 +504,7 @@ export function sessionStateCopy(state: string, reason: string | null): NoticeSp
 			return {
 				severity: "banner",
 				title: "Turn paused",
-				body: `${why} Resume to give it another stretch, write what it should do next, or cancel the session.`,
+				body: "The chat is waiting for you. Resume to give it another stretch, write what it should do next, or cancel the session.",
 			};
 		}
 		return { severity: "banner", title: "Session paused", body: why };

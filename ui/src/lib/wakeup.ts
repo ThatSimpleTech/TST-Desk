@@ -8,6 +8,15 @@ import { joinUnderRoot } from "./artifacts";
 import { openInEditor } from "./open-file";
 import type { AutonomySummary } from "./protocol";
 
+/** Stops of a run that say how far its work got: they stand in its log (TD-5607). */
+const ABOUT_PROGRESS =
+	/^breaker:(tests_red|file_thrash|no_dod_progress|tool_loop|no_semantic_progress|drift)\b/;
+
+/** Why the run stopped, as the card says it. How the work got on is no part of it. */
+export function stoppedText(reason: string): string {
+	return ABOUT_PROGRESS.test(reason) ? "The run is waiting for you" : reason;
+}
+
 export type WakeupOpenDeps = {
 	openFile?: (path: string) => Promise<boolean>;
 	copyText?: (text: string) => Promise<boolean>;

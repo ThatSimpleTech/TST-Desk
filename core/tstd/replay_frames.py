@@ -87,7 +87,8 @@ def _piece(event: DaemonEvent) -> tuple[tuple[object, ...] | None, str]:
     One from before events had a time (``ts``) is not joined to one that has it.
     """
     if isinstance(event, AssistantDelta | AssistantReasoning):
-        return (event.type, event.response_id, event.ts is None), event.delta
+        for_app = isinstance(event, AssistantReasoning) and event.for_app
+        return (event.type, event.response_id, event.ts is None, for_app), event.delta
     if isinstance(event, ShellOutput):
         return (event.type, event.tool_call_id, event.stream, event.ts is None), event.chunk
     return None, ""

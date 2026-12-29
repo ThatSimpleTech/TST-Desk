@@ -63,33 +63,60 @@ class GoalSaid:
     what: str = ""
     #: The files that a "met" names and that are not there, or are empty (TD-5557).
     gone: str = ""
+    #: "Goal: waiting" (TD-5607): what is missing comes by itself. For the loop that is the
+    #: same as a need of the user's: nothing is left that the agent could do now.
+    waits: bool = False
 
 
 # ── What the model is asked ──────────────────────────────────────────────
 
+#: The two lines for what the agent cannot do now. What follows the comma is for the user.
+_FORMS_FOR_THEM = (
+    "Goal: needs the user, <one sentence to the user, in their language: the question they "
+    "answer, or what they do>\n"
+    "Goal: waiting, <one sentence to the user: for what that comes without them, and until when>"
+)
 FORMS = (
     "Goal: met\n"
-    "Goal: not met, <what is still missing>\n"
-    "Goal: needs the user, <what only they can give, or what cannot be done and why>"
+    "Goal: not met, <what the user does not have yet, in one plain sentence>\n"
+    f"{_FORMS_FOR_THEM}"
 )
 
 #: What to say of a change: the user reads the chat, or only the report that is sent on.
-_IN_THE_CHAT = "If you changed something since, say what in a line or two."
+_IN_THE_CHAT = (
+    'If you changed something since, or your last reply was wrong, write the line "New reply:", in '
+    "English whatever language you write in, and below it what the user should read instead of it. "
+    "Only what stands below it is for the user."
+)
 _SENT_ON = (
-    "If you correct something, end with the whole report as it should be read, above the line."
+    'If you correct something, write the line "New reply:", below it the whole report as it should '
+    "be read, and then the last line."
 )
 
 
-def _answer(sent_on: bool) -> str:
+#: The same where no reply stands: the tick of a job of one step asks (TD-5594).
+_NO_REPLY_YET = (
+    "The user has had no reply yet. So your next one begins with what they should read, unless you "
+    "said it beside your last call: what you made or found, and what does not work or is missing."
+)
+
+
+def _answer(sent_on: bool, *, replied: bool = True) -> str:
     """How each question wants its answer. A model may send back what follows the colon, so
     nothing but the lines themselves stands there, here and in every note below."""
+    stands, whole = _NO_REPLY_YET, ""
+    if replied:
+        stands = "Your reply before this note stands, and the user has it already. "
+        stands += _SENT_ON if sent_on else _IN_THE_CHAT
+        whole = ", and with nothing changed that line is your whole reply"
     return (
-        "Your reply before this note stands, and the user has it already. "
-        f"{_SENT_ON if sent_on else _IN_THE_CHAT} How the goal stands goes on a line of its own, "
-        "at the end. When nothing is missing it is the first line below, and with nothing changed "
-        "that line is your whole reply. What is still missing goes on the second. What only the "
-        "user can give, or what cannot be done and why, goes on the third. End your reply with "
-        f"one of these lines:\n{FORMS}"
+        f"{stands} Weigh the goal and the steps in your thinking, "
+        "or in lines above the last one. How the goal stands goes on a line of its own, at the "
+        "end, in English, which only TST Desk reads. When nothing is missing it is the first line "
+        f"below{whole}. What is still missing goes on the second. What the user must decide, "
+        "give or do goes on the third, also when something cannot be done from here. What only "
+        "waits for something that comes by itself goes on the fourth. End your reply with one of "
+        f"these lines:\n{FORMS}"
     )
 
 
@@ -107,8 +134,8 @@ ASK_USER_ONCE = (
     f"{NOTE_PREFIX} You ended with something missing: {{what}}. The user's request, and a plan "
     "they approved, is their go-ahead already. If a go-ahead is all that is missing, or you can "
     "do it yourself, carry on with the work now. If it cannot be done from here (a login, "
-    "access, a decision that is theirs, something that is gone), end again with this line:\n"
-    "Goal: needs the user, <what, and why>"
+    "access, a decision that is theirs, something that is gone), end again with one of these "
+    f"lines:\n{_FORMS_FOR_THEM}"
 )
 
 #: The same while steps from before the user's message are open: they may be all it means.
@@ -119,15 +146,14 @@ _ASK_BESIDE_OLDER = (
     "with the first line below. For what the message does ask for, the user's request is their "
     "go-ahead already: if you can do it yourself, carry on with the work now. If something it "
     "asks for cannot be done from here (a login, access, a decision that is theirs, something "
-    "that is gone), end with the second. End your reply with one of these lines:\n"
-    "Goal: met\n"
-    "Goal: needs the user, <what, and why>"
+    "that is gone), end with the second; if it only waits for something that comes by itself, with "
+    f"the third. End your reply with one of these lines:\nGoal: met\n{_FORMS_FOR_THEM}"
 )
 
 NOT_MET = (
     f"{NOTE_PREFIX} The goal is not met yet, so what you said is missing is on your todo list: "
     "{n}. {item}. Carry on with it now. If it cannot be done from here, mark it blocked with the "
-    "reason in note; waiting for a go-ahead you already have is not a reason."
+    "reason in note, and ask or waits_for; waiting for a go-ahead you already have is not a reason."
 )
 
 #: The first answer of that kind while steps from before the user's message are open.
@@ -181,6 +207,8 @@ _BLOCKED = (
 
 #: The reason on an item the app adds for a need the list did not hold.
 NEEDS_USER_NOTE = "The agent said it needs you for this"
+#: The same for what comes without the user (TD-5607): nothing in the app wakes the agent then.
+WRITE_WHEN_READY = "Write to me when it is finished."
 #: Why the ending names a file that a change was to write.
 NEVER_MADE = "This change came back unrun and was never made"
 #: What the ending names when no reply said how the goal stands.
@@ -303,7 +331,7 @@ def _checks_part(checks: Sequence[LeftCheck]) -> str:
     return (
         f"\nNot passed when the last job ended, and not run since: {names}. Run each now so that "
         "its own exit code shows. If one still fails and the user's message means that work too, "
-        "fix what it finds; if not, say in your reply that it fails."
+        "fix what it finds; if not, tell the user in one line what does not work."
     )
 
 
@@ -371,13 +399,16 @@ def question(
     short: Mapping[str, str] | None = None,
     checks: Sequence[LeftCheck] = (),
     sent_on: bool = False,
+    replied: bool = True,
 ) -> str:
-    """The comparison for a turn that worked and never touched the list."""
+    """The comparison for a turn that worked and never touched the list, and for a job of one
+    step. *replied*: a reply of the turn stands before it."""
     also = " and with the plan they approved (below), step by step" if plan else ""
     return (
         f"{NOTE_PREFIX} Before you end, compare the work as it is now with what the user's latest "
         f"message asks for{also}. {_GO_AHEAD}{_older_part(older, named)}{_unclear_part(unclear)}"
-        f"{_short_part(short)}{_checks_part(checks)}{_plan_part(plan)}\n{_answer(sent_on)}"
+        f"{_short_part(short)}{_checks_part(checks)}{_plan_part(plan)}\n"
+        f"{_answer(sent_on, replied=replied)}"
     )
 
 
@@ -455,11 +486,14 @@ _START = rf"^(?:(?!\n){_MARK}){{0,20}}"
 #: Between a label and its word, on one line.
 _GAP = rf"[*_`]*:(?:(?!\n){_MARK}){{0,20}}"
 _SAID = re.compile(
-    rf"{_START}(?:goal{_GAP}(?:(?P<not_met>(?:not|partially)\s+met)"
-    r"|(?P<needs_user>needs\s+the\s+user)|(?P<met>met))\b"
+    # It begins a line, or stands behind another sentence: "The site is ready. Goal: met".
+    rf"(?:{_START}|(?<=[.!?:;)\u2026])[ \t]+[*_`]{{0,3}})"
+    rf"(?:goal{_GAP}(?:(?P<not_met>(?:not|partially)\s+met)"
+    r"|(?P<needs_user>needs\s+the\s+user)|(?P<waiting>waiting)|(?P<met>met))\b"
     # Other words for "Goal: met", with nothing beside them.
     r"|(?P<same>goal\s+met|the\s+goal\s+is\s+met"
-    rf"|goal{_GAP}(?:achieved|completed|done)|objetivo{_GAP}cumplido)(?=[^\w\n?]*$))"
+    rf"|goal{_GAP}(?:achieved|completed|done)|objetivo{_GAP}cumplido"
+    rf"|ziel{_GAP}erreicht)(?=[^\w\n?]*$))"
     r"(?P<rest>[^\n]*)",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -510,8 +544,10 @@ _SAVED_AT = re.compile(
 #: Marks before what is missing. One that begins a name is part of it: ``.env``,
 #: ``--dry-run``, ``*.css``, ``_index.html``.
 _LEAD = re.compile(r"^(?:[\s:,;\u2013\u2014]|[.-]+(?=\s|$)|\*+(?!\.\w|[/*])|_(?=[^_]*_(?:\W|$)))+")
-#: The forms sent back as they were given state nothing.
-_UNFILLED = re.compile(r"<\s*what\b", re.IGNORECASE)
+#: The forms sent back as they were given state nothing. Such a one stands in < > as a whole
+#: and has more than one word: "<title>" is a tag.
+_UNFILLED = re.compile(r"\W*<[^<>\n]*\s[^<>\n]*>\W*")
+_UNFILLED_OLD = re.compile(r"<\s*what\b", re.IGNORECASE)
 _WHAT_CHARS = 500
 
 
@@ -551,19 +587,28 @@ def _leaves_nothing(below: Sequence[str]) -> bool:
     return all(_names_nothing(line) or (not headed and _adds_nothing(line)) for line in below)
 
 
+def _unfilled(rest: str) -> bool:
+    said = rest.lstrip(" ,")
+    return _UNFILLED.fullmatch(said) is not None or _UNFILLED_OLD.search(said) is not None
+
+
 def _goal_line(reply: str) -> re.Match[str] | None:
     """The line about the goal that ends *reply*: its last line with a word on it, or one
-    that says only "not met" or "needs the user" and has what is missing below it. Below
-    "met" may stand that nothing is missing: "Done.", "Not done: nothing"."""
+    that says only "not met", "needs the user" or "waiting" and has what is missing below it.
+    Below "met" may stand that nothing is missing: "Done.", "Not done: nothing"."""
     line = next(reversed(list(_SAID.finditer(reply))), None)
     if line is None:
         return None
+    before = reply[reply.rfind("\n", 0, line.start("rest")) + 1 : line.start()]
+    if re.search(r"\w", before) and re.match(r"[*_`]*\s+\w", line["rest"]):
+        return None  # "See the notes. Goal: met the team on Monday"
     below = [text for text in reply[line.end() :].split("\n") if text.strip()]
     if not any(re.search(r"\w", text) for text in below):
         return line
     if (line["met"] or line["same"]) and _leaves_nothing(below):
         return line
-    bare = (line["not_met"] or line["needs_user"]) and not re.search(r"\w", line["rest"])
+    needs = line["not_met"] or line["needs_user"] or line["waiting"]
+    bare = needs and not re.search(r"\w", line["rest"])
     whole = _entries(reply[line.end() :].split("\n"), begun=False) == below
     return line if bare and whole else None
 
@@ -577,15 +622,90 @@ def read_goal(reply: str) -> GoalSaid | None:
     unless it says that nothing is missing.
     """
     line = _goal_line(reply)
-    if line is None or _UNFILLED.search(line["rest"]):
+    if line is None or _unfilled(line["rest"]):
         return None
     rest = line["rest"]
-    if line["not_met"] or line["needs_user"]:
+    if line["not_met"] or line["needs_user"] or line["waiting"]:
         what = _clean(rest) or _clean(reply[line.end() :])
-        return GoalSaid("not_met" if line["not_met"] else "needs_user", what)
+        state: GoalState = "not_met" if line["not_met"] else "needs_user"
+        return GoalSaid(state, what, waits=line["waiting"] is not None)
     if rest.strip() == "?":
         return None
     return GoalSaid("met", "" if _adds_nothing(rest) else _clean(rest))
+
+
+_FENCE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})[^\n]*$", re.MULTILINE)
+#: A line that begins as the goal line does and was cut off: "Goal: not m".
+_PARTIAL = re.compile(
+    rf"(?:{_START}goal\b|(?<=[.!?:;)\u2026])[ \t]+[*_`]{{0,3}}goal{_GAP})[^\n]*\Z",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _belongs(line: str) -> int | None:
+    """Where in *line*, which stands directly above a goal line, that one begins: a rule or an
+    empty line belongs to it, and so does an older answer, "Goal: not met, the photo"."""
+    if not re.search(r"[\w`~|]", line):
+        return 0
+    for said in _SAID.finditer(line):
+        inline = re.search(r"\w", line[: said.start()]) is not None
+        if inline and re.match(r"[*_`]*\s+\w", said["rest"]):
+            continue
+        if not said["met"] or _adds_nothing(said["rest"]):
+            return said.start()
+    return None
+
+
+def _with_lines_above(reply: str, start: int) -> int:
+    """Where the goal line at *start* begins with all that belongs to it above it."""
+    while start:
+        end = len(reply[:start].rstrip())
+        above = reply.rfind("\n", 0, end) + 1
+        if not end or reply.find("\n", end, start) < 0:
+            return start if end else 0
+        at = _belongs(reply[above:end])
+        if at is None:
+            return start
+        start = above + at
+        if at:
+            return start
+    return start
+
+
+def goal_span(reply: str) -> tuple[int, int, str] | None:
+    """What of *reply* is the line that :func:`read_goal` reads (TD-5607): where it begins and
+    ends, with the marks and the older answers above it that belong to it, and the words
+    behind "met" that are for the person: "Goal: met, but the form sends no mail yet"."""
+    line = _goal_line(reply)
+    if line is None:
+        return None
+    words = ""
+    if line["met"] and not _adds_nothing(line["rest"]) and not _unfilled(line["rest"]):
+        if re.match(r"[*_`]*\s*\w", line["rest"]):
+            return None  # "Goal: met by Ana in minute 80" is a line of the report
+        words = _LEAD.sub("", line["rest"]).strip()
+        words = words[:1].upper() + words[1:]
+    start = line.start()
+    fences = list(_FENCE.finditer(reply[:start]))
+    if len(fences) % 2:  # it stands in a code block: that goes when nothing else is in it
+        if re.search(r"\w", reply[fences[-1].end() : start]):
+            return _with_lines_above(reply, start), line.end(), words
+        start = fences[-1].start()
+    return _with_lines_above(reply, start), len(reply), words
+
+
+def goal_line_begins(reply: str) -> int | None:
+    """Where the line about the goal that ends *reply* begins, or None."""
+    line = _goal_line(reply)
+    return line.start() if line is not None else None
+
+
+def partial_goal_line(reply: str) -> int | None:
+    """Where the goal line begins that the end of *reply* cut off, or None."""
+    line = _PARTIAL.search(reply)
+    if line is None or "?" in line.group():
+        return None
+    return _with_lines_above(reply, line.start())
 
 
 def saved_files(reply: str) -> list[str]:

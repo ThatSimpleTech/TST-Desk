@@ -10,6 +10,7 @@ import { applyHeldList, clearHeldPending } from "./chat-held";
 import { applyHistory, nextUserIndex, noteTrimmed, numberUnconfirmed, recoveredCopy, unconfirmed } from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
 import { clearFailure, noteFailure } from "./chat-failure";
+import { CORRECTED } from "./chat-message";
 import type { Delivery } from "./chat-delivery";
 import type { ChatMessage, ChatPart, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
@@ -155,11 +156,39 @@ function appendThinking(row: ChatMessage, delta: string, nowMs: number): void {
   row.parts ??= [];
   const parts = row.parts;
   const last = parts[parts.length - 1];
-  if (last !== undefined && last.kind === "reasoning") {
+  if (last !== undefined && last.kind === "reasoning" && !last.thinking.forApp) {
     last.thinking.text += delta;
   } else {
     parts.push({ kind: "reasoning", thinking: { text: delta, startedAt: nowMs } });
   }
+}
+
+/** What the agent wrote for the app, which the engine took out of its text (TD-5607): it
+ *  stands with the thinking of the same response, before its text, in a paragraph of its own. */
+function appendForApp(row: ChatMessage, delta: string, nowMs: number): void {
+  const mark = row.responseMark;
+  const goesOn = mark?.forApp === true;
+  const join = (said: string): string => (said === "" || goesOn ? said : `${said}\n\n`) + delta;
+  row.reasoning = join(row.reasoning ?? "");
+  row.reasoningStartedAt ??= nowMs;
+  if (mark !== undefined) mark.forApp = true;
+  row.parts ??= [];
+  const parts = row.parts;
+  const begins = mark?.parts ?? parts.length;
+  const grown = mark !== undefined && mark.thinkTail !== null ? 1 : 0;
+  const own = parts.find((part, i) => i >= begins - grown && part.kind === "reasoning");
+  if (own?.kind === "reasoning") {
+    own.thinking.text = join(own.thinking.text);
+  } else {
+    parts.splice(begins, 0, { kind: "reasoning", thinking: { text: delta, ms: 0, forApp: true } });
+  }
+}
+
+/** Whether the last piece on *row* was for the app. What comes now is not. */
+function afterForApp(row: ChatMessage): boolean {
+  const was = row.responseMark?.forApp === true;
+  if (was && row.responseMark !== undefined) row.responseMark.forApp = false;
+  return was;
 }
 
 /** The step moved on (its text, a tool call, a note) or the row is sealed:
@@ -513,12 +542,19 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // look hung and trip the 25s stall copy (TD-1901).
       state.turnState = "running";
       wait.end();
+      if (event.for_app) {
+        const row = currentAssistant(ctx, eventMs(event));
+        markResponse(row, event.response_id);
+        appendForApp(row, event.delta, clockOf(event));
+        return;
+      }
       const last = state.messages[state.messages.length - 1];
       if (last !== undefined && last.role === "assistant" && !last.complete) {
+        const delta = afterForApp(last) ? `\n\n${event.delta}` : event.delta;
         markResponse(last, event.response_id);
-        last.reasoning = (last.reasoning ?? "") + event.delta;
+        last.reasoning = (last.reasoning ?? "") + delta;
         last.reasoningStartedAt ??= clockOf(event);
-        appendThinking(last, event.delta, clockOf(event));
+        appendThinking(last, delta, clockOf(event));
       } else {
         state.messages.push({
           id: ctx.allocateId(),
@@ -541,8 +577,21 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       // JOURNEY1-10: who writes this response. A change of tier mid-chat is
       // the hand-over the person should see, in both routing modes.
-      const author = { tier: event.tier, model: event.model, ...(event.continues ? { continues: true } : {}) };
+      const author = {
+        tier: event.tier,
+        model: event.model,
+        ...(event.continues ? { continues: true } : {}),
+        ...(event.clean ? { clean: true } : {}),
+      };
       state.authors[event.response_id] = author;
+      if (event.corrects) {
+        // TD-5607: said once more, right before the text that takes the place of the report.
+        const row = currentAssistant(ctx, eventMs(event));
+        markResponse(row, event.response_id);
+        row.standsFrom = row.text.length;
+        pushPart(row, { kind: "moved", line: CORRECTED }, clockOf(event));
+        return;
+      }
       if (state.lastTier !== null && state.lastTier !== event.tier) {
         // A hand-over mid-turn: the reply so far is the other tier's and
         // is done, or it would stay open under the notice (TD-5393 review).
@@ -573,6 +622,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (last !== undefined && last.role === "assistant" && !last.complete) {
         // Append in place: the message object keeps its identity so the
         // keyed list never re-mounts the row while streaming.
+        afterForApp(last);
         markResponse(last, event.response_id);
         authorFrom(state, last, event.response_id);
         beginResponse(state, last, event.response_id);
@@ -934,7 +984,8 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // TD-5466: the agent's answer about a step or an item, on the reply.
       if (event.session_id !== state.sessionId) return;
       const row = currentAssistant(ctx, eventMs(event));
-      pushPart(row, { kind: "goal", goal: goalFromEvent(event) }, clockOf(event));
+      const clean = state.authors[row.responseMark?.id ?? ""]?.clean === true;
+      pushPart(row, { kind: "goal", goal: goalFromEvent(event), ...(clean && { clean }) }, clockOf(event));
       return;
     }
     case "model_fallback": {

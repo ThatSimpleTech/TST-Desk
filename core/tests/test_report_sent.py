@@ -309,5 +309,5 @@ async def test_the_question_asks_for_the_whole_report_where_it_is_sent_on(
     asked = [content_as_text(m.content) or "" for m in model.calls[-1].messages if m.role == "user"]
     note = next(text for text in reversed(asked) if "compare the work as it is now" in text)
     in_a_chat = who == "a person in the chat"
-    assert ("end with the whole report as it should be read" in note) != in_a_chat
-    assert ("say what in a line or two" in note) == in_a_chat
+    assert ("below it the whole report as it should be read" in note) != in_a_chat
+    assert ("below it what the user should read instead of it" in note) == in_a_chat

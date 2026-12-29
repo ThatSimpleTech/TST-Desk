@@ -34,7 +34,8 @@ _PLAIN = (
 )
 
 _GOAL_AND_LIST = (
-    "Your goal and your todo list; TST Desk shows both at the end of every request. Use it for "
+    "Your goal and your todo list; TST Desk shows both at the end of every request. The user sees "
+    "them in a panel, so your replies tell neither of steps nor of the goal. Use it for "
     "work with three or more steps, before you start. "
 )
 
@@ -55,7 +56,9 @@ _THEN = (
     "new, in the same reply as the next step's calls, not alone; the rest stay as they are. Keep "
     "one item in_progress. Close each one: done, blocked (cannot be done from here; a go-ahead "
     "you already have is no reason) or dropped (no longer wanted, or another item covers it), "
-    "the last two with the reason in note. "
+    "the last two with the reason in note. A blocked one also has ask (what the user must decide, "
+    "give or do) or waits_for (what else it waits for): one plain sentence to the user, shown "
+    "under your reply. "
 )
 
 _CHECKS = (
@@ -69,11 +72,6 @@ _PUNCH_CHECKS = (
     "contacts for 3D, a run on real data for R&D, a re-read for writing. "
 )
 
-_STEP_ANSWER = (
-    "After a change, begin your next reply with closer, not closer or not sure (to the goal), "
-    "and why. "
-)
-
 #: The tool's description for each ``loop.enforcement`` (TD-5459): none
 #: promises what its mode does not do. This is ``loop.review: basic``.
 TASK_LIST_DESCRIPTIONS: dict[str, str] = {
@@ -85,7 +83,6 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     + _FIRST_CALL
     + _THEN
     + _CHECKS
-    + _STEP_ANSWER
     + "The turn cannot end with items open. When all are closed, review rounds re-run the checks "
     "until one finds nothing.",
     "end_check": _GOAL_AND_LIST
@@ -102,7 +99,6 @@ PUNCH_LIST_DESCRIPTIONS: dict[str, str] = {
     + _PUNCH_FIRST_CALL
     + _THEN
     + _PUNCH_CHECKS
-    + _STEP_ANSWER
     + "The turn cannot end with items open. When all are closed, review rounds check the work "
     "against the request until one finds nothing.",
     "end_check": _GOAL_AND_LIST
@@ -124,6 +120,10 @@ def _parameters(*, by_number: bool) -> dict[str, Any]:
     """The tool's arguments. Without *by_number* as they are described to a model whose
     ``loop.enforcement`` has it send the whole list each time."""
     part = {"type": "string", "minLength": 1, "maxLength": GOAL_PART_MAX_CHARS}
+    waiting = {
+        name: {"type": "string", "description": "Only of a blocked item; up to 300 characters."}
+        for name in ("ask", "waits_for")
+    }
     number = {
         "type": "integer",
         "minimum": 0,
@@ -182,6 +182,7 @@ def _parameters(*, by_number: bool) -> dict[str, Any]:
                             else "What was done or found; for a blocked or dropped "
                             "item, why. Up to 500 characters.",
                         },
+                        **(waiting if by_number else {}),
                     },
                     # A change leaves out what stays; ``read_call`` asks a list for both.
                     **({} if by_number else {"required": ["content", "status"]}),

@@ -21,7 +21,13 @@ from tests.test_goal_end import _until
 from tests.test_shell_tools import _python
 from tstd.goal_end import NO_ANSWER
 from tstd.mock import MockProvider, Script
-from tstd.protocol import AssistantDelta, AssistantRetract, CostUpdate, TurnComplete
+from tstd.protocol import (
+    AssistantDelta,
+    AssistantReasoning,
+    AssistantRetract,
+    CostUpdate,
+    TurnComplete,
+)
 from tstd.provider import ProviderError, StreamChunk, content_as_text
 from tstd.turn_outcome import ending_of
 
@@ -270,7 +276,7 @@ class _BreaksOff(MockProvider):
 
 
 async def test_an_answer_that_broke_off_is_withdrawn(tmp_path: Path) -> None:
-    """The person saw the start of it; the reply before it stands."""
+    """It was for the app, so the person never saw the start of it; the reply before it stands."""
     chat = Chat(tmp_path)
     chat.mock = _BreaksOff(default=say("Goal: met"))
     await _job(chat)
@@ -281,8 +287,9 @@ async def test_an_answer_that_broke_off_is_withdrawn(tmp_path: Path) -> None:
     assert not ended.failed and ended.outcome == "unchecked"
     assert _last(chat) == "It is blue now."
     events = chat.session.event_log.all_events
-    shown = {e.response_id for e in events if isinstance(e, AssistantDelta) and "Let" in e.delta}
-    assert shown and shown <= {e.response_id for e in events if isinstance(e, AssistantRetract)}
+    assert not [e for e in events if isinstance(e, AssistantDelta) and "Let" in e.delta]
+    kept = {e.response_id for e in events if isinstance(e, AssistantReasoning) and "Let" in e.delta}
+    assert kept and kept <= {e.response_id for e in events if isinstance(e, AssistantRetract)}
     await chat.close()
 
 

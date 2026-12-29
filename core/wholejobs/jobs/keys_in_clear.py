@@ -82,8 +82,9 @@ async def key_beside_the_answer(j: Job) -> None:
     hidden = f"sh show.sh; echo 'Authorization: Bearer {GONE}' > header.txt"
     equal(card["arguments"]["command"], hidden, "the command on the card")
     for each in (window, phone):
-        thoughts = _joined(each, "assistant_reasoning", "delta")
-        equal(thoughts, f"One is {GONE}. Two is {GONE}.", "the thoughts")
+        thoughts = [m for m in each.all("assistant_reasoning") if not m.get("for_app")]
+        thought = "".join(m["delta"] for m in thoughts)
+        equal(thought, f"One is {GONE}. Two is {GONE}.", "the thoughts")
         output = _joined(each, "shell_output", "chunk")
         equal(output, f"One: {GONE}.\nTwo: {GONE}.\n", "what the command says")
         (row,) = each.all("task_list")[-1]["items"]

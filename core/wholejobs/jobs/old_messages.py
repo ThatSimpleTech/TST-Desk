@@ -30,10 +30,11 @@ QUESTION = f"{_BEGIN:.<{SHOWN - 14}} {CUT_KEY} is another one.{' So it is.' * 20
 #: More than the 10,000 messages a chat keeps as shipped.
 NUMBERS = [f"{number} " for number in range(11_000)]
 CHECK = "diff plan.txt beds.txt"
-#: What has no message any more, without the steps of the work. The long answer still has some.
+#: What has no message any more, without the steps of the work and without what was written for
+#: the app (TD-5607). The long answer still has some.
 TOLD = [
     ("user", QUESTION.replace(KEY, GONE).replace(CUT_KEY, GONE)[:SHOWN].rstrip() + " …"),
-    ("assistant", "Tulips, near the gate.\n\nGoal: met"),
+    ("assistant", "Tulips, near the gate."),
     ("user", "Count very far."),
 ]
 

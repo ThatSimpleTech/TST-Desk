@@ -1258,7 +1258,8 @@
     "seq": 3,
     "session_id": "sess-1",
     "delta": "Let me think",
-    "response_id": null
+    "response_id": null,
+    "for_app": false
   },
   "assistant_delta_response": {
     "type": "assistant_delta",
@@ -2607,7 +2608,9 @@
         "check": null,
         "note": "Fails on dates before 1970",
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Fix the date parser",
@@ -2615,7 +2618,9 @@
         "check": "pytest tests/test_dates.py",
         "note": null,
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Run the suite",
@@ -2623,7 +2628,9 @@
         "check": null,
         "note": null,
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Update the changelog",
@@ -2631,7 +2638,9 @@
         "check": null,
         "note": "The changelog is generated at release",
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": "Should the changelog name this fix?",
+        "waits_for": null
       }
     ],
     "goal": {
@@ -2651,7 +2660,9 @@
         "check": null,
         "note": null,
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Rename the parser module",
@@ -2659,7 +2670,9 @@
         "check": null,
         "note": "No caller uses the old name",
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Cover dates after 2038",
@@ -2667,7 +2680,9 @@
         "check": null,
         "note": null,
         "by_app": true,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       }
     ],
     "goal": null
@@ -4171,7 +4186,8 @@
         "tools": [],
         "user_index": null,
         "folded_turns": 2,
-        "masked": null
+        "masked": null,
+        "corrects": false
       },
       {
         "role": "user",
@@ -4179,7 +4195,8 @@
         "tools": [],
         "user_index": 2,
         "folded_turns": 0,
-        "masked": null
+        "masked": null,
+        "corrects": false
       },
       {
         "role": "assistant",
@@ -4195,7 +4212,8 @@
         ],
         "user_index": null,
         "folded_turns": 0,
-        "masked": null
+        "masked": null,
+        "corrects": false
       }
     ],
     "user_turns": 3,
@@ -4966,7 +4984,9 @@
     "response_id": "response_id",
     "tier": "brain",
     "model": "model",
-    "continues": true
+    "continues": true,
+    "clean": true,
+    "corrects": true
   },
   "steering_written": {
     "type": "steering_written",

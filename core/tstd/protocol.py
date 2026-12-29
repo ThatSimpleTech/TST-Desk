@@ -4004,7 +4004,11 @@ class AssistantDelta(DaemonEvent):
 #: @guide Which tier and model write the response `response_id`, sent before its text.
 #: The window labels each reply with it and shows a hand-over line when the tier changes
 #: (JOURNEY1-10). `continues` (additive) says that the response before it was cut at the
-#: output cap and this one goes on from it.
+#: output cap and this one goes on from it. `clean` (additive, TD-5607): the text of this
+#: response holds only what is for the person; what the agent wrote for the app comes as
+#: `assistant_reasoning` with `for_app`. `corrects` (additive, TD-5607) comes in a second
+#: event for the same response, before its first text: this report takes the place of the
+#: one above it, which stays.
 class AssistantModel(DaemonEvent):
     """Which tier and model write the response ``response_id`` (JOURNEY1-10).
 
@@ -4014,6 +4018,10 @@ class AssistantModel(DaemonEvent):
 
     ``continues`` (additive): the response before it was cut at the output cap
     in plain text, and this one goes on from where it stopped (TD-5502).
+
+    ``clean`` (additive, TD-5607): the response's text is for the person alone, without the
+    lines the app asked for. ``corrects`` (additive): sent once more for the same response,
+    before its first text, when that text takes the place of the report above it.
     """
 
     type: Literal["assistant_model"] = "assistant_model"
@@ -4024,6 +4032,11 @@ class AssistantModel(DaemonEvent):
     #: The response before it was cut at the output cap, and this one goes on from where
     #: it stopped. Absent from older daemons.
     continues: bool = False
+    #: Its text holds nothing that is for the app (TD-5607). Absent from older daemons, whose
+    #: replies may hold such lines.
+    clean: bool = False
+    #: Its text takes the place of the report above it (TD-5607).
+    corrects: bool = False
 
 
 #: @guide A streamed chunk of a reasoning model's thinking. Separate from
@@ -4032,7 +4045,9 @@ class AssistantModel(DaemonEvent):
 #: step's thinking sits under the earlier calls (TD-5470), and it is never replayed to
 #: the provider as assistant speech. OpenRouter `reasoning_details` flatten into this
 #: event for the UI; the raw array is echoed on the next assistant message after tools,
-#: not as speech. Carries the same `response_id` as the deltas (TD-5159).
+#: not as speech. Carries the same `response_id` as the deltas (TD-5159). `for_app`
+#: (additive, TD-5607): the agent wrote this in its reply, as the answer to a question of
+#: the app's, so it is no part of what the person reads.
 class AssistantReasoning(DaemonEvent):
     """A streamed chunk of a reasoning model's thinking (TD-1901).
 
@@ -4052,6 +4067,9 @@ class AssistantReasoning(DaemonEvent):
     #: The model response this thinking belongs to (TD-5159), as on
     #: ``AssistantDelta``.
     response_id: str | None = None
+    #: What the agent wrote in its reply for the app (TD-5607): how the goal stands, whether
+    #: a step does its part. Absent on thinking.
+    for_app: bool = False
 
 
 #: @guide Withdraw every `assistant_delta` and `assistant_reasoning` with this
@@ -5080,7 +5098,8 @@ class TurnNeed(BaseModel):
     changes the ending by being named. ``changed`` names the files that changed after the
     last check that passed, when nothing else says why the job is ``unchecked``.
     ``unclear`` and the approved plan may also come with a turn that has none.
-    ``reason`` is the item's note, or how the check or the step fell short.
+    ``reason`` is the item's note, or what it asks the person for or waits for
+    (TD-5607), or how the check or the step fell short.
     """
 
     kind: Literal[
@@ -5453,7 +5472,9 @@ class TaskListItem(BaseModel):
     Both are ``None`` from a model or an older daemon that sent neither. ``by_app``
     marks an item the app added from the comparison with the goal, and ``kept_open`` one
     that the app opened again after the model had ticked it off, or kept when a later list
-    left it out; both until the model sends the item in a list of its own.
+    left it out; both until the model sends the item in a list of its own. Of a
+    ``blocked`` item ``ask`` says what the person must decide, give or do, and
+    ``waits_for`` what else it waits for, each as a sentence to them (TD-5607).
     """
 
     content: str = Field(min_length=1, max_length=200)
@@ -5467,6 +5488,12 @@ class TaskListItem(BaseModel):
     #: The app opened the item again after the model had ticked it off, or kept it when
     #: a later list left it out. Absent from an older daemon.
     kept_open: bool = False
+    #: What the person must decide, give or do for a blocked item (TD-5607), as a sentence
+    #: to them. Absent or null from an older daemon.
+    ask: str | None = Field(default=None, max_length=300)
+    #: What else a blocked item waits for, as a sentence to the person. Absent or null from
+    #: an older daemon.
+    waits_for: str | None = Field(default=None, max_length=300)
 
 
 class WorkGoal(BaseModel):
@@ -5491,7 +5518,9 @@ class WorkGoal(BaseModel):
 #: it: items, each with `content`, a `status` of `pending`, `in_progress`, `done`,
 #: `blocked` or `dropped`, an optional `check` (the real check for the item) and `note`
 #: (what was done or found; the reason for a blocked or dropped item) (TD-5122,
-#: TD-5459), and, until the model sends the item in a list of its own, `by_app` on one
+#: TD-5459), `ask` or `waits_for` on a blocked one (a sentence to the person: what they
+#: must decide, give or do, or what else it waits for; TD-5607), and, until the model sends
+#: the item in a list of its own, `by_app` on one
 #: the app added from the comparison with the goal and `kept_open` on one the app opened
 #: again after the model had ticked it off, or kept when a later list left it out,
 #: headed by an optional `goal` (`request`, `quality`, `check`: the user's request in
@@ -8222,6 +8251,9 @@ class HistoryMessage(BaseModel):
     #: Additive (TD-5605): as on ``user_turn``, for a message of the person. None when
     #: nothing is hidden in it, or the daemon predates it.
     masked: bool | None = None
+    #: Additive (TD-5607): this reply takes the place of the one above it, as ``corrects`` on
+    #: ``assistant_model`` says of a streamed one.
+    corrects: bool = False
 
 
 #: @always messages, user_turns, truncated

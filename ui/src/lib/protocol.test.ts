@@ -1219,6 +1219,8 @@ describe("Daemon event fixtures match TypeScript types", () => {
     // TD-5459: a check and a note ride on the item; a blocked one says why.
     expect(m.items[1].check).toBe("pytest tests/test_dates.py");
     expect(m.items[3].note).toBe("The changelog is generated at release");
+    // TD-5607: and what the person must decide.
+    expect(m.items.map((i) => i.ask)).toEqual([null, null, null, "Should the changelog name this fix?"]);
     // TD-5466: the goal heads the list.
     expect(m.goal?.request).toBe("Dates before 1970 parse correctly");
   });

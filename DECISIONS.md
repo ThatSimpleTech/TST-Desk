@@ -25334,6 +25334,42 @@ Left as it was:
   Other option: delete them. They are the only copy of what was damaged.
 - The name of a usage export has microseconds, and the file is owner-only like the audit export.
 
+## 2026-12-29 — TD-5607: the reply is the result (Class B)
+
+- The engine takes the lines for the app out of a reply while it comes in, and sends them as thinking with
+  `for_app`. Other options: the window hides them (each place that shows a reply would need to, and an older window
+  would not), or a second model call writes a clean reply (slower, and it costs). The agent's own conversation keeps
+  the whole text, so it knows what it said.
+- Only once the app has asked. "Goal: not met, 40 of 50 sold" is a line of a report before that.
+- When the app asks at the end and nothing has changed since the report, words about the checks go to the thinking.
+  Words that are none are shown when they are longer than the report, or when the line below them says anything but
+  "met". Other option: hide everything there. A finding in the agent's own words would be lost.
+- Once somebody else has spoken, the next reply is no answer to the app and is shown: a message, an answered question
+  or a refusal of the person's, a check of `/goal` that failed, or a stop hook. It may then hold talk of checks.
+- The words that tell talk of checks from the rest are a list in English, Spanish and German. In another language
+  such a text is shown.
+- After a change, the words below "New reply:" are the new report. Without that line everything but the last lines
+  is shown, as before.
+- A wrong report stays in the chat, and "This replaces the reply above:" heads the new one. Other option: take the
+  wrong one out. The person may have read it already.
+- When files changed and nothing else is said, the reason in an answer about a step stays visible, as a sentence.
+- A cut after only "G" or "Go" stays visible: that can be any word.
+- Older chats lose the line about the goal and the answer about a step, not the talk of checks above it. Which words
+  were an answer to the app can't be told there for certain.
+- Steps the agent talks about in its own words are asked away, not filtered. A filter would guess.
+- `ask` and `waits_for` are kept only on a blocked step. A blocked step without them is saved as before. When the
+  agent names a new reason at the end, it takes the place of the older sentence.
+- "Goal: waiting" is read as a need of the person's: nothing is left to do now. The ending asks them to write when it
+  is finished.
+- A reply that the output limit cut goes on where it stopped: what was let out at the cut is not said again. When the
+  cut fell into "Goal: met, but ..." and more text follows below it, that one line may stand twice. Other option:
+  leave it out the second time. A letter too many is better than one too few.
+- While more than 2,000 letters wait for their side, they are read again only once they have grown by a fiftieth, and
+  of a long line only the last 200 letters that are out are kept. Other option: look at each piece, as before. A line
+  of 100,000 letters took 8 seconds of the engine's time.
+- A run or a chat that stopped because its work got nowhere says in the window "The run is waiting for you" and "The
+  chat is waiting for you". What was counted stands in the log.
+
 ## 2026-12-29 — TD-5608: checks and merges (Class B)
 
 - `eval` makes a line "not known" even where its words can be read (`eval 'npm test'`). Other option: read what is in

@@ -26,7 +26,7 @@ from .local_time import SENT_NOTE_PREFIX
 from .logging import redact_secrets
 from .plan_mode import PLAN_NOTE
 from .protocol import HistoryMessage, HistoryTool
-from .provider import ChatMessage, MessageContent, content_as_text
+from .provider import ChatMessage, MessageContent, content_as_text, shown_text
 from .tools.delegate_named import WORKER_NOTE_PREFIX
 
 MAX_ROWS = 400
@@ -104,10 +104,10 @@ def _assistant_row(message: ChatMessage) -> HistoryMessage | None:
         for call in message.tool_calls or []
         if call.function is not None
     ]
-    text = cap(content_as_text(message.content).strip(), TEXT_CAP)
+    text = cap(shown_text(message).strip(), TEXT_CAP)
     if not text and not tools:
         return None
-    return HistoryMessage(role="assistant", text=text, tools=tools)
+    return HistoryMessage(role="assistant", text=text, tools=tools, corrects=message.corrects)
 
 
 @functools.cache

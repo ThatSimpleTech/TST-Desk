@@ -3,7 +3,7 @@
 	// One control opens the ledger in the OS editor and copies the branch.
 	import { localWorkspacePath } from "../session-status.svelte.js";
 	import { wakeup } from "../wakeup.svelte.js";
-	import { openBranchAndLedger } from "../wakeup";
+	import { openBranchAndLedger, stoppedText } from "../wakeup";
 	import { pending as steeringPending } from "../steering-proposal-store.svelte.js";
 	import { runProposalsLine } from "../steering-proposal";
 	import CardSign from './CardSign.svelte';
@@ -26,7 +26,7 @@
 		<CardSign name="note" />
 		<header class="head" data-part="wakeup-head card-head">
 			<h2 class="title" data-part="wakeup-title card-title title">Autonomy stopped</h2>
-			<p class="reason" data-part="wakeup-reason">{wakeup.summary.reason}</p>
+			<p class="reason" data-part="wakeup-reason">{stoppedText(wakeup.summary.reason)}</p>
 		</header>
 		<dl class="facts" data-part="wakeup-facts pairs">
 			<div class="row" data-part="wakeup-row">

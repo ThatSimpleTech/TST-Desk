@@ -15,7 +15,7 @@
 	// stay when the fold collapses (TD-5144).
 	import { tierLabel } from '../../chat-events';
 	import type { ChatMessage } from "../../chat-store";
-	import { MASKED_NOTE } from "../../chat-message";
+	import { CORRECTED, MASKED_NOTE, standingText } from "../../chat-message";
 	import { composing } from '../../ime';
 	import { readAloud } from "../../read-aloud.svelte.js";
 	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
@@ -102,7 +102,7 @@
 
 	function copyMarkdown(): void {
 		navigator.clipboard
-			.writeText(message.text)
+			.writeText(standingText(message))
 			.then(() => {
 				copied = true;
 				if (copiedTimer !== null) clearTimeout(copiedTimer);
@@ -182,7 +182,7 @@
 					{:else if part.kind === "goal"}
 						<TodoNoteRow goal={part.goal} />
 					{:else if part.kind === "moved"}
-						<p class="moved" data-part="message-moved" role="note">{part.line}</p>
+						<p class="moved" class:corrected={part.line === CORRECTED} data-part="message-moved" role="note">{part.line}</p>
 					{:else if part.kind === "resumed"}
 						<ResumedRow live={turnLive && !message.complete && i === lastResumed} />
 					{:else if part.kind === "steers"}
@@ -202,7 +202,7 @@
 					{/if}
 					{/if}
 				{/each}
-				{#if reply.notes.length > 0}<WorkNotes messageId={message.id} notes={reply.notes} />{/if}
+				{#if reply.notes.length + reply.after.length > 0}<WorkNotes messageId={message.id} notes={reply.notes} after={reply.after} />{/if}
 				{#each reply.closing as part, i (i)}
 					{#if part.kind === "ending"}
 						<TurnEndingRow ending={part.ending} />
@@ -253,7 +253,7 @@
 						<Icon name="retry" size={14} />
 					</button>
 					{#if readAloud.voice !== null && message.text.trim() !== ""}
-						<ReadAloudButton messageId={message.id} text={message.text} />
+						<ReadAloudButton messageId={message.id} text={standingText(message)} />
 					{/if}
 					{#if message.at !== null}
 						<span class="stamp" data-part="message-stamp">{formatClock(message.at)}</span>
@@ -399,6 +399,10 @@
 	}
 	.moved {
 		color: var(--color-ink);
+	}
+
+	.moved.corrected {
+		margin-top: var(--space-4);
 	}
 
 	.row {

@@ -2655,7 +2655,11 @@ export interface AssistantDelta extends DaemonEvent {
  *  is answering.
  *
  *  `continues` (additive): the response before it was cut at the output cap in plain text,
- *  and this one goes on from where it stopped (TD-5502). */
+ *  and this one goes on from where it stopped (TD-5502).
+ *
+ *  `clean` (additive, TD-5607): the response's text is for the person alone, without the
+ *  lines the app asked for. `corrects` (additive): sent once more for the same response,
+ *  before its first text, when that text takes the place of the report above it. */
 export interface AssistantModel extends DaemonEvent {
   type: "assistant_model";
   session_id: string;
@@ -2665,6 +2669,11 @@ export interface AssistantModel extends DaemonEvent {
   /** The response before it was cut at the output cap, and this one goes on from where it
    *  stopped. Absent from older daemons. */
   continues?: boolean;
+  /** Its text holds nothing that is for the app (TD-5607). Absent from older daemons, whose
+   *  replies may hold such lines. */
+  clean?: boolean;
+  /** Its text takes the place of the report above it (TD-5607). */
+  corrects?: boolean;
 }
 
 /** A streamed chunk of a reasoning model's thinking (TD-1901).
@@ -2681,6 +2690,9 @@ export interface AssistantReasoning extends DaemonEvent {
   delta: string;
   /** The model response this thinking belongs to (TD-5159), as on `AssistantDelta`. */
   response_id?: string | null;
+  /** What the agent wrote in its reply for the app (TD-5607): how the goal stands, whether
+   *  a step does its part. Absent on thinking. */
+  for_app?: boolean;
 }
 
 /** Withdraw one model response's shown text and thinking (TD-5159).
@@ -3404,8 +3416,8 @@ export interface BoundaryUpdate extends DaemonEvent {
  *  `dropped` is a step the agent took off the job in this turn. Neither changes the ending
  *  by being named. `changed` names the files that changed after the last check that passed,
  *  when nothing else says why the job is `unchecked`. `unclear` and the approved plan may
- *  also come with a turn that has none. `reason` is the item's note, or how the check or
- *  the step fell short. */
+ *  also come with a turn that has none. `reason` is the item's note, or what it asks the
+ *  person for or waits for (TD-5607), or how the check or the step fell short. */
 export interface TurnNeed {
   kind:
     | "goal"
@@ -3645,7 +3657,8 @@ export type TaskStatus = "pending" | "in_progress" | "done" | "blocked" | "dropp
  *  daemon that sent neither. `by_app` marks an item the app added from the comparison with
  *  the goal, and `kept_open` one that the app opened again after the model had ticked it
  *  off, or kept when a later list left it out; both until the model sends the item in a
- *  list of its own. */
+ *  list of its own. Of a `blocked` item `ask` says what the person must decide, give or do,
+ *  and `waits_for` what else it waits for, each as a sentence to them (TD-5607). */
 export interface TaskListItem {
   content: string;
   status: TaskStatus;
@@ -3658,6 +3671,12 @@ export interface TaskListItem {
   /** The app opened the item again after the model had ticked it off, or kept it when a
    *  later list left it out. Absent from an older daemon. */
   kept_open?: boolean;
+  /** What the person must decide, give or do for a blocked item (TD-5607), as a sentence to
+   *  them. Absent or null from an older daemon. */
+  ask?: string | null;
+  /** What else a blocked item waits for, as a sentence to the person. Absent or null from
+   *  an older daemon. */
+  waits_for?: string | null;
 }
 
 /** The goal the model wrote for its work (TD-5466), heading its task list.
@@ -5856,6 +5875,9 @@ export interface HistoryMessage {
   /** Additive (TD-5605): as on `user_turn`, for a message of the person. null when nothing
    *  is hidden in it, or the daemon predates it. */
   masked?: boolean | null;
+  /** Additive (TD-5607): this reply takes the place of the one above it, as `corrects` on
+   *  `assistant_model` says of a streamed one. */
+  corrects?: boolean;
 }
 
 /** The conversation from before the replayed window (TD-5201).
