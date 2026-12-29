@@ -12,7 +12,8 @@ builds the plan (``shell_sandbox.build_plan`` with the chat's settings), and
 the *channel* to the listed websites, if there is one.
 
 The box ends when it is closed, when the engine ends in whatever way, or when
-something in it ends the runner. Everything in it ends with it.
+the runner does; no command in it can end or stop that one. Everything in the
+box ends with it.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from __future__ import annotations
 import array
 import asyncio
 import contextlib
+import errno
 import functools
 import itertools
 import json
@@ -27,24 +29,24 @@ import os
 import shlex
 import signal
 import socket
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..logging import get_logger
 from ..proc_lifecycle import reap_subprocess, retain_subprocess_transport
-from . import box_memory, box_runner
+from . import box_memory, box_runner, egress
+from .box_names import Names
 from .box_passage import Passage
-from .box_plan import Walls, places_of, runner, with_app
+from .box_plan import Walls, as_first, places_of, runner, with_app
 from .box_process import attach
-from .box_wire import latin, pair, readable, receive
+from .box_wire import latin, pair, readable, receive, sealed
 
 if TYPE_CHECKING:
     from asyncio.subprocess import Process
 
     from ..shell_sandbox import SandboxPlan
     from ..tools.shell_memory import ShellMemoryCap
-    from .egress import Channel
 
 log = get_logger("tstd.sandbox.chat_box")
 
@@ -65,7 +67,7 @@ class BoxEnded(OSError):
 class ChatBox:
     """The closed-off space of one chat. Made with :meth:`open`."""
 
-    def __init__(self, workspace: str, walls: Walls, channel: Channel | None = None) -> None:
+    def __init__(self, workspace: str, walls: Walls, channel: egress.Channel | None = None) -> None:
         self.workspace = workspace
         self._walls = walls
         self._channel = channel
@@ -78,14 +80,20 @@ class ChatBox:
         self._closing = False
         self._plan: SandboxPlan | None = None
         self._laid_on: dict[str, tuple[int, int]] = {}
+        self._names: Names | None = None
+        self._notes: list[str] = []
+        self._last = 0  # the last command the runner was told of
+        self._busy = False  # something of a command may be alive in the box
         self._ours: socket.socket | None = None
         self._up: asyncio.Future[int] | None = None
-        self._first: int | None = None  # a pidfd of the box's process 1
+        self._first: int | None = None  # a pidfd of the runner, process 1 of the box
         self._proc: Process | None = None
         self._watcher: asyncio.Task[None] | None = None
 
     @classmethod
-    async def open(cls, workspace: str, walls: Walls, channel: Channel | None = None) -> ChatBox:
+    async def open(
+        cls, workspace: str, walls: Walls, channel: egress.Channel | None = None
+    ) -> ChatBox:
         """Open the box for the folder *workspace*. It takes over *channel*.
 
         Raises:
@@ -108,14 +116,15 @@ class ChatBox:
         bridge = self._channel.bridge if self._channel is not None else ()
         fds = (fd, *((self._channel.child_fd,) if self._channel is not None else ()))
         argv, _ = runner()
-        return with_app(walls("exec " + shlex.join([*argv, str(fd)]), bridge, fds))
+        return as_first(with_app(walls("exec " + shlex.join([*argv, str(fd)]), bridge, fds)))
 
     async def _open(self) -> None:
         loop = asyncio.get_running_loop()
         self._up = loop.create_future()
         self._ours, theirs = pair()
         self._fd = theirs.fileno()
-        with theirs, open(runner()[1], "rb") as program:  # noqa: ASYNC230
+        self._names = Names(self.workspace)
+        with theirs, sealed(Path(runner()[1]).read_bytes()) as program:  # noqa: ASYNC240
             self._plan = plan = await asyncio.to_thread(self._planned, self._walls, self._fd)
             self._laid_on = await asyncio.to_thread(places_of, plan)
             spawn = asyncio.ensure_future(
@@ -143,9 +152,8 @@ class ChatBox:
         self._watcher = loop.create_task(self._watch(self._proc), name="chat-box")
         loop.add_reader(self._ours, self._hear)
         first = await self._up
-        with contextlib.suppress(OSError, ValueError, IndexError):
-            stat = Path(f"/proc/{first}/stat").read_text()  # noqa: ASYNC240
-            self._first = os.pidfd_open(int(stat.rpartition(")")[2].split()[1]))
+        with contextlib.suppress(OSError):
+            self._first = os.pidfd_open(first)
 
     # ── What the runner says ──────────────────────────────────────────────
 
@@ -165,11 +173,17 @@ class ChatBox:
             self._heard(json.loads(data), fds, sender)
 
     def _heard(self, message: dict[str, Any], fds: list[int], sender: int) -> None:
-        number = message.get("id")
-        if number is None:
+        if "up" in message:
             if self._up is not None and not self._up.done():
                 self._up.set_result(sender)
             return
+        if "quiet" in message:
+            # Unless it was said before the runner heard of the next command.
+            if message["quiet"] == self._last and not self._codes:
+                self._look()
+                self._busy = False
+            return
+        number = message["id"]
         if "rc" in message:
             code = self._codes.pop(number, None)
             if code is not None and not code.done():
@@ -194,6 +208,27 @@ class ChatBox:
                 break
         raise BoxEnded(self._why())
 
+    def _look(self) -> None:
+        if self._names is not None:
+            self._notes += self._names.look(self._busy)
+
+    def look(self) -> list[str]:
+        """What was done about the guarded names since this was last asked; often nothing.
+
+        To be asked after a command, in place of ``guard_restore``, and once
+        more after the end of the box (``Names.look`` says what is done).
+        """
+        self._look()
+        notes, self._notes = self._notes, []
+        return notes
+
+    def wrote(self, name: str) -> None:
+        """The app itself has just written the guarded *name*, as its file tools
+        may with the person's yes. Else :meth:`look` would take it for a command's
+        while one is running."""
+        if self._names is not None:
+            self._names.accept(name)
+
     def _why(self) -> str:
         return self._ended or "the closed-off space has ended"
 
@@ -213,6 +248,9 @@ class ChatBox:
     ) -> Process:
         """Start *command* in the box, as the shell tool starts one outside it.
 
+        Cancelled, it leaves nothing of the command behind, so nobody has to
+        wait for a start that was given up.
+
         Raises:
             BoxEnded: The box is gone.
             OSError: The command could not be started.
@@ -226,6 +264,9 @@ class ChatBox:
             "argv": [latin(part) for part in (shell, "-c", command)],
             "env": {latin(k): latin(v) for k, v in self._environment(env).items()},
         }
+        # What somebody outside did while nothing ran in here is not the command's.
+        self._look()
+        self._busy = True
         loop = asyncio.get_running_loop()
         number = next(self._ids)
         self._codes[number] = code = loop.create_future()
@@ -242,10 +283,11 @@ class ChatBox:
                         reads.append(read)
                         writes.append(write)
                     await self._tell({"id": number}, (file.fileno(), *writes, theirs.fileno()))
+                    self._last = max(self._last, number)
                 finally:
                     for fd in writes:
                         os.close(fd)
-            pid = await self._let_go(gate, cap)
+            pid = await self._let_go(gate, cap, code)
             # From here on the process object closes them.
             (out, err), reads = reads, []
             return await attach(pid, out, err, code)
@@ -257,12 +299,17 @@ class ChatBox:
             for fd in reads:
                 os.close(fd)
 
-    async def _let_go(self, gate: socket.socket, cap: ShellMemoryCap | None) -> int:
+    async def _let_go(
+        self, gate: socket.socket, cap: ShellMemoryCap | None, code: asyncio.Future[int]
+    ) -> int:
         """See the command through its start; its process number out here."""
 
         async def answer() -> tuple[bytes, int]:
             await readable(gate.fileno())
-            said, _, sender = receive(gate)
+            try:
+                said, _, sender = receive(gate)
+            except ConnectionError:  # ended with a word of ours unread
+                return b"", 0
             return said, sender
 
         said, pid = await answer()
@@ -279,7 +326,12 @@ class ChatBox:
             if not said:
                 return pid
         if not said:
-            raise BoxEnded(self._why())
+            # It is gone without a word: alone, or with the box. Which of the
+            # two it was is known once its end is.
+            await code
+            if self._ended is not None:
+                raise BoxEnded(self._ended)
+            raise OSError(errno.ECANCELED, "the command was ended before it began")
         number = int(said)
         raise OSError(number, os.strerror(number))
 
@@ -293,8 +345,17 @@ class ChatBox:
     async def forward(self, port: int) -> int:
         """A port of this computer that leads to *port* in the box.
 
-        The same number when it is free. Asked again, the answer is the same.
+        The same number when this computer gives it: not when it is taken, and
+        not below 1024 where those are kept for the system. Asked again, the
+        answer is the same. The port is taken until :meth:`unforward` or the
+        end of the box, whether or not a server answers in there.
+
+        Raises:
+            BoxEnded: The box is gone.
+            OSError: There is no such port.
         """
+        if not 0 < port < 65536:
+            raise OSError(errno.EINVAL, f"no such port: {port}")
         async with self._opening:
             if port not in self._passages:
                 passage = Passage(functools.partial(self._dial, port))
@@ -303,6 +364,13 @@ class ChatBox:
             self._passages[port][0].close()
             raise BoxEnded(self._ended)
         return self._passages[port][1]
+
+    async def unforward(self, port: int) -> None:
+        """Close the way to *port* in the box, and what goes through it."""
+        async with self._opening:
+            passage, _ = self._passages.pop(port, (None, 0))
+            if passage is not None:
+                passage.close()
 
     async def _dial(self, port: int) -> socket.socket | None:
         """A connection to *port* in the box; a server may listen on either address."""
@@ -331,19 +399,26 @@ class ChatBox:
 
     # ── The end ───────────────────────────────────────────────────────────
 
-    def fits(self, walls: Walls | None = None) -> bool:
+    def fits(self, walls: Walls, hosts: Collection[str]) -> bool:
         """Whether a box opened now would have the walls this one has.
 
+        *hosts* are the websites it would reach, as ``open_channel`` takes
+        them; none when the network is off.
+
         To be asked before a command, and off the event loop. False when the
-        settings behind *walls* changed, and when a path that is shut or
-        hidden came, went or was replaced: a mount is laid on the file that
-        was there when the box opened, and Linux takes it away when another
-        file is put in that one's place, as many editors save. The box has to
-        be opened again then.
+        settings behind *walls* or the websites changed, and when a path that
+        is shut or hidden came, went or was replaced: a mount is laid on the
+        file that was there when the box opened, and Linux takes it away when
+        another file is put in that one's place, as many editors save. The box
+        has to be opened again then.
         """
         if self._ended is not None or self._plan is None:
             return False
-        now = self._planned(walls or self._walls, self._fd)
+        # Without a Python for the bridge there is no channel, whatever is listed.
+        reached = frozenset(hosts if egress.bridge_python() is not None else ())
+        if reached != (self._channel.hosts if self._channel is not None else frozenset()):
+            return False
+        now = self._planned(walls, self._fd)
         return now.argv == self._plan.argv and places_of(now) == self._laid_on
 
     async def _watch(self, proc: Process) -> None:
@@ -356,8 +431,8 @@ class ChatBox:
                 said = (said + more)[-2000:]
             code = await proc.wait()
             if self._first is not None:
-                # bubblewrap may be gone a moment before its process 1, and
-                # that one goes last of all in the box.
+                # bubblewrap may be gone a moment before the runner, and that
+                # one goes last of all in the box.
                 await readable(self._first)
         finally:
             self._hear()  # what ended by itself keeps its own exit code
@@ -389,6 +464,10 @@ class ChatBox:
             self._first = None
         if self._channel is not None:
             self._channel.close()
+        if self._names is not None:
+            self._look()  # nothing in there can change them any more
+            self._names.let_go()
+            self._names = None
 
     async def close(self) -> None:
         """End the box and everything in it, and wait until it is gone."""

@@ -434,7 +434,8 @@ def guard_restore(workspace: str, before: dict[str, _Seen]) -> list[str]:
 
     Whatever the command put at a guarded name is moved aside, never
     deleted, and a symlink it replaced is put back. The sandbox's pid
-    namespace dies with the command, so nothing can race this.
+    namespace dies with the command, so nothing can race this. In a chat's
+    lasting space it doesn't: ``sandbox.box_names`` looks again there (TD-5592).
     """
     root = Path(workspace)
     notes: list[str] = []

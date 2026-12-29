@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import os
 import shlex
 import signal
@@ -25,10 +26,13 @@ from typing import Any
 import pytest
 
 from tests.test_shell_sandbox import needs_bwrap
-from tstd.sandbox.chat_box import BoxEnded, ChatBox, Walls
+from tstd.sandbox import box_runner
+from tstd.sandbox.box_plan import Walls
+from tstd.sandbox.box_wire import pair
+from tstd.sandbox.chat_box import BoxEnded, ChatBox
 from tstd.session import Session
 from tstd.shell_sandbox import SandboxPlan, SandboxSection, build_plan
-from tstd.tools import run_shell
+from tstd.tools import run_shell, shell_background
 from tstd.tools import shell as shell_tool
 
 pytestmark = needs_bwrap
@@ -156,8 +160,11 @@ class TestFace:
 
     async def test_a_killed_command_leaves_the_others_alone(self, box: ChatBox) -> None:
         server = await _serve(box)
-        proc = await box.start("sleep 30 & sleep 30", ENV)
+        mark = f"30.{uuid.uuid4().int}"
+        proc = await box.start(f"sleep {mark} & sleep {mark}", ENV)
+        await _wait_for(lambda: len(_alive(f"sleep\0{mark}")) == 2)
         box.kill(proc)
+        await _wait_for(lambda: not _alive(mark))  # what it had started as well
         assert await proc.wait() == -signal.SIGKILL
         assert await _run(box, _python(_ASK, "http://127.0.0.1:8123/")) == (0, "It runs\n")
         assert server.returncode is None
@@ -200,10 +207,12 @@ class TestShellTool:
 
     @pytest.fixture
     def session(self, box: ChatBox, ws: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
-        def in_the_box(session: Session, command: str, cap: Any = None, *_: object) -> Any:
-            return box.start(command, shell_tool.shell_env(session), cap)
+        async def in_the_box(session: Session, command: str, cap: Any, **_: object) -> Process:
+            # No shield around it: a start that is given up cleans up itself.
+            return await box.start(command, shell_tool.shell_env(session), cap)
 
-        monkeypatch.setattr(shell_tool, "_open_shell_process", in_the_box)
+        for module in (shell_tool, shell_background):
+            monkeypatch.setattr(module, "spawn_shell", in_the_box)
         return Session(str(ws))
 
     async def test_a_command_and_one_over_its_time(self, session: Session, box: ChatBox) -> None:
@@ -235,6 +244,20 @@ class TestShellTool:
         assert job is not None
         await _wait_for(lambda: job.status == "exited")
         assert "late" in job.output.read()[0]
+
+    async def test_stop_works_while_the_space_does_not_answer(
+        self, session: Session, box: ChatBox, ws: Path
+    ) -> None:
+        assert box._first is not None
+        signal.pidfd_send_signal(box._first, signal.SIGSTOP)
+        task = asyncio.create_task(run_shell(session, "touch ran"))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=5)
+        assert done and task.cancelled()
+        signal.pidfd_send_signal(box._first, signal.SIGCONT)
+        assert "back" in await run_shell(session, "echo back")
+        assert not (ws / "ran").exists()
 
 
 class TestLasting:
@@ -307,6 +330,27 @@ class TestForward:
         await _serve(box)
         assert await asyncio.to_thread(_get, "localhost", port) == b"It runs"
 
+    async def test_a_way_in_is_closed_by_itself(self, box: ChatBox) -> None:
+        """The number is free again for a server out here."""
+        await _serve(box)
+        port = await box.forward(8123)
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        await box.unforward(8123)
+        assert await asyncio.wait_for(reader.read(), 5) == b""
+        writer.close()
+        for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+            with socket.socket(family) as own:
+                own.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                own.bind((host, port))
+                own.listen()
+        await box.unforward(8123)  # there is none: nothing happens
+        assert await asyncio.to_thread(_get, "localhost", await box.forward(8123)) == b"It runs"
+
+    @pytest.mark.parametrize("port", [-1, 0, 65536, 70000])
+    async def test_a_port_that_does_not_exist_is_an_error(self, box: ChatBox, port: int) -> None:
+        with pytest.raises(OSError, match="no such port"):
+            await box.forward(port)
+
     async def test_the_way_in_closes_with_the_box(self, box: ChatBox) -> None:
         await _serve(box)
         port = await box.forward(8123)
@@ -332,13 +376,77 @@ class TestEnd:
             await box.start("true", ENV)
         await box.close()  # a second time changes nothing
 
-    async def test_a_command_that_ends_the_runner_ends_the_box(self, box: ChatBox) -> None:
+    @pytest.mark.parametrize("name", ["STOP", "TSTP", "KILL", "INT", "TERM", "HUP"])
+    async def test_a_command_can_neither_stop_nor_end_the_runner(
+        self, box: ChatBox, name: str
+    ) -> None:
+        """Stopped, it would hold the chat: no time limit runs before a start."""
+        await asyncio.wait_for(_run(box, f"kill -{name} $PPID; kill -{name} 1"), 10)
+        assert await asyncio.wait_for(_run(box, "echo on"), 10) == (0, "on\n")
+        assert box.ended is None
+
+    async def test_an_interrupt_from_in_there_does_nothing(self, ws: Path) -> None:
+        """Python has a handler of its own for this one, unless its parent ignored it."""
+        before = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            box = await ChatBox.open(str(ws), _walls(ws))
+        finally:
+            signal.signal(signal.SIGINT, before)
+        try:
+            await _run(box, "kill -INT 1")
+            assert await _run(box, "echo on") == (0, "on\n")
+        finally:
+            await box.close()
+
+    async def test_what_a_command_leaves_behind_is_buried(self, box: ChatBox) -> None:
+        """Process 1 has to do that, and that is the runner."""
+        await _run(box, "for n in 1 2 3; do setsid sleep 0.0$n & done")
+        await asyncio.sleep(0.2)
+        said = await _run(box, "cat /proc/[0-9]*/stat")
+        assert " Z " not in said[1]
+
+    async def test_the_end_of_the_runner_ends_the_box(self, box: ChatBox) -> None:
         other = await box.start("sleep 30", ENV)
-        killer = await box.start("kill -9 $PPID; sleep 30", ENV)
-        assert await other.wait() == await killer.wait() == -signal.SIGKILL
+        assert box._first is not None
+        signal.pidfd_send_signal(box._first, signal.SIGKILL)
+        assert await other.wait() == -signal.SIGKILL
         assert box.ended is not None and "exit" in box.ended
         with pytest.raises(BoxEnded, match="has ended"):
             await box.start("true", ENV)
+
+    async def test_a_runner_that_a_command_crippled_ends(self, box: ChatBox) -> None:
+        """Else every command after it would fail, and the space would seem to be fine."""
+        code = "import resource; resource.prlimit(1, resource.RLIMIT_NPROC, (0, 0))"
+        assert await _run(box, _python(code)) == (0, "")
+        with pytest.raises(BoxEnded, match="changed what the space may use"):
+            await box.start("true", ENV)
+
+    async def test_a_command_does_not_write_the_reason_of_the_end(self, box: ChatBox) -> None:
+        assert (await _run(box, "echo 'Settings changed' > /proc/1/fd/2"))[0] != 0
+        assert box._first is not None
+        signal.pidfd_send_signal(box._first, signal.SIGKILL)
+        await _wait_for(lambda: box.ended is not None)
+        assert "Settings" not in (box.ended or "")
+
+    async def test_a_start_cut_off_by_the_end_says_so(self, box: ChatBox) -> None:
+        """Never as a broken connection: the caller opens a new box on ``BoxEnded``."""
+        code: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        gate, theirs = pair()
+        with gate:
+            theirs.send(box_runner.HERE)
+            going = asyncio.create_task(box._let_go(gate, None, code))
+            await asyncio.sleep(0.05)
+            theirs.close()  # with ``go`` unread, which resets the connection
+            assert await going == os.getpid()
+        code.set_result(-signal.SIGKILL)
+        for ended, error in ((False, errno.ECANCELED), (True, None)):
+            if ended:
+                await box.close()
+            gate, theirs = pair()
+            theirs.close()  # not a word
+            with gate, pytest.raises(OSError) as said:
+                await box._let_go(gate, None, code)
+            assert isinstance(said.value, BoxEnded) == ended and said.value.errno == error
 
     async def test_nothing_is_left_of_a_killed_engine(self, ws: Path) -> None:
         mark = f"30.{uuid.uuid4().int}"

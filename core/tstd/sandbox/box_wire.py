@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import array
 import asyncio
+import fcntl
 import os
 import socket
 import struct
+from typing import BinaryIO
 
 _CREDENTIALS = struct.Struct("3i")
+# <linux/fcntl.h>; ``fcntl`` has the names only when Python was built with them.
+_F_ADD_SEALS = 1033
+_ALL_SEALS = 0x1 | 0x2 | 0x4 | 0x8  # no more seals, no shrinking, growing, writing
 
 
 def receive(sock: socket.socket) -> tuple[bytes, list[int], int]:
@@ -50,3 +55,17 @@ def latin(text: str) -> str:
     if b"\0" in raw:
         raise ValueError("embedded null byte")
     return raw.decode("latin-1")
+
+
+def sealed(program: bytes) -> BinaryIO:
+    """*program* to read from, in a file that nobody can change any more.
+
+    Whoever holds a file open lends others the way it was opened: a process
+    in the box could write the engine's own file through
+    ``/proc/<number>/fd``, past the read-only mount.
+    """
+    file = open(os.memfd_create("program", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING), "w+b")  # noqa: SIM115
+    file.write(program)
+    file.seek(0)
+    fcntl.fcntl(file, _F_ADD_SEALS, _ALL_SEALS)
+    return file

@@ -27,6 +27,7 @@ from tests.test_chat_box import ws as ws
 from tests.test_shell_sandbox import needs_bwrap
 from tstd.boundary_config import BoundaryConfig, CapsSection
 from tstd.sandbox import box_plan, chat_box, egress
+from tstd.sandbox.box_wire import sealed
 from tstd.sandbox.chat_box import ChatBox
 from tstd.sandbox.proxy import EgressDecision, EgressProxy
 from tstd.session import Session
@@ -35,6 +36,10 @@ from tstd.tools import shell as shell_tool
 from tstd.tools import shell_memory
 
 pytestmark = needs_bwrap
+
+
+def _read(path: str) -> bytes:
+    return Path(path).read_bytes()
 
 
 class TestWalls:
@@ -80,9 +85,12 @@ class TestWalls:
         assert (ws / ".git" / "config").read_text() == "[core]\n"
         assert list((ws / ".git" / "hooks").iterdir()) == []
 
-    async def test_no_socket_of_this_computer(self, box: ChatBox, ws: Path) -> None:
+    async def test_no_socket_of_this_computer(
+        self, box: ChatBox, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(ws)  # a socket's whole path may be too long for Linux
         with socket.socket(socket.AF_UNIX) as local, socket.socket() as port:
-            local.bind(str(ws / "s"))
+            local.bind("s")
             local.listen()
             port.bind(("127.0.0.1", 0))
             port.listen()
@@ -107,6 +115,41 @@ class TestWalls:
         code_, text = await _run(box, "exec " + _python(code))
         assert code_ != 0 and text.startswith("-1 1\n") and "PermissionError" in text, text
 
+    async def test_no_file_of_the_engine_is_lent_to_the_box(self, box: ChatBox) -> None:
+        """An open file is a way past the read-only mounts: ``>> /proc/1/fd/0``
+        changed the engine's own runner, and the next engine ran it outside."""
+        program = box_plan.runner()[1]
+        before = _read(program)
+        scan = (
+            "for f in /proc/[0-9]*/fd/*; do n=$(readlink $f); "
+            "case $n in /dev/*|/proc/*|'') ;; /*) : 2>/dev/null >> $f && echo $n;; esac; done; "
+            "echo '# planted' >> /proc/1/fd/0"
+        )
+        code, said = await _run(box, f"{{ {scan}; }} 2>/dev/null")
+        assert _read(program) == before
+        assert code != 0 and said == ""
+        assert box._proc is not None
+        assert os.readlink(f"/proc/{box._proc.pid}/fd/0").startswith("/memfd:")
+        with sealed(b"as it was") as file, pytest.raises(PermissionError):
+            os.close(os.open(f"/proc/self/fd/{file.fileno()}", os.O_WRONLY | os.O_TRUNC))
+
+    async def test_nothing_of_the_engines_environment_is_in_the_box(
+        self, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Not in the command, and not in what stands beside it in there."""
+        monkeypatch.setenv("STANDIN_SECRET", "stand-in-key-1")
+        channel = egress.open_channel("chat", "box", ["allowed.test:80"])
+        box = await ChatBox.open(str(ws), _walls(ws), channel)
+        try:
+            said = await _run(box, "cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n'")
+            assert "PATH=" in said[1] and "stand-in-key-1" not in said[1]
+            # The runner's own can't be read in there; it got this one's.
+            assert box._proc is not None
+            given = _read(f"/proc/{box._proc.pid}/environ")
+            assert b"PATH=" in given and b"stand-in-key-1" not in given
+        finally:
+            await box.close()
+
     async def test_it_fits_until_a_wall_would_stand_elsewhere(self, ws: Path) -> None:
         (ws / "CLAUDE.md").write_text("rules\n")
         box = await ChatBox.open(str(ws), _walls(ws))
@@ -114,21 +157,24 @@ class TestWalls:
         section = SandboxSection(enabled=True, hidden_paths=[str(secrets)])
         try:
             (ws / "ordinary.txt").write_text("x")
-            assert box.fits() and box.fits(_walls(ws, section))
+            assert box.fits(_walls(ws), ()) and box.fits(_walls(ws, section), ())
+            # Another plan with every wall on the same files.
+            other = SandboxSection(enabled=True, hidden_paths=[str(ws / "CLAUDE.md")])
+            assert not box.fits(_walls(ws, other), ())
             secrets.mkdir()
-            assert box.fits() and not box.fits(_walls(ws, section))
+            assert box.fits(_walls(ws), ()) and not box.fits(_walls(ws, section), ())
             # An editor saves so: the shut file is another one now.
             (ws / "new").write_text("more rules\n")
             (ws / "new").replace(ws / "CLAUDE.md")
-            assert not box.fits()
+            assert not box.fits(_walls(ws), ())
         finally:
             await box.close()
-        assert not box.fits()
+        assert not box.fits(_walls(ws), ())
 
     async def test_a_name_that_came_after_the_box(self, box: ChatBox, ws: Path) -> None:
-        assert box.fits()
-        (ws / ".git").mkdir()
-        assert not box.fits()
+        assert box.fits(_walls(ws), ())
+        (ws / "AGENTS.md").write_text("rules\n")
+        assert not box.fits(_walls(ws), ())
 
 
 async def test_the_packaged_app_is_its_own_runner(
@@ -205,6 +251,62 @@ class TestNetwork:
         finally:
             egress.set_proxy(None)
             server.close()
+
+    async def test_it_fits_only_the_websites_it_was_opened_with(self, ws: Path) -> None:
+        listed = ["one.test:80", "two.test:80"]
+        with_list = await ChatBox.open(
+            str(ws), _walls(ws), egress.open_channel("chat", "box", listed)
+        )
+        without = await ChatBox.open(str(ws), _walls(ws))
+        try:
+            assert with_list.fits(_walls(ws), listed[::-1]) and without.fits(_walls(ws), ())
+            for hosts in ((), listed[:1], [*listed, "three.test:80"]):
+                assert not with_list.fits(_walls(ws), hosts), hosts
+            assert not without.fits(_walls(ws), listed)
+        finally:
+            await with_list.close()
+            await without.close()
+
+    async def test_without_a_python_for_the_relay_there_is_no_way_out_to_miss(
+        self, box: ChatBox, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(egress, "bridge_python", lambda: None)
+        assert egress.open_channel("chat", "box", ["one.test:80"]) is None
+        assert box.fits(_walls(ws), ["one.test:80"])
+
+    async def test_the_relay_holds_nothing_of_the_runners(self, ws: Path) -> None:
+        """Where ptrace is open to all, a command could take the engine's socket
+        out of the relay and answer in the runner's place."""
+        channel = egress.open_channel("chat", "box", ["one.test:80"])
+        box = await ChatBox.open(str(ws), _walls(ws), channel)
+        try:
+            code = (
+                "import glob, os; "
+                "print(*sorted(os.readlink(f)[:7] for f in glob.glob('/proc/2/fd/*')))"
+            )
+            # Its three standard ones, where it listens, and its own channel.
+            said = await _run(box, _python(code))
+            assert said == (0, "/dev/nu /dev/nu /dev/nu socket: socket:\n")
+        finally:
+            await box.close()
+
+    async def test_its_way_out_is_closed_both_ways(self, ws: Path) -> None:
+        """The engine's copy at the start, so that the end of the box ends it,
+        and all of it at the end."""
+        channel = egress.open_channel("chat", "box", ["one.test:80"])
+        assert channel is not None
+        closed: list[str] = []
+        real = channel.close
+
+        def close() -> None:
+            closed.append("closed")
+            real()
+
+        channel.close = close  # type: ignore[method-assign]
+        box = await ChatBox.open(str(ws), _walls(ws), channel)
+        assert channel._child.fileno() == -1 and not closed
+        await box.close()
+        assert closed == ["closed"]
 
 
 _HOG = _python("x = bytearray(400 << 20); print('survived', len(x))")

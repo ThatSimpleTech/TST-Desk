@@ -3,7 +3,8 @@
 ``ChatBox`` keeps one bubblewrap open for a chat, and this is what runs in it:
 it starts each command as a child and says how it ended, so a server that one
 command started is still there for the next. It is single-threaded, because it
-forks.
+forks. It is process 1 of the box, so no command can stop or end it, and what a
+command leaves behind becomes its child.
 
 The packaged app runs it as ``tstd --box-runner <fd>``, so no Python is needed
 on the computer; a source checkout's own interpreter reads this file from its
@@ -21,6 +22,9 @@ standard library only, and nothing of tstd.
 - ``{"id": n, "family": f}``: a network socket made in here, sent back as it
   is, or an error number. The engine connects it, and so reaches a server in
   the box.
+
+It says ``{"up": 1}`` once, and ``{"quiet": n}`` when nothing of a command is
+alive any more, with *n* the last command it was told of.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ import ctypes
 import errno
 import json
 import os
+import resource
 import select
 import signal
 import socket
@@ -46,11 +51,23 @@ def _keep_out() -> None:
     """Shut the runner's descriptors to the commands it starts.
 
     They are the same user in the same box: without this one of them could
-    take the engine's socket out of this process and answer in its place. A
-    command's own process is open to others again once it has started.
+    take the engine's socket out of this process and answer in its place, read
+    its environment, or write where its errors go. A command's own process is
+    open to others again once it has started.
     """
     if ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
         raise OSError(ctypes.get_errno(), "prctl")
+
+
+def _limits() -> list[tuple[int, int]]:
+    """What the system lets this process use; a command inherits it."""
+    names = [name for name in dir(resource) if name.startswith("RLIMIT_")]
+    return [resource.getrlimit(getattr(resource, name)) for name in names]
+
+
+def _alive() -> set[str]:
+    """The numbers of the processes in the box."""
+    return {name for name in os.listdir("/proc") if name.isdigit()}
 
 
 def _become(command: int, out: int, err: int, gate: socket.socket) -> None:
@@ -100,18 +117,23 @@ def _start(fds: list[int]) -> int | None:
 def run(fd: int) -> int:
     """Serve the engine at *fd* until it closes its end, which ends the box."""
     _keep_out()
+    # Process 1 is spared only the signals it has no handler for.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    own = _alive()  # this one, and the network bridge's relay
+    limits = _limits()
     engine = socket.socket(fileno=fd)
     engine.set_inheritable(False)
     woken, wake = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
     signal.set_wakeup_fd(wake, warn_on_full_buffer=False)
     signal.signal(signal.SIGCHLD, lambda *_: None)
     running: dict[int, int] = {}
+    last = 0
 
     def say(message: dict[str, int], fds: tuple[int, ...] = ()) -> None:
         rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))] if fds else []
         engine.sendmsg([json.dumps(message).encode()], rights)
 
-    say({})
+    say({"up": 1})
     poll = select.poll()
     poll.register(engine, select.POLLIN)
     poll.register(woken, select.POLLIN)
@@ -120,13 +142,17 @@ def run(fd: int) -> int:
             if ready == woken:
                 with contextlib.suppress(BlockingIOError):
                     os.read(woken, 4096)
-                while running:
-                    pid, status = os.waitpid(-1, os.WNOHANG)
-                    if pid == 0:
-                        break
-                    if pid in running:  # else the network bridge's relay
-                        code = os.waitstatus_to_exitcode(status)
-                        say({"id": running.pop(pid), "rc": code})
+                with contextlib.suppress(ChildProcessError):  # no child is left
+                    while True:
+                        pid, status = os.waitpid(-1, os.WNOHANG)
+                        if pid == 0:
+                            break
+                        own.discard(str(pid))  # the relay's number may come again
+                        if pid in running:  # else the relay, or what a command left
+                            code = os.waitstatus_to_exitcode(status)
+                            say({"id": running.pop(pid), "rc": code})
+                if _alive() <= own:
+                    say({"quiet": last})
                 continue
             data, extra, _, _ = engine.recvmsg(
                 4096, socket.CMSG_SPACE(4 * 4), socket.MSG_CMSG_CLOEXEC
@@ -141,6 +167,11 @@ def run(fd: int) -> int:
                 except OSError as e:  # a kernel without IPv6
                     say({"id": message["id"], "errno": e.errno or errno.EINVAL})
                 continue
+            if _limits() != limits:
+                # Any process may lower another's (``prlimit``), and no
+                # command would start here again, or none as it should.
+                sys.exit("a command changed what the space may use")
+            last = max(last, message["id"])
             sent = array.array("i")
             sent.frombytes(extra[0][2])
             started = _start(list(sent))

@@ -53,14 +53,26 @@ listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 listener.bind(("127.0.0.1", port))
 listener.listen(64)
+ready, told = os.pipe()
 if os.fork() != 0:
     listener.close()
     os.close(fd)
+    os.close(told)
+    # What the command brings along, such as a chat's socket to the daemon
+    # (TD-5592), is not the relay's to hold: a command could take it there.
+    os.read(ready, 1)
     os.execvp(argv[0], argv)
 os.setsid()
 null = os.open(os.devnull, os.O_RDWR)
 for n in (0, 1, 2):
     os.dup2(null, n)
+for n in map(int, os.listdir("/proc/self/fd")):
+    if n > 2 and n not in (fd, listener.fileno(), told):
+        try:
+            os.close(n)
+        except OSError:
+            pass
+os.close(told)
 daemon = socket.socket(fileno=fd)
 lock = threading.Lock()
 
@@ -168,6 +180,8 @@ class Channel:
     _child: socket.socket
     _token: str
     _task: asyncio.Task[None] | None = None
+    #: The websites it leads to.
+    hosts: frozenset[str] = frozenset()
 
     def started(self) -> None:
         """The command has started: drop the daemon's copy of its end."""
@@ -205,7 +219,9 @@ def open_channel(session_id: str, tool_call_id: str, hosts: Collection[str]) -> 
     env.update({name.lower(): url for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")})
     env.update({"NO_PROXY": "", "no_proxy": ""})
     bridge = [python, "-I", "-S", "-c", BRIDGE_SOURCE, str(child.fileno()), str(BRIDGE_PORT)]
-    channel = Channel(child.fileno(), env, bridge, parent, child, grant.token)
+    channel = Channel(
+        child.fileno(), env, bridge, parent, child, grant.token, hosts=frozenset(hosts)
+    )
     channel._task = asyncio.get_running_loop().create_task(_serve(parent, grant.token))
     return channel
 

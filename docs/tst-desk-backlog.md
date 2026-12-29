@@ -18368,10 +18368,16 @@ The space itself, used by nothing yet:
 - [x] `ChatBox` opens one space for a folder and keeps it. Each command is started in it and has the same face as any
       other: output, errors, exit code, process group, time limit, background job
 - [x] A server and the files in `/tmp` are there for the next command
-- [x] A port in it is reached from this computer, on `127.0.0.1` and `::1`, under the same number when that is free
-- [x] The walls are those of `build_plan` and hold as long as it is open. It says when a wall would stand elsewhere
-      now, because the settings changed or a shut file was replaced
-- [x] Nothing is left when it ends: closed, ended from within, or its engine killed
+- [x] A port in it is reached from this computer, on `127.0.0.1` and `::1`, under the same number when that is free.
+      The way in can be closed by itself
+- [x] The walls are those of `build_plan`. It says when a wall would stand elsewhere now, because the settings or the
+      websites changed or a shut file was replaced. Until it is opened again, a process in it can write a file that was
+      put in a shut one's place
+- [x] No file of the engine is lent to it, and none of the engine's environment
+- [x] A project without `.git` can't be given one from in there, also not by a process that a command left behind.
+      `AGENTS.md` and `CLAUDE.md` made in there are moved aside, at the latest when the space ends
+- [x] A command can neither stop nor end the program that starts the commands, and can't answer in its place
+- [x] Nothing runs on when it ends: closed, its runner killed, or its engine killed
 - [x] A command keeps the memory cap it has today. The space has none of its own
 - [x] The packaged app is its own runner (`tstd --box-runner`), so no Python is needed for that
 - [x] A command no longer dies with "Bad file descriptor" when its way to the listed websites has file number 9

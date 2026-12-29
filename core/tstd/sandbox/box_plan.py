@@ -20,11 +20,21 @@ def runner() -> tuple[list[str], str]:
     """How the runner is started, but for its descriptor, and what it reads.
 
     The packaged app is its own runner. A checkout's Python reads the program
-    from its input, because the box may cover the folder it lies in.
+    from its input, because the box may cover the folder it lies in. It gets
+    a copy (``box_wire.sealed``), never the file.
     """
     if getattr(sys, "frozen", False):
         return [sys.executable, "--box-runner"], os.devnull
     return [sys.executable, "-I", "-S", "-"], box_runner.__file__
+
+
+def as_first(plan: SandboxPlan) -> SandboxPlan:
+    """*plan* with the runner as process 1 of the box.
+
+    Linux lets nothing in there stop, end or interrupt that one. As any other
+    process it could be stopped by a command, and the chat would wait for it.
+    """
+    return dataclasses.replace(plan, argv=[plan.argv[0], "--as-pid-1", *plan.argv[1:]])
 
 
 def with_app(plan: SandboxPlan) -> SandboxPlan:

@@ -1,0 +1,110 @@
+"""The names in a project that a chat's lasting space may not plant (TD-5592).
+
+A wall can only be laid on what is there. ``.git``, ``.tst`` or a steering
+file that is missing when the space opens can be made from inside, and a
+process that a command left behind can do so long after the command and its
+check. Git outside then runs what the planted ``.git/config`` says.
+
+So the two folders are held: a missing one is made, empty, before the space
+opens, and shut like a real one. Git passes over an empty ``.git``, and
+``git init`` outside fills it. It goes again with the last space that needs it.
+
+A steering file can't be held so, since an empty one would show up in the
+project. It is looked at instead: after a command, before the next one, and
+once more when nothing in the space is alive any longer.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import os
+from pathlib import Path
+
+from ..shell_sandbox import guard_restore, guard_snapshot
+
+_FOLDERS = (".git", ".tst")
+
+
+def _same(fd: int, path: Path) -> bool:
+    """Whether *path* is still the folder that is open as *fd*."""
+    with contextlib.suppress(OSError):
+        return os.path.samestat(os.fstat(fd), path.lstat())
+    return False
+
+
+class Names:
+    """The guarded names of one project while a space is open for it."""
+
+    def __init__(self, workspace: str) -> None:
+        self._workspace = workspace
+        self._held: list[tuple[int, Path]] = []
+        for name in _FOLDERS:
+            self._hold(Path(workspace) / name)
+        self._seen = guard_snapshot(workspace)
+
+    def _hold(self, path: Path) -> None:
+        while True:
+            # Where it can't be made, a command can't make it either.
+            with contextlib.suppress(OSError):
+                path.mkdir()
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            except OSError:
+                return  # a file, as in a linked worktree, or a link: looked at instead
+            if os.listdir(fd):
+                os.close(fd)
+                return
+            # Shared by every space that needs the folder, of any engine.
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            if _same(fd, path):
+                self._held.append((fd, path))
+                return
+            os.close(fd)  # the last space took it away just now
+
+    def look(self, ran: bool) -> list[str]:
+        """What became of the names since the last look; one note for each.
+
+        *ran*: whether anything of a command was alive in the space since
+        then. If not, somebody outside did it, and it stays. If so, what now
+        stands at a name is moved aside, never deleted, as after any command
+        in the closed-off space. But a steering file that was there was shut,
+        and only from outside can another be put in its place: it stays too,
+        with a note, because the new one is open to what still runs in there.
+        """
+        now = guard_snapshot(self._workspace)
+        notes: list[str] = []
+        blamed = {}
+        for name, was in self._seen.items():
+            if not ran or now[name] == was:
+                continue
+            if was.kind != "real":
+                blamed[name] = was
+            elif now[name].kind == "missing":
+                continue  # a command can't take a shut name away
+            elif name in _FOLDERS:
+                blamed[name] = was
+            else:
+                notes.append(
+                    f"{name} was replaced from outside while the closed-off space was open. "
+                    "Read it again: a command that was still running could write to the new one"
+                )
+        notes += guard_restore(self._workspace, blamed)
+        # Not a fresh look: what was planted again meanwhile must not pass for old.
+        self._seen = now | blamed
+        return notes
+
+    def accept(self, name: str) -> None:
+        """*name* as it stands now is the app's own doing."""
+        self._seen[name] = guard_snapshot(self._workspace)[name]
+
+    def let_go(self) -> None:
+        """Take a held folder away again, if it is still empty and nobody else needs it."""
+        held, self._held = self._held, []
+        for fd, path in held:
+            with contextlib.suppress(OSError):  # another space holds it, or it is in use now
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if _same(fd, path):
+                    path.rmdir()
+            os.close(fd)
