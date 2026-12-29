@@ -384,6 +384,23 @@ async fn an_older_engine_gives_way_when_its_work_is_done() {
     quit(&window).await;
 }
 
+/// A turn begins between the last look and the hold.
+#[tokio::test]
+async fn an_older_engine_keeps_a_turn_that_begins_at_the_last_moment() {
+    let folder = Folder::new();
+    folder.write("late", "1");
+    let mut old = folder.engine("-", None, false).await;
+    let (window, told) = folder.window();
+    until("held and let go", || folder.heard("drain").len() == 2).await;
+    assert!(folder.heard("shutdown").is_empty(), "it was cut off");
+    assert_eq!(send_a_message(&window).await["type"], "taken");
+
+    folder.write("work", "0");
+    until("the new engine", || connected(&told) == 2).await;
+    assert!(old.wait().await.unwrap().success());
+    quit(&window).await;
+}
+
 /// That window would start the same engine again.
 #[tokio::test]
 async fn an_older_engine_of_a_living_window_is_left_alone() {

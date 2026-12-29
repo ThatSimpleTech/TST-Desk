@@ -6,8 +6,9 @@ One engine per data folder, a port file with `outlive`, `hello_ack` with
 `engine_version`, `list_sessions`, `list_jobs`, `drain` with `between_steps`,
 `user_message` and `shutdown`. The test holds the other end in the data folder:
 `work` is the number of busy chats, `waiting` of those that wait for their model
-server, `step` exists while one is in the middle of a step, and `heard` gets a
-line for each start, message and end. It ends when that folder is gone.
+server, `step` exists while one is in the middle of a step, `late` becomes
+`work` when the next `drain` arrives, and `heard` gets a line for each start,
+message and end. It ends when that folder is gone.
 """
 
 import base64, fcntl, hashlib, json, os, signal, socket, struct, sys, threading, time
@@ -116,6 +117,8 @@ def answer(conn, message):
         busy = lambda: os.path.exists(at("step")) if stops else work() > 0
         until = time.monotonic() + message["timeout_s"]
         draining.append(until)
+        if os.path.exists(at("late")):
+            os.replace(at("late"), at("work"))
         while busy() and time.monotonic() < until:
             time.sleep(0.02)
         draining.remove(until)

@@ -439,8 +439,11 @@ mod tests {
         assert_eq!(refreshed(&Entry::Missing, new), None);
         assert_eq!(refreshed(&Entry::Off, new), None);
         assert_eq!(refreshed(&on(new), new), None);
+        // One that the person changed is not written anew either.
+        let theirs = |program| entry_text(Path::new(program)) + "# theirs\n";
+        assert_eq!(refreshed(&Entry::On(theirs(new)), new), None);
         #[cfg(not(windows))]
-        assert_eq!(refreshed(&on(old), new), Some(entry_text(Path::new(new))));
+        assert_eq!(refreshed(&Entry::On(theirs(old)), new), Some(theirs(new)));
         #[cfg(windows)]
         let _ = old;
     }
