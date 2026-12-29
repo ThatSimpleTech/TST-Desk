@@ -1,7 +1,8 @@
 """TD-5122: the native loop keeps a task list the user can see.
 
-``task_list`` goes through the real dispatcher (classifier, policy) and
-replaces the session's list. Each change logs one ``task_list`` event with
+``task_list`` goes through the real dispatcher (classifier, policy). Here an agent
+sends the whole list each time, which replaces the session's; the calls that send only
+what changed are in ``test_list_changes.py``. Each change logs one ``task_list`` event with
 the whole list, which the Plan pane and the phone read. A compaction, by
 the budget or on request, carries the list into its summary, so the plan
 outlives the turns that made it. A restart rebuilds it from the log.
@@ -169,8 +170,9 @@ async def test_one_item_is_one_line(tmp_path: Path) -> None:
     ("arguments", "code"),
     [
         ({"tasks": [{"content": "Fix it", "status": "almost"}]}, "invalid_arguments"),
-        ({"tasks": [{"content": "Fix it"}]}, "invalid_arguments"),
-        ({"tasks": [{"content": "", "status": "pending"}]}, "invalid_arguments"),
+        # A change may leave out either (TD-5589), so the call itself asks a list for them.
+        ({"tasks": [{"content": "Fix it"}]}, "task_list_invalid"),
+        ({"tasks": [{"content": "", "status": "pending"}]}, "task_list_invalid"),
         ({"tasks": [{"content": "x", "status": "pending"}] * 51}, "invalid_arguments"),
         ({"tasks": [{"content": "   ", "status": "pending"}]}, "task_list_invalid"),
         ({}, "invalid_arguments"),

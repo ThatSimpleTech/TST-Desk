@@ -123,6 +123,8 @@ from .task_list import (
     next_open,
     note_goal_change,
     read_call,
+    read_changes,
+    sends_changes,
     set_task_list,
 )
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
@@ -229,41 +231,35 @@ def step_question(goal: WorkGoal | None) -> str:
     )
 
 
-def _own_part(items: Sequence[str], of: str) -> str:
-    """The question about finished items: each one's own part, and nothing of the others'."""
-    one = len(items) == 1
-    return (
-        f"{'Does this step' if one else 'Does each of these steps'} do its own part of {of}? "
-        f"What other steps still have to do does not count against {'it' if one else 'them'}."
-    )
-
-
 #: What the first line of an answer about finished items holds, by ``goal_check``.
 _SAY_WHY = "Yes, <why>\nNo, <why>\nNot sure, <why>"
 _SAY_CHECK = (
     "Yes, <the check that passed>\nNo, <what falls short>\nNot sure, <what is still to check>"
 )
-_REOPENS = "No, or not sure, reopens it, unless no change was seen since it was last reopened."
+_NEXT_LINE = "First line of your next reply:\n"
 
 
 def _marked_done(goal: WorkGoal | None, items: Sequence[str]) -> str:
-    names = "; ".join(f'"{name}"' for name in items)
+    """The question about finished items: each one's own part, and nothing of the others'.
+    The goal is not said again: the list that ends the request is headed by it (TD-5589)."""
+    names, each = "; ".join(f'"{name}"' for name in items), "it" if len(items) == 1 else "each"
+    whole = "the goal below" if goal is not None else "the request"
     return (
-        f"{NOTE_PREFIX} You marked {names} done. {goal_line(goal)} "
-        f"{_own_part(items, 'that, to that quality')}"
+        f"{NOTE_PREFIX} You marked {names} done. Does {each} do its own part of {whole}, to its "
+        "quality? (Other steps don't count.)"
     )
 
 
 def item_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
     """The note after the model marked items done."""
-    return f"{_marked_done(goal, items)} {_REOPENS} {_FIRST_LINE}{_SAY_WHY}"
+    return f"{_marked_done(goal, items)} A no or not sure reopens it. {_NEXT_LINE}{_SAY_WHY}"
 
 
 def item_check_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
     """Per item (TD-5481): the one question for items marked done."""
     return (
-        f"{_marked_done(goal, items)} Yes needs a check that passed after your last edit "
-        f"({CHECK_KINDS}). {_REOPENS} {_FIRST_LINE}{_SAY_CHECK}"
+        f"{_marked_done(goal, items)} A yes needs a check that passed after your last edit; a no "
+        f"or not sure reopens it. {_NEXT_LINE}{_SAY_CHECK}"
     )
 
 
@@ -386,24 +382,28 @@ def _with_note(item: TaskListItem, text: str) -> TaskListItem:
     return item.model_copy(update={"note": note[-_NOTE_CHARS:]})
 
 
-def sets_goal(calls: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
+def sets_goal(calls: Sequence[tuple[str, Mapping[str, Any]]], session: Session) -> bool:
     """True when the batch writes a goal: its changes may run with it.
 
     A call ``task_list`` refuses writes none (TD-5524), whether the goal or an
-    item is at fault, nor does one with no items: an empty list clears the goal.
+    item is at fault, nor does one with no items when *session* has no list: an empty
+    list clears the goal.
     """
     return any(
-        name == "task_list" and arguments.get("goal") is not None and _saves_goal(arguments)
+        name == "task_list"
+        and arguments.get("goal") is not None
+        and _saves_goal(arguments, session)
         for name, arguments in calls
     )
 
 
-def _saves_goal(arguments: Mapping[str, Any]) -> bool:
+def _saves_goal(arguments: Mapping[str, Any], session: Session) -> bool:
     """The two checks a ``task_list`` call meets before it is saved, in their order."""
     if not jsonschema.Draft202012Validator(TASK_LIST_TOOL.parameters).is_valid(dict(arguments)):
         return False
+    sent = arguments["tasks"], arguments["goal"]
     try:
-        _, goal = read_call(arguments["tasks"], arguments["goal"])
+        _, goal = read_changes(*sent) if sends_changes(session, *sent) else read_call(*sent)
     except ListRefused:
         return False
     return goal is not None
@@ -714,7 +714,7 @@ class TurnGoalSteps:
         self.asks_the_person = asks_the_person(text)
         root = self._root()
         changes = any(is_change(name, arguments, root) for name, arguments in calls)
-        if self.active() and self._goal() is None and not sets_goal(calls):
+        if self.active() and self._goal() is None and not sets_goal(calls, self.session):
             # Before the gate reads the reply's changes, so that they run. With other
             # calls it waits: a list that is saved or cleared comes first.
             if self._last_chance and (changes or not (calls or self._after_words != "list")):
@@ -773,11 +773,9 @@ class TurnGoalSteps:
         if not self.active() or not self.asks_steps or self.pending is None:
             return None
         if self.pending == "item":
-            names = "; ".join(f'"{name}"' for name in self.pending_items)
             return (
-                f"{NOTE_PREFIX} Still to answer. You marked {names} done. "
-                f"{_own_part(self.pending_items, 'the goal, to its quality')} "
-                f"{_FIRST_LINE}{_SAY_WHY if self.per_change else _SAY_CHECK}"
+                f"{NOTE_PREFIX} Still to answer, on the first line of your next reply: the "
+                "question about what you marked done."
             )
         return (
             f"{NOTE_PREFIX} Still to answer. Did your last change bring the project closer to "

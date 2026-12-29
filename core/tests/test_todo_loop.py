@@ -700,11 +700,11 @@ def test_the_tool_offers_blocked_check_and_note() -> None:
     item = TASK_LIST_TOOL.parameters["properties"]["tasks"]["items"]
     statuses = ["pending", "in_progress", "done", "blocked", "dropped"]
     assert item["properties"]["status"]["enum"] == statuses
-    assert set(item["properties"]) == {"content", "status", "check", "note"}
-    assert item["required"] == ["content", "status"]
+    assert set(item["properties"]) == {"n", "content", "status", "check", "note"}
+    assert "required" not in item  # a change names only what is new in it (TD-5589)
     description = TASK_LIST_TOOL.description
-    assert "first every concrete thing the user's message names" in description
-    assert "Give each item a check" in description
+    assert "every concrete thing the user names as its own item" in description
+    assert "check is the real check that shows the item works" in description
     # The full guide rides once, on the ask, not on every request.
     for kind in ("Code, library or service", "App (desktop", "Website, UI, visual or 3D"):
         for ask in (LIST_ASK, PUNCH_LIST_ASK):
@@ -812,9 +812,16 @@ def test_the_tool_is_worded_for_each_mode() -> None:
         assert worded[0] is plain
         assert worded[1].function is not None
         assert worded[1].function.description == TASK_LIST_DESCRIPTIONS[mode]
-    assert "You cannot end the turn" in TASK_LIST_DESCRIPTIONS["enforce"]
+        # The arguments ask for the same as the description: a whole list each time, or
+        # only what changed (TD-5589).
+        item = worded[1].function.parameters["properties"]["tasks"]["items"]
+        whole = "Send the whole list every time" in TASK_LIST_DESCRIPTIONS[mode]
+        assert whole == (mode in ("off", "remind"))
+        assert ("n" not in item["properties"]) == whole
+        assert item.get("required") == (["content", "status"] if whole else None)
+    assert "The turn cannot end" in TASK_LIST_DESCRIPTIONS["enforce"]
     for mode in ("off", "remind", "end_check"):
-        assert "You cannot end the turn" not in TASK_LIST_DESCRIPTIONS[mode]
+        assert "The turn cannot end" not in TASK_LIST_DESCRIPTIONS[mode]
     assert "review round" not in TASK_LIST_DESCRIPTIONS["off"]
     assert worded_for(None, "off") is None
 
@@ -1122,7 +1129,7 @@ async def test_the_tool_is_worded_for_the_review(tmp_path: Path) -> None:
         assert punch.function is not None
         assert punch.function.description == PUNCH_LIST_DESCRIPTIONS[mode]
         assert PUNCH_LIST_DESCRIPTIONS[mode] != TASK_LIST_DESCRIPTIONS[mode]
-        assert "every concrete thing the user's message names" in PUNCH_LIST_DESCRIPTIONS[mode]
+        assert "every concrete thing the user names" in PUNCH_LIST_DESCRIPTIONS[mode]
         assert "measured gaps and contacts for 3D" in PUNCH_LIST_DESCRIPTIONS[mode]
     # The modes with no list to check read the same under either review.
     for mode in ("off", "remind"):

@@ -8,6 +8,10 @@ summary (``carry_text``), so a model whose earlier turns were summarized
 still sees its plan; the tool call that made the list may be gone.
 The newest ``task_list`` event is also the copy a restart reads, so the
 daemon logs the list again whenever the log window rotates it out.
+
+After its first list an agent sends only what changed, each item by the number that
+the list has for it (TD-5589, :func:`change_list`). A call with no number in it is the
+whole list, as before. The event always holds the whole list.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from pydantic import ValidationError
 
 from .compaction_text import is_fold, is_summary, with_carry
 from .protocol import ConversationReset, DaemonEvent, TaskList, TaskListItem, TodoLoop, WorkGoal
+from .protocol import ToolCall as ToolCallEvent
 from .provider import content_as_text
 
 if TYPE_CHECKING:
@@ -56,6 +61,16 @@ def render_item(n: int, item: TaskListItem) -> str:
 def render_tasks(items: Sequence[TaskListItem]) -> str:
     """One numbered line per item, its status in brackets."""
     return "\n".join(render_item(n, item) for n, item in enumerate(items, start=1))
+
+
+def render_pinned(items: Sequence[TaskListItem]) -> str:
+    """The list as every request repeats it (TD-5589): what is open or waits is whole; a
+    finished step is its number and its name, a dropped one also says why."""
+    closed: dict[str, dict[str, None]] = {
+        "done": {"check": None, "note": None},
+        "dropped": {"check": None},
+    }
+    return render_tasks([i.model_copy(update=closed.get(i.status, {})) for i in items])
 
 
 def open_items(
@@ -164,6 +179,12 @@ class MergedList:
     no_room: list[TaskListItem] = field(default_factory=list)
     #: The same as ``reworded`` for steps that a list may leave out, as finished ones.
     closed_reworded: list[tuple[str, str]] = field(default_factory=list)
+    #: What a call with changes named, as it is on the list now; None for a whole list.
+    named: list[TaskListItem] | None = None
+    #: Numbers that no item has, sent without a text that says which step it is.
+    unknown: list[int] = field(default_factory=list)
+    #: New items that came with a number: it, and the text.
+    added: list[tuple[int, str]] = field(default_factory=list)
 
 
 def _words(text: str) -> frozenset[str]:
@@ -216,6 +237,137 @@ def merge_left_out(
     items = with_room(sent, len(kept))
     room = max(0, LIST_MAX_ITEMS - len(items))
     return MergedList([*items, *kept[:room]], kept[:room], reworded, kept[room:], closed)
+
+
+@dataclass(frozen=True)
+class SentItem:
+    """One item of a call that changes the list: what it left out, or left empty, is None."""
+
+    n: int | None = None
+    content: str | None = None
+    status: str | None = None
+    check: str | None = None
+    note: str | None = None
+
+    def new(self, content: str) -> TaskListItem:
+        """It as a new item of the list."""
+        return self.onto(TaskListItem(content=content))
+
+    def onto(self, item: TaskListItem) -> TaskListItem:
+        """*item* with what the call says of it. The reason why it was blocked or dropped goes
+        with that status. It is the agent's own step from here on."""
+        status = self.status or item.status
+        note = item.note if status == item.status or not _needs_reason(item.status) else None
+        return TaskListItem.model_validate(
+            {
+                "content": item.content,
+                "status": status,
+                "check": self.check or item.check,
+                "note": self.note or note,
+            }
+        )
+
+
+def _needs_reason(status: str) -> bool:
+    return status in ("blocked", "dropped")
+
+
+def change_list(
+    before: Sequence[TaskListItem],
+    sent: Sequence[SentItem],
+    shown: Sequence[str] = (),
+    *,
+    other_job: bool = False,
+) -> MergedList | None:
+    """*before* with the changes *sent* (TD-5589). What the call does not name stays as it is.
+
+    A number is the one the agent read: *shown* are the names of the list in its request, by
+    default the list as it is. A text comes before a number, since an agent that numbers a
+    list of its own may count it differently: it is the step it names, else the step with
+    that number in new words when they share one, else a new item at the end. 0 is a new item,
+    unless its text is on the list.
+
+    *other_job*: the list is another job's, so a new text is never one of its steps. None when
+    the call names none of them: then it is a new list. Raises :class:`ListRefused`.
+    """
+    items, names = list(before), list(shown or (item.content for item in before))
+    # The steps that the call names by their text: no number stands for one of them.
+    texts = [entry.content for entry in sent if entry.content is not None]
+    by_text = {item.content for item in before if any(same_step(item.content, t) for t in texts)}
+    reworded: list[tuple[str, str]] = []
+    closed: list[tuple[str, str]] = []
+    unknown: list[int] = []
+    added: list[tuple[int, str]] = []
+    unexplained: list[str] = []
+    named: dict[str, None] = {}
+    found_one = False
+
+    def numbered(n: int | None) -> int | None:
+        if not n or n > len(names):
+            return None
+        if n <= len(items) and items[n - 1].content == names[n - 1]:
+            return n - 1
+        return next((at for at, i in enumerate(items) if i.content == names[n - 1]), None)
+
+    def step(entry: SentItem) -> tuple[int | None, bool]:
+        """Where the step of *entry* is on the list, and whether it has a new text."""
+        at, text = numbered(entry.n), entry.content
+        if text is None:
+            return at, False
+        same = [k for k, item in enumerate(items) if same_step(item.content, text)]
+        if at in same and items[at].content == text:
+            return at, False
+        exact = next((k for k in same if items[k].content == text), None)
+        if entry.n == 0:
+            return exact, False
+        if exact is not None or (same and at not in same):
+            return exact if exact is not None else same[0], False
+        if at is None or at in same:
+            return at, at is not None
+        now = items[at].content
+        anew = not other_job and now not in by_text and shares_word(text, now)
+        return (at, True) if anew else (None, False)
+
+    for entry in sent:
+        at, anew = step(entry)
+        found_one = found_one or at is not None
+        if at is None and entry.content is None:
+            unknown.append(entry.n or 0)
+            continue
+        if at is None:
+            text = entry.content or ""
+            items.append(entry.new(text))
+            if entry.n and before:
+                added.append((entry.n, text))
+            was, at = "pending", len(items) - 1
+        else:
+            old, was = items[at], items[at].status
+            if anew and entry.content is not None:
+                (reworded if was in UNFINISHED else closed).append((old.content, entry.content))
+                names = [entry.content if name == old.content else name for name in names]
+                old = old.model_copy(update={"content": entry.content})
+            items[at] = entry.onto(old)
+        now = items[at]
+        named[now.content] = None
+        if _needs_reason(now.status) and now.status != was and not entry.note:
+            unexplained.append(f"item {entry.n}" if entry.n else f'"{now.content}"')
+    if other_job and not found_one and not unknown:
+        return None
+    if unexplained:
+        raise ListRefused(_no_reason(", ".join(unexplained)))
+    new = items[len(before) :]
+    old_items = with_room(items[: len(before)], len(new))
+    room = max(0, LIST_MAX_ITEMS - len(old_items))
+    saved = [*old_items, *new[:room]]
+    return MergedList(
+        saved,
+        reworded=reworded,
+        no_room=new[room:],
+        closed_reworded=closed,
+        named=[item for item in saved if item.content in named],
+        unknown=unknown,
+        added=[(n, text) for n, text in added if any(i.content == text for i in new[:room])],
+    )
 
 
 def marked(merged: MergedList, older: Container[str] = ()) -> list[TaskListItem]:
@@ -383,9 +535,19 @@ def merged_text(merged: MergedList, older: Container[str] = ()) -> str:
         "add the first one again."
         for old, new in merged.reworded
     ]
+    if merged.unknown:
+        lines.append(
+            f"There is no {_numbered(merged.unknown)} on the list, so nothing was saved for it."
+        )
+    names = [item.content for item in merged.items]
+    lines += [
+        f'"{text}" is not item {n} on the list, so it was added as item {at}.'
+        for n, text in merged.added
+        if (at := names.index(text) + 1) != n
+    ]
     if merged.no_room:
-        names = "; ".join(item.content for item in merged.no_room)
-        lines.append(f"The list is full ({LIST_MAX_ITEMS} items), so these are not on it: {names}")
+        left = "; ".join(item.content for item in merged.no_room)
+        lines.append(f"The list is full ({LIST_MAX_ITEMS} items), so these are not on it: {left}")
     return "\n".join(lines)
 
 
@@ -395,20 +557,25 @@ def saved_text(
     *,
     changed: bool = False,
     older: Container[str] = (),
+    changes: bool = False,
+    pinned: bool = False,
 ) -> str:
-    """The tool result: what the model's list now is."""
+    """The tool result: what the model's list now is.
+
+    *changes*: the call sent only those. *pinned*: the next request shows the list and the
+    goal (:func:`pins_list`), so the result says only how far the work is (TD-5589).
+    """
     if not items:
         return "Task list cleared."
-    text = f"Task list saved: {progress(items)}.\n"
-    if goal is not None:
-        text += goal_text(goal) + "\n"
-        if changed:
-            text += "(The goal is new or changed; the user sees the change.)\n"
-    text += render_tasks(items)
+    head = f"{'Saved' if changes else 'Task list saved'}: {progress(items)}."
+    new_goal = "(The goal is new or changed; the user sees the change.)" if changed else ""
     found = next_open(items, older)
-    if found is not None:
-        text += f"\nNext: {found[0]}. {found[1].content}"
-    return text
+    follows = f"Next: {found[0]}. {found[1].content}" if found is not None else ""
+    if pinned:
+        first = f"{head} {follows}" if follows else head
+        return f"{first}\n{new_goal}" if new_goal else first
+    aim = [goal_text(goal), new_goal] if goal is not None else []
+    return "\n".join(part for part in (head, *aim, render_tasks(items), follows) if part)
 
 
 def goal_text(goal: WorkGoal) -> str:
@@ -465,7 +632,22 @@ def pinned_text(
     top = "[Todo list, kept in view by TST Desk]\n"
     if goal is not None:
         top += goal_text(goal) + "\n"
-    return f"{top}{head}:\n{render_tasks(items)}\n{tail}"
+    return f"{top}{head}:\n{render_pinned(items)}\n{tail}"
+
+
+def pins_list(session: Session) -> bool:
+    """Whether each request of this chat ends with its list (``todo_loop.request_messages``).
+    Only then may another text leave it out (TD-5589): a helper has none pinned, nor has a
+    chat whose ``loop.enforcement`` is ``off`` or ``remind``."""
+    loop = session.todo_loop
+    return loop is not None and session.delegate_depth < 1 and loop.mode not in ("off", "remind")
+
+
+def whole_list(items: Sequence[TaskListItem]) -> str:
+    """The list with every check and note, for a note that asks to look over finished work.
+    Empty when the pinned one says all of it."""
+    whole = render_tasks(items)
+    return "" if whole == render_pinned(items) else f"The whole list:\n{whole}"
 
 
 def carry_text(items: Sequence[TaskListItem], goal: WorkGoal | None = None) -> str:
@@ -510,6 +692,10 @@ def waiting_text(items: Sequence[TaskListItem]) -> str:
     return pinned_text(items, tail=WAITING_LIST.format(which=" and ".join(names)) + waits)
 
 
+#: What a fold's note says of a list that is pinned.
+LIST_BELOW = "Your todo list is at the end of every request."
+
+
 def fold_summary(session: Session) -> str:
     """What a long turn's fold note keeps of the plan (TD-5460).
 
@@ -517,11 +703,17 @@ def fold_summary(session: Session) -> str:
     none, so the model knows to write one if work is left. A list the turn
     has not taken up is not its plan, and is pinned to the request while it
     has unfinished items (:func:`waiting_text`).
+
+    A list that every request ends with is not repeated here (TD-5589), only the goal, for
+    an edited chat to read (``branch_goal``). A review or a comparison keeps it whole: the
+    note that brought the checks and notes of the finished steps may be folded.
     """
     loop = session.todo_loop
     items, goal = session.task_list, session.work_goal
     if loop is not None and loop.old_job:
         items, goal = [], goal if loop.own_goal else None
+    if items and pins_list(session) and not (loop and (loop.review_round or loop.compared)):
+        return "\n".join(part for part in (carry_text([], goal), LIST_BELOW) if part)
     carried = carry_text(items, goal)
     if items:
         before = older_text(items, loop.older) if loop is not None else ""
@@ -558,7 +750,7 @@ def _fitted(field: str, value: object) -> str | None:
     return text if text is None or len(text) <= limit else text[: limit - 1] + "…"
 
 
-def item_from_call(task: dict[str, object]) -> TaskListItem:
+def item_from_call(task: Mapping[str, object]) -> TaskListItem:
     """One item as a ``task_list`` call sent it, each field on one line.
 
     A newline would break the numbered rendering. A field too long to hold is
@@ -580,49 +772,94 @@ class ListRefused(ValueError):
     """Why a ``task_list`` call saves nothing, in words for the model."""
 
 
+def _no_reason(which: str) -> str:
+    return f"A blocked or dropped item needs the reason in note ({which}). Nothing was saved."
+
+
+def sends_changes(
+    session: Session, tasks: Sequence[Mapping[str, object]], goal: Mapping[str, object] | None
+) -> bool:
+    """Whether a ``task_list`` call changes the list, and leaves the rest as it is (TD-5589).
+
+    A number in it says so. An agent that has sent one in this turn goes on in that way: its
+    next call may only add an item, and name none that is there. A goal with no items is a
+    new goal for the list.
+    """
+    if any(task.get("n") is not None for task in tasks):
+        return True
+    loop = session.todo_loop
+    if loop is None or loop.old_job or not session.task_list:
+        return False
+    return loop.by_number if tasks else goal is not None and pins_list(session)
+
+
+def read_changes(
+    tasks: Sequence[Mapping[str, object]], goal: Mapping[str, object] | None
+) -> tuple[list[SentItem], WorkGoal | None]:
+    """The items and the goal of a call that changes the list; raises :class:`ListRefused`."""
+    sent = [_sent_item(task) for task in tasks]
+    if any(not entry.n and entry.content is None for entry in sent):
+        raise ListRefused(
+            "Every task needs its number n, or some text if it is new. Nothing was saved."
+        )
+    return sent, _read_goal(goal)
+
+
+def _sent_item(task: Mapping[str, object]) -> SentItem:
+    n, status = task.get("n"), task.get("status")
+    return SentItem(
+        n=int(n) if isinstance(n, int | float) else None,
+        status=status if isinstance(status, str) else None,
+        **{name: _fitted(name, task.get(name)) for name in ITEM_MAX_CHARS},
+    )
+
+
+def _read_goal(goal: Mapping[str, object] | None) -> WorkGoal | None:
+    try:
+        return goal_from_call(goal) if goal is not None else None
+    except (ValidationError, KeyError, TypeError):
+        raise ListRefused(
+            "The goal needs all three parts: request, quality and check. Nothing was saved."
+        ) from None
+
+
 def read_call(
-    tasks: Sequence[dict[str, object]], goal: dict[str, object] | None
+    tasks: Sequence[Mapping[str, object]], goal: Mapping[str, object] | None
 ) -> tuple[list[TaskListItem], WorkGoal | None]:
-    """The items and the goal a ``task_list`` call sends; raises :class:`ListRefused`.
+    """The items and the goal of a call that sends a whole list; raises :class:`ListRefused`.
 
     A call with no items sends no goal: an empty list clears the goal.
     """
     try:
         items = [item_from_call(task) for task in tasks]
     except (ValidationError, KeyError, TypeError):
-        raise ListRefused("Every task needs some text. Nothing was saved.") from None
+        raise ListRefused("Every task needs some text and a status. Nothing was saved.") from None
     unexplained = [
-        n
-        for n, item in enumerate(items, start=1)
-        if item.status in ("blocked", "dropped") and not item.note
+        n for n, item in enumerate(items, start=1) if _needs_reason(item.status) and not item.note
     ]
     if unexplained:
         numbers = ", ".join(str(n) for n in unexplained)
-        raise ListRefused(
-            f"A blocked or dropped item needs the reason in note (item {numbers}). "
-            "Nothing was saved."
-        )
-    try:
-        sent_goal = goal_from_call(goal) if goal is not None else None
-    except (ValidationError, KeyError, TypeError):
-        raise ListRefused(
-            "The goal needs all three parts: request, quality and check. Nothing was saved."
-        ) from None
+        raise ListRefused(_no_reason(f"item {numbers}"))
+    sent_goal = _read_goal(goal)
     return items, sent_goal if items else None
 
 
-def cut_text(tasks: Sequence[dict[str, object]]) -> str:
+def cut_text(tasks: Sequence[Mapping[str, object]], *, changes: bool = False) -> str:
     """The line naming each field of *tasks* that was cut; empty when none was."""
+
+    def which(at: int, task: Mapping[str, object]) -> str:
+        return f"{'new ' if changes and not task.get('n') else ''}item {task.get('n') or at}"
+
     cut = [
-        f"item {n}'s {field} ({len(text)} characters, {limit} fit)"
-        for n, task in enumerate(tasks, start=1)
+        f"{which(at, task)}'s {field} ({len(text)} characters, {limit} fit)"
+        for at, task in enumerate(tasks, start=1)
         for field, limit in ITEM_MAX_CHARS.items()
         if (text := _one_line(task.get(field))) is not None and len(text) > limit
     ]
     return f"Saved cut short: {', '.join(cut)}." if cut else ""
 
 
-def goal_from_call(goal: dict[str, object]) -> WorkGoal:
+def goal_from_call(goal: Mapping[str, object]) -> WorkGoal:
     """The goal as a ``task_list`` call sent it, each part on one line (TD-5466).
 
     Raises ``ValidationError``, ``KeyError`` or ``TypeError`` for a bad goal.
@@ -656,13 +893,19 @@ async def note_goal_change(
     )
 
 
-_SAVED = re.compile(r"Task list (?:saved:.*|cleared\.)")
+#: What a saved call's result begins with: a whole list, or the changes to one (TD-5589).
+_SAVED = re.compile(r"Task list (?:saved:.*|cleared\.)|Saved: (?:all )?\d+ (?:of \d+ )?done.*")
 
 
 def saved_line(text: str) -> str:
     """The line of a ``task_list`` result that says the list was saved, else nothing."""
     found = _SAVED.search(text)
     return found.group() if found is not None else ""
+
+
+def saved_changes(result: ChatMessage) -> bool:
+    """Whether the saved call with this *result* was read as changes to the list."""
+    return saved_line(content_as_text(result.content)).startswith("Saved:")
 
 
 def _saved(result: ChatMessage | None) -> bool:
@@ -677,8 +920,11 @@ _ITEM_LINE = re.compile(
 )
 
 
-def _with_kept(sent: list[TaskListItem], saved: str) -> list[TaskListItem]:
-    """*sent* and the steps that the result *saved* shows the app kept on the list."""
+def _with_kept(
+    sent: list[TaskListItem], saved: str, *, kept_open: bool = True
+) -> list[TaskListItem]:
+    """*sent* and the steps that the result *saved* shows beside them. *kept_open*: the app
+    kept the open ones, the call had left them out."""
     texts = {item.content for item in sent}
     items = list(sent)
     for line in saved.splitlines():
@@ -694,7 +940,7 @@ def _with_kept(sent: list[TaskListItem], saved: str) -> list[TaskListItem]:
                     "status": status,
                     "check": check,
                     "note": note,
-                    "kept_open": status in OPEN_STATUSES,
+                    "kept_open": kept_open and status in OPEN_STATUSES,
                 }
             )
         )
@@ -718,27 +964,66 @@ def branch_task_list(
 ) -> list[TaskListItem]:
     """The list as the branch *conversation* left it (TD-5161).
 
-    The newest ``task_list`` call the branch made and saved wins, as its result
-    shows it: steps the call left out stayed on the list. A branch
-    whose newest record is a compaction summary, or a long turn's fold
-    note (TD-5460), has *carried*: the note carried a list this module
-    does not parse back. A branch with neither never made a list, so it
-    has none.
+    Its saved ``task_list`` calls, one after the other: a whole list takes the place of the
+    one before it, and a call with changes goes on from there (TD-5589). A compaction summary,
+    or a long turn's fold note (TD-5460), stands for *carried*: the note carried a list this
+    module does not parse back. A branch with neither never made a list, so it has none.
     """
     results = {m.tool_call_id: m for m in conversation if m.role == "tool"}
-    for message in reversed(conversation):
+    items: list[TaskListItem] = []
+    for message in conversation:
         if is_summary(message) or is_fold(message):
-            return list(carried)
-        for call in reversed(message.tool_calls or []):
+            items = list(carried)
+        shown = [item.content for item in items]
+        for call in message.tool_calls or []:
             saved = saved_call(call, results)
             if saved is None:
                 continue
             try:
-                tasks = [item_from_call(t) for t in saved["tasks"]]
-                return _with_kept(tasks, str(results[call.id].content))
-            except (KeyError, TypeError, ValidationError):
+                items, shown = _after_call(items, saved["tasks"], results[call.id], shown)
+            except (KeyError, TypeError, ValueError):
                 continue
-    return []
+    return items
+
+
+def _after_call(
+    items: Sequence[TaskListItem],
+    tasks: Sequence[Mapping[str, object]],
+    result: ChatMessage,
+    shown: list[str],
+) -> tuple[list[TaskListItem], list[str]]:
+    """The list once a call with *tasks* was saved, as its *result* shows it, and the names
+    that the numbers of a further call in the same reply stand for."""
+    text = content_as_text(result.content)
+    if saved_changes(result):
+        merged = change_list(items, read_changes(tasks, None)[0], shown)
+        assert merged is not None  # only for another job's list
+        new = dict([*merged.reworded, *merged.closed_reworded])
+        told = _with_kept([], text, kept_open=False)
+        return told or merged.items, [new.get(name, name) for name in shown]
+    sent = [item_from_call(task) for task in tasks]
+    if text.startswith("Task list saved:") and "\n1. [" not in text:
+        # The steps it left out are only in the list before it.
+        merged = merge_left_out(items, sent, lambda item: item.status in UNFINISHED)
+        return marked(merged), shown
+    return _with_kept(sent, text), shown
+
+
+def _logged(conversation: Sequence[ChatMessage], branch: Sequence[DaemonEvent]) -> bool:
+    """Whether the log of the *branch* has the newest list that *conversation* tells of. It
+    does not have what a version from before a restart did. Without a call it is what a
+    summary carried, or there is none."""
+    results = {m.tool_call_id: m for m in conversation if m.role == "tool"}
+    calls = [
+        call.id
+        for message in conversation
+        for call in message.tool_calls or []
+        if saved_call(call, results) is not None
+    ]
+    if not calls:
+        return False
+    ran = [e.tool_call_id for e in branch if isinstance(e, ToolCallEvent)]
+    return 0 < calls.count(calls[-1]) <= ran.count(calls[-1])
 
 
 async def follow_branch(session: Session, reset: ConversationReset) -> None:
@@ -749,14 +1034,24 @@ async def follow_branch(session: Session, reset: ConversationReset) -> None:
     never made it, worded as the plan to keep working from, and the Plan pane
     would keep showing it. A summary made before the edit already does: what
     it carries is the plan of the moment it was made.
+
+    The log has each list whole, so it comes first (TD-5589); the calls are read
+    where it does not have them.
     """
     # Imported here: they read notes on the log, which cycles back to the session.
     from .branch_goal import branch_goal, logged_plan
+    from .branch_log import branch_events
     from .plan_review import carry_for
 
     conversation = session.conversation
-    logged = logged_plan(session.event_log.all_events, reset)
-    items = branch_task_list(conversation, session.task_list if logged is None else logged[0])
+    events = session.event_log.all_events
+    branch = branch_events([*events, reset])
+    logged = logged_plan(branch, whole=bool(events) and events[0].seq == 1)
+    if logged is not None and _logged(conversation, branch):
+        items = list(logged[0])
+    else:
+        carried = session.task_list if logged is None else logged[0]
+        items = branch_task_list(conversation, carried)
     goal = branch_goal(conversation, logged)
     if items != session.task_list:
         # What the abandoned branch's steps fell short in goes with them.

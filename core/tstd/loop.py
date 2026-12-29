@@ -4019,7 +4019,7 @@ async def agent_loop(
                     # question; then the gate decides which calls run.
                     batch = _batch_calls(tool_calls)
                     await steps.on_reply(collected_content or "", messages, batch)
-                    goal_in_batch = sets_goal(batch)
+                    goal_in_batch = sets_goal(batch, session)
                     refused: dict[str, str] = {}
                     for idx, (name, arguments) in zip(sorted(tool_calls), batch, strict=True):
                         why = steps.refusal(name, arguments, goal_in_batch=goal_in_batch)

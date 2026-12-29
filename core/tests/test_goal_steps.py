@@ -815,7 +815,7 @@ async def test_per_item_asks_once_and_takes_yes_after_a_check(tmp_path: Path) ->
     questions = _item_questions(session)
     assert len(questions) == 1
     assert "\nYes, <the check that passed>\nNo, <what falls short>\n" in questions[0]
-    assert "or a look at what you edited: read, search or list it" in questions[0]
+    assert "A yes needs a check that passed after your last edit" in questions[0]
     assert [(c.scope, c.answer) for c in _checks(session)] == [("item", "closer")]
     assert session.task_list[0].status == "done"
     assert all(r.error_code != GATE_CODE for r in _results(session))

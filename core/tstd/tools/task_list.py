@@ -1,8 +1,9 @@
 """The ``task_list`` tool: the model keeps a task list for the user (TD-5122).
 
-Each call sends the whole list, so creating, adding, reordering and ticking an
-item are all the same call. A step the call leaves out before it is finished
-stays on the list (``merge_left_out``). The list
+The first call sends the whole list. After that a call sends only what changed, each
+item by its number on the list, and the rest stays as it is (``change_list``, TD-5589).
+A call without a number is a whole list, for an agent that sends it each time: a step it
+leaves out before it is finished stays on the list (``merge_left_out``). The list
 lives on the session, not in the workspace: the classifier's
 ``task-list`` rule puts the call in Class A, so no approval card appears
 in any mode.
@@ -10,8 +11,15 @@ in any mode.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal
+
+if TYPE_CHECKING:
+    from ..protocol import TaskListItem
+    from ..task_list import MergedList
 
 TASK_LIST_MAX_ITEMS = 50
 GOAL_PART_MAX_CHARS = 600
@@ -25,51 +33,45 @@ _PLAIN = (
     "when older turns are summarized."
 )
 
-_GOAL_FIRST = (
-    "Head the list with your goal (request, quality, check): until there is one, a write, an "
-    "edit, a shell command that is not a read, or a delegate comes back unrun. Leave goal out "
-    "to keep it; a change to it is shown to the user. "
+_GOAL_AND_LIST = (
+    "Your goal and your todo list; TST Desk shows both at the end of every request. Use it for "
+    "work with three or more steps, before you start. "
 )
 
-_LEFT_OUT = (
-    "An unfinished item you leave out stays on the list, so close it: done, dropped if it is no "
-    "longer wanted or another item covers it, or blocked if it cannot be done from here. "
-    "Waiting for a go-ahead you already have is not a reason. "
-)
-
-_PLAN_FIRST = (
-    "Keep a todo list for work with three or more steps; TST Desk keeps it at the end of every "
-    "request. Write it before you start: first every item the user's message names, then your "
-    "own steps. Send the whole list each time; keep one item in_progress and mark it done when "
-    "finished. " + _LEFT_OUT
-)
-
-_CHECKS = (
-    "Give each item a check: the real check that shows it works (tests or a build for code, "
-    "using it for an app, screenshots for anything visual, a run on real data for R&D, a "
-    "re-read for writing). Note what you did or found; a blocked or dropped item needs its reason. "
+_FIRST_CALL = (
+    "First call: goal, and tasks with every item the user's message names, then your own steps. "
 )
 
 #: ``loop.review: punch_list`` (TD-5482): each concrete thing the request
 #: names is its own item.
-_PUNCH_PLAN_FIRST = (
-    "Keep a todo list for work with three or more steps; TST Desk keeps it at the end of every "
-    "request. Write it before you start: first every concrete thing the user's message names, "
-    'each its own item (each deliverable, detail and placement, such as "the sign hangs above '
-    'the door"), then your own steps. Send the whole list each time; keep one item in_progress '
-    "and mark it done when finished. " + _LEFT_OUT
+_PUNCH_FIRST_CALL = (
+    "First call: goal, and tasks with every concrete thing the user names as its own item (each "
+    'deliverable, detail and placement, such as "the sign hangs above the door"), then your own '
+    "steps. "
+)
+
+_THEN = (
+    "Without a goal, changes come back unrun. After that send only the items that changed or are "
+    "new, in the same reply as the next step's calls, not alone; the rest stay as they are. Keep "
+    "one item in_progress. Close each one: done, blocked (cannot be done from here; a go-ahead "
+    "you already have is no reason) or dropped (no longer wanted, or another item covers it), "
+    "the last two with the reason in note. "
+)
+
+_CHECKS = (
+    "check is the real check that shows the item works: tests or a build for code, using it for "
+    "an app, screenshots for anything visual, a run on real data for R&D, a re-read for writing. "
 )
 
 _PUNCH_CHECKS = (
-    "Give each item a check: the real check that shows it works (tests or a build for code, "
-    "using it for an app, screenshots and close-ups of each named part for anything visual, "
-    "measured gaps and contacts for 3D, a run on real data for R&D, a re-read for writing). "
-    "Note what you did or found; a blocked or dropped item needs its reason. "
+    "check is the real check that shows the item works: tests or a build for code, using it for "
+    "an app, screenshots and close-ups of each named part for anything visual, measured gaps and "
+    "contacts for 3D, a run on real data for R&D, a re-read for writing. "
 )
 
 _STEP_ANSWER = (
-    "After a change, answer on your next reply's first line whether it brought the project "
-    "closer to the goal: closer, not closer or not sure, and why. "
+    "After a change, begin your next reply with closer, not closer or not sure (to the goal), "
+    "and why. "
 )
 
 #: The tool's description for each ``loop.enforcement`` (TD-5459): none
@@ -79,14 +81,16 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     "remind": _PLAIN
     + " TST Desk reminds you when a task with several steps has no list, or the list goes "
     "stale.",
-    "enforce": _GOAL_FIRST
-    + _PLAN_FIRST
+    "enforce": _GOAL_AND_LIST
+    + _FIRST_CALL
+    + _THEN
     + _CHECKS
     + _STEP_ANSWER
-    + "You cannot end the turn with items open; when all are done, review rounds re-run the "
-    "checks until one finds nothing.",
-    "end_check": _GOAL_FIRST
-    + _PLAN_FIRST
+    + "The turn cannot end with items open. When all are closed, review rounds re-run the checks "
+    "until one finds nothing.",
+    "end_check": _GOAL_AND_LIST
+    + _FIRST_CALL
+    + _THEN
     + _CHECKS
     + "When you first end the turn, you are asked once to check the work against the request.",
 }
@@ -94,14 +98,16 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
 #: ``loop.review: punch_list`` for the modes that ask for a list (TD-5482);
 #: ``off`` and ``remind`` read the same under either review.
 PUNCH_LIST_DESCRIPTIONS: dict[str, str] = {
-    "enforce": _GOAL_FIRST
-    + _PUNCH_PLAN_FIRST
+    "enforce": _GOAL_AND_LIST
+    + _PUNCH_FIRST_CALL
+    + _THEN
     + _PUNCH_CHECKS
     + _STEP_ANSWER
-    + "You cannot end the turn with items open; when all are done, review rounds judge the "
-    "whole of visual work, then check every item against the request, until one finds nothing.",
-    "end_check": _GOAL_FIRST
-    + _PUNCH_PLAN_FIRST
+    + "The turn cannot end with items open. When all are closed, review rounds check the work "
+    "against the request until one finds nothing.",
+    "end_check": _GOAL_AND_LIST
+    + _PUNCH_FIRST_CALL
+    + _THEN
     + _PUNCH_CHECKS
     + "When you first end the turn, you are asked once to check each item against the request.",
 }
@@ -114,36 +120,27 @@ def task_list_description(mode: str, review: str) -> str:
     return TASK_LIST_DESCRIPTIONS[mode]
 
 
-TASK_LIST_DESCRIPTION = task_list_description("enforce", "punch_list")
-
-TASK_LIST_TOOL = Tool(
-    name="task_list",
-    description=TASK_LIST_DESCRIPTION,
-    parameters={
+def _parameters(*, by_number: bool) -> dict[str, Any]:
+    """The tool's arguments. Without *by_number* as they are described to a model whose
+    ``loop.enforcement`` has it send the whole list each time."""
+    part = {"type": "string", "minLength": 1, "maxLength": GOAL_PART_MAX_CHARS}
+    number = {
+        "type": "integer",
+        "minimum": 0,
+        "description": "The item's number on the list; 0 for a new item.",
+    }
+    return {
         "type": "object",
         "properties": {
             "goal": {
                 "type": "object",
-                "description": "Your goal. Leave it out to keep the current one.",
+                "description": "Only when new or changed; the user sees a change."
+                if by_number
+                else "Your goal. Leave it out to keep the current one.",
                 "properties": {
-                    "request": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": GOAL_PART_MAX_CHARS,
-                        "description": "The user's request, in your words.",
-                    },
-                    "quality": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": GOAL_PART_MAX_CHARS,
-                        "description": "What top quality means here.",
-                    },
-                    "check": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": GOAL_PART_MAX_CHARS,
-                        "description": "How it will be checked.",
-                    },
+                    "request": {**part, "description": "The user's request, in your words."},
+                    "quality": {**part, "description": "What top quality means here."},
+                    "check": {**part, "description": "How it will be checked."},
                 },
                 "required": ["request", "quality", "check"],
                 "additionalProperties": False,
@@ -151,16 +148,21 @@ TASK_LIST_TOOL = Tool(
             "tasks": {
                 "type": "array",
                 "maxItems": TASK_LIST_MAX_ITEMS,
-                "description": "The whole list, in order.",
+                "description": "First call: the whole list, in order. Later: only what changed, "
+                "each item with its number n and the fields that change."
+                if by_number
+                else "The whole list, in order.",
                 # A text's length is in its description, not a maxLength: the
                 # check of the arguments would refuse the whole call, and the
                 # status changes in it (TD-5498). item_from_call cuts it.
                 "items": {
                     "type": "object",
                     "properties": {
+                        **({"n": number} if by_number else {}),
                         "content": {
                             "type": "string",
-                            "minLength": 1,
+                            # Of a change it may be empty: the item keeps its text.
+                            **({} if by_number else {"minLength": 1}),
                             "description": "One short step, up to 200 characters.",
                         },
                         "status": {
@@ -169,26 +171,46 @@ TASK_LIST_TOOL = Tool(
                         },
                         "check": {
                             "type": "string",
-                            "description": "The real check for this item, up to 300 characters.",
+                            "description": "Up to 300 characters."
+                            if by_number
+                            else "The real check for this item, up to 300 characters.",
                         },
                         "note": {
                             "type": "string",
-                            "description": "What was done or found; for a blocked or dropped "
+                            "description": "What was done or found, or why; up to 500 characters."
+                            if by_number
+                            else "What was done or found; for a blocked or dropped "
                             "item, why. Up to 500 characters.",
                         },
                     },
-                    "required": ["content", "status"],
+                    # A change leaves out what stays; ``read_call`` asks a list for both.
+                    **({} if by_number else {"required": ["content", "status"]}),
                     "additionalProperties": False,
                 },
             },
         },
         "required": ["tasks"],
         "additionalProperties": False,
-    },
+    }
+
+
+TASK_LIST_TOOL = Tool(
+    name="task_list",
+    description=task_list_description("enforce", "punch_list"),
+    parameters=_parameters(by_number=True),
     side_effect_class="auto",
     parallel_safe=False,
     mutates=False,
 )
+
+_WHOLE_LIST_PARAMETERS = _parameters(by_number=False)
+
+
+def task_list_parameters(mode: str) -> dict[str, Any]:
+    """The arguments as the model reads them under ``loop.enforcement`` *mode*: they ask for
+    what the description does. The tool takes a number and a whole list in each."""
+    return _WHOLE_LIST_PARAMETERS if mode in ("off", "remind") else TASK_LIST_TOOL.parameters
+
 
 _UNAVAILABLE = "A task list is not available in this session."
 
@@ -205,40 +227,67 @@ async def task_list(
     tasks: list[dict[str, object]],
     goal: dict[str, object] | None = None,
 ) -> str:
-    """Save *tasks* as the session's task list and log it.
+    """Save *tasks* as the session's task list, or as changes to it, and log the list.
 
-    A step it leaves out before it is finished stays on the list, and the reply
+    A step that a whole list leaves out before it is finished stays on it, and the reply
     names it. *goal* replaces the goal (TD-5466); left out, the current one stays,
     unless this list starts a job of its own: the goal of the one before it is not its
     goal. A list that ends up empty clears both. An item's text that is too long is
-    saved cut, and the reply says which.
+    saved cut, and the reply says which. The reply has the whole list only where the
+    requests do not end with it (TD-5589), or when a number in the call names no item.
     """
     # Imported here: session -> tools would cycle.
     from ..session import Session
     from ..task_list import (
         UNFINISHED,
         ListRefused,
+        change_list,
         cut_text,
         marked,
         merge_left_out,
         merged_text,
         note_goal_change,
+        pins_list,
         read_call,
+        read_changes,
+        render_tasks,
         saved_text,
+        sends_changes,
         set_task_list,
     )
 
     if not isinstance(session, Session):
         raise HandlerRefusal("task_list_unavailable", _UNAVAILABLE)
+    loop, before = session.todo_loop, session.task_list
+    changes = sends_changes(session, tasks, goal)
+    merged: MergedList | None = None
+    items: Sequence[TaskListItem] = ()
     try:
-        items, sent_goal = read_call(tasks, goal)
+        if changes:
+            sent, sent_goal = read_changes(tasks, goal)
+            shown = loop.shown if loop is not None else ()
+            other_job = loop is not None and loop.old_job
+            merged = change_list(before, sent, shown, other_job=other_job)
+            if merged is None:  # a new job's list, each item with a number of its own
+                changes = False
+                new = [{"status": "pending", **{k: v for k, v in t.items() if v}} for t in tasks]
+                items, sent_goal = read_call(new, goal)
+        else:
+            items, sent_goal = read_call(tasks, goal)
     except ListRefused as refused:
         raise HandlerRefusal("task_list_invalid", str(refused)) from None
-    loop = session.todo_loop
-    keeps = loop.keeps if loop is not None else (lambda item: item.status in UNFINISHED)
-    merged = merge_left_out(session.task_list, items, keeps)
+    if merged is None:
+        keeps = loop.keeps if loop is not None else (lambda item: item.status in UNFINISHED)
+        merged = merge_left_out(before, items, keeps)
+    elif merged.unknown and not merged.named and sent_goal is None:
+        why = f"{merged_text(merged)} The list is:\n{render_tasks(before)}"
+        raise HandlerRefusal("task_list_invalid", why)
+    else:
+        items = merged.named or ()
     goes_on = loop.sent(items, merged) if loop is not None else True
     older = loop.older if loop is not None else frozenset()
+    if loop is not None and any(task.get("n") is not None for task in tasks):
+        loop.by_number = True
     items = marked(merged, older)
     previous = session.work_goal
     new_goal = sent_goal or (previous if goes_on else None)
@@ -246,6 +295,13 @@ async def task_list(
         new_goal = None
     await set_task_list(session, items, new_goal)
     await note_goal_change(session, previous, new_goal)
-    changed = new_goal is not None and new_goal != previous
-    saved = saved_text(items, new_goal, changed=changed, older=older)
-    return "\n".join(text for text in (saved, merged_text(merged, older), cut_text(tasks)) if text)
+    saved = saved_text(
+        items,
+        new_goal,
+        changed=new_goal is not None and new_goal != previous,
+        older=older,
+        changes=changes,
+        pinned=pins_list(session) and not merged.unknown,
+    )
+    notes = merged_text(merged, older), cut_text(tasks, changes=changes)
+    return "\n".join(text for text in (saved, *notes) if text)
