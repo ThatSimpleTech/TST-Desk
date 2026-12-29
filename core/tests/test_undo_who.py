@@ -248,6 +248,22 @@ def test_a_store_opened_while_a_call_runs_next_to_it(project: Project) -> None:
     assert [(c.path, c.by) for c in inner.changed(first, end)] == [("x", "other_chat")]
 
 
+def test_a_call_that_a_crash_cut_off_counts_up_to_the_next_look_only(project: Project) -> None:
+    project.write("a", "1")
+    first = project.turn("A")
+    project.point("before", "a1", "A")
+    close_all(project.data)  # the engine ends; no word of the call's end will ever come
+    project.write("a", "2")
+    second = project.turn("A")
+    close_all(project.data)  # started once more: the call isn't taken up a second time
+    project.write("a", "3")
+    third = project.turn("B")
+    end = project.shell("echo 4 > b", chat="B")
+    assert project.changes(first, second) == {"a": ("changed", "unsure")}
+    assert project.changes(second, third) == {"a": ("changed", "hand")}
+    assert [(c.path, c.by) for c in project.store.changed(third, end)] == [("b", "this")]
+
+
 def test_a_disk_with_a_clock_ahead_of_ours(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
