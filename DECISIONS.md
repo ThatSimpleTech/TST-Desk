@@ -25168,6 +25168,8 @@ Left as it was:
 - When the app asks at the end and nothing has changed since the report, words about the checks go to the thinking.
   Words that are none are shown when they are longer than the report, or when the line below them says anything but
   "met". Other option: hide everything there. A finding in the agent's own words would be lost.
+- Once somebody else has spoken, the next reply is no answer to the app and is shown: a message, an answered question
+  or a refusal of the person's, a check of `/goal` that failed, or a stop hook. It may then hold talk of checks.
 - The words that tell talk of checks from the rest are a list in English, Spanish and German. In another language
   such a text is shown.
 - After a change, the words below "New reply:" are the new report. Without that line everything but the last lines

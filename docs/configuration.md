@@ -1332,7 +1332,7 @@ These lines are between the agent and the app (TD-5607). Once the app has asked,
 nor the first line that answers a question about a step is in the chat, in a chat opened again, in a copied reply or
 one read aloud, in the search, a notice, a mail, Telegram or the report of a scheduled job. Both stand in the
 reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end and
-has changed nothing since. When its report was wrong, or it changed something, it writes `New reply:` and the
+has changed nothing since. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
 corrected report below that line. The chat keeps the first one and shows the new one under "This replaces the
 reply above:", and only the new one is sent on. What the agent did after its report is folded below it, under
 "From the last check". What the agent says of its steps in its own words, anywhere else, is not taken out: it is
