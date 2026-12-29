@@ -353,7 +353,9 @@ async def test_a_finished_list_starts_a_review_and_a_clean_round_ends(tmp_path: 
     assert review.startswith(f"{NOTE_PREFIX} Review round 1:")
     assert "Run each item's check on the work as it is now" in review
     assert "Add a todo item for each problem you find" in review
-    assert "how each item was checked, and anything not done" in review
+    # The report stands: the round tells only what is new (TD-5607).
+    assert "Tell the user only what is different since your last reply" in review
+    assert "how each item was checked" not in review
     assert done.error_code is None
     # The review round is named on the pin, too.
     assert "review round 1" in _tail(_brain(mock)[2])
@@ -700,7 +702,8 @@ def test_the_tool_offers_blocked_check_and_note() -> None:
     item = TASK_LIST_TOOL.parameters["properties"]["tasks"]["items"]
     statuses = ["pending", "in_progress", "done", "blocked", "dropped"]
     assert item["properties"]["status"]["enum"] == statuses
-    assert set(item["properties"]) == {"n", "content", "status", "check", "note"}
+    asked = {"n", "content", "status", "check", "note", "ask", "waits_for"}  # TD-5607
+    assert set(item["properties"]) == asked
     assert "required" not in item  # a change names only what is new in it (TD-5589)
     description = TASK_LIST_TOOL.description
     assert "every concrete thing the user names as its own item" in description
