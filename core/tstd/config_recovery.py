@@ -83,12 +83,27 @@ def remember_good(config_path: Path) -> None:
         _warn("could not keep a last-good config copy", exc)
 
 
+def _close_to_others(config_path: Path) -> None:
+    """Owner-only, as every save leaves it (TD-5606). An earlier version made the
+    file 0644, and one that was never changed in Settings stayed so."""
+    if os.name == "nt" or read_only() is not None:  # UPGRADE-02: a newer version's folder
+        return
+    try:
+        if config_path.stat().st_mode & 0o077:
+            config_path.chmod(0o600)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        _warn("config.yaml could not be made owner-only", exc)
+
+
 def load_with_recovery(
     loader: Callable[..., ModelConfig], config_path: Path
 ) -> tuple[ModelConfig, ConfigTrouble | None]:
     """The config to run on, and the trouble that made it a fallback, if any."""
     from .config_write import check_config_text
 
+    _close_to_others(config_path)
     try:
         config = call_config_loader(loader, config_path)
     except ConfigError as exc:

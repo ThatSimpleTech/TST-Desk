@@ -149,7 +149,7 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 **Permissions.** On Linux and macOS, `config.yaml`, `sessions.json`, `port.json`, `remote-token`,
 `audit.db` with its WAL and SHM, `session_index.db`, audit exports, support bundles, `tstd.log` and
 `tstd.stderr.log` are owner-only (0600). A `config.yaml` that an earlier version made becomes
-owner-only with the first change in Settings. On Windows those modes do nothing: the folder's own
+owner-only at the next start. On Windows those modes do nothing: the folder's own
 permissions protect the files, and any local Administrator can read the port file's token
 ([windows.md §3](windows.md#3-file-permissions)).
 
