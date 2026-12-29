@@ -193,6 +193,8 @@ class ChromeBrowser:
         task = asyncio.create_task(quietly(), name="chrome-beside")
         self._beside.add(task)
         task.add_done_callback(self._beside.discard)
+        # Cancelled before its first step, it never came to await *work*.
+        task.add_done_callback(lambda _: work.close())
         return task
 
     # -- for the tabs ------------------------------------------------------

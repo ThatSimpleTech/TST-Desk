@@ -4288,7 +4288,11 @@
     "fix_accessibility": "",
     "reset_supported": false,
     "reset_error": "",
-    "agent_browser": null
+    "agent_browser": {
+      "name": "Google Chrome",
+      "version": "159.0.8154.112",
+      "why": ""
+    }
   },
   "list_jobs": {
     "type": "list_jobs"

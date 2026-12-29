@@ -8,6 +8,7 @@ What a page really does is in ``test_chrome_real.py``.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import re
@@ -207,6 +208,20 @@ async def test_stop_while_it_starts_leaves_nothing(bench: Bench) -> None:
         if "pid" in line:
             with pytest.raises(ProcessLookupError):
                 os.kill(line["pid"], 0)
+
+
+async def test_what_is_called_off_before_it_began_leaves_no_loose_end(bench: Bench) -> None:
+    """An answer for a page that had just gone was warned about as never awaited (TD-5591)."""
+
+    async def answer() -> None:
+        raise AssertionError("it had been called off")
+
+    work = answer()
+    task = bench.browser().keep(work)
+    task.cancel()
+    await asyncio.wait({task})
+    await asyncio.sleep(0)
+    assert inspect.getcoroutinestate(work) == inspect.CORO_CLOSED
 
 
 # -- one look ----------------------------------------------------------------

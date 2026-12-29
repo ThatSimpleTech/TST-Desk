@@ -30,6 +30,7 @@ import {
 	cuPermissions,
 	startCuPermissions,
 	resetCuPermissions,
+	askCuPermissions,
 	openCuPermissions,
 	retryCuPermissions,
 	resetCuGrants,
@@ -318,5 +319,51 @@ describe("host diagnosis and reset (TD-4823)", () => {
 		resetCuGrants();
 		expect(mocks.sent).toEqual([{ type: "reset_cu_permissions" }]);
 		expect(cuPermissions.probing).toBe(false);
+	});
+});
+
+describe("Settings, Computer use asks for its lines (TD-5591)", () => {
+	const chrome = { name: "Google Chrome", version: "159.0.8154.112", why: "" };
+	const answer = (over: Partial<CuPermissions> = {}): CuPermissions =>
+		report({ first_run: false, accessibility: true, agent_browser: chrome, ...over });
+
+	it("takes the answer and opens no panel", () => {
+		startCuPermissions();
+		askCuPermissions();
+		expect(mocks.sent).toEqual([{ type: "check_cu_permissions" }]);
+		emit(answer());
+		expect(cuPermissions.open).toBe(false);
+		expect(cuPermissions.accessibility).toBe(true);
+		expect(cuPermissions.agentBrowser).toEqual(chrome);
+		// Only that one answer: the next report is shown as ever.
+		emit(answer());
+		expect(cuPermissions.open).toBe(true);
+	});
+
+	it("keeps a panel open that somebody opened meanwhile, and the first desktop call's too", () => {
+		startCuPermissions();
+		askCuPermissions();
+		openCuPermissions();
+		emit(answer());
+		expect(cuPermissions.open).toBe(true);
+		closeCuPermissions();
+		askCuPermissions();
+		emit(answer({ first_run: true }));
+		expect(cuPermissions.open).toBe(true);
+	});
+
+	it("waits for no answer when the question didn't go out", () => {
+		startCuPermissions();
+		mocks.sendOk = false;
+		askCuPermissions();
+		emit(answer());
+		expect(cuPermissions.open).toBe(true);
+	});
+
+	it("knows no browser with an older engine", () => {
+		startCuPermissions();
+		askCuPermissions();
+		emit(report({ first_run: false }));
+		expect(cuPermissions.agentBrowser).toBeNull();
 	});
 });
