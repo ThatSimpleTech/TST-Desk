@@ -180,7 +180,7 @@ async fn shutdown_frame_is_held_until_the_peer_closes() {
         .await
         .unwrap();
     let host = tokio::spawn(async move {
-        hold_until_peer_closes(ws, Instant::now() + Duration::from_secs(3)).await;
+        hold_until_peer_closes(ws, SHUTDOWN_FRAME, Instant::now() + Duration::from_secs(3)).await;
     });
 
     let saw_frame = tokio::time::timeout(Duration::from_secs(2), async {

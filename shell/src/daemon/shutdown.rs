@@ -23,6 +23,9 @@ pub(crate) const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 /// The daemon's shutdown message. One spelling, shared with the tests.
 pub(crate) const SHUTDOWN_FRAME: &str = r#"{"type":"shutdown"}"#;
+/// The same, and nothing goes on after the next start (TD-5603): the open turns
+/// end as stopped. An engine that doesn't know the field just stops.
+pub(crate) const STOP_WORK_FRAME: &str = r#"{"type":"shutdown","stop_work":true}"#;
 
 /// What the quit path did with the process-group leader.
 #[derive(Debug)]
@@ -77,9 +80,9 @@ pub(crate) async fn read_until_closed(ws: &mut ClientWs) {
 
 /// Ask the daemon to stop: the shutdown frame on a live socket, else
 /// SIGTERM to its group (TD-4842 runs the same graceful shutdown).
-async fn ask_to_stop(ws: Option<ClientWs>, leader_pid: u32, deadline: Instant) {
+async fn ask_to_stop(ws: Option<ClientWs>, frame: &str, leader_pid: u32, deadline: Instant) {
     match ws {
-        Some(ws) => hold_until_peer_closes(ws, deadline).await,
+        Some(ws) => hold_until_peer_closes(ws, frame, deadline).await,
         None => {
             log::info!("supervision socket is closed; SIGTERM daemon pid {leader_pid}");
             term_spawned_group(leader_pid);
@@ -87,8 +90,8 @@ async fn ask_to_stop(ws: Option<ClientWs>, leader_pid: u32, deadline: Instant) {
     }
 }
 
-pub(crate) async fn hold_until_peer_closes(mut ws: ClientWs, deadline: Instant) {
-    let _ = ws.send(Message::Text(SHUTDOWN_FRAME.into())).await;
+pub(crate) async fn hold_until_peer_closes(mut ws: ClientWs, frame: &str, deadline: Instant) {
+    let _ = ws.send(Message::Text(frame.to_string().into())).await;
     let _ = ws.flush().await;
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -114,9 +117,39 @@ pub(crate) async fn shutdown_and_reap(
     leader_pid: u32,
     grace: Duration,
 ) -> Reap {
+    stop_and_reap(ws, SHUTDOWN_FRAME, child, leader_pid, grace).await
+}
+
+/// [`shutdown_and_reap`] with one of the two shutdown frames.
+pub(crate) async fn stop_and_reap(
+    ws: Option<ClientWs>,
+    frame: &str,
+    child: &mut tokio::process::Child,
+    leader_pid: u32,
+    grace: Duration,
+) -> Reap {
     let deadline = Instant::now() + grace;
-    ask_to_stop(ws, leader_pid, deadline).await;
+    ask_to_stop(ws, frame, leader_pid, deadline).await;
     wait_spawned(child, leader_pid, deadline).await
+}
+
+/// The same for an engine that outlived the window which started it: it is not
+/// this process's child, so the system is asked whether it is gone (TD-5603).
+pub(crate) async fn stop_and_see_gone(
+    ws: Option<ClientWs>,
+    frame: &str,
+    leader_pid: u32,
+    grace: Duration,
+) -> Reap {
+    let deadline = Instant::now() + grace;
+    ask_to_stop(ws, frame, leader_pid, deadline).await;
+    let killed =
+        tokio::task::spawn_blocking(move || block_until_leader_gone(leader_pid, deadline)).await;
+    if killed.unwrap_or(false) {
+        Reap::Killed
+    } else {
+        Reap::Exited { code: None }
+    }
 }
 
 /// Block the `RunEvent::Exit` caller until the leader is gone or `deadline`.

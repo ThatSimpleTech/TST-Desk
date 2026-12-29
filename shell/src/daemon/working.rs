@@ -5,7 +5,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{connect_handshake, DaemonHandle};
+use super::{connect_handshake, ConnInfo, DaemonHandle};
 
 /// A person who quits waits no longer than this for an engine that is silent.
 const ANSWER_TIME: Duration = Duration::from_secs(3);
@@ -16,7 +16,7 @@ impl DaemonHandle {
     pub(crate) async fn work_at_stake(&self) -> Option<usize> {
         self.child_pid()?;
         let conn = self.conn_info()?;
-        let working = tokio::time::timeout(ANSWER_TIME, ask(conn.port, &conn.token)).await;
+        let working = tokio::time::timeout(ANSWER_TIME, count(&conn)).await;
         match working {
             Ok(Ok(count)) => Some(count),
             Ok(Err(e)) => {
@@ -31,9 +31,17 @@ impl DaemonHandle {
     }
 }
 
-async fn ask(port: u16, token: &str) -> Result<usize, String> {
-    let mut ws = connect_handshake(port, token).await?;
-    ws.send(Message::Text(r#"{"type":"list_sessions"}"#.into()))
+/// The agents of this computer that are in the middle of a turn.
+pub(super) async fn count(engine: &ConnInfo) -> Result<usize, String> {
+    let list = ask(engine, "list_sessions", "session_list").await?;
+    Ok(count_working(&list))
+}
+
+/// The engine's *answer* to a question without further fields.
+async fn ask(engine: &ConnInfo, question: &str, answer: &str) -> Result<serde_json::Value, String> {
+    let mut ws = connect_handshake(engine.port, &engine.token).await?;
+    let question = serde_json::json!({ "type": question }).to_string();
+    ws.send(Message::Text(question.into()))
         .await
         .map_err(|e| e.to_string())?;
     while let Some(frame) = ws.next().await {
@@ -43,8 +51,8 @@ async fn ask(port: u16, token: &str) -> Result<usize, String> {
         let Ok(event) = serde_json::from_str::<serde_json::Value>(text.as_str()) else {
             continue;
         };
-        if event["type"] == "session_list" {
-            return Ok(count_working(&event));
+        if event["type"] == answer {
+            return Ok(event);
         }
     }
     Err("the connection closed".into())
