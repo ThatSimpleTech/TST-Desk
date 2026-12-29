@@ -46,7 +46,10 @@ impl Install {
             self.note("engine-done"),
         );
         let program = self.program("tstd", &body);
-        let child = Command::new(program)
+        // Not started itself: a test beside this one that forks just now still
+        // has the new file open for writing ("Text file busy").
+        let child = Command::new("/bin/sh")
+            .arg(program)
             .args(["--parent-pid", "1"])
             .process_group(0)
             .spawn()
