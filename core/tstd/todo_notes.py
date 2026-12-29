@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .config import LoopReview
+from .run_again import may_run_again
 
 if TYPE_CHECKING:
     from .job_checks import LeftCheck
@@ -163,7 +164,8 @@ _UNLESS_TWICE = " (unless that sends, pays or imports twice: then look at the re
 def unless_twice(checks: Iterable[LeftCheck]) -> str:
     """What limits "run each again": nothing where each of *checks* plainly is one, such as
     ``npm test``; of ``./send.sh`` nobody knows what it does."""
-    return "" if all(check.plainly for check in checks) else _UNLESS_TWICE
+    lines = [check.line or check.command for check in checks]
+    return "" if all(map(may_run_again, lines)) else _UNLESS_TWICE
 
 
 def checks_left_text(left: Collection[LeftCheck]) -> str:

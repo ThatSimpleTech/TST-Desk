@@ -116,8 +116,9 @@ from .late import jsonschema
 from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage, ToolDefinition
+from .run_again import may_run_again
 from .sent_back import SentBack, asks_the_person, last_turn_left_calls_unrun
-from .step_actions import StepActions, only_checks
+from .step_actions import StepActions
 from .step_checks import LOOKS, SHOWED_NOTHING, StepChecks
 from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import (
@@ -1213,7 +1214,7 @@ class TurnGoalSteps:
                 await self._record("item", answer, reason, item="; ".join(group)[:200], kept=kept)
         label = "Fell short" if answer == "not_closer" else "Not sure it does its part"
         checks = {item.content: item.check for item in self.session.task_list if item.check}
-        may_run = {name: ch for name, ch in checks.items() if only_checks(ch, self._root())}
+        may_run = {name: ch for name, ch in checks.items() if self._may_run(ch, [name])}
 
         def why(name: str) -> str:
             if unchecked:
@@ -1259,7 +1260,7 @@ class TurnGoalSteps:
         run = may_run.get(back[0], "") if len(back) == 1 else ""
         if unchecked:
             last = self._checks.last_command or ""
-            again = only_checks(last, self._root()) or self._checks.waits
+            again = self._may_run(last, back) or self._checks.waits
             text += _yes_needs(run, shortfall, self._checks.names_since, again=again)
         else:
             text += f" Check the result ({run or NOT_TWICE}), then finish it."
@@ -1353,8 +1354,9 @@ class TurnGoalSteps:
         return reads or name in LOOKS
 
     def _check_hint(self) -> str:
-        check = self._open_check()
-        return f" ({check if only_checks(check, self._root()) else NOT_TWICE})"
+        check, found = self._open_check(), self._next_open()
+        of = [found[1].content] if found is not None and found[1].check else []
+        return f" ({check if self._may_run(check, of) else NOT_TWICE})"
 
     def _open_check(self) -> str:
         """The check to run now: the open item's, or else the goal's."""
@@ -1363,6 +1365,12 @@ class TurnGoalSteps:
             return found[1].check
         goal = self.session.work_goal
         return goal.check if goal is not None else ""
+
+    def _may_run(self, check: str, steps: Sequence[str]) -> bool:
+        """Whether the app may tell the agent to run *check* once more for *steps*. A script
+        named for a check may where all of them edited something: then it is no step's work."""
+        edited = bool(steps) and all(map(self._actions.edited, steps))
+        return may_run_again(check, scripts=edited)
 
     async def _clear(self) -> None:
         self.pending = None

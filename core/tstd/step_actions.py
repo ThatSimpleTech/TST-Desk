@@ -31,10 +31,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .autonomy.dod import shell_exit_code
-from .check_commands import read_line
 from .command_runners import bare
-from .look_only import looks_only, part_looks, part_shows, places_shown
-from .plain_checks import given_code, known_check, plainly_a_check
+from .look_only import part_looks, part_shows, places_shown
+from .plain_checks import given_code
+from .run_again import only_checks
 from .shell_edits import line_writes
 from .shell_parts import Part, parts
 from .shell_scripts import with_scripts
@@ -42,7 +42,6 @@ from .work_checks import (
     DOC_SUFFIXES,
     changes_the_work,
     own_code,
-    plainly_checks,
     took_effect,
 )
 
@@ -96,6 +95,11 @@ class StepActions:
     def renamed(self, old: str, new: str) -> None:
         if old in self._steps:
             self._steps[new] = self._steps.pop(old)
+
+    def edited(self, step: str) -> bool:
+        """Whether *step* edited the work, as far as its calls say."""
+        own = self._steps.get(step)
+        return own is not None and own.edited
 
     def stands(self, step: str, files: Collection[str] | None) -> bool:
         """Whether *step* is as it was when it was looked at, though *files* were edited since
@@ -169,7 +173,7 @@ class StepActions:
             self._meet([*words, part.source])
             if not words or k in writes:
                 continue
-            if plainly_a_check(words):
+            if only_checks(words):
                 for own in steps:
                     own.tested = True
             elif part_shows(part):
@@ -200,20 +204,6 @@ class StepActions:
             place = os.path.join(self._root or "", os.path.expanduser(name))
             for file in glob.glob(place) if glob.has_magic(place) else [place]:
                 self._met.setdefault(os.path.realpath(file), len(self._met))
-
-
-def only_checks(command: str, root: Path | None) -> bool:
-    """Whether the app may tell the agent to run *command*: it is plainly a test, a build or
-    a lint, or it only looks. What any other does nobody knows, and many a step has the very
-    command that does it for its check: ``./send.sh``."""
-    if looks_only(command):
-        return True
-    if not plainly_checks("shell", {"command": command}, root):
-        return False
-    line = read_line(command, root)
-    names = [name[2:] if name[0] == "cd" else name for name in line.names] if line else []
-    # A program or a script, and no sentence: "Verify that ./send.sh prints ...".
-    return all(known_check(words) or "." in words[0] for words in names)
 
 
 def _is_document(file: str) -> bool:

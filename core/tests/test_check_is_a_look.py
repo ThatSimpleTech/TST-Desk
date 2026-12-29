@@ -20,7 +20,6 @@ from tstd.job_checks import LeftCheck
 from tstd.protocol import GoalCheck, TaskListItem, WorkGoal
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
-from tstd.step_actions import only_checks
 from tstd.task_list import pinned_text
 from tstd.todo_loop import TurnTodoLoop
 from tstd.todo_notes import (
@@ -134,31 +133,6 @@ class Job:
 # ── The words ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    ("check", "may"),
-    [
-        ("npm test", True),
-        ("cd api && npm test", True),
-        ("./run_tests.sh", True),
-        ("python -m pytest -q && ruff check .", True),
-        ("grep -c @ report.md", True),
-        ("cat sent.log", True),
-        # What these do nobody knows, or it is a sentence.
-        (SEND, False),
-        (SENT, False),
-        ("npm test && ./send.sh", False),
-        ("npm run deploy", False),
-        ("./send.sh completes and prints sent to for all", False),
-        ("Verify that ./send.sh sends all", False),
-        ("Run script and inspect imported rows in ledger.csv", False),
-        ("the tests pass", False),
-        ("", False),
-    ],
-)
-def test_only_a_plain_check_or_a_look_is_named(tmp_path: Path, check: str, may: bool) -> None:
-    assert only_checks(check, tmp_path) is may
-
-
 async def _reopened(root: Path, check: str, *between: _Call, codes: Any = None) -> str:
     """A step edits a file and is marked done with a yes that nothing backs."""
     job = Job(root, {REPORT: check})
@@ -193,6 +167,31 @@ async def test_a_plain_check_is_still_named(tmp_path: Path) -> None:
     assert note.endswith("and none ran. Run its check (npm test) now.")
 
 
+@pytest.mark.parametrize(
+    "check", ["./check_and_send.sh", "./build_and_deploy.sh", "make", "npm run build:deploy"]
+)
+async def test_a_check_in_the_name_is_not_enough_to_name_it(tmp_path: Path, check: str) -> None:
+    """The step's own script sends, and a step that failed with it may have sent."""
+    note = await _reopened(tmp_path, check)
+    assert check not in note and "Check the result now with something that changes" in note
+    note = await _reopened(tmp_path, SEND, _shell(check), codes={check: 1})
+    assert "exited with code 1. Fix what it found, then run a check of the result" in note
+    assert check not in note and "again" not in note
+
+
+async def test_a_script_is_named_where_the_step_edited_something(tmp_path: Path) -> None:
+    """``sh test.sh`` after an edit of the code. Of a step that only ran it, it is the work."""
+    assert (await _reopened(tmp_path, "sh test.sh")).endswith("Run its check (sh test.sh) now.")
+    job = Job(tmp_path, {LETTERS: "./check.sh"})
+    await job.reply({LETTERS: "in_progress", REPORT: "pending"}, _shell("./check.sh"))
+    await job.reply({LETTERS: "done", REPORT: "in_progress"}, _write("app.py"))
+    note = await job.reply(_shell("pwd"), text=YES)
+    assert job.status(LETTERS) == "in_progress" and "./check.sh" not in note
+    job.session.work_goal = WorkGoal(request="Send", quality="Once", check="./check.sh")
+    job.session.task_list = []
+    assert job.steps._check_hint() == f" ({NOT_TWICE})"
+
+
 async def test_what_failed_runs_again_only_when_it_is_a_test(tmp_path: Path) -> None:
     note = await _reopened(tmp_path, SEND, _shell("npm test"), codes={"npm test": 1})
     assert "exited with code 1. Fix what it found, then run it again. If it cannot" in note
@@ -220,20 +219,37 @@ async def test_a_no_brings_no_second_run_either(tmp_path: Path) -> None:
     assert note.endswith(f"Reopened: {LETTERS}. Check the result ({NOT_TWICE}), then finish it.")
 
 
-def _left(command: str, *, plain: bool) -> LeftCheck:
-    name = tuple(command.split())
-    names = frozenset({name})
-    return LeftCheck(
-        command, "exited with code 1", names, names, plain=names if plain else names - names
-    )
+def _left(command: str, line: str = "") -> LeftCheck:
+    names = frozenset({tuple(command.split())})
+    return LeftCheck(command, "exited with code 1", names, names, plain=names, line=line)
 
 
-def test_run_each_again_leaves_out_what_goes_out_twice() -> None:
+@pytest.mark.parametrize(
+    ("commands", "limited"),
+    [
+        (["npm test"], False),
+        ([SEND], True),
+        (["npm test", SEND], True),
+        # With a word that says check, and they send all the same.
+        (["./build_and_send.sh"], True),
+        (["npm test && ./send.sh"], True),
+        (["pytest -q && git push"], True),
+        (["npm run build:deploy"], True),
+        # Nobody saw this script's step edit anything.
+        (["./run_tests.sh"], True),
+    ],
+    ids=str,
+)
+def test_run_each_again_leaves_out_what_goes_out_twice(commands: list[str], limited: bool) -> None:
     unless = "unless that sends, pays or imports twice: then look at the result instead"
-    test, send = _left("npm test", plain=True), _left(SEND, plain=False)
-    for left, limited in (([test], False), ([send], True), ([test, send], True)):
-        texts = [checks_left_text(left), left_before_text(left, []), review_part("", checks=left)]
-        assert [unless in str(text) for text in texts] == [limited] * 3
+    left = [_left(command) for command in commands]
+    texts = [checks_left_text(left), left_before_text(left, []), review_part("", checks=left)]
+    assert [unless in str(text) for text in texts] == [limited] * 3
+
+
+def test_the_whole_line_counts_and_not_what_is_shown_of_it() -> None:
+    left = [_left("npm test", line="npm test && ./send.sh")]
+    assert "unless that sends" in checks_left_text(left)
 
 
 def test_every_ask_for_a_check_says_it() -> None:
@@ -328,6 +344,9 @@ async def test_two_steps_marked_at_once_are_told_apart(tmp_path: Path) -> None:
         [("mail__send", {"to": "all"}), ("mail__list_sent", {})],
         [_shell(SEND), ("web_fetch", {"url": "https://example.com/sent"})],
         [_shell(SEND), LOOK, _shell("rm -rf /tmp/w && mkdir /tmp/w")],
+        # It has a check in its name, and it is what the step did.
+        [_shell("./check_and_send.sh"), LOOK],
+        [_shell("make test-email"), ("fs_read", {"path": "sent.log"})],
     ],
     ids=lambda did: " then ".join(str(call[1].get("command", call[0])) for call in did),
 )
