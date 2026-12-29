@@ -124,6 +124,7 @@ from .goal_end import (
     NOT_MET_NO_ROOM,
     STILL_MISSING,
     WHEN_DONE,
+    WRITE_WHEN_READY,
     GoalSaid,
     answered_question,
     ask_again,
@@ -188,6 +189,7 @@ from .task_list import (
     pinned_text,
     pins_list,
     reason_in,
+    said_of,
     same_need,
     same_step,
     set_task_list,
@@ -718,7 +720,7 @@ class TurnTodoLoop:
         # that this turn has not taken up.
         self._from_before = {item.content: item.status for item in self._at_start}
         # And the reasons they had then.
-        self._reasons = {item.content: item.note or "" for item in self._at_start}
+        self._reasons = {item.content: said_of(item) for item in self._at_start}
         asked = Asked(message)
         # The message tells it to go on, also when no step is open.
         self.told_on = asked.goes_on
@@ -1552,7 +1554,7 @@ class TurnTodoLoop:
             left = self._left()
             move = next_move(left, answer, self._so_far())
             if move == "needs_user" and said is not None:
-                await self._put_needs(said.what)
+                await self._put_needs(said)
             elif move == "leave_app":
                 self._let_go |= {step.content for step in left.app}
             elif move == "leave_answered":
@@ -1590,7 +1592,7 @@ class TurnTodoLoop:
             # Beside a new need of the same step the old one is said again: both are told.
             about = [step_of(_fits(need.strip()), others) for need in new]
             new = [need for need in needs if need not in old or old[need] in about]
-            return said if len(new) == len(needs) else GoalSaid(said.state, "; ".join(new))
+            return said if len(new) == len(needs) else replace(said, what="; ".join(new), gone="")
         left = self._left()
         if left.own or left.app or left.waits or left.answered:
             return said
@@ -1607,10 +1609,10 @@ class TurnTodoLoop:
         """Whether *need* is only *step* as the message found it: the same thing, and no
         reason that is new, in the reply or on the list. In doubt it is news: that costs a
         question, or tells the person what they know, and the other way hides a need."""
-        need, why = _fits(need.strip()), step.note if step.status == "blocked" else None
+        need, why = _fits(need.strip()), said_of(step) if step.status == "blocked" else ""
         if not same_need(need, step.content):
             return False
-        return not adds_words(f"{need} {why or ''}", step.content, self._reasons.get(step.content))
+        return not adds_words(f"{need} {why}", step.content, self._reasons.get(step.content))
 
     def _so_far(self) -> Turn:
         """What the turn did and was asked, as the table reads it."""
@@ -1943,7 +1945,7 @@ class TurnTodoLoop:
         if said is None:
             return await self._no_line(messages, also)
         if said.state == "needs_user":
-            return await self._needs_user(messages, said.what)
+            return await self._needs_user(messages, said)
         also = said.what or also
         if also and self._once("not_done_told"):
             note = MET_BUT_NOT_FOUND if said.gone else MET_BUT_NOT_DONE
@@ -2002,7 +2004,8 @@ class TurnTodoLoop:
 
         items = [
             item.model_copy(
-                update={"status": "done", "note": None if item.status == "blocked" else item.note}
+                update={"status": "done", "ask": None, "waits_for": None}
+                | ({"note": None} if item.status == "blocked" else {})
             )
             if closes(item)
             else item
@@ -2049,16 +2052,16 @@ class TurnTodoLoop:
         await self._put_on_list(also, "pending")
         return False
 
-    async def _needs_user(self, messages: list[ChatMessage], what: str) -> bool:
+    async def _needs_user(self, messages: list[ChatMessage], said: GoalSaid) -> bool:
         """The reply says that the goal waits for the user: that is told to them, once the
         model knows that their request is its go-ahead."""
         if self._once("go_ahead_told"):
-            await self._note(messages, ask_user_once(what, self._offer()[0]))
+            await self._note(messages, ask_user_once(said.what, self._offer()[0]))
             return True
         if await self._helped(messages):
             return True
-        await self._put_needs(what, more=not self._blocked())
-        await self._record("needs_user", what)
+        await self._put_needs(said, more=not self._blocked())
+        await self._record("needs_user", said.what)
         return False
 
     async def _not_met(self, messages: list[ChatMessage], what: str) -> TodoEnd:
@@ -2094,14 +2097,15 @@ class TurnTodoLoop:
         self.calls_since_end = 0
         return "retry"
 
-    async def _put_needs(self, what: str, *, more: bool = True) -> None:
-        """Put what the goal waits for the user for on the list, as blocked.
+    async def _put_needs(self, said: GoalSaid, *, more: bool = True) -> None:
+        """Put what the goal waits for the user for on the list, as blocked, or what comes
+        without them, for which they write again.
 
         A step that waits for it already, or that is open from before the message, gets no
         second one, but the reason that is new. It takes one need of the reply: another one
         about it goes on the list by itself. *more*: what no step waits for does too.
         """
-        what = what or AN_ANSWER
+        what, unsaid = said.what or AN_ANSWER, WRITE_WHEN_READY if said.waits else NEEDS_USER_NOTE
         items = self.session.task_list
         waits = [i for i in items if i.status == "blocked" or i.content in self._older]
         whole = any(same_step(_fits(what), step.content) for step in waits)
@@ -2119,14 +2123,15 @@ class TurnTodoLoop:
                 continue
             why, had = reason_in(need, step.content), self._reasons.get(step.content, "")
             # What the agent wrote on the step in this turn stays.
-            if (step.note or "") != had or not adds_words(why, step.content, had):
+            if said_of(step) != had or not adds_words(why, step.content, had):
                 why = ""
-            taken[step.content] = why = why or step.note or NEEDS_USER_NOTE
+            taken[step.content] = why or said_of(step)
+            why = why or step.note or unsaid
             if more or why != step.note or step.content in self._older:
                 await self._put_on_list(step.content, "blocked", why)
         if new:
             what = what if len(new) == len(needs) else "; ".join(new)
-            await self._put_on_list(what, "blocked", NEEDS_USER_NOTE)
+            await self._put_on_list(what, "blocked", unsaid)
 
     async def _put_on_list(
         self, what: str, status: Literal["pending", "blocked"], note: str | None = None
@@ -2169,6 +2174,8 @@ class TurnTodoLoop:
             if same.status != "blocked" or status == "blocked":
                 kept = same.kept_open if same.status == "blocked" else not same.by_app
                 update = {"status": status, "note": note or same.note, "kept_open": kept}
+                if update["note"] != same.note:  # what was asked for before is said anew
+                    update |= {"ask": None, "waits_for": None}
                 items[items.index(same)] = same.model_copy(update=update)
             self._older.discard(content)
             self.opened([content])

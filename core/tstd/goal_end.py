@@ -70,16 +70,27 @@ class GoalSaid:
 
 # ── What the model is asked ──────────────────────────────────────────────
 
+#: The two lines for what the agent cannot do now. What follows the comma is for the user.
+_FORMS_FOR_THEM = (
+    "Goal: needs the user, <one sentence to the user, in their language: the question they "
+    "answer, or what they do>\n"
+    "Goal: waiting, <one sentence to the user: for what that comes without them, and until when>"
+)
 FORMS = (
     "Goal: met\n"
-    "Goal: not met, <what is still missing>\n"
-    "Goal: needs the user, <what only they can give, or what cannot be done and why>"
+    "Goal: not met, <what the user does not have yet, in one plain sentence>\n"
+    f"{_FORMS_FOR_THEM}"
 )
 
 #: What to say of a change: the user reads the chat, or only the report that is sent on.
-_IN_THE_CHAT = "If you changed something since, say what in a line or two."
+_IN_THE_CHAT = (
+    'If you changed something since, or your last reply was wrong, write the line "New reply:", in '
+    "English whatever language you write in, and below it what the user should read instead of it. "
+    "Only what stands below it is for the user."
+)
 _SENT_ON = (
-    "If you correct something, end with the whole report as it should be read, above the line."
+    'If you correct something, write the line "New reply:", below it the whole report as it should '
+    "be read, and then the last line."
 )
 
 
@@ -88,11 +99,13 @@ def _answer(sent_on: bool) -> str:
     nothing but the lines themselves stands there, here and in every note below."""
     return (
         "Your reply before this note stands, and the user has it already. "
-        f"{_SENT_ON if sent_on else _IN_THE_CHAT} How the goal stands goes on a line of its own, "
-        "at the end. When nothing is missing it is the first line below, and with nothing changed "
-        "that line is your whole reply. What is still missing goes on the second. What only the "
-        "user can give, or what cannot be done and why, goes on the third. End your reply with "
-        f"one of these lines:\n{FORMS}"
+        f"{_SENT_ON if sent_on else _IN_THE_CHAT} Weigh the goal and the steps in your thinking, "
+        "or in lines above the last one. How the goal stands goes on a line of its own, at the "
+        "end, in English, which only TST Desk reads. When nothing is missing it is the first line "
+        "below, and with nothing changed that line is your whole reply. What is still missing goes "
+        "on the second. What the user must decide, give or do goes on the third, also when "
+        "something cannot be done from here. What only waits for something that comes by itself "
+        f"goes on the fourth. End your reply with one of these lines:\n{FORMS}"
     )
 
 
@@ -110,8 +123,8 @@ ASK_USER_ONCE = (
     f"{NOTE_PREFIX} You ended with something missing: {{what}}. The user's request, and a plan "
     "they approved, is their go-ahead already. If a go-ahead is all that is missing, or you can "
     "do it yourself, carry on with the work now. If it cannot be done from here (a login, "
-    "access, a decision that is theirs, something that is gone), end again with this line:\n"
-    "Goal: needs the user, <what, and why>"
+    "access, a decision that is theirs, something that is gone), end again with one of these "
+    f"lines:\n{_FORMS_FOR_THEM}"
 )
 
 #: The same while steps from before the user's message are open: they may be all it means.
@@ -122,15 +135,14 @@ _ASK_BESIDE_OLDER = (
     "with the first line below. For what the message does ask for, the user's request is their "
     "go-ahead already: if you can do it yourself, carry on with the work now. If something it "
     "asks for cannot be done from here (a login, access, a decision that is theirs, something "
-    "that is gone), end with the second. End your reply with one of these lines:\n"
-    "Goal: met\n"
-    "Goal: needs the user, <what, and why>"
+    "that is gone), end with the second; if it only waits for something that comes by itself, with "
+    f"the third. End your reply with one of these lines:\nGoal: met\n{_FORMS_FOR_THEM}"
 )
 
 NOT_MET = (
     f"{NOTE_PREFIX} The goal is not met yet, so what you said is missing is on your todo list: "
     "{n}. {item}. Carry on with it now. If it cannot be done from here, mark it blocked with the "
-    "reason in note; waiting for a go-ahead you already have is not a reason."
+    "reason in note, and ask or waits_for; waiting for a go-ahead you already have is not a reason."
 )
 
 #: The first answer of that kind while steps from before the user's message are open.
@@ -184,6 +196,8 @@ _BLOCKED = (
 
 #: The reason on an item the app adds for a need the list did not hold.
 NEEDS_USER_NOTE = "The agent said it needs you for this"
+#: The same for what comes without the user (TD-5607): nothing in the app wakes the agent then.
+WRITE_WHEN_READY = "Write to me when it is finished."
 #: Why the ending names a file that a change was to write.
 NEVER_MADE = "This change came back unrun and was never made"
 #: What the ending names when no reply said how the goal stands.
@@ -306,7 +320,7 @@ def _checks_part(checks: Sequence[LeftCheck]) -> str:
     return (
         f"\nNot passed when the last job ended, and not run since: {names}. Run each now so that "
         "its own exit code shows. If one still fails and the user's message means that work too, "
-        "fix what it finds; if not, say in your reply that it fails."
+        "fix what it finds; if not, tell the user in one line what does not work."
     )
 
 

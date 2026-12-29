@@ -1542,7 +1542,8 @@ def test_the_question_is_about_the_step(ask: Any) -> None:
     assert "Does it do its own part of the request" in ask(None, ["Plan the site"])
     for text in (one, several):
         assert "(Other steps don't count.)" in text
-        assert text.endswith(f"First line of your next reply:\n{_ASKS_FOR[ask]}")
+        assert "First line of your next reply, which only TST Desk reads" in text
+        assert text.endswith(f" goes below it):\n{_ASKS_FOR[ask]}")
 
 
 async def test_the_second_question_says_the_same(tmp_path: Path) -> None:
@@ -1568,7 +1569,8 @@ async def test_the_reminder_in_the_list_is_one_line(tmp_path: Path, goal_check: 
     steps.pending, steps.pending_items = "item", [STEP]
     line = steps.pending_line() or ""
     assert line == (
-        "[TST Desk] Still to answer, on the first line of your next reply: the question about "
+        "[TST Desk] Still to answer, on the first line of your next reply, which only TST Desk "
+        "reads: the question about "
         "what you marked done."
     )
 

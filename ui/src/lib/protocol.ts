@@ -3385,8 +3385,8 @@ export interface BoundaryUpdate extends DaemonEvent {
  *  `dropped` is a step the agent took off the job in this turn. Neither changes the ending
  *  by being named. `changed` names the files that changed after the last check that passed,
  *  when nothing else says why the job is `unchecked`. `unclear` and the approved plan may
- *  also come with a turn that has none. `reason` is the item's note, or how the check or
- *  the step fell short. */
+ *  also come with a turn that has none. `reason` is the item's note, or what it asks the
+ *  person for or waits for (TD-5607), or how the check or the step fell short. */
 export interface TurnNeed {
   kind:
     | "goal"
@@ -3626,7 +3626,8 @@ export type TaskStatus = "pending" | "in_progress" | "done" | "blocked" | "dropp
  *  daemon that sent neither. `by_app` marks an item the app added from the comparison with
  *  the goal, and `kept_open` one that the app opened again after the model had ticked it
  *  off, or kept when a later list left it out; both until the model sends the item in a
- *  list of its own. */
+ *  list of its own. Of a `blocked` item `ask` says what the person must decide, give or do,
+ *  and `waits_for` what else it waits for, each as a sentence to them (TD-5607). */
 export interface TaskListItem {
   content: string;
   status: TaskStatus;
@@ -3639,6 +3640,12 @@ export interface TaskListItem {
   /** The app opened the item again after the model had ticked it off, or kept it when a
    *  later list left it out. Absent from an older daemon. */
   kept_open?: boolean;
+  /** What the person must decide, give or do for a blocked item (TD-5607), as a sentence to
+   *  them. Absent or null from an older daemon. */
+  ask?: string | null;
+  /** What else a blocked item waits for, as a sentence to the person. Absent or null from
+   *  an older daemon. */
+  waits_for?: string | null;
 }
 
 /** The goal the model wrote for its work (TD-5466), heading its task list.

@@ -1681,6 +1681,7 @@ FIXTURES = {
                 content="Update the changelog",
                 status="blocked",
                 note="The changelog is generated at release",
+                ask="Should the changelog name this fix?",
             ),
         ],
         goal=WorkGoal(

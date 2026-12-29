@@ -2584,7 +2584,9 @@
         "check": null,
         "note": "Fails on dates before 1970",
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Fix the date parser",
@@ -2592,7 +2594,9 @@
         "check": "pytest tests/test_dates.py",
         "note": null,
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Run the suite",
@@ -2600,7 +2604,9 @@
         "check": null,
         "note": null,
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Update the changelog",
@@ -2608,7 +2614,9 @@
         "check": null,
         "note": "The changelog is generated at release",
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": "Should the changelog name this fix?",
+        "waits_for": null
       }
     ],
     "goal": {
@@ -2628,7 +2636,9 @@
         "check": null,
         "note": null,
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Rename the parser module",
@@ -2636,7 +2646,9 @@
         "check": null,
         "note": "No caller uses the old name",
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Cover dates after 2038",
@@ -2644,7 +2656,9 @@
         "check": null,
         "note": null,
         "by_app": true,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       }
     ],
     "goal": null

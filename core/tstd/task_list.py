@@ -55,7 +55,16 @@ def render_item(n: int, item: TaskListItem) -> str:
         line += f" | check: {item.check}"
     if item.note:
         line += f" | {'reason' if item.status in ('blocked', 'dropped') else 'note'}: {item.note}"
+    if item.ask:
+        line += f" | ask: {item.ask}"
+    if item.waits_for:
+        line += f" | waits for: {item.waits_for}"
     return line
+
+
+def said_of(item: TaskListItem) -> str:
+    """All that the agent said of *item* beside its name and its check."""
+    return " ".join(part for part in (item.note, item.ask, item.waits_for) if part)
 
 
 def render_tasks(items: Sequence[TaskListItem]) -> str:
@@ -250,6 +259,8 @@ class SentItem:
     status: str | None = None
     check: str | None = None
     note: str | None = None
+    ask: str | None = None
+    waits_for: str | None = None
 
     def new(self, content: str) -> TaskListItem:
         """It as a new item of the list."""
@@ -260,18 +271,31 @@ class SentItem:
         with that status. It is the agent's own step from here on."""
         status = self.status or item.status
         note = item.note if status == item.status or not _needs_reason(item.status) else None
+        # What it asked for before is over with that status, or once it asks for something else.
+        stays = status == item.status and not (self.ask or self.waits_for)
         return TaskListItem.model_validate(
             {
                 "content": item.content,
                 "status": status,
                 "check": self.check or item.check,
                 "note": self.note or note,
+                **_waiting(
+                    status,
+                    item.ask if stays else self.ask,
+                    item.waits_for if stays else self.waits_for,
+                ),
             }
         )
 
 
 def _needs_reason(status: str) -> bool:
     return status in ("blocked", "dropped")
+
+
+def _waiting(status: object, ask: str | None, waits_for: str | None) -> dict[str, str | None]:
+    """What a blocked item tells the person (TD-5607); no other item tells any of it."""
+    blocked = status == "blocked"
+    return {"ask": ask if blocked else None, "waits_for": waits_for if blocked else None}
 
 
 def change_list(
@@ -478,7 +502,7 @@ def step_of(need: str, items: Sequence[TaskListItem]) -> TaskListItem | None:
 
     def near(step: TaskListItem) -> tuple[bool, int, bool, int]:
         words = _words(step.content)
-        says_it = not adds_words(need, step.content, step.note)
+        says_it = not adds_words(need, step.content, said_of(step))
         return says_it, len(_words(need) & words), step.status in UNFINISHED, -len(words)
 
     return max((i for i in items if same_need(need, i.content)), key=near, default=None)
@@ -742,7 +766,7 @@ async def set_task_list(
 
 
 #: What fits in each text of an item, as ``TaskListItem`` holds it.
-ITEM_MAX_CHARS = {"content": 200, "check": 300, "note": 500}
+ITEM_MAX_CHARS = {"content": 200, "check": 300, "note": 500, "ask": 300, "waits_for": 300}
 
 
 def _one_line(value: object) -> str | None:
@@ -772,6 +796,11 @@ def item_from_call(task: Mapping[str, object]) -> TaskListItem:
             "status": task["status"],
             "check": _fitted("check", task.get("check")),
             "note": _fitted("note", task.get("note")),
+            **_waiting(
+                task["status"],
+                _fitted("ask", task.get("ask")),
+                _fitted("waits_for", task.get("waits_for")),
+            ),
         }
     )
 
@@ -924,7 +953,8 @@ def _saved(result: ChatMessage | None) -> bool:
 # An item as ``render_item`` writes it.
 _ITEM_LINE = re.compile(
     r"^\d+\. \[(pending|in progress|done|blocked|dropped)\] (.+?)"
-    r"(?: \| check: (.+?))?(?: \| (?:note|reason): (.+))?$"
+    r"(?: \| check: (.+?))?(?: \| (?:note|reason): (.+?))?"
+    r"(?: \| ask: (.+?))?(?: \| waits for: (.+))?$"
 )
 
 
@@ -939,7 +969,7 @@ def _with_kept(
         found = _ITEM_LINE.match(line)
         if found is None or found.group(2) in texts:
             continue
-        status, content, check, note = found.groups()
+        status, content, check, note, ask, waits_for = found.groups()
         status = status.replace(" ", "_")
         items.append(
             TaskListItem.model_validate(
@@ -948,6 +978,8 @@ def _with_kept(
                     "status": status,
                     "check": check,
                     "note": note,
+                    "ask": ask,
+                    "waits_for": waits_for,
                     "kept_open": kept_open and status in OPEN_STATUSES,
                 }
             )

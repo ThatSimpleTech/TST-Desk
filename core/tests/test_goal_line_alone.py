@@ -352,9 +352,14 @@ def test_only_the_line_itself_is_that_answer(reply: str, alone: bool) -> None:
 
 PLANNED = "1. Write the page.\n2. Test it."
 BLOCKED = TaskListItem(content="Deploy", status="blocked", note="needs a login")
+FOR_THEM = (
+    "\nGoal: needs the user, <one sentence to the user, in their language: the question they "
+    "answer, or what they do>\n"
+    "Goal: waiting, <one sentence to the user: for what that comes without them, and until when>"
+)
 FORMS = (
-    "\nGoal: met\nGoal: not met, <what is still missing>\n"
-    "Goal: needs the user, <what only they can give, or what cannot be done and why>"
+    "\nGoal: met\nGoal: not met, <what the user does not have yet, in one plain sentence>"
+    f"{FOR_THEM}"
 )
 #: Every note that asks for a line, with what stands at its end: that line, and only that.
 ASKING = {
@@ -369,11 +374,11 @@ ASKING = {
     "not met beside an older step": (not_met_beside("the footer", [BLOCKED]), "\nGoal: met"),
     "needs the user": (
         ASK_USER_ONCE.format(what="a login"),
-        "\nGoal: needs the user, <what, and why>",
+        FOR_THEM,
     ),
     "beside an older step": (
         ask_user_once("a login", [BLOCKED]),
-        "\nGoal: met\nGoal: needs the user, <what, and why>",
+        f"\nGoal: met{FOR_THEM}",
     ),
     "the app's step": (
         sent_back_text([TaskListItem(content="the footer", status="pending", by_app=True)]),
@@ -397,9 +402,10 @@ def test_a_note_ends_with_the_line_it_asks_for(name: str) -> None:
     note, line = ASKING[name]
     assert note.endswith(line)
     head = note.removesuffix(line)
-    announced = r"(?:this line|these lines|these forms|First line of your next reply):$"
+    announced = r"(?:this line|these lines|these forms|goes below it\)):$"
     assert re.search(announced, head), head[-80:]
-    # Above it no other colon announces a line.
+    # Above it no other colon announces a line. "New reply:" is the line itself, in quotes.
+    head = head.replace('"New reply:"', "")
     assert not re.search(r"(?:line|lines|forms)[^.\n]*:.", head)
 
 
@@ -420,6 +426,6 @@ async def test_a_round_that_changed_something_says_so_above_the_line(tmp_path: P
     script = [*steps, _list(("Red title", "done")), _say(REPORT), _write(), CHECK, _say(fixed)]
     session, _ = await _run(tmp_path, [*script, CHECK, _say("Goal: met")])
     await _done(session)
-    assert "If you changed something since, say what" in _notes(session)[0]
+    assert "If you changed something since, or your last reply was wrong" in _notes(session)[0]
     assert _withdrawn(session) == ["Goal: met"]
     assert last_assistant_text(session.conversation) == fixed

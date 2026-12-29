@@ -15,7 +15,7 @@
 	// stay when the fold collapses (TD-5144).
 	import { tierLabel } from '../../chat-events';
 	import type { ChatMessage } from "../../chat-store";
-	import { MASKED_NOTE, standingText } from "../../chat-message";
+	import { CORRECTED, MASKED_NOTE, standingText } from "../../chat-message";
 	import { composing } from '../../ime';
 	import { readAloud } from "../../read-aloud.svelte.js";
 	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
@@ -182,7 +182,7 @@
 					{:else if part.kind === "goal"}
 						<TodoNoteRow goal={part.goal} />
 					{:else if part.kind === "moved"}
-						<p class="moved" data-part="message-moved" role="note">{part.line}</p>
+						<p class="moved" class:corrected={part.line === CORRECTED} data-part="message-moved" role="note">{part.line}</p>
 					{:else if part.kind === "resumed"}
 						<ResumedRow live={turnLive && !message.complete && i === lastResumed} />
 					{:else if part.kind === "steers"}
@@ -399,6 +399,10 @@
 	}
 	.moved {
 		color: var(--color-ink);
+	}
+
+	.moved.corrected {
+		margin-top: var(--space-4);
 	}
 
 	.row {

@@ -5054,7 +5054,8 @@ class TurnNeed(BaseModel):
     changes the ending by being named. ``changed`` names the files that changed after the
     last check that passed, when nothing else says why the job is ``unchecked``.
     ``unclear`` and the approved plan may also come with a turn that has none.
-    ``reason`` is the item's note, or how the check or the step fell short.
+    ``reason`` is the item's note, or what it asks the person for or waits for
+    (TD-5607), or how the check or the step fell short.
     """
 
     kind: Literal[
@@ -5427,7 +5428,9 @@ class TaskListItem(BaseModel):
     Both are ``None`` from a model or an older daemon that sent neither. ``by_app``
     marks an item the app added from the comparison with the goal, and ``kept_open`` one
     that the app opened again after the model had ticked it off, or kept when a later list
-    left it out; both until the model sends the item in a list of its own.
+    left it out; both until the model sends the item in a list of its own. Of a
+    ``blocked`` item ``ask`` says what the person must decide, give or do, and
+    ``waits_for`` what else it waits for, each as a sentence to them (TD-5607).
     """
 
     content: str = Field(min_length=1, max_length=200)
@@ -5441,6 +5444,12 @@ class TaskListItem(BaseModel):
     #: The app opened the item again after the model had ticked it off, or kept it when
     #: a later list left it out. Absent from an older daemon.
     kept_open: bool = False
+    #: What the person must decide, give or do for a blocked item (TD-5607), as a sentence
+    #: to them. Absent or null from an older daemon.
+    ask: str | None = Field(default=None, max_length=300)
+    #: What else a blocked item waits for, as a sentence to the person. Absent or null from
+    #: an older daemon.
+    waits_for: str | None = Field(default=None, max_length=300)
 
 
 class WorkGoal(BaseModel):
@@ -5465,7 +5474,9 @@ class WorkGoal(BaseModel):
 #: it: items, each with `content`, a `status` of `pending`, `in_progress`, `done`,
 #: `blocked` or `dropped`, an optional `check` (the real check for the item) and `note`
 #: (what was done or found; the reason for a blocked or dropped item) (TD-5122,
-#: TD-5459), and, until the model sends the item in a list of its own, `by_app` on one
+#: TD-5459), `ask` or `waits_for` on a blocked one (a sentence to the person: what they
+#: must decide, give or do, or what else it waits for; TD-5607), and, until the model sends
+#: the item in a list of its own, `by_app` on one
 #: the app added from the comparison with the goal and `kept_open` on one the app opened
 #: again after the model had ticked it off, or kept when a later list left it out,
 #: headed by an optional `goal` (`request`, `quality`, `check`: the user's request in

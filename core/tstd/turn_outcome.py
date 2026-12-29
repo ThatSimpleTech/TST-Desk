@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from .goal_end import NEVER_MADE, NO_ANSWER
+from .goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY
 from .protocol import TaskListItem, TurnComplete, TurnNeed, TurnOutcome
 from .unmerged import UNMERGED
 from .work_checks import named_files, shown_file
@@ -164,7 +164,7 @@ def _items(todo: TurnTodoLoop) -> list[TurnNeed]:
         return []
     items = todo.session.task_list
     blocked = [
-        TurnNeed(kind="blocked", text=item.content, reason=item.note)
+        TurnNeed(kind="blocked", text=item.content, reason=blocked_reason(item))
         for item in items
         if item.status == "blocked" and item.content not in todo.older
     ]
@@ -172,6 +172,15 @@ def _items(todo: TurnTodoLoop) -> list[TurnNeed]:
         *blocked,
         *(TurnNeed(kind="open", text=item.content, reason=item.note) for item in todo.own_open()),
     ]
+
+
+def blocked_reason(item: TaskListItem) -> str | None:
+    """What the ending says of a blocked step (TD-5607): the agent's sentence to the user, or
+    else its reason. What comes without them wakes nobody here, so they are to write then."""
+    if item.ask or not item.waits_for:
+        return item.ask or item.note
+    end = "" if item.waits_for[-1] in ".!?\u2026" else "."
+    return f"{item.waits_for}{end} {WRITE_WHEN_READY}"
 
 
 def _let_go(todo: TurnTodoLoop) -> list[TurnNeed]:
@@ -268,7 +277,7 @@ def _older(todo: TurnTodoLoop, steps: Iterable[TaskListItem]) -> list[TurnNeed]:
         TurnNeed(
             kind="blocked" if item.status == "blocked" else "open",
             text=item.content,
-            reason=item.note,
+            reason=blocked_reason(item) if item.status == "blocked" else item.note,
         )
         for item in steps
     ]

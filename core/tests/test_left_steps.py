@@ -16,7 +16,7 @@ import pytest
 from tests.chat_turns import GOAL, Chat, left_before, listed, met, named, say, shell, write
 from tests.test_ending_table import BUILD, project
 from tstd import task_list
-from tstd.goal_end import NEEDS_USER_NOTE, asks_for_the_rest
+from tstd.goal_end import FORMS, NEEDS_USER_NOTE, asks_for_the_rest
 from tstd.last_ending import LastEnding
 from tstd.mock import Script
 from tstd.protocol import SteerPoint, TaskListItem, TurnComplete, TurnNeed, UserTurn
@@ -548,7 +548,8 @@ async def test_the_question_names_what_waits_from_before(phone: Chat) -> None:
     asked = phone.asked()[-1]
     assert f'"{FOOTER}"; "{PHONE}" (blocked: you get it on Monday)' in asked
     assert "does not count for this answer" in asked
-    assert asked.endswith("\nGoal: met\nGoal: needs the user, <what, and why>")
+    first, _, needs_line, waits_line = FORMS.split("\n")
+    assert asked.endswith(f"\n{first}\n{needs_line}\n{waits_line}")
     assert _ended(ended) == ("checked", [], [OPEN, PHONE_WAITS])
     assert len(phone.steps()) == 2
 

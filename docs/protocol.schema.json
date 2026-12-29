@@ -8571,7 +8571,7 @@
    ]
   },
   "TurnNeed": {
-   "description": "One thing a finished turn leaves for the person to look at (TD-5521).\n\n`blocked` and `open` are items of the task list, `check` a check that still fails, and `goal` the goal the agent never wrote (TD-5524): each of the four makes it `needs_you`. `unsettled` alone makes it `unchecked`: a check that has not passed on the work as it is, because it failed and only another one passed after it, or gave no result (a pipe hid its exit code, or it was stopped). Once the review rounds are used up, a test, build, lint or type check that failed makes it `needs_you` by itself. `left` makes it `unchecked` at best: a step that is open only because a later list of the agent's left it out, or one from before the message that the message seems to name, when the agent has neither done it nor said that the goal is met, or the approved plan with no step on the list, or a file that a change which came back unrun was to write, when the turn made none. So does `unclear`: the job ended without a clear answer to whether its goal is met, and `text` is what the reply named as not done, or `reason` why no answer came. `short` is a step that stayed done though by the agent's own answer it fell short. `dropped` is a step the agent took off the job in this turn. Neither changes the ending by being named. `changed` names the files that changed after the last check that passed, when nothing else says why the job is `unchecked`. `unclear` and the approved plan may also come with a turn that has none. `reason` is the item's note, or how the check or the step fell short.",
+   "description": "One thing a finished turn leaves for the person to look at (TD-5521).\n\n`blocked` and `open` are items of the task list, `check` a check that still fails, and `goal` the goal the agent never wrote (TD-5524): each of the four makes it `needs_you`. `unsettled` alone makes it `unchecked`: a check that has not passed on the work as it is, because it failed and only another one passed after it, or gave no result (a pipe hid its exit code, or it was stopped). Once the review rounds are used up, a test, build, lint or type check that failed makes it `needs_you` by itself. `left` makes it `unchecked` at best: a step that is open only because a later list of the agent's left it out, or one from before the message that the message seems to name, when the agent has neither done it nor said that the goal is met, or the approved plan with no step on the list, or a file that a change which came back unrun was to write, when the turn made none. So does `unclear`: the job ended without a clear answer to whether its goal is met, and `text` is what the reply named as not done, or `reason` why no answer came. `short` is a step that stayed done though by the agent's own answer it fell short. `dropped` is a step the agent took off the job in this turn. Neither changes the ending by being named. `changed` names the files that changed after the last check that passed, when nothing else says why the job is `unchecked`. `unclear` and the approved plan may also come with a turn that has none. `reason` is the item's note, or what it asks the person for or waits for (TD-5607), or how the check or the step fell short.",
    "type": "object",
    "properties": {
     "kind": {
@@ -9160,7 +9160,7 @@
    ]
   },
   "TaskListItem": {
-   "description": "One item on the native loop's task list (TD-5122).\n\n`check` names the real check for the item (TD-5459): the tests, the launch, the screenshots or the run that shows it works. `note` says what was done or found; for a `blocked` or `dropped` item it is the reason. Both are `null` from a model or an older daemon that sent neither. `by_app` marks an item the app added from the comparison with the goal, and `kept_open` one that the app opened again after the model had ticked it off, or kept when a later list left it out; both until the model sends the item in a list of its own.",
+   "description": "One item on the native loop's task list (TD-5122).\n\n`check` names the real check for the item (TD-5459): the tests, the launch, the screenshots or the run that shows it works. `note` says what was done or found; for a `blocked` or `dropped` item it is the reason. Both are `null` from a model or an older daemon that sent neither. `by_app` marks an item the app added from the comparison with the goal, and `kept_open` one that the app opened again after the model had ticked it off, or kept when a later list left it out; both until the model sends the item in a list of its own. Of a `blocked` item `ask` says what the person must decide, give or do, and `waits_for` what else it waits for, each as a sentence to them (TD-5607).",
    "type": "object",
    "properties": {
     "content": {
@@ -9207,6 +9207,32 @@
      "description": "The app opened the item again after the model had ticked it off, or kept it when a later list left it out. Absent from an older daemon.",
      "default": false,
      "type": "boolean"
+    },
+    "ask": {
+     "description": "What the person must decide, give or do for a blocked item (TD-5607), as a sentence to them. Absent or null from an older daemon.",
+     "anyOf": [
+      {
+       "maxLength": 300,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "waits_for": {
+     "description": "What else a blocked item waits for, as a sentence to the person. Absent or null from an older daemon.",
+     "anyOf": [
+      {
+       "maxLength": 300,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
