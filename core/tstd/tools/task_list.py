@@ -133,8 +133,8 @@ def task_list_description(mode: str, review: str) -> str:
 #: The same words in every mode (TD-5597): a rule holds whatever the to-do loop does.
 _RULES = (
     'What the user says holds for the whole chat ("never touch the css folder"), each copied '
-    "word for word from their message. The app keeps them at the end of every request. Send "
-    "only new ones; without tasks the list stays as it is."
+    "word for word from their message. Send only new ones: the app keeps them. Without tasks "
+    "the list stays as it is."
 )
 _LIFTED = "Rules the user has taken back, as they stand in the rules."
 
@@ -144,7 +144,7 @@ def _parameters(*, by_number: bool) -> dict[str, Any]:
     ``loop.enforcement`` has it send the whole list each time."""
     part = {"type": "string", "minLength": 1, "maxLength": GOAL_PART_MAX_CHARS}
     waiting = {
-        name: {"type": "string", "description": "Only of a blocked item; up to 300 characters."}
+        name: {"type": "string", "description": "Of a blocked item, up to 300 characters."}
         for name in ("ask", "waits_for")
     }
     number = {
