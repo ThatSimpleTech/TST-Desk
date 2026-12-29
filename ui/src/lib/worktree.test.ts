@@ -133,7 +133,7 @@ describe("the wire", () => {
 		// The list is the truth: a worktree change asks for it again.
 		expect(mocks.sent).toEqual([{ type: "list_sessions" }]);
 		expect((fixtures.worktree_state_closed as WorktreeState).worktree).toBeNull();
-		expect(fixtures.close_worktree).toEqual({ type: "close_worktree", session_id: "sess-1", action: null, files: null });
+		expect(fixtures.close_worktree).toEqual({ type: "close_worktree", session_id: "sess-1", action: null, files: null, skip_check: false });
 		expect(fixtures.close_worktree_merge.action).toBe("merge");
 	});
 
@@ -301,6 +301,54 @@ describe("the rail row", () => {
 		expect(document.querySelector(".refusal")?.textContent).toBe(said);
 		expect(button("Merge back").disabled).toBe(false);
 		expect(document.body.textContent).toContain("notes/keys.txt");
+	});
+
+	it("offers to merge without a check that lacks something in the worktree, and only then (TD-5608)", async () => {
+		await mountRow();
+		const refuse = (message: string, more = {}) =>
+			emit({ type: "error", seq: 1, session_id: "sess-1", code: "worktree_failed", message, ...more } as DaemonEventUnion);
+		sessions.closeWorktreeFor = "sess-1";
+		emit({
+			type: "error",
+			seq: 1,
+			session_id: "sess-1",
+			code: "worktree_has_changes",
+			message: "The worktree on tst/wt/1a2b3c4d has 2 changed files. Keep it, merge it back, or remove it.",
+			files: ["src/app.ts", "notes/keys.txt"],
+		} as DaemonEventUnion);
+		await tick();
+		expect(hasButton("Merge without the check")).toBe(false);
+		document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click();
+		button("Merge back").click();
+		// The files were looked at and refused: no way around it here.
+		refuse("The repository's own check (pre-commit) refused the files:\nsrc/app.ts: a key in it");
+		await tick();
+		expect(hasButton("Merge without the check")).toBe(false);
+
+		button("Merge back").click();
+		const lacks = "The repository's own check (pre-commit) refused the files:\nsh: 1: eslint: not found\nIt seems to need something this copy does not have.";
+		refuse(lacks, { check_lacks: true });
+		await tick();
+		expect(document.querySelector(".refusal")?.textContent).toBe(lacks);
+		// Beside the refusal, and nothing presses it by itself.
+		expect(document.querySelector(".refusal")?.nextElementSibling?.contains(button("Merge without the check"))).toBe(true);
+		expect(document.activeElement).not.toBe(button("Merge without the check"));
+		expect(mocks.sent.some((m) => "skip_check" in (m as object))).toBe(false);
+
+		button("Merge without the check").click();
+		await tick();
+		expect(mocks.sent.at(-1)).toEqual({
+			type: "close_worktree",
+			session_id: "sess-1",
+			action: "merge",
+			files: ["src/app.ts"],
+			skip_check: true,
+		});
+		// Pressed once, it is gone while the merge runs, and with another refusal.
+		expect(hasButton("Merge without the check")).toBe(false);
+		refuse("tst/wt/1a2b3c4d would conflict with the main checkout.");
+		await tick();
+		expect(hasButton("Merge without the check")).toBe(false);
 	});
 
 	it("says so when the connection goes before the answer comes, and can be asked again (TD-5605)", async () => {

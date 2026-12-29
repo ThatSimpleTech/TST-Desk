@@ -170,8 +170,10 @@ export function requestCloseWorktree(sessionId: string): boolean {
 }
 
 /** The user's choice for a worktree with changes. Merge back names the ticked
- *  files, so nothing that came after the list was shown goes along (TD-5581). */
-export function closeWorktree(action: "keep" | "merge" | "remove"): boolean {
+ *  files, so nothing that came after the list was shown goes along (TD-5581).
+ *  *unchecked* merges without the project's own check, after it refused for
+ *  want of something the worktree lacks (TD-5608). */
+export function closeWorktree(action: "keep" | "merge" | "remove", unchecked = false): boolean {
 	const sessionId = sessions.closeWorktreeFor;
 	if (sessionId === null) return false;
 	sessions.refusal = null;
@@ -182,6 +184,7 @@ export function closeWorktree(action: "keep" | "merge" | "remove"): boolean {
 		session_id: sessionId,
 		action,
 		...(listed.length > 0 ? { files: listed.filter((f) => f.take).map((f) => f.name) } : {}),
+		...(unchecked ? { skip_check: true } : {}),
 	});
 	sessions.worktreeMerging = sent;
 	return sent;

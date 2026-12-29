@@ -1905,8 +1905,10 @@ class RenameSession(ClientMessage):
 #: worktree is removed whatever `action` says; with no `action`, one with changes is
 #: refused with `worktree_has_changes`, whose message names what it holds a line each
 #: (TD-5532), so the window can ask. The session then works in the folder it was opened
-#: on. Refused mid-turn (`session_busy`) and while setup runs (`worktree_busy`). Acked
-#: with `session_list`. Not a machine-peer verb.
+#: on. Refused mid-turn (`session_busy`) and while setup runs (`worktree_busy`). A
+#: `worktree_failed` with `check_lacks` is a merge the repository's own check refused,
+#: seemingly for want of something the copy lacks; `skip_check` merges without that check
+#: (TD-5608). Acked with `session_list`. Not a machine-peer verb.
 class CloseWorktree(ClientMessage):
     """Close a session's git worktree (TD-5126).
 
@@ -1923,12 +1925,17 @@ class CloseWorktree(ClientMessage):
     ``files`` goes with ``merge``: of the refusal's ``files``, those to
     commit (TD-5581). The others stay in the worktree's folder, which is then
     kept. None, as older windows send, commits all of them.
+
+    ``skip_check`` goes with ``merge`` too: the repository's own check before a
+    commit is not run (TD-5608). It is the person's button beside a refusal that
+    carries ``check_lacks``; nothing in the daemon sets it.
     """
 
     type: Literal["close_worktree"] = "close_worktree"
     session_id: str
     action: Literal["keep", "merge", "remove"] | None = None
     files: list[str] | None = None
+    skip_check: bool = False
 
 
 #: @guide Ask for the onboarding state: key presence, presets, active preset.
@@ -3625,7 +3632,8 @@ class PairOk(BaseModel):
 
 
 #: @reply
-#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields, files
+#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields, files,
+#: check_lacks
 class ErrorReply(BaseModel):
     """An ``error`` sent straight to one client, such as a refused message or handshake.
 
@@ -3647,6 +3655,7 @@ class ErrorReply(BaseModel):
     message_id: str | None = None
     fields: dict[str, str] | None = None
     files: list[str] | None = None
+    check_lacks: bool | None = None
 
 
 #: @guide A session state transition, with an optional reason. Additive `engine`
@@ -8300,6 +8309,10 @@ class Error(DaemonEvent):
     #: TD-5581: with ``worktree_has_changes``, the files that are in no commit,
     #: which Merge back would commit. Absent from older daemons.
     files: list[str] | None = None
+    #: TD-5608: with ``worktree_failed``, whether the repository's own check
+    #: refused the merge and seems to need something the worktree's copy does not
+    #: have. The window then offers to merge without it. Absent otherwise.
+    check_lacks: bool | None = None
 
 
 #: @always mime
@@ -9928,6 +9941,7 @@ def build_error(
     comment_ids: list[str] | None = None,
     fields: dict[str, str] | None = None,
     files: list[str] | None = None,
+    check_lacks: bool | None = None,
 ) -> str:
     """Build a typed error message.
 
@@ -9942,8 +9956,9 @@ def build_error(
     ``comment_ids`` (TD-5132) the line comments a refused send carried.
     ``fields`` (TD-5537) gives the reason for each field of a refused form,
     and ``files`` (TD-5581) the uncommitted files of a worktree.
+    ``check_lacks`` (TD-5608) says that a merge may go without the check.
     """
-    payload: dict[str, str | list[str] | dict[str, str]] = {
+    payload: dict[str, str | bool | list[str] | dict[str, str]] = {
         "type": "error",
         "code": code,
         "message": redact_secrets(message),
@@ -9962,6 +9977,8 @@ def build_error(
         payload["fields"] = {name: redact_secrets(why) for name, why in fields.items()}
     if files is not None:
         payload["files"] = [redact_secrets(name) for name in files]
+    if check_lacks is not None:
+        payload["check_lacks"] = check_lacks
     return json.dumps(payload)
 
 

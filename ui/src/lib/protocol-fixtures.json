@@ -641,13 +641,24 @@
     "type": "close_worktree",
     "session_id": "sess-1",
     "action": null,
-    "files": null
+    "files": null,
+    "skip_check": false
   },
   "close_worktree_merge": {
     "type": "close_worktree",
     "session_id": "sess-1",
     "action": "merge",
-    "files": null
+    "files": null,
+    "skip_check": false
+  },
+  "close_worktree_unchecked": {
+    "type": "close_worktree",
+    "session_id": "sess-1",
+    "action": "merge",
+    "files": [
+      "src/app.ts"
+    ],
+    "skip_check": true
   },
   "get_setup_state": {
     "type": "get_setup_state"
@@ -2221,7 +2232,8 @@
     "comment_ids": null,
     "message_id": null,
     "fields": null,
-    "files": null
+    "files": null,
+    "check_lacks": null
   },
   "error_with_session": {
     "type": "error",
@@ -2235,7 +2247,8 @@
     "comment_ids": null,
     "message_id": null,
     "fields": null,
-    "files": null
+    "files": null,
+    "check_lacks": null
   },
   "error_message_id": {
     "type": "error",
@@ -2249,7 +2262,8 @@
     "comment_ids": null,
     "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
     "fields": null,
-    "files": null
+    "files": null,
+    "check_lacks": null
   },
   "shell_output": {
     "type": "shell_output",

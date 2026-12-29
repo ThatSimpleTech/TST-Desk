@@ -430,6 +430,7 @@ export const CLOSE_WORKTREE_HINTS = {
 	keep: "Leave the worktree folder and its branch on disk.",
 	merge: "Commit its changes on the branch and merge the branch into the main checkout.",
 	remove: "Delete the worktree and its branch, changes included.",
+	unchecked: "Merge back now. The project's own check does not look at these files.",
 } as const;
 
 function allRowActions(archived: boolean, starred: boolean): RailRowAction[] {

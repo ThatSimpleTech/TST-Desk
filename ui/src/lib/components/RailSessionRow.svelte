@@ -319,6 +319,17 @@
 
 	{#if sessions.refusal !== null && (confirming || moving || menuOpen || closingTree)}
 		<p class="refusal" data-part="rail-row-refusal error" role="status">{sessions.refusal}</p>
+		{#if closingTree && sessions.refusal === sessions.refusalWithoutCheck}
+			<!-- TD-5608: a worktree has none of what git ignores, node_modules for one,
+			     so a check that needs it refuses whatever the files are like. -->
+			<div class="commit" data-part="rail-row-commit">
+				<div class="commit-btns" data-part="rail-row-btns actions">
+					<button class="btn" data-part="rail-row-button button" type="button" title={CLOSE_WORKTREE_HINTS.unchecked} onclick={() => closeWorktree('merge', true)}>
+						Merge without the check
+					</button>
+				</div>
+			</div>
+		{/if}
 	{/if}
 </div>
 
