@@ -2,8 +2,9 @@
 
 When the first review round starts, the window can say that a first version is ready, and name
 it. A job may have changed a hundred files by then. The result is what the goal or the list
-names among them, three at most, or else the last page, document, picture, sound or film that
-changed. Source code counts only when it is named: opened, it shows nobody how the work is.
+names among them, three at most; or else what the reply on the screen names
+(:mod:`tstd.reply_names`); or else the last page, document, picture, sound or film that changed.
+Source code counts only when it is named: opened, it shows nobody how the work is.
 
 Only files that the job itself changed count, so what the person gave as a source is no result.
 """
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from .late import late_re as re
 from .protocol import DaemonEvent, TaskListItem, TodoLoop, UserTurn, WorkGoal
+from .reply_names import named_in_reply
 from .restore_diff import is_name_only
 
 #: So many files one result names.
@@ -48,24 +50,47 @@ def result_files(
     steps: Sequence[TaskListItem],
     *,
     ignored: Callable[[Sequence[str]], Collection[str]],
+    reply: str = "",
 ) -> list[str]:
     """The files that are the job's result, the one to open first at the front.
 
     *changed* are the files the job changed, as paths in *folder*, or whole ones for those
-    outside it; *ignored* says which of them git is told to ignore. Reads the disk: only a file
-    that is there and holds something is a result.
+    outside it; *ignored* says which of them git is told to ignore; *reply* is what the job said
+    to the person (:func:`said_in`). Reads the disk: only a file that is there and holds something
+    is a result.
     """
     times = {path: at for path in {*changed} if (at := _changed_at(path, folder)) is not None}
     words = " ".join(part for step in steps for part in (step.content, step.check or ""))
     if goal is not None:
         words = f"{goal.request} {goal.quality} {goal.check} {words}"
-    said = named_in(words, list(times))
+    said = named_in(words, list(times)) or named_in_reply(reply, list(times), folder)
     if said:
         shown = [path for path in said if _rank(path) < 2]
         return sorted(shown or said, key=lambda path: _order(path, times))[:MOST]
     others = [path for path in times if _rank(path) < 2]
     others = sorted(set(others).difference(ignored(others)), key=lambda path: _order(path, times))
     return others[:1]
+
+
+def said_in(events: Iterable[DaemonEvent]) -> str:
+    """The reply that a person has on the screen of the turn in *events*, without what the agent
+    told only the app, and with a corrected reply in the place of the wrong one."""
+    from .turn_report import TurnReport  # its imports lead to the loop, which imports this
+
+    report = TurnReport()
+    for event in events:
+        report.take(event)
+    return report.text()
+
+
+def by_person(event: DaemonEvent) -> bool:
+    """Whether *event* is a message with which a person began a turn. The app begins one when a
+    command in the background has ended (``from_app``, TD-5602): that goes on with the job."""
+    return (
+        isinstance(event, UserTurn)
+        and event.steer is None
+        and not getattr(event, "from_app", False)
+    )
 
 
 def place_in(file: Path, folder: Path) -> str:
@@ -127,7 +152,7 @@ def told_before(events: Iterable[DaemonEvent], goal: WorkGoal | None, *, goes_on
     told: str | None = None
     here = earlier = False
     for event in events:
-        if isinstance(event, UserTurn) and event.steer is None:
+        if by_person(event):
             earlier, here = earlier or here, False
         elif isinstance(event, TodoLoop):
             request = event.goal.request if event.goal is not None else request

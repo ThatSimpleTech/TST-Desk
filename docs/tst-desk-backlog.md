@@ -19280,8 +19280,9 @@ agent could also write itself a smaller goal and meet that one.
       the turn ends, and when the chat is opened again after a crash
 - [x] In a review the goal stays: what the agent sends adds to how it is checked. Once the person has written
       something, the goal can become another one
-- [x] When the first review round begins, the event names up to three files that hold the first version, once a job.
-      The window's side is TD-5601
+- [x] When the first review round begins, the event names up to three files that hold the first version, once a job:
+      what the goal or the list names, else what the reply names, else the page or document that changed last. The
+      window's side is TD-5601
 - [x] The last words name what was made up or assumed, also where nobody asked
 - [x] Nothing is sent, paid or imported again only to check it: whole jobs with letters still send each once
 - [x] Whole jobs: the older file comes back, a check is added, the person changes the goal

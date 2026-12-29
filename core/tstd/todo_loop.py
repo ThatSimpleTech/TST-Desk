@@ -182,10 +182,9 @@ from .protocol import (
     TaskListItem,
     TodoLoop,
     TodoLoopKind,
-    UserTurn,
 )
 from .provider import ChatMessage, ToolDefinition, content_as_text
-from .result_files import place_in, result_files, told_before
+from .result_files import by_person, place_in, result_files, said_in, told_before
 from .task_list import (
     ITEM_MAX_CHARS,
     LIST_MAX_ITEMS,
@@ -1998,7 +1997,7 @@ class TurnTodoLoop:
         in a job, whatever message or restart goes on with it."""
         session, root = self.session, self._root()
         events, goal = branch_events(session.event_log.all_events), session.work_goal
-        turns = [e.seq for e in events if isinstance(e, UserTurn) and e.steer is None]
+        turns = [event.seq for event in events if by_person(event)]
         goes_on = self.goes_on or self.told_on or self._same_list
         if root is None or not turns or told_before(events, goal, goes_on=goes_on):
             return []
@@ -2009,7 +2008,8 @@ class TurnTodoLoop:
 
         def pick() -> list[str]:
             files = [*changed, *(place_in(file, root) for file in edited)]
-            return result_files(files, root, goal, steps, ignored=ignored)
+            reply = said_in(event for event in events if event.seq > turns[-1])
+            return result_files(files, root, goal, steps, ignored=ignored, reply=reply)
 
         return await asyncio.to_thread(pick)
 

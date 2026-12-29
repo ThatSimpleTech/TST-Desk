@@ -25771,6 +25771,11 @@ Left as it was:
   600 characters. This is the app's own choice and no rule of the owner's. The person's word is above it: anything they
   wrote since the goal was set, also an answer to a question, lets the agent write another one.
 - The first version is named when the first round begins, not at the end: that is when a person can already open it. Up
-  to three files, those that the goal or the list names, else the one a person would open. Source code counts only when
-  it is named.
+  to three files: those that the goal or the list names, else those that the reply on the screen names, else the one a
+  person would open. Source code counts only when it is named.
+- A name in the reply counts only when it means exactly one file that the job made or changed. A name in a code block, in
+  a longer command or in a longer name doesn't count. Other option: take the likeliest of several. A wrong file under
+  "Open" is worse than the last one changed.
+- A turn that the app began, because a command in the background ended, goes on with the job of the person's message: it
+  names no first version again, and its words are not the person's.
 - `review: basic` stays as it was, so that the two can be compared.

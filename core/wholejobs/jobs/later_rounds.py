@@ -73,6 +73,25 @@ async def the_older_file_comes_back(j: Job) -> None:
     lacks(window.answer(), "Goal:", "the answer")
 
 
+@job("The first version that is named is the file that the agent names to the person.")
+async def the_file_the_agent_names(j: Job) -> None:
+    name = "tea cards.html"
+    j.put("look.sh", "grep '<h1>' *.html\n")
+    j.model.will(
+        _steps("in_progress"),
+        call("fs_write", path=name, content=GOOD),
+        call("fs_write", path="notes.md", content="Twelve teas.\n"),
+        call("shell", command=LOOK),
+        _steps(),
+        say(f"Yes, notes.md has them all.\n\nThe cards are in `{name}`.", asked="You marked"),
+        call("shell", command=LOOK, asked="Review round 1"),
+        say("Goal: met"),
+    )
+    window = await j.open_chat()
+    await window.say("Make cards for the teas in my tea room.", approving=True)
+    equal([m["result"] for m in _loop(window, "review_started")], [[name]], "what is ready")
+
+
 @job("In a review the agent adds a check to its goal, and the goal stays what the person asked.")
 async def a_review_adds_a_check(j: Job) -> None:
     less = {"request": "Write a page", "quality": "It opens", "check": "Look at it on a phone"}
