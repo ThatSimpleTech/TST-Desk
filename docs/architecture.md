@@ -365,8 +365,10 @@ to the computer's own windows, so the device list is live.
 **Alerts on the phone (TD-5599).** With "Alerts from this computer" on, the Android app holds a second WebSocket to the
 daemon, from a process of its own and without the page. Its `hello` names the feature `alerts`; without `alerts: true`
 in the `hello_ack` the app hangs up. On it the daemon sends `alerts`, `alert` and `alert_over`, and the app sends
-`alert_seen`, `approve` and `deny`. A press is sent only after the line has answered a ping, and a line that is given
-up is closed with `SO_LINGER` 0, so a press never arrives later than the phone said. No push service is involved.
+`alert_seen`, `approve` and `deny`. The first `hello` after switching on also names `alerts_begin`: endings from before
+then are not news. A press is sent only after the line has answered a ping, and a line that is given up is closed with
+`SO_LINGER` 0, so a press never arrives later than the phone said. An `error` with `no_pending_approval` or
+`session_not_found` ends a press that came too late. No push service is involved.
 [android/README.md](../android/README.md) has the person's side.
 
 On a viewport narrower than 640px the same `AppShell` hides the session rail
