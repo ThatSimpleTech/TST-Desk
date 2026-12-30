@@ -949,6 +949,10 @@ def test_an_older_step_changes_no_ending_and_is_on_no_card() -> None:
         "Yes, proceed",
         "yes, continue",
         "finish it",
+        # What the button of the card "Waiting" sends (TD-5602).
+        "It's finished. Continue.",
+        "It\u2019s finished, go on",
+        "it is finished. please continue with the next step",
     ],
 )
 def test_a_whole_message_that_says_to_go_on(message: str) -> None:
@@ -975,6 +979,10 @@ def test_a_whole_message_that_says_to_go_on(message: str) -> None:
         "Continue, but make the footer blue.",
         "Why did you stop? Keep going.",
         "continue the story about the dog",
+        "It's finished.",
+        "Is it finished? Continue.",
+        "The letter says it's finished. Continue.",
+        "It's finished. Continue with a blue footer.",
     ],
 )
 def test_any_other_message_does_not(message: str) -> None:

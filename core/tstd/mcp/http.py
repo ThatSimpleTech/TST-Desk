@@ -45,6 +45,7 @@ log = get_logger("tstd.mcp.http")
 
 #: Seconds between attempts to reopen a notification stream that dropped.
 LISTEN_RETRY_SECONDS = 2.0
+LISTENED_TO = "notifications/subscriptions/acknowledged"
 
 
 class HttpMcpClient:
@@ -113,11 +114,14 @@ class HttpMcpClient:
             # TD-5424: a hosted server takes network.proxy unless it says
             # use_proxy: false; a loopback one never does.
             from ..net import is_loopback_url
+            from ..steady_connect import steady
 
             proxied = self._use_proxy and not is_loopback_url(self._url)
-            self._http = httpx.AsyncClient(
-                timeout=self._timeout + 5.0,
-                transport=None if proxied else httpx.AsyncHTTPTransport(),
+            self._http = steady(
+                httpx.AsyncClient(
+                    timeout=self._timeout + 5.0,
+                    transport=None if proxied else httpx.AsyncHTTPTransport(),
+                )
             )
 
     async def start(self) -> None:
@@ -397,7 +401,13 @@ class HttpMcpClient:
             with contextlib.suppress(McpError):
                 await self._post(reply_to_server_request(message), 5.0)
             return
-        if is_tools_changed(message) and self.on_tools_changed is not None:
+        # The answer to ``subscriptions/listen`` counts too: what changed before it was
+        # announced to nobody (TD-5602). A legacy server says it with the open stream.
+        if is_tools_changed(message) or message["method"] == LISTENED_TO:
+            self._ask_again()
+
+    def _ask_again(self) -> None:
+        if self.on_tools_changed is not None:
             self.on_tools_changed()
 
     # ── change notifications ────────────────────────────────────────────
@@ -418,6 +428,7 @@ class HttpMcpClient:
                     kind = response.headers.get("content-type", "")
                     if response.status_code >= 400 or not kind.startswith("text/event-stream"):
                         return  # 405 or not a stream: this server offers none
+                    self._ask_again()
                     async for event in httpx_sse.EventSource(response).aiter_sse():
                         message = parse_message(event.data)
                         if message is not None:

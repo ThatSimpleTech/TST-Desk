@@ -42,6 +42,8 @@ log = get_logger(__name__)
 MAX_RUNNING_JOBS = 8
 #: The tools that read how a job ended.
 JOB_READERS = frozenset({"shell_job_output", "wait_for"})
+#: What a read has between how the job stands and what it printed.
+NEW_OUTPUT = "── new output ──"
 #: Finished jobs kept in the list (and the event) beside the running ones.
 MAX_FINISHED_JOBS = 16
 #: Output a job keeps in memory that nothing has read yet; older text is only
@@ -120,6 +122,11 @@ class JobOutput:
         """The last lines of all it printed, read or not."""
         return "\n".join(self._text.rstrip()[-chars:].splitlines()[-lines:])
 
+    @property
+    def held(self) -> str:
+        """All that is still held, read or not."""
+        return self._text
+
     def mark_read(self) -> None:
         self._cursor = self.end
         self._streams.clear()
@@ -194,6 +201,18 @@ class ShellJob:
             ended_at=self.ended_at,
             awaited=self.awaited,
         )
+
+    @property
+    def how(self) -> str:
+        """How it stands, as the first line of a read says it."""
+        if self.status == "exited":
+            return f"{self.job_id}: exited with code {self.exit_code}"
+        return f"{self.job_id}: {self.status}"
+
+    def as_read(self) -> str:
+        """What a read of all it printed would show. Nothing counts as read by this."""
+        printed = self.output.held or "(none)"
+        return "\n".join([self.how, *self.said.splitlines(), NEW_OUTPUT, printed])
 
     def _end(self, status: ShellJobStatus, exit_code: int | None) -> None:
         self.status = status

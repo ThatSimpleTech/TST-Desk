@@ -4,10 +4,10 @@
 	// has the rest: the tasks, a check that failed, what an earlier job left.
 	// Below it stand the file with the result and how many changed (TD-5601).
 	// Where nothing wakes the agent for what it waits for, there is a button. It
-	// sends "Continue", which the engine reads as a go-ahead for the steps that wait.
+	// says for the person that it is finished, a go-ahead for the steps that wait.
 	import type { TurnEnding } from '../../chat-message';
 	import { canSend } from '../../chat-store';
-	import { chat, continueTurn } from '../../chat-store.svelte.js';
+	import { chat, sayFinished } from '../../chat-store.svelte.js';
 	import { ws } from '../../connection-status.svelte.js';
 	import { filesChanged } from '../../job-result';
 	import { showChanges } from '../../job-result-store.svelte.js';
@@ -49,7 +49,7 @@
 			<button type="button" class="more" data-part="turn-ending-more" onclick={() => showChanges(left)}>{filesChanged(left.changed)}</button>
 		{/if}
 		{#if card.state === 'waiting' && newest && !goesOnByItself(card, shellJobsFor(chat.sessionId))}
-			<button type="button" class="go" data-part="turn-ending-go button" disabled={!sendable} onclick={continueTurn}>It's finished, go on</button>
+			<button type="button" class="go" data-part="turn-ending-go button" disabled={!sendable} onclick={sayFinished}>It's finished, go on</button>
 		{/if}
 	</div>
 {/if}

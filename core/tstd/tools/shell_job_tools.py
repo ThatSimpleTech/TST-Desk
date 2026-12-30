@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ..full_output import FullOutput
-from ..shell_jobs import READ_MAX_CHARS, JobOutput, ShellJob
+from ..shell_jobs import NEW_OUTPUT, READ_MAX_CHARS, JobOutput, ShellJob
 from ..turn_wait import LOST
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal, call_result_chars
@@ -95,19 +95,13 @@ def job_of(owner: Session, job_id: str) -> ShellJob:
     return job
 
 
-def _status_line(job: ShellJob) -> str:
-    if job.status == "exited":
-        return f"{job.job_id}: exited with code {job.exit_code}"
-    return f"{job.job_id}: {job.status}"
-
-
 async def read_text(job: ShellJob) -> str:
     """How *job* stands, and what it printed that the agent has not read."""
     if job.status != "running":
         job.untold = False
     if job.status == "lost" and job.full is None:
-        return f"{_status_line(job)}\n{LOST}"
-    lines = [_status_line(job), *job.said.splitlines(), "── new output ──"]
+        return f"{job.how}\n{LOST}"
+    lines = [job.how, *job.said.splitlines(), NEW_OUTPUT]
     cap = call_result_chars() or READ_MAX_CHARS
     room = min(READ_MAX_CHARS, cap - sum(len(line) + 1 for line in lines))
     if (job.output.dropped or job.output.unread > room) and job.full is not None:
@@ -159,7 +153,7 @@ async def shell_job_output(
             return "No background jobs in this session."
         for job in jobs:
             job.untold = False
-        return "\n".join(f"{_status_line(j)} — {j.command}" for j in jobs)
+        return "\n".join(f"{j.how} — {j.command}" for j in jobs)
     job = job_of(owner, job_id)
     wait = max(0, min(int(wait_secs), MAX_WAIT_SECS))
     if wait:

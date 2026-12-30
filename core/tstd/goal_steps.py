@@ -47,8 +47,8 @@ to name the check run or what falls short, and takes "yes" only when a
 check (:class:`~tstd.step_checks.StepChecks`: a command off the read-only
 list, a browser or desktop tool, or a look at what was edited) ran after
 the last edit. A command that exited non-zero is no such check, nor is one
-still running as a background job until ``shell_job_output`` shows it ended
-with 0 (TD-5502): the item reopens with the exit code in its note, and no
+still running as a background job until it has ended with 0 (TD-5502), whoever
+reads that (TD-5602): the item reopens with the exit code in its note, and no
 look answers that. It does end the wait after a not sure, so the model can
 fix what the check found. A look is a check here because for many steps it
 is the only one: an archive, a copy, a new name. One that shows nothing of
@@ -1184,7 +1184,7 @@ class TurnGoalSteps:
         self._carried -= set(names)
         # TD-5481: per item, a yes needs a check run after the last edit,
         # and one that passed (TD-5502).
-        self._checks.late_looks()
+        self._checks.track([], self._root())  # what has ended since
         unchecked = answer == "closer" and not self.per_change and self.unchecked
         unchecked, self._looked_at = unchecked and not self._looked_at, False
         shortfall = self.shortfall if unchecked else None

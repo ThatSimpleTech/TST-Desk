@@ -250,6 +250,7 @@ from .work_checks import (
     is_change,
     is_check,
     plainly_checks,
+    read_of,
     shown_command,
     shows_the_work,
     took_effect,
@@ -1427,6 +1428,10 @@ class TurnTodoLoop:
             self.round_calls += len(calls)
             return
         checks = self._shell_checks
+        read = {arguments.get("job_id") for name, arguments in calls if name in JOB_READERS}
+        ended = [read_of(job) for job in checks.ended(root) if job.job_id not in read]
+        calls = [*((name, arguments) for name, arguments, _ in ended), *calls]
+        results = [*(result for *_, result in ended), *results]
         counted = False
         for (name, arguments), result in zip(calls, results, strict=True):
             polled = checks.reads(name, arguments)
@@ -1462,6 +1467,14 @@ class TurnTodoLoop:
             self.round_calls = 0
             self.round_shortfall = checks_left_text(self.work.left)
 
+    def take_ends(self) -> None:
+        """Take in the checks that ended in the background and that nobody read: how they
+        ended is known all the same (TD-5602)."""
+        root = self._root()
+        self.work.track([], root)
+        if self.review_round:
+            self._count_checks([], [], root)
+
     def _told(self, line: CheckLine, code: int) -> tuple[int | None, str]:
         """The exit code as the checks of *line* have it: 0 when they passed, None
         with the reason when it does not say."""
@@ -1489,6 +1502,7 @@ class TurnTodoLoop:
 
         *response_id* is the reply's, to withdraw one that only answers the app.
         """
+        self.take_ends()
         self.work.set_gone_aside()
         self.session.quiet_round_open = False
         if not self.active() or self.mode == "remind":

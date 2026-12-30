@@ -25620,8 +25620,8 @@ Room:
   "Go on now", as on a wait that runs, sounded as if the work went on by itself later. "Write to me when it is
   finished." is left for an agent that named nothing. If the person stops the command that would have woken the chat,
   the button is there too.
-- The button sends "Continue", as before. That is true in the chat, and the engine reads it as a go-ahead for the
-  steps that wait. It doesn't know "It's finished, go on" as one.
+- The button sends "It's finished. Continue.", so that the chat shows what the person said and the agent hears it. The
+  engine reads it as a go-ahead for the steps that wait, as it does the "Continue" of an older phone.
 - A turn that ends "Waiting" and that a command will wake rings nowhere: not in the window, not on the phone, not by
   Slack, ntfy, Discord, Telegram or mail. Nobody has to act. The woken turn rings when it ends.
 - A chat that a command will wake reads "Waiting" in the list, without a mark. It is at work for the question before a
@@ -25641,6 +25641,20 @@ Room:
   of a refusal. A rule for `wait_for` holds besides, and the stricter one counts. A yes holds for the whole wait, also
   after a restart.
 - `why` is no longer required, since the name of a file says enough. The tool's text asks for it in the other waits.
+- A test or a build that ends in the background is settled by its exit code, whoever hears of it first: `wait_for`,
+  `shell_job_output`, or the engine alone when the agent read nothing. The card doesn't say "still running" of a command
+  whose end the engine knows. A server and other commands that check nothing are settled only by a read, as before.
+- Such an end counts as if it had come before the files that were written while the command ran, since the command may
+  have read them half done or not at all. So it settles the command, and it is no check of the work written after it
+  began. A later run of the same command stands, whatever the earlier one says when it ends.
+- A quit gives the turns one second to end by themselves before it cancels them. A helper that was stopped by the quit
+  can then write down what it had found, and the turn that goes on after the restart has it. Without it the report was
+  lost now and then. Of 281 ends on a busy computer the longest took 0.52 seconds.
+- A connection to a model or an MCP server is opened in a task of its own that no Stop cancels. A Stop that fell into the
+  moment of the connection was swallowed by the network library, so that the request went out after it, or it left the
+  connection open. Requests that are short and have a time limit of their own stay as they are.
+- An MCP client asks for the tools once more when its server begins to tell it of changes. A tool that came before that
+  was announced to nobody and was missing until the next start of the server.
 
 ## 2026-12-29 — TD-5602: a network for the test, an end for the container, and a change to a job (Class B)
 
