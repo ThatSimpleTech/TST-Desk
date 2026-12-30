@@ -54,6 +54,7 @@ from .policy import (
     stricter_rule,
 )
 from .protocol import (
+    ApprovalAnswered,
     ApprovalWorker,
     AssistantDelta,
     AssistantReasoning,
@@ -2087,11 +2088,16 @@ class Session:
             self._let_go_of_approval(tool_call_id, timed_out)
             await self.leave_awaiting("approval resolved")
 
+        decided = record.decided if record is not None else None
+        decision = decision_for(tool_call_id, decided, approved, detail, timed_out, time.time())
         if self.approval_recorder is not None:
-            decided = record.decided if record is not None else None
-            self.approval_recorder(
-                decision_for(tool_call_id, decided, approved, detail, timed_out, time.time())
+            self.approval_recorder(decision)
+        # Before the call runs: every window takes its card away (TD-5611).
+        await self.event_log.add(
+            ApprovalAnswered(
+                session_id=self.id, tool_call_id=tool_call_id, outcome=decision.outcome, seq=1
             )
+        )
         if approved:
             return ApprovalOutcome(True, "")
         if timed_out:

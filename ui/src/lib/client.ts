@@ -81,6 +81,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "shell_output",
   "tool_progress", // TD-5105
   "approval_request",
+  "approval_answered", // TD-5611
   "question_request",
   "question_answered",
   "plan_review", // TD-5123

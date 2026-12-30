@@ -26086,11 +26086,10 @@ Left as it was:
   takes no press for 500 ms, by key neither. That is the time of a double press here already. The buttons elsewhere that
   turn into another one hold only presses of the pointer: a key's button loses the focus when it goes. Cancel and Close
   of a dialog take every press: they do the same whatever it says.
-- Send and Stop are different: a press for the next message would be lost without a word. One that began after the
-  change counts when the 500 ms are over, if the button and the text are the same by then. It counts for what the button
-  said, so a press that was meant for Stop and began just after the turn's end sends what stands in the box. One that
-  began before the change, and the rest of a double press, never do. Other option: such a press does nothing, as on the
-  list. The held list, Restore files and the queue keep that: what they would do then can't be taken back.
+- The same for Send and Stop, in both directions: a press that begins within the 500 ms does nothing, and nor do those
+  that follow it as quickly as a double press. Other option: such a press waits and counts when the time is over, so that
+  it isn't lost. It may have been meant for the other button, and a half-written text that is sent can't be taken back.
+  A press that does nothing costs one more press.
 - The second press of a double press is held on a card that came up under it also when the first was for Send or a chat.
   A single press on a card that has just come still counts at once, as before.
 - With the list of chats over a narrow window the chat's cards are hidden, not closed. Other option: make them lower.
@@ -26099,6 +26098,11 @@ Left as it was:
   wait for the step: such an engine doesn't say either when the step is done.
 - The first answer about starting with the computer is written before the entry. Later the entry decides, so switching
   it off works on a full disk too.
+- One event more, `approval_answered`, when the answer to an approval was taken: questions and plans had theirs
+  (`question_answered`, `plan_reviewed`). It carries the call's id and how it was answered, not who did: the audit log
+  has that, and a paired device's name need not go to every window. The phone's `alert_over` comes at the same moment,
+  but only on a phone's alert connection and by the alert's id. Other option: the window goes by `session_state`, back
+  to `running` when the last card is answered. With two cards it can't say which one went.
 - A failure that nothing has words for says "That didn't work" and the engine's sentence. The code stands behind it in
   small letters and in the report for support. Other option: the code only in the report. Who asks for help by phone
   could not read it out.

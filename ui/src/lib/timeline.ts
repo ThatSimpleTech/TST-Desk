@@ -19,7 +19,7 @@
 // the chat conversation, not an activity record. The AC enumerates exactly the
 // activity kinds shown here.
 
-import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
+import type { ApprovalResult, ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
 import { ASK_HELD, CUT, HELD_BACK, MASKED_NOTE, NOT_BEGUN, NOT_RUN } from "./chat-message";
 import { formatTokens } from "./context-gauge";
 import { wasForApp } from "./app-ask";
@@ -387,7 +387,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           arguments: event.arguments,
           decision_class: event.decision_class,
           reason: event.reason,
-          // Flipped to "approved"/"denied" when the resolving tool_result lands.
+          // Flipped to "approved"/"denied" by its answer, or by the call's result.
           status: "pending",
         },
         // A child's card (TD-5268) goes with its run, as its calls do.
@@ -628,6 +628,16 @@ function eventSessionId(event: DaemonEventUnion): string | null {
 /** The states after which a turn's calls wait no more (the audit writer's). */
 const TURN_ENDS: ReadonlySet<SessionState["state"]> = new Set(["complete", "failed", "cancelled", "interrupted"]);
 
+/** What an approval's entry says for each answer. */
+const ANSWERED: Record<ApprovalResult, "approved" | "denied" | "cancelled"> = {
+  approved: "approved",
+  always_allowed: "approved",
+  skip_all: "approved",
+  denied: "denied",
+  timed_out: "denied",
+  stopped: "cancelled",
+};
+
 /** Accumulates a session's events into an ordered list of timeline entries. */
 export class Timeline {
   private _entries: TimelineEntry[];
@@ -738,7 +748,18 @@ export class Timeline {
       const turn = this._findTurn();
       if (turn !== null) turn.details.status = "running";
     }
-    if (event.type === "approval_request" && this._isAskedAgain(event.tool_call_id)) return;
+    if (event.type === "approval_request") {
+      const before = this._askedBefore(event.tool_call_id);
+      if (before !== null) {
+        before.details.status = "pending";
+        return;
+      }
+    }
+    if (event.type === "approval_answered") {
+      const approval = this._findApproval(event.tool_call_id);
+      if (approval !== null) approval.details.status = ANSWERED[event.outcome];
+      return;
+    }
     if (event.type === "turn_complete") {
       this._closeTurn(event);
       return;
@@ -784,6 +805,7 @@ export class Timeline {
             : event.error_code === "approval_stopped"
               ? "cancelled"
               : "approved";
+        this._approvalAt.delete(event.tool_call_id);
       }
     }
   }
@@ -869,13 +891,13 @@ export class Timeline {
   }
 
   /** Most recent approval entry for the given tool_call_id, if any. */
-  /** The card is open again after a restart (TD-5587): one entry for one question. */
-  private _isAskedAgain(toolCallId: string): boolean {
+  /** The entry of a card that is open again after a restart (TD-5587): one for
+   *  one question, also when it was answered and the call had not begun. */
+  private _askedBefore(toolCallId: string): TimelineEntry | null {
     const approval = this._findApproval(toolCallId);
-    if (approval?.details.status !== "pending") return false;
     // A later turn can use the id for a call of its own.
     const turn = this._findTurn();
-    return turn !== null && (approval.seq ?? 0) > (turn.seq ?? 0);
+    return approval !== null && turn !== null && (approval.seq ?? 0) > (turn.seq ?? 0) ? approval : null;
   }
 
   private _findApproval(toolCallId: string): TimelineEntry | null {

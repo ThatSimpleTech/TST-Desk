@@ -45,6 +45,7 @@ from tstd.protocol import (
     AnswerHeldAsks,
     AnswerQuestion,
     ApiKeyValidated,
+    ApprovalAnswered,
     ApprovalRequest,
     Approve,
     ApproveGrokPlan,
@@ -1260,6 +1261,10 @@ FIXTURES = {
         ),
         proposed_allow_tool=PolicyRuleSummary(tool="mcp__notes__add", args="**", effect="auto"),
         seq=10,
+    ),
+    # TD-5611: the answer, before the call runs.
+    "approval_answered": ApprovalAnswered(
+        session_id="sess-1", tool_call_id="tc-2", outcome="approved", seq=10
     ),
     "asks_waiting": AsksWaiting(
         session_id="sess-1",

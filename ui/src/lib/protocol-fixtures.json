@@ -2043,6 +2043,13 @@
     "worker_id": null,
     "parent_call_id": null
   },
+  "approval_answered": {
+    "type": "approval_answered",
+    "seq": 10,
+    "session_id": "sess-1",
+    "tool_call_id": "tc-2",
+    "outcome": "approved"
+  },
   "asks_waiting": {
     "type": "asks_waiting",
     "seq": 12,
