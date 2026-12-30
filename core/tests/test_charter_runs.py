@@ -455,3 +455,81 @@ async def test_gave_up_on_goal_charter_turn_still_advances_autonomy(
     assert session.autonomy_turns == 1
     assert session.autonomy_stop_reason == DOD_MET
     assert any(isinstance(e, AutonomySummary) for e in session.event_log.all_events)
+
+
+async def test_charter_goal_cannot_be_downgraded_or_wiped_on_later_turns(tmp_path: Path) -> None:
+    """W5B-2: signed charter work_goal stays locked across Turn 2+."""
+    from tstd.config import LoopConfig
+    from tstd.protocol import UserTurn
+    from tstd.tools.task_list import task_list as run_task_list
+    from tstd.turn_rules import TurnRules
+
+    session = Session(str(tmp_path))
+    charter = make_charter(max_iterations=20)
+    session.autonomy = True
+    session.charter = charter
+
+    rules1 = TurnRules(
+        session,
+        LoopConfig(enforcement="enforce", review="punch_list", review_rounds=5),
+        "t1",
+        message="Autonomous run.",
+        asked="Autonomous run.",
+        unattended=True,
+    )
+    await rules1.begin()
+    assert session.work_goal is not None
+    orig_req = session.work_goal.request
+    await run_task_list(
+        session=session, tasks=[{"content": "Write payment.py", "status": "in_progress"}]
+    )
+    rules1.todo.review_round = 1
+    rules1.todo._sync_run_rounds()
+
+    await session.event_log.add(
+        UserTurn(
+            session_id=session.id,
+            turn_id="t2",
+            content="Continue the autonomous run. Objective: Build the full payment engine.",
+            seq=1,
+        )
+    )
+    rules2 = TurnRules(
+        session,
+        LoopConfig(enforcement="enforce", review="punch_list", review_rounds=5),
+        "t2",
+        message="continue",
+        asked="Continue the autonomous run.",
+        unattended=True,
+    )
+    await rules2.begin()
+    assert rules2.todo.goal_stays is True
+
+    await run_task_list(
+        session=session,
+        tasks=[{"content": "Easy step", "status": "done"}],
+        goal={"request": "Print hello only", "quality": "Prints hello", "check": "echo hi"},
+    )
+    assert session.work_goal is not None and session.work_goal.request == orig_req
+
+    await run_task_list(session=session, tasks=[])
+    assert session.work_goal is not None and session.work_goal.request == orig_req
+
+
+async def test_stand_at_syncs_autonomy_review_rounds_on_resume(tmp_path: Path) -> None:
+    """W5B-9: resuming a charter turn from turn.json syncs session.autonomy_review_rounds."""
+    from tstd.todo_loop import TurnTodoLoop
+
+    session = Session(str(tmp_path))
+    session.autonomy = True
+    session.autonomy_review_rounds = 0
+
+    todo = TurnTodoLoop(
+        session,
+        mode="enforce",
+        review="punch_list",
+        review_rounds=5,
+        place={"review_round": 2, "_rounds_before": 0},
+    )
+    assert todo.review_round == 2
+    assert session.autonomy_review_rounds == 2
