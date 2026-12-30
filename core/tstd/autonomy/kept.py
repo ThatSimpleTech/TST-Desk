@@ -42,6 +42,7 @@ class _Counts(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     autonomy_turns: int
+    autonomy_review_rounds: int = 0
     autonomy_class_b: bool
     autonomy_refusals: list[str]
     red_dod_streak: int

@@ -417,8 +417,8 @@ async def _show_progress_note(session: Session, messages: list[ChatMessage], tex
 
 
 def _nobody_can_resume(session: Session) -> bool:
-    """True for a turn no person can resume: deny-and-continue or a scheduled job (TD-5475)."""
-    return session.scheduled_run or denies_every_ask(session)
+    """True for a turn no person can resume: deny-and-continue, scheduled job or charter run."""
+    return session.scheduled_run or session.autonomy or denies_every_ask(session)
 
 
 async def _pause_as_stuck(session: Session, reason: str) -> None:
@@ -709,11 +709,13 @@ async def _end_of_turn(
     tier: TierName,
     turn_start: float,
     tracker: CostTracker,
-) -> Literal["goes_on", "answered", "sealed", "complete"]:
+) -> Literal["goes_on", "answered", "sealed", "stopped", "complete"]:
     """Do what *todo_end* says: end the turn as it stands, or run the done-check first.
 
     ``answered``: a message that waited goes on with a turn that got stuck. ``sealed``: the
-    turn is over, and nothing runs after it. ``complete``: it ended by itself.
+    turn is over, and nothing of the chat loop runs after it (an unattended run still advances
+    to its checks). ``stopped``: Stop or cancel landed during the done-check. ``complete``: it
+    ended by itself.
     """
     stuck = todo_end == "stuck"
     if stuck and not session.scheduled_run and session.let_waiting_in():
@@ -746,7 +748,7 @@ async def _end_of_turn(
         return "goes_on"
     if checked == "stopped":
         await _finish_stopped_turn(session, tier, turn_start, tracker)
-        return "sealed"
+        return "stopped"
     await _emit_turn_complete(
         session,
         tier,
@@ -2917,6 +2919,8 @@ async def agent_loop(
                 ending=rules.ending(),
             )
             session.snapshot_branches()
+            if session.autonomy and not await advance_autonomy(session):
+                return "closed"
             return "over"
         # The batch is answered; a message sent while it ran
         # joins before the next model call (2c.6, TD-5112).
@@ -3510,7 +3514,11 @@ async def agent_loop(
             session,
             config.loop,
             queued.id,
-            message=GO_ON if queued.from_app else queued.typed or queued.display,
+            message=(
+                GO_ON
+                if (queued.from_app or queued.autonomy_step)
+                else queued.typed or queued.display
+            ),
             asked=queued.display,
             dispatcher=tool_dispatcher,
             ask_worker=_worker_completion,
@@ -3532,7 +3540,11 @@ async def agent_loop(
                 ends = await _end_of_turn(
                     session, messages, todo, steps, stop_check, ended, tier, turn_start, tracker
                 )
+                if ends == "stopped":
+                    break
                 if ends == "sealed":
+                    if session.autonomy and not await advance_autonomy(session):
+                        return
                     break
                 if ends != "complete":
                     answered = ends == "answered"  # the message takes the note's place

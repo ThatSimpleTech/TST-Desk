@@ -1160,6 +1160,8 @@ class Session:
         self.run_hook: Callable[[dict[str, Any] | None], Awaitable[None]] | None = None
         self._run_to_advance = False
         self.autonomy_turns = 0
+        # TD-5604: review rounds started so far across the whole unattended run.
+        self.autonomy_review_rounds = 0
         self.autonomy_class_b = False
         # TD-5521: the review round that ended the turn changed no file, and
         # its check failed or never ran; or the turn ended because the agent

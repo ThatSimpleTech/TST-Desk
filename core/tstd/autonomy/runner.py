@@ -79,6 +79,26 @@ def continue_prompt(
     )
 
 
+def _red_dod_note(poll: object) -> str:
+    """The definition-of-done items that are still red, for the agent alone (TD-5604).
+
+    Nothing of a check's judgment stands in the chat (TD-5593, TD-5607), so this joins
+    ``autonomy_private`` behind :data:`PRIVATE_NOTE_PREFIX`.
+    """
+    results = getattr(poll, "results", ())
+    red = [r for r in results if getattr(r, "decided", True) and not getattr(r, "green", False)]
+    if not red:
+        return ""
+    lines = ["Not met yet in the definition of done:"]
+    for item in red:
+        detail = str(getattr(item, "detail", "") or "").strip()
+        if getattr(item, "via", None) == "shell" and detail:
+            lines.append(f"- {item.item}: {detail}")
+        else:
+            lines.append(f"- {item.item}")
+    return "\n".join(lines)
+
+
 def stop_reason(*, charter: Charter, finished_turns: int) -> str | None:
     """Why the scheduler should stop, or ``None`` to enqueue another turn.
 
@@ -176,6 +196,7 @@ async def advance_autonomy(session: Session) -> bool:
 
                     counted = session.delegate_runtime
                     calls = counted.iterations + counted.child_calls if counted else None
+                    session.tell_agent(_red_dod_note(session.last_dod_poll))
                     note, session.autonomy_note = session.autonomy_note, ""
                     told, session.autonomy_private = session.autonomy_private, ""
                     prompt = continue_prompt(charter, session.autonomy_turns, calls, note)

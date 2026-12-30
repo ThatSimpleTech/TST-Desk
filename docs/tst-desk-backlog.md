@@ -19731,3 +19731,18 @@ Helpers previously ran without a list, review rounds, or an outcome line, so a c
 - [x] Helper tool waits (`dispatch_worker_child_tools`) keep the helper's prompt warm under `keep_prompt_warm` using `KeepWarm` with `worker_id` / `parent_call_id`, recording `source="keep"` off-turn on `parent.cost_tracker` (session cost, not turn cost, without disturbing `parent.cost_tracker.keep_warm` or `full_reads`, and honouring background `WorkerLimits`)
 
 **Size:** 5 · **Depends on:** TD-5604, TD-5596, TD-5607 · **Status:** In review
+
+### TD-5604 (Wave 5a) — Unattended charter runs have the goal, list and review rounds of a chat
+
+Unattended charter runs now run through the same turn rules as chats while keeping their signed charter, caps, breakers, container wall and wake-up summary.
+
+- [x] `OWNS_REQUEST["charter_run"]` is `True`; at run start the app writes the goal from the signed charter (`request = objective`, `check = definition of done`) and logs `todo_loop` `goal_set` (`by_app=True`)
+- [x] Continued turns (`queued.autonomy_step`) count as `goes_on` and stay on the run's goal and list without re-asking for a new goal or list
+- [x] Review rounds count across the whole run (`session.autonomy_review_rounds`, persisted in `autonomy/kept.py` across turns and restarts), keeping the existing `loop.review_rounds` (5 by default) with no new limits
+- [x] Red definition-of-done items go to the next turn's prompt privately (`autonomy_private`, never shown in user chat, history, cards or alerts)
+- [x] Replies and cards follow TD-5607 (app lines sorted to thinking, quiet intermediate turns, wake-up summary at run end); stuck or goalless turns still advance autonomy instead of hanging; runs never stop for want of progress
+- [x] `TodoLoop` protocol guide updated (`core/tstd/protocol.py` + `docs/architecture.md`) so charter runs are no longer listed as excluded
+- [x] `autonomy/supervisor.py::_made_since` allows `_TICK_SECS = 0.02` (as `file_wait.py`, `e4eced7b`) so files written within the same few milliseconds of `checked_at` are not missed
+- [x] Whole jobs in `alone.py`, `alone_cut.py` and `alone_serves.py` updated and extended with a run with a list, five rounds over three turns, and a restart in round 2; before/after calls, words and minutes measured
+
+**Size:** 5 · **Depends on:** TD-5604 (4a), TD-5587, TD-5593, TD-5607 · **Status:** In review

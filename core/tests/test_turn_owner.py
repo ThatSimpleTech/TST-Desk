@@ -46,7 +46,7 @@ def _session(kind: TurnOwner) -> Session:
     [
         ("chat", True, False),
         ("grok", True, False),
-        ("charter_run", False, False),
+        ("charter_run", True, False),
         ("helper_changes", True, False),
         ("helper_reads", True, True),
         ("helper_check", False, True),

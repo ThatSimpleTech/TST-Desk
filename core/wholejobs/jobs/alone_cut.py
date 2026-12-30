@@ -14,6 +14,7 @@ from wholejobs import (
     holds,
     job,
     say,
+    todo,
     together,
     true,
     wait,
@@ -97,6 +98,7 @@ async def alone_cut_in_an_answer(j: Job) -> None:
         ),
         say("Now a.txt ", wait("never"), "is lost."),
         say("a.txt is there.", asked="wrote 2 bytes"),
+        say("Goal: met", asked="Goal: met"),
     )
     window = await _signed(j, "Write a.txt", "a.txt exists")
     await window.sees("Now a.txt ")
@@ -117,6 +119,7 @@ async def alone_cut_in_an_action(j: Job) -> None:
         together(say(wait("the window shows the run")), call("shell", command=SEND)),
         call("shell", command="cat letters.txt", asked="Not finished: TST Desk restarted"),
         say("It is sent.", asked="sent"),
+        say("Goal: met", asked="Goal: met"),
     )
     window = await _signed(j, "Send the letter", "the letter is sent")
     await _there(j, "half.txt")
@@ -147,13 +150,15 @@ async def alone_cut_between_two_turns(j: Job) -> None:
             say(wait("the window shows the run")), call("fs_write", path="a.txt", content="a\n")
         ),
         say("a.txt is there."),
+        say("Goal: met", asked="Goal: met"),
         call(
             "fs_write",
             path="b.txt",
             content="b\n",
-            asked="Finished 1 turn, 2 of 50 model calls used",
+            asked="Finished 1 turn, 3 of 50 model calls used",
         ),
         say("b.txt is there too."),
+        say("Goal: met", asked="Goal: met"),
     )
     window = await _signed(j, "Write a.txt and b.txt", "both files exist", max_iterations=50)
     await window.wait("turn_complete")
@@ -227,3 +232,40 @@ async def alone_after_two_crashes(j: Job) -> None:
     await window.send("resume", session_id=window.chat)
     equal((await window.wait("autonomy_summary"))["reason"], MET, "its end")
     true("autonomy_summary" in {m["type"] for m in window.messages}, "it told its end")
+
+
+@job(
+    "Killed in review round 2, a run left alone resumes in round 2 without restarting the count "
+    "and finishes cleanly.",
+    may_swap=WOKEN,
+)
+async def alone_cut_in_round_two(j: Job) -> None:
+    j.model.when(judged, say("GREEN", asked=["Item: a.txt is verified", "Refined a.txt."]))
+    j.model.will(
+        together(
+            say(wait("the window shows the run")),
+            todo(("Write a.txt", "in_progress"), ("Verify a.txt", "pending")),
+        ),
+        call("fs_write", path="a.txt", content="v1\n"),
+        call("shell", command="test -s a.txt"),
+        todo(("Write a.txt", "done", "written"), ("Verify a.txt", "done", "checked")),
+        say("Yes, test passed.\n\na.txt is written.", asked="You marked"),
+        call("fs_write", path="a.txt", content="v2\n", asked="Review round 1"),
+        call("shell", command="test -s a.txt"),
+        say("Refined a.txt."),
+        say("Checking round two ", wait("never"), "lost.", asked="Review round 2"),
+        call("shell", command="test -s a.txt", asked="Review round 2"),
+        say("Goal: met"),
+    )
+    window = await _signed(j, "Write a.txt and verify it", "a.txt is verified")
+    await window.wait("todo_loop", kind="review_started", round=2)
+    await j.model.waits("never")
+    await _killed(j, window)
+    card = await _summary(j, window)
+    equal((card["reason"], card["changed"]), (MET, ["a.txt"]), "its end")
+    equal(_lines(window), 1, "resumed once")
+    loops = window.all("todo_loop")
+    started = sorted({(e["seq"], e["round"]) for e in loops if e["kind"] == "review_started"})
+    equal([r for _, r in started], [1, 2], "review rounds kept across restart")
+    clean = sorted({(e["seq"], e["round"]) for e in loops if e["kind"] == "review_clean"})
+    equal([r for _, r in clean], [2], "ended clean in round 2")

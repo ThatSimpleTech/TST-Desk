@@ -6120,7 +6120,7 @@ TodoLoopKind = Literal[
 #: names up to three files that hold the job's first version: "A first version is ready:
 #: index.html. It is still being checked." A path is as the project has it, a full one for a
 #: file outside the project; empty when the job made no file. The window shows each as one
-#: line on the reply. Not emitted for plan mode, unattended runs or delegate children.
+#: line on the reply. Not emitted for plan mode or delegate children.
 class TodoLoop(DaemonEvent):
     """The todo loop acted on the model's task list (TD-5459).
 

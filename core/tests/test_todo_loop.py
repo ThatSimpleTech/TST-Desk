@@ -622,9 +622,9 @@ async def test_plan_mode_is_left_alone(tmp_path: Path) -> None:
     assert _kinds(session) == []
 
 
-def test_delegate_children_and_unattended_runs_are_left_alone() -> None:
-    # TD-5604: workflow checkers and unattended runs (until 5a) are left alone;
-    # writing helpers own their list, while research helpers get no list.
+def test_workflow_checkers_are_left_alone_and_unattended_runs_are_active() -> None:
+    # TD-5604: workflow checkers are left alone, research helpers get no list,
+    # while writing helpers and unattended charter runs own their lists.
     checker = Session("/tmp/ws")
     checker.delegate_depth = 1
     checker.helper_kind = "check"
@@ -640,7 +640,7 @@ def test_delegate_children_and_unattended_runs_are_left_alone() -> None:
 
     run = Session("/tmp/ws")
     run.autonomy = True  # type: ignore[assignment]
-    assert not TurnTodoLoop(run).active()
+    assert TurnTodoLoop(run).active()
 
 
 # ── What counts as a change ──────────────────────────────────────────────

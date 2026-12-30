@@ -15,8 +15,8 @@ The turn is over          how the job came out
 
 The steps themselves are the todo loop's (:mod:`tstd.todo_loop`, with the table of what an end
 leads to in :mod:`tstd.turn_end`) and those of the goal (:mod:`tstd.goal_steps`). ``agent_loop``
-takes them for every turn it runs, and they ask ``owns_request`` where it matters: an unattended run
-is not held to its list and is still shown it. A helper's loop (``tools/delegate.py``) takes them
+takes them for every turn it runs, and they ask ``owns_request`` where it matters: chats and
+unattended charter runs own their requests. A helper's loop (``tools/delegate.py``) takes them
 only when the request is the helper's own.
 """
 
@@ -25,10 +25,12 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from .app_goal import charter_goal
 from .config import LoopConfig
 from .goal_steps import GATE_CODE, TurnGoalSteps, sets_goal
 from .provider import ChatMessage
 from .stop_check import TurnStopCheck
+from .task_list import note_goal_change, set_task_list
 from .todo_loop import TodoEnd, TurnTodoLoop
 from .tools.results import ToolResult
 from .turn_outcome import TurnEnding, turn_ending
@@ -106,6 +108,22 @@ class TurnRules:
         if not self._goes_on:
             await self.todo.follow_goal()
             await self.todo.take_over_conflicts()
+            await self._seed_charter_goal()
+
+    async def _seed_charter_goal(self) -> None:
+        """Write the signed charter as the goal at the start of an unattended run (TD-5604)."""
+        session = self.session
+        if not (session.autonomy and session.charter is not None and self.steps.active()):
+            return
+        if session.work_goal is not None:
+            if not session.task_list and not self.todo.goes_on:
+                self.todo.own_goal = True
+            return
+        goal = charter_goal(session.charter)
+        await set_task_list(session, session.task_list, goal)
+        await note_goal_change(session, None, goal, by_app=True)
+        self.todo.own_goal = True
+        self.steps.note_app_goal(goal)
 
     async def before_calls(
         self,
