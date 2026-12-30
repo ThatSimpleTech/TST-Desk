@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from tests.undo_chat import Chat
-from tstd import undo_big
+from tstd import undo_back, undo_big, undo_plan
+from tstd.protocol import FilesRestored
 from tstd.step_back import step_back
 from tstd.undo_store import close_all
 
@@ -362,3 +363,152 @@ async def test_a_step_names_a_moved_file_that_it_leaves(new_chat: NewChat, proje
     back = await step_back(chat.session, ["call_1"])
     assert any(MINE in text for text in files(project).values())
     assert "index.txt" in back.undone and "index.txt" not in files(project)
+
+
+# ── A save in the moment of the restore (W2A-9) ──────────────────────────
+
+
+def left(done: FilesRestored) -> dict[str, str]:
+    return {file.path: file.why for file in done.not_done}
+
+
+async def test_a_save_after_the_plan_was_made_again_stays(
+    new_chat: NewChat, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store looks once more before it writes, and takes nothing new as known."""
+    chat = new_chat()
+    await chat.says("m1")
+    await runs(chat, "echo agent >> notes.txt; echo agent >> other.txt; echo new > new.txt")
+    preview = await chat.asks("m1")
+    real = undo_plan.plan_undo
+
+    async def then_saved(*args: Any) -> Any:
+        plan = await real(*args)
+        for name in ("notes.txt", "new.txt"):
+            (project / name).write_text(MINE)
+        return plan
+
+    monkeypatch.setattr(undo_plan, "plan_undo", then_saved)
+    done = await chat.restores(preview)
+    now = files(project)
+    assert (now["notes.txt"], now["new.txt"], now["other.txt"]) == (MINE, MINE, "other\n")
+    assert left(done) == {"new.txt": "changed", "notes.txt": "changed"}
+
+
+@pytest.mark.parametrize("how", ["renamed over", "written in place", "deleted", "made"])
+async def test_a_save_between_the_last_look_and_the_writing_stays(
+    new_chat: NewChat, project: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    chat = new_chat()
+    await chat.says("m1")
+    await runs(chat, "echo agent >> notes.txt; echo new > new.txt; rm other.txt")
+    preview = await chat.asks("m1")
+    path = "other.txt" if how == "made" else "notes.txt"
+    real = undo_back.check_still
+
+    def then_saved(place: Any, name: bytes, stamp: str | None) -> Any:
+        found = real(place, name, stamp)
+        if name == path.encode():
+            full = project / path
+            if how == "deleted":
+                full.unlink()
+            elif how == "renamed over":
+                (project / ".swp").write_text(MINE)
+                os.replace(project / ".swp", full)
+            else:
+                full.write_text(MINE)
+        return found
+
+    monkeypatch.setattr(undo_back, "check_still", then_saved)
+    done = await chat.restores(preview)
+    now = files(project)
+    assert now.get(path) == (None if how == "deleted" else MINE)
+    assert left(done) == {path: "changed"}
+    assert "new.txt" not in now and not [name for name in now if "tstd-undo" in name]
+
+
+async def test_a_save_just_before_a_file_goes_stays(
+    new_chat: NewChat, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat = new_chat()
+    await chat.says("m1")
+    await runs(chat, "echo new > new.txt; echo new > new-2.txt")
+    preview = await chat.asks("m1")
+    real = undo_back.check_still
+
+    def then_saved(place: Any, name: bytes, stamp: str | None) -> Any:
+        found = real(place, name, stamp)
+        if name == b"new.txt":
+            (project / "new.txt").write_text(MINE)
+        return found
+
+    monkeypatch.setattr(undo_back, "check_still", then_saved)
+    done = await chat.restores(preview)
+    now = files(project)
+    assert now["new.txt"] == MINE and "new-2.txt" not in now
+    assert left(done) == {"new.txt": "changed"}
+
+
+@pytest.mark.parametrize("path", ["notes.txt", "sub/new.txt"], ids=["put back", "deleted"])
+async def test_a_save_that_had_just_begun_stays(
+    new_chat: NewChat, project: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """The program has the file open, and writes when the restore has just taken its name."""
+    chat = new_chat()
+    await chat.says("m1")
+    await runs(chat, "echo agent >> notes.txt; mkdir sub; echo new > sub/new.txt; rm other.txt")
+    preview = await chat.asks("m1")
+    writer = os.open(project / path, os.O_WRONLY | os.O_APPEND)
+    its = [os.fstat(writer).st_ino]
+    real = undo_back._is_known
+
+    def then_writes(stamp: str | None, st: os.stat_result | None) -> bool:
+        known = real(stamp, st)
+        if st is not None and its == [st.st_ino]:
+            its.clear()
+            os.write(writer, MINE.encode())
+            os.close(writer)
+        return known
+
+    monkeypatch.setattr(undo_back, "_is_known", then_writes)
+    done = await chat.restores(preview)
+    now = files(project)
+    assert now[path].endswith(MINE) and left(done) == {path: "changed"}
+    assert path not in (*done.restored, *done.removed)
+    assert now["other.txt"] == "other\n" and not [name for name in now if "tstd-undo" in name]
+
+
+async def test_the_undo_of_a_restore_looks_as_well(
+    new_chat: NewChat, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat = new_chat()
+    await chat.says("m1")
+    await runs(chat, "echo agent >> notes.txt; echo agent >> other.txt")
+    done = await chat.restores(await chat.asks("m1"))
+    preview = await chat.asks("m1", undoes=done.seq)
+    real = undo_back.check_still
+
+    def then_saved(place: Any, name: bytes, stamp: str | None) -> Any:
+        found = real(place, name, stamp)
+        if name == b"notes.txt":
+            (project / "notes.txt").write_text(MINE)
+        return found
+
+    monkeypatch.setattr(undo_back, "check_still", then_saved)
+    done = await chat.restores(preview)
+    assert files(project)["notes.txt"] == MINE and "agent" in files(project)["other.txt"]
+    assert left(done) == {"notes.txt": "changed"}
+
+
+async def test_where_a_disk_cannot_exchange_two_names(
+    new_chat: NewChat, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows, and some network disks: the check just before the writing counts there."""
+    from tstd import undo_swap
+
+    monkeypatch.setattr(undo_swap, "_call", lambda: None)
+    chat, was = new_chat(), files(project)
+    await chat.says("m1")
+    await runs(chat, "echo agent >> notes.txt; echo new > new.txt; rm other.txt")
+    done = await chat.restores(await chat.asks("m1"))
+    assert files(project) == was and not done.not_done

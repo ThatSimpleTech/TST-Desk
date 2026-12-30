@@ -232,6 +232,10 @@ class Putting:
         folders |= self._shut(folders)
         for path, wanted in sorted(files.items()):
             self._try(path, self._write, path, wanted)
+        for path in self.hands.look_again():
+            self.failed[path] = "changed"
+            self.written = [p for p in self.written if p != path]
+            self.removed = [p for p in self.removed if p != path]
         for path in sorted(folders, reverse=True):  # last: a folder may forbid writing into it
             self._try(path, self.hands.set_rights, path, self._folder_mode(path))
             self.folders.append(path)

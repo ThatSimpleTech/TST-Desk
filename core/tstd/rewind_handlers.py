@@ -285,6 +285,7 @@ async def _restore_branch(session: Session, msg: RestoreFiles, seq: int) -> File
         left_alone=list(result.left_alone),
         lfs_pointers=list(result.pointers),
         root=result.root,
+        not_done=[RestoreLeftOut(path=path, why="changed") for path in result.changed],
         seq=1,
     )
 
