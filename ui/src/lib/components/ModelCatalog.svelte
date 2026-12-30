@@ -6,6 +6,7 @@
 	import { onMount } from "svelte";
 	import { onEvent, sendToDaemon } from "../connection-status.svelte.js";
 	import { modelDescription, modelLabel } from "../effort";
+	import { claimInline } from "../inline-errors";
 	import { copyLabel, LABEL_MAX, renameTarget } from "../model-catalog";
 	import { question } from "../looks/into-view.svelte.js";
 	import { settings } from "../settings.svelte.js";
@@ -28,6 +29,7 @@
 				busy = null;
 				problem = null;
 			} else if (event.type === "error" && (event.session_id ?? null) === null) {
+				claimInline(event);
 				busy = null;
 				problem = event.message;
 			}

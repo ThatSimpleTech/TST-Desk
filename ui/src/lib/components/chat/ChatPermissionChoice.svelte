@@ -78,7 +78,7 @@
 			aria-expanded={open}
 			onclick={() => (open = !open)}
 		>
-			{label}
+			<span class="chip-label">{label}</span>
 			<span class="caret" data-part="model-caret" aria-hidden="true"></span>
 		</button>
 		{#if open}
@@ -126,6 +126,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: var(--space-1);
+		min-width: 0;
 		max-width: 100%;
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
@@ -141,6 +142,14 @@
 		text-overflow: ellipsis;
 	}
 
+	.chip-label {
+		display: block;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
 	.chip:hover:not(:disabled) {
 		background: var(--color-sunken);
 		color: var(--color-ink);
@@ -152,6 +161,7 @@
 	}
 
 	.caret {
+		flex-shrink: 0;
 		width: 5px;
 		height: 5px;
 		border-right: 1.5px solid var(--color-ink-muted);

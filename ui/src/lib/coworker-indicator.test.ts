@@ -340,4 +340,23 @@ describe("startCoworkerIndicator", () => {
 		});
 		expect(trayCounts.at(-1)).toBe(2);
 	});
+
+	it("ignores Tauri host-visibility listen rejection outside Tauri (W3C-7)", async () => {
+		const proc = process as unknown as {
+			on(event: "unhandledRejection", fn: (reason: unknown) => void): void;
+			off(event: "unhandledRejection", fn: (reason: unknown) => void): void;
+		};
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown): void => {
+			unhandled.push(reason);
+		};
+		proc.on("unhandledRejection", onUnhandled);
+		try {
+			stop = startCoworkerIndicator();
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			expect(unhandled).toEqual([]);
+		} finally {
+			proc.off("unhandledRejection", onUnhandled);
+		}
+	});
 });

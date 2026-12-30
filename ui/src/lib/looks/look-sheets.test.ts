@@ -247,3 +247,15 @@ describe("the title bar of Retro on a phone", () => {
 		expect(body).toContain("min-width: 0");
 	});
 });
+
+describe("the composer controls on a phone in Modern", () => {
+	it("lets model-controls wrap instead of hard-clipping the permission chip (W3C-6)", () => {
+		const css = bare(read("src/lib/looks/modern-chat.css"));
+		const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+			([, of]) => of.trim() === ':root[data-look="modern"] [data-part~="model-controls"]',
+		);
+		for (const [, , body] of rules) {
+			expect(body).not.toMatch(/flex-wrap:\s*nowrap/);
+		}
+	});
+});

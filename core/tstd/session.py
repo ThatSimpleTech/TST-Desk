@@ -1913,6 +1913,7 @@ class Session:
             from_worker=worker is not None,
         )
         self._pending_approvals[tool_call_id] = record
+        before_seq = self.event_log.last_seq
         try:
             await self._open_card(
                 tool_call_id, tool, arguments, decision_class, summary, reason, worker
@@ -1924,9 +1925,15 @@ class Session:
             # Stopped while its card was still being logged (review round
             # 4): the card is registered already, so this is a stop at it.
             await self._drop_opening_card(tool_call_id, fut, record, worker)
+            if worker is None:
+                await self._close_cancelled_approval(tool_call_id, before_seq)
             raise
         if worker is None:
-            return await self._await_approval_resolution(tool_call_id, fut)
+            try:
+                return await self._await_approval_resolution(tool_call_id, fut)
+            except asyncio.CancelledError:
+                await self._close_cancelled_approval(tool_call_id, before_seq)
+                raise
         try:
             return await self._await_approval_resolution(tool_call_id, fut)
         except asyncio.CancelledError:
@@ -2164,6 +2171,7 @@ class Session:
             future=fut, tool=None, arguments=arguments, decision_class=decision_class
         )
         self._pending_approvals[tool_call_id] = record
+        before_seq = self.event_log.last_seq
         try:
             await self.note_card(tool_call_id)
             await self.event_log.add(
@@ -2183,8 +2191,34 @@ class Session:
                 await self.set_state("awaiting_approval", reason=reason)
         except asyncio.CancelledError:
             await self._drop_opening_card(tool_call_id, fut, record, None)
+            await self._close_cancelled_approval(tool_call_id, before_seq)
             raise
-        return await self._await_approval_resolution(tool_call_id, fut)
+        try:
+            return await self._await_approval_resolution(tool_call_id, fut)
+        except asyncio.CancelledError:
+            await self._close_cancelled_approval(tool_call_id, before_seq)
+            raise
+
+    async def _close_cancelled_approval(self, tool_call_id: str, before_seq: int) -> None:
+        """Close an approval card in the event log when cancelled without leaving the turn open."""
+        if self.leaves_turn_open:
+            return
+        opened = any(
+            isinstance(event, ApprovalRequestEvent) and event.tool_call_id == tool_call_id
+            for event in self.event_log.events_from(before_seq + 1)
+        )
+        if not opened:
+            return
+        await self.event_log.add(
+            ToolResult(
+                session_id=self.id,
+                tool_call_id=tool_call_id,
+                status="error",
+                output="Cancelled before approval.",
+                error_code="approval_stopped",
+                seq=1,
+            )
+        )
 
     def _let_go_of_approval(self, tool_call_id: str, timed_out: bool = False) -> None:
         """An approval is over, however it ended, also cut off while its card was opening."""

@@ -21,13 +21,14 @@ import {
   allowToolMessage,
   alwaysAllowMessage,
   approvalFromEvent,
+  approvalShown,
   approveMessage,
   denyMessage,
   settledBy,
   type PendingApproval,
 } from './approval';
 import { isBridged } from './bridged-id';
-import { answersBack, answersFor, answersSent, forgetAnswers } from './card-answers';
+import { answersBack, answersFor, answersSent, forgetAnswers, markOf } from './card-answers';
 import { onDaemonEvent, sendToDaemon } from './connection-status.svelte.js';
 import { sessionMachineUp } from './machines.svelte.js';
 import type { ApprovalRequest, ClientMessageUnion } from './protocol';
@@ -54,10 +55,19 @@ onDaemonEvent((event) => {
   if (event.type === 'approval_request') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
     // Asked again after a restart: the file may have changed since (TD-5593).
+    const next = approvalFromEvent(event);
     const shown = pending.findIndex((p) => p.toolCallId === event.tool_call_id);
-    if (shown !== -1) pending[shown] = approvalFromEvent(event);
-    else if (decided.has(event.tool_call_id)) decided.set(event.tool_call_id, event);
-    else pending.push(approvalFromEvent(event));
+    if (shown !== -1) {
+      const prev = pending[shown];
+      if (markOf(approvalShown(prev)) !== markOf(approvalShown(next))) {
+        forget(event.tool_call_id);
+        pending[shown] = { ...next, revision: (prev.revision ?? 0) + 1 };
+      }
+    } else if (decided.has(event.tool_call_id)) {
+      decided.set(event.tool_call_id, event);
+    } else {
+      pending.push(next);
+    }
   } else if (event.type === 'turn_resumed') {
     // A decision from before this restart may have been lost with it.
     if (event.session_id === boundSessionId) decided.clear();
@@ -65,7 +75,9 @@ onDaemonEvent((event) => {
     const again = decided.get(event.tool_call_id ?? '');
     for (const toolCallId of decided.keys()) forget(toolCallId);
     decided.clear();
-    if (again && again.session_id === boundSessionId) pending.push(approvalFromEvent(again));
+    if (again && again.session_id === boundSessionId) {
+      pending.push({ ...approvalFromEvent(again), revision: 1 });
+    }
   } else if (event.type === 'approval_answered') {
     // Here, in another window, or on a phone: the call runs from now on.
     if (event.session_id === boundSessionId) over(event.tool_call_id);
@@ -78,6 +90,20 @@ onDaemonEvent((event) => {
       forget(card.toolCallId);
       dismiss(card.toolCallId);
     }
+  } else if (event.type === 'turn_complete') {
+    // A turn that ended has no live approvals left (workers stop before turn_complete).
+    if (event.session_id === boundSessionId) clearAll();
+  } else if (
+    event.type === 'session_state' &&
+    (event.state === 'failed' ||
+      event.state === 'complete' ||
+      (event.state === 'cancelled' &&
+        event.reason !== 'daemon shutdown' &&
+        event.reason !== 'task cancelled'))
+  ) {
+    // A cancelled or finished session drops pending cards; daemon shutdown keeps them
+    // visible so a resumed turn can pick up where it left off (TD-5587).
+    if (event.session_id === boundSessionId) clearAll();
   } else if (event.type === 'error' && event.code === 'machine_unreachable') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
     restoreUndelivered();
@@ -124,6 +150,19 @@ function over(toolCallId: string): void {
   sentRemote.delete(toolCallId);
   if (decided.has(toolCallId) || isPending(toolCallId)) forget(toolCallId);
   dismiss(toolCallId);
+}
+
+/** Drop every pending card and kept answer once the turn or session is over (W3C-2). */
+function clearAll(): void {
+  const ids = new Set<string>([
+    ...pending.map((p) => p.toolCallId),
+    ...decided.keys(),
+    ...sentRemote.keys(),
+  ]);
+  for (const toolCallId of ids) forget(toolCallId);
+  pending.splice(0, pending.length);
+  sentRemote.clear();
+  decided.clear();
 }
 
 function dismiss(toolCallId: string): void {

@@ -290,7 +290,9 @@ class PhoneAlerts:
             elif isinstance(event, ProviderRetry):
                 kept.state = "server_down"
             before = self._chats.pop(session.id, None)
-            if before is not None and (before.open or before.said.kind == "needs_you"):
+            if before is not None and (
+                before.open or before.said.kind in ("needs_you", "first_version")
+            ):
                 self._end(before, "over", _NEWER)
             self._chats[session.id] = kept
         kept.sent.update(self._lines.values())
@@ -329,11 +331,22 @@ class PhoneAlerts:
             over = session.state != "paused"
         elif kept.state == "server_down":
             over = session.server_awaited is None
+        elif kept.said.kind == "first_version":
+            over = isinstance(event, TurnComplete | UserTurn | TurnRetried) or (
+                isinstance(event, SessionStateEvent)
+                and event.state in ("cancelled", "failed", "complete")
+                and not session.leaves_turn_open
+            )
         else:
             over = kept.said.kind == "needs_you" and isinstance(event, UserTurn | TurnRetried)
         if over:
             del self._chats[session.id]
-            stopped = session.stop_turn_requested or session.cancel_requested
+            stopped = (
+                session.stop_turn_requested
+                or session.cancel_requested
+                or (isinstance(event, TurnComplete) and event.error_code == "stopped")
+                or (isinstance(event, SessionStateEvent) and event.state == "cancelled")
+            )
             self._end(kept, "over", _STOPPED if stopped else _WENT_ON)
 
     def _drop_cut_questions(self, session: Session) -> None:

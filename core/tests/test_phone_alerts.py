@@ -55,6 +55,7 @@ from tstd.protocol import (
     QuestionRequest,
     SessionState,
     TierState,
+    TodoLoop,
     ToolResult,
     TurnCard,
     TurnComplete,
@@ -383,6 +384,69 @@ async def test_a_turn_that_will_be_woken_rings_when_the_woken_one_ends(desk: Des
     alone = build.model_copy(update={"wakes": False})
     await desk.says(desk.ended(outcome="needs_you", card=alone))
     assert (line.got[-1]["title"], line.got[-1]["text"]) == ("Waiting", "The build is running.")
+
+
+async def test_a_first_version_alert_ends_when_the_turn_is_stopped(desk: Desk) -> None:
+    """W3C-4: 'Good enough, stop here' / Stop ends the turn, so 'still being checked' leaves."""
+    pixel, tablet = await desk.dial("pixel"), await desk.dial("tablet")
+    desk.alerts.closed(tablet)
+    first = TodoLoop(
+        session_id=desk.chat.id, kind="review_started", round=1, result=["report.html"], seq=1
+    )
+    await desk.says(first)
+    assert pixel.got[-1]["kind"] == "first_version"
+    first_id = pixel.got[-1]["id"]
+    # Still checking while the turn runs.
+    await desk.says(SessionState(session_id=desk.chat.id, state="running", seq=1))
+    assert pixel.types() == ["alerts", "alert"]
+    # Stopping the turn ("Good enough, stop here" / Stop) takes the alert away.
+    await desk.says(
+        desk.ended(
+            failed=False,
+            error_code="stopped",
+            card=TurnCard(state="unchecked", line="Stopped where you asked."),
+        )
+    )
+    assert pixel.got[-1] == {
+        "type": "alert_over",
+        "seq": 1,
+        "id": first_id,
+        "how": "over",
+        "text": "The work was stopped.",
+    }
+    # A phone connecting afterwards does not receive the stale 'still being checked' alert.
+    assert (await desk.dial("tablet")).got == [{"type": "alerts", "seq": 1, "alerts": []}]
+
+
+async def test_a_first_version_alert_ends_on_done_or_cancel(desk: Desk) -> None:
+    """A newer turn ending or session cancel also retires 'first_version'."""
+    pixel = await desk.dial("pixel")
+    first = TodoLoop(
+        session_id=desk.chat.id, kind="review_started", round=1, result=["report.html"], seq=1
+    )
+    await desk.says(first)
+    first_id = pixel.got[-1]["id"]
+    await desk.says(desk.ended(outcome="checked", card=TurnCard(state="done")))
+    over, done = pixel.got[-2:]
+    assert (over["type"], over["id"], over["text"]) == (
+        "alert_over",
+        first_id,
+        "The chat sent a newer alert.",
+    )
+    assert (done["type"], done["kind"], done["title"]) == ("alert", "ended", "Done")
+
+    # Cancelled session state (without leaving the turn open for restart) dismisses it too.
+    await desk.says(first)
+    second_id = pixel.got[-1]["id"]
+    await desk.says(SessionState(session_id=desk.chat.id, state="cancelled", seq=1))
+    assert pixel.got[-1] == {
+        "type": "alert_over",
+        "seq": 1,
+        "id": second_id,
+        "how": "over",
+        "text": "The work was stopped.",
+    }
+    assert (await desk.dial("tablet")).got == [{"type": "alerts", "seq": 1, "alerts": []}]
 
 
 async def test_switching_alerts_on_does_not_ring_for_what_has_ended(desk: Desk) -> None:

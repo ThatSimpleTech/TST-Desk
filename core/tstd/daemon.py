@@ -883,6 +883,7 @@ from .turn_place import (
     GOES_ON,
     TurnFile,
     asks_again,
+    close_unasked_approvals,
     count_cut,
     count_time,
     cut_reply,
@@ -6590,6 +6591,9 @@ class Daemon:
             await self.session_registry.cancel(msg.session_id)
             self.state.active_sessions = max(0, self.state.active_sessions - 1)
             # Return the cancellation event
+            for event in reversed(found.event_log.all_events):
+                if isinstance(event, SessionStateEvent) and event.state == "cancelled":
+                    return event.model_dump_json()
             events = found.event_log.events_from(found.event_log.last_seq)
             if events:
                 return events[0].model_dump_json()
@@ -8337,6 +8341,8 @@ class Daemon:
             if self._audit_writer is not None:
                 self._audit_writer.knows(sess.id, lost)
             await close_calls(sess, lost)
+        if cut and not goes_on:
+            await close_unasked_approvals(sess)
         # TD-5155: those that no turn had started yet follow the turn that goes on, or wait
         # for the person (TD-5587).
         waits = stood is not None and stood.waiting is not None

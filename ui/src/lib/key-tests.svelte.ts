@@ -16,6 +16,7 @@
 
 import { onConnectionState, sendToDaemon } from "./connection-status.svelte.js";
 import { hub } from "./hub.svelte.js";
+import { claimInline } from "./inline-errors";
 import type {
 	ApiKeyValidated,
 	CredentialSummary,
@@ -223,7 +224,10 @@ export function reduceKeyTests(event: DaemonEventUnion): void {
 	if (event.type === "error" && event.in_reply_to === "validate_api_key" && !event.machine) {
 		if (asked.length === 0) return;
 		const asker = takeAsked(0);
-		if (asker !== null) answer(asker, { state: "failed", detail: event.message });
+		if (asker !== null) {
+			claimInline(event);
+			answer(asker, { state: "failed", detail: event.message });
+		}
 	}
 }
 
