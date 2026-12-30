@@ -6554,6 +6554,9 @@ class Daemon:
             await self.session_registry.cancel(msg.session_id)
             self.state.active_sessions = max(0, self.state.active_sessions - 1)
             # Return the cancellation event
+            for event in reversed(found.event_log.all_events):
+                if isinstance(event, SessionStateEvent) and event.state == "cancelled":
+                    return event.model_dump_json()
             events = found.event_log.events_from(found.event_log.last_seq)
             if events:
                 return events[0].model_dump_json()
