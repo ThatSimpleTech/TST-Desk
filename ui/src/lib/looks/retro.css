@@ -621,7 +621,8 @@
 	background-image: var(--retro-tick);
 }
 
-:root[data-look="retro"] [data-part~="switch"]:disabled::before {
+:root[data-look="retro"] [data-part~="switch"]:disabled::before,
+:root[data-look="retro"] [data-part~="schedule-card-tick"] > [data-part~="checkbox"]:disabled {
 	background-color: var(--color-lifted);
 }
 
@@ -3240,6 +3241,10 @@
 @media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
 	:root[data-look="retro"] :is([data-part~="question-actions"], [data-part~="plan-review-actions"], [data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"], [data-part~="trust-card-actions"]) {
 		bottom: -4px;
+	}
+
+	:root[data-look="retro"] [data-part~="schedule-card-tick"] {
+		min-height: 40px;
 	}
 
 	:root[data-look="retro"] main > [data-part~="bar-folded"] {

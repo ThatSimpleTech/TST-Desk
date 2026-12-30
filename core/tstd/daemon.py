@@ -11308,11 +11308,11 @@ class Daemon:
 
         *proposer* is the session whose open proposal this save answers
         (TD-5263). The job is then for that session's own project whatever
-        the message says, and is marked as agent-proposed.
+        the message says, and is marked as agent-proposed. It follows the switch for all
+        chats only when the person ticked that on the card.
 
         Without *may_free* (TD-5586) an edit that gives a job other work ends its "Work
-        freely" and takes the tick off an agent's job that lets it follow the switch for all
-        chats, and a job from a proposal is stored without that tick.
+        freely" and takes that tick off an agent's job.
         """
         if proposer is not None:
             msg = msg.model_copy(update={"workspace": proposer.project_path})
@@ -11388,10 +11388,8 @@ class Daemon:
                 raise JobValidationError.about("skip_calendar", str(exc)) from None
         require_chain(list_jobs(self.data_dir), job)
         if proposer is not None:
-            # A new job of the agent's follows the switch for all chats. That is the
-            # person's tick, so a save by somebody who may not give it leaves it off.
             told = {"origin": "agent", "origin_session_id": proposer.id}
-            job = job.model_copy(update={**told, "allow_skip_all": may_free})
+            job = job.model_copy(update={**told, "allow_skip_all": False})
         if msg.allow_skip_all is not None:
             job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
         return save_job(self.data_dir, self._job_permissions(job, msg))

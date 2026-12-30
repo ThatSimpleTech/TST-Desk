@@ -3119,9 +3119,10 @@ class GetCodeFeed(ClientMessage):
 #: session's project whatever `workspace` says and is stored with `origin: agent`; a
 #: proposal that is not open, or an `id` of an existing job, is `proposal_not_found` and
 #: nothing is saved (TD-5263). Optional `allow_skip_all` is the person's tick that lets
-#: such a job run under skip-all; omitted keeps it. An edit never changes a job's
-#: origin, so pausing or editing an agent-proposed job does not make it the person's
-#: own. `job_list` rows carry `origin` and `allow_skip_all`. Optional `preset` (a
+#: such a job run under skip-all; omitted keeps it, and for a new job of the agent's it
+#: means no. An edit never changes a job's origin, so pausing or editing an
+#: agent-proposed job does not make it the person's own. `job_list` rows carry `origin`
+#: and `allow_skip_all`. Optional `preset` (a
 #: catalog name) and `engine` (`native` or `grok`) pin that job's model; omitted uses
 #: the window's current choice. On an edit, omitted keeps the stored pin and `""` clears
 #: it (TD-3812). Optional `grace` is a duration phrase or a number of seconds (how late
@@ -3143,9 +3144,8 @@ class GetCodeFeed(ClientMessage):
 #: (TD-3805). From a paired phone, every save but a pause of an existing job (`id` with
 #: `paused: true`) is the phone permission `unattended_runs` (TD-5298), and one with
 #: `permissions: free` or `allow_skip_all: true` is `approval_switches` too, also with a
-#: pause. A proposal that a phone without `approval_switches` saves is stored with
-#: `allow_skip_all` off, and an agent's job whose `instruction` or `workspace` such a
-#: phone changes loses it (TD-5586).
+#: pause. An agent's job whose `instruction` or `workspace` a phone without
+#: `approval_switches` changes loses its `allow_skip_all` (TD-5586).
 #: With `proposal_id` of a proposal that changes a job, that change is saved, with the
 #: `instruction` and the `cadence` as the person edited them on the card (TD-5602).
 class SaveJob(ClientMessage):

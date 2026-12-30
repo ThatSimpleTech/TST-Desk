@@ -25947,3 +25947,18 @@ Left as it was:
 - The time that an update holds a scheduled or an unattended run between two steps doesn't count for its limit.
 - "Stop everything" also ends an unattended run between two turns, and a scheduled run that a crash had cut and that was
   not taken up yet.
+
+## 2026-12-29 — TD-5263: a job from the agent's proposal asks unless the person ticks otherwise (Class B)
+
+- The lead's decision: what TD-5263 says holds again. A job saved from a proposal doesn't follow the switch for all
+  chats "unless the person sets `allow_skip_all` on it", at the computer too. Until 8 December that was so. Since then
+  the field was on for every new job, for one of the agent's as well, and the README went on saying the opposite.
+- While the switch is on, the proposal has the tick "Run without approval prompts", empty. While it is off there is
+  nothing to decide, and the card is as it was. On a phone without "Skip approvals" the tick is grey, without a reason
+  on the card: its place is the job's own card. This replaces the sentence of TD-5586 that a new job has the tick by
+  default.
+- The window sends the tick as it stood, also when it is empty, so an older engine saves the job without it too.
+- Saved jobs keep what stands in them. A proposed change has no tick on its card and leaves the job's own as it is,
+  except where a phone without "Skip approvals" gives the job another text or folder (TD-5586).
+- The default in the job's record stays on: it says how the jobs of the person's own behave, and rows without the field
+  are read by it.

@@ -18610,6 +18610,8 @@ needed a yes waited for one through the night. And a tool of an MCP server asked
       chosen is answered. The choice holds over a restart, and a new chat starts with the last one made in its project
 - [x] The same in a scheduled job, for its runs. On the card of a job the agent proposed it takes the place of "Run
       without approval prompts". The agent can't set it
+- [x] A job saved from the agent's proposal asks also while all chats work freely, unless the person ticks "Run without
+      approval prompts" on the proposal (TD-5263). Jobs saved before keep what they had
 - [x] "Always allow this tool, whatever the input" on the card of a tool from an MCP server or a plugin
 - [x] A `never` rule and the limits the person typed hold in a chat that works freely, also for its workers
 - [x] While the switch for all chats is on, both places say "Work freely (all chats)"

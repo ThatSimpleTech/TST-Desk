@@ -5290,9 +5290,10 @@ runs" alone, and that run then asks nothing. When a phone without "Skip approval
 text or the folder of such a job, the job goes back to "Ask me"; the form says so before the save,
 and the computer is told. A job's goal is its text. An edit at the computer, or by a phone with
 that permission, leaves the choice as it is. A job the agent proposed follows the switch for all
-chats by a tick of yours, "Work freely (all chats)" on its card ("Run without approval prompts" in
-older versions). A phone without "Skip approvals" can take that tick off and can't set it. A
-proposal saved there starts without it, and a job loses it when its text or folder is changed there;
+chats only by a tick of yours: "Run without approval prompts" on the proposal, which is there while
+the switch is on and starts empty, or later "Work freely (all chats)" on the job's card. Without it
+the job asks. A job that was saved before keeps what it has. A phone without "Skip approvals" can
+take the tick off and can't set it, and a job loses it when its text or folder is changed there;
 the form says so before the save. In a Grok chat the choice answers each question Grok asks, so
 going back to "Ask me" counts at once. A Grok that was started while all chats worked freely asks
 nothing until it is started again.

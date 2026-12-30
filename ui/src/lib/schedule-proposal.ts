@@ -123,8 +123,14 @@ export function nextRunsCopy(p: PendingScheduleProposal, timeZone?: string): str
   return p.nextRuns.map((iso) => formatLocal(iso, timeZone));
 }
 
-/** Save as proposed, or with the person's edit. Delivered to this window. */
-export function saveMessage(p: PendingScheduleProposal, edit?: ScheduleEdit): SaveJob {
+/** Save as proposed, or with the person's edit. Delivered to this window. *followsSwitch*:
+ *  the job asks nothing while approvals are off for all chats, as the person ticked it or
+ *  not; left out where the card has no such tick. */
+export function saveMessage(
+  p: PendingScheduleProposal,
+  edit?: ScheduleEdit,
+  followsSwitch?: boolean,
+): SaveJob {
   const cadence = edit === undefined ? p.cadence : edit.cadence.trim() || null;
   return {
     type: "save_job",
@@ -136,6 +142,7 @@ export function saveMessage(p: PendingScheduleProposal, edit?: ScheduleEdit): Sa
     next_run: cadence === null ? p.nextRun : null,
     timezone: p.timezone,
     deliver_to: "window",
+    ...(followsSwitch === undefined ? {} : { allow_skip_all: followsSwitch }),
   };
 }
 
