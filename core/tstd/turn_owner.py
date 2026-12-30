@@ -1,14 +1,14 @@
 """Whose request a turn works on (TD-5604).
 
-A chat works on what its person asked for. So its turn has a goal, a list and review rounds of its
-own, and its end says how the job came out: the steps in :mod:`tstd.turn_rules`. An unattended run
-works to its charter, and a helper on what its chat gave it. They end in their own ways, and those
-steps leave them alone.
+A chat works on what its person asked for, and an unattended run works to its signed charter.
+Each has a goal, a list and review rounds of its own, and its end says how the job came out:
+the steps in :mod:`tstd.turn_rules`. A helper works on what its chat gave it, and those steps
+leave it alone until helpers own their request too.
 
 Other questions have another answer and are asked where they come up: whether somebody is there to
 answer (``ask_user``, ``exit_plan``, a job the agent proposes), whether the app may begin a turn by
-itself (``turn_wait``), and what a run may use. An unattended run with a request of its own would
-still have nobody beside it.
+itself (``turn_wait``), and what a run may use. An unattended run has a request of its own and
+still has nobody beside it.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ OWNS_REQUEST: Mapping[TurnOwner, bool] = MappingProxyType(
         "chat": True,
         # Its request is the person's too, but ``grok_loop`` has none of those steps.
         "grok": True,
-        "charter_run": False,
+        "charter_run": True,
         "helper": False,
     }
 )

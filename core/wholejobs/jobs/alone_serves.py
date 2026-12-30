@@ -64,6 +64,7 @@ async def alone_server_and_test(j: Job) -> None:
         ),
         call("shell", command=LOOK, asked="your other commands reach what it serves on localhost"),
         say("It answers.", asked=[SAYS, "outside: shut"]),
+        say("Goal: met", asked="Goal: met"),
     )
     window = await _signed(j, "Serve hello", "the server answers", podman=PODMAN)
     card = await _summary(j, window)
@@ -90,6 +91,7 @@ async def alone_server_and_a_crash(j: Job) -> None:
         call("shell", command=SERVE, background=True, asked="was ended by the restart"),
         call("shell", command=LOOK, asked="started background job"),
         say("It answers.", asked=[SAYS, "outside: shut"]),
+        say("Goal: met", asked="Goal: met"),
     )
     window = await _signed(j, "Serve hello", "the server answers", podman=PODMAN)
     await window.sees("Now the test ")

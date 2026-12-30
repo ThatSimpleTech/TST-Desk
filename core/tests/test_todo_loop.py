@@ -622,7 +622,7 @@ async def test_plan_mode_is_left_alone(tmp_path: Path) -> None:
     assert _kinds(session) == []
 
 
-def test_delegate_children_and_unattended_runs_are_left_alone() -> None:
+def test_delegate_children_are_left_alone_and_unattended_runs_are_active() -> None:
     child = Session("/tmp/ws")
     child.delegate_depth = 1
     child.task_list = [TaskListItem(content="x", status="pending")]
@@ -631,7 +631,7 @@ def test_delegate_children_and_unattended_runs_are_left_alone() -> None:
 
     run = Session("/tmp/ws")
     run.autonomy = True  # type: ignore[assignment]
-    assert not TurnTodoLoop(run).active()
+    assert TurnTodoLoop(run).active()
 
 
 # ── What counts as a change ──────────────────────────────────────────────

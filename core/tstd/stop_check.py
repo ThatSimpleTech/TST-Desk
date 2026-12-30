@@ -171,9 +171,12 @@ class TurnStopCheck:
         self.ran_command = False
 
     def items(self) -> list[tuple[str, Source]]:
-        """The workspace's checks, then the session's goal."""
+        """The workspace's checks, then the session's goal.
+
+        Unattended runs keep their signed charter's DoD poll (``advance_autonomy``).
+        """
         session = self.session
-        if not owns_request(session):
+        if not owns_request(session) or session.autonomy:
             return []
         # TD-5123: a planning turn is read-only research that ends in a plan
         # to review, not a claim the work is done. Checking it would send

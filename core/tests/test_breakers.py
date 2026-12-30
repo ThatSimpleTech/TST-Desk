@@ -142,7 +142,8 @@ class TestSameLinesRed:
         note = SAME_LINES_RED.format(steps=6)
         assert [n for n, p in enumerate(prompts, 1) if note in p.provider] == [7, 13]
         assert all(note not in p.display and "green" not in p.display for p in prompts)
-        assert prompts[6].provider == f"{prompts[6].display}\n\n{PRIVATE_NOTE_PREFIX} {note}"
+        red = "Not met yet in the definition of done:\n- another"
+        assert prompts[6].provider == f"{prompts[6].display}\n\n{PRIVATE_NOTE_PREFIX} {note} {red}"
         assert session.autonomy_stop_reason is None and notified == []
         assert list(session.event_log.all_events) == []
 

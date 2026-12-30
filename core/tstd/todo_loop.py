@@ -299,10 +299,12 @@ MAX_GOAL_ASKS = 2
 _PLACE = (
     *("touched", "goes_on", "told_on", "own_goal", "owns_plan", "changed", "tool_calls"),
     *("calls_since_end", "listed", "work_calls", "had_goal", "change_replies", "came_back"),
+    *("_had_work_before",),
     *("never_made", "never_made_told", "acted_on_screen", "answer_asked"),
     *("list_asked", "work_began", "calls_since_list", "sent_back", "older_asked"),
-    *("review_round", "round_calls", "round_shortfall", "round_nudged", "round_edits"),
-    *("end_checked", "round_unchecked", "round_found", "advised", "at_limit", "_over_at"),
+    *("review_round", "_rounds_before", "round_calls", "round_shortfall", "round_nudged"),
+    *("round_edits", "end_checked", "round_unchecked", "round_found", "advised", "at_limit"),
+    *("_over_at",),
     *("compared", "goal_answer", "goal_asks", "goal_said_met", "not_done_told", "go_ahead_told"),
     *("line_asked", "line_read", "reply_before", "promise_asked", "names_dropped"),
     *("_same_list", "_short_named", "short_told", "older_told", "older_twice", "by_number"),
@@ -692,6 +694,9 @@ class TurnTodoLoop:
         self.never_made, self.never_made_told = [], False
         # The message said to go on with the work the chat has.
         self.goes_on = False
+        # Unfinished steps, plan, unclear end or short steps existed before this turn
+        # (not only a charter goal seeded with an empty list).
+        self._had_work_before = False
         # The list it wrote goes on with the one from before the message.
         self._same_list = False
         # The app wrote this turn's goal while the list is still another job's.
@@ -701,8 +706,10 @@ class TurnTodoLoop:
         self.sent_back = False
         self.calls_since_end = 0
         self.review_round = 0
+        # Review rounds already started in earlier turns of an unattended run (TD-5604).
+        self._rounds_before = session.autonomy_review_rounds if session.autonomy else 0
         # A round has looked at the whole.
-        self.looked = False
+        self.looked = self._rounds_before > 0
         # Calls this round that count as checks: any call for ``basic``, only
         # :func:`is_check` calls that passed for ``punch_list``. One that fails
         # after them starts the count over.
@@ -809,9 +816,14 @@ class TurnTodoLoop:
         self._named = {i.content for i in self._at_start if asked.names(i)}
         if self._named and asks_for_the_rest(message):
             self._named |= {i.content for i in self._at_start if i.status in OPEN_STATUSES}
+        unclear_before = self.compares and session.left_unclear is not None
+        short_before = session.goal_steps is not None and bool(session.goal_steps.lasting())
+        self._had_work_before = (
+            bool(self._older) or session.plan_open or unclear_before or short_before
+        )
         if place:
             self._stand_at(place)
-        elif self._has_work_before() and says_go_on(message):
+        elif self._has_work_before() and (says_go_on(message) or session.autonomy):
             self._take_up()
         else:
             self.names_dropped = self.compares and says_go_on(message)
@@ -953,10 +965,21 @@ class TurnTodoLoop:
     def _has_work_before(self) -> bool:
         """Whether the chat has work that a message can tell the agent to go on with."""
         session = self.session
+        if session.autonomy and (session.work_goal is not None or bool(self._at_start)):
+            return True
         unclear = self.compares and session.left_unclear is not None
         # A step that is done and fell short is not among the open ones.
         short = session.goal_steps is not None and bool(session.goal_steps.lasting())
         return bool(self._older) or self._goal_alone or session.plan_open or unclear or short
+
+    @property
+    def _rounds_used(self) -> int:
+        """Review rounds started so far: in this turn, and in earlier turns of a charter run."""
+        return self.review_round or self._rounds_before
+
+    def _sync_run_rounds(self) -> None:
+        if self.session.autonomy:
+            self.session.autonomy_review_rounds = self._rounds_used
 
     @property
     def unclear(self) -> str | None:
@@ -1238,7 +1261,7 @@ class TurnTodoLoop:
         return Path(path) if path else None
 
     def active(self) -> bool:
-        """False for ``off``, plan mode, unattended runs and delegate children."""
+        """False for ``off``, plan mode and delegate children."""
         if self.mode == "off":
             return False
         if not owns_request(self.session):
@@ -1740,6 +1763,7 @@ class TurnTodoLoop:
             return "end"
         for name, value in asked.before.items():
             setattr(self, name, value)
+        self._sync_run_rounds()
         self.no_answer_why = why.rstrip(".")
         self._quiet = True
         try:
@@ -1814,7 +1838,8 @@ class TurnTodoLoop:
         if self._quiet:
             return await self._unreviewed("")
         self.end_checked = self.at_limit = True  # there is no other round
-        self.review_round = 1
+        self.review_round = self._rounds_used + 1
+        self._sync_run_rounds()
         self._ended_before = self.work.ended
         await self._note(messages, self._review_text(self.texts.end_check))
         await self._event("review_started", result=await self._first_version())
@@ -1824,7 +1849,7 @@ class TurnTodoLoop:
         self, messages: list[ChatMessage], reply: str, said: GoalSaid | None
     ) -> TodoEnd:
         """Do what the table in turn_end.py says, until that ends the turn or sends it on."""
-        self.at_limit = self.review_round >= self.review_rounds > 0
+        self.at_limit = self._rounds_used >= self.review_rounds > 0
         if said is not None and (said.state == "needs_user" or self.older_told):
             said = self._of_this_job(said)
         met = said is not None and clean_met(said, reply)
@@ -1920,13 +1945,16 @@ class TurnTodoLoop:
         # What came back waits for the answer when the reply asks the person something.
         asks = not self.changed and steps is not None and steps.asks_the_person
         came_back = self.came_back and not asks
+        went_on = self.goes_on and not (
+            self.session.autonomy and not self.session.task_list and not self._had_work_before
+        )
         return Turn(
             listed=self.touched and bool(self.session.task_list),
             list_of_app=self.compared and not (self.listed or self.goes_on),
             calls=self.tool_calls,
             since=self.calls_since_end,
             acted=self.changed or self.came_back,
-            works=self.changed or came_back or self.goes_on or self.owns_plan,
+            works=self.changed or came_back or went_on or self.owns_plan,
             began=self.work_began and (came_back or not self.came_back),
             sent_back=self.sent_back,
             asked_about=frozenset(self._asked_about),
@@ -2042,12 +2070,23 @@ class TurnTodoLoop:
         await self._look_at_round()
         # What was missing and turned out to need the user is no work to check again.
         changed = bool(self.round_edits or (self.round_found and not needs_user))
-        if self.review_round == 0 or (changed and not self.at_limit):
+        if (self.review_round == 0 and not self.at_limit) or (changed and not self.at_limit):
             if not self._quiet:
                 return await self._next_round(messages)
             if self.review_round == 0 or not needs_user:
                 return await self._unreviewed(reply)
-        if not (changed or self.round_calls or needs_user) and self._once("round_nudged"):
+        if (
+            self.review_round == 0
+            and self.at_limit
+            and self.compares
+            and not (self.compared or self._quiet)
+        ):
+            return await self._do("compare", self._left(), messages, reply, said)
+        if (
+            self.review_round
+            and not (changed or self.round_calls or needs_user)
+            and self._once("round_nudged")
+        ):
             self.goal_said_met = said is not None and not said.what and not_done_part(reply) is None
             note = self.round_shortfall or self.texts.run_checks
             if self.round_shortfall is None and self.review != "basic" and self.work.left:
@@ -2064,7 +2103,10 @@ class TurnTodoLoop:
                 return "end"  # what the reply left undone is on the list; no more rounds
         elif not changed and await self._helped(messages):
             return "retry"
-        if changed and self.at_limit:
+        if self.review_round == 0:
+            if self.at_limit and (self.changed or self.work.edited):
+                await self._event("review_limit")
+        elif changed and self.at_limit:
             # By the round's own checks: an edit that never landed proves nothing.
             self.round_unchecked = self._round_end() == "review_unchecked"
             await self._event("review_limit")
@@ -2106,7 +2148,8 @@ class TurnTodoLoop:
         punch list, which comes again once that is worked. *advice* is what a stronger
         model said when the agent gave up.
         """
-        self.review_round += 1
+        self.review_round = self._rounds_used + 1
+        self._sync_run_rounds()
         self.round_calls = 0
         self.round_shortfall = None
         self._ended_before = self.work.ended
@@ -2664,11 +2707,12 @@ class TurnTodoLoop:
         # The check a round could not call passed, when one failed.
         failed = self.work.failing or self.work.unsettled
         names_it = failed and kind in ("review_failed", "review_unchecked")
+        shown_round = self._rounds_used if kind == "review_limit" else self.review_round
         await session.event_log.add(
             TodoLoop(
                 session_id=session.id,
                 kind=kind,
-                round=self.review_round,
+                round=shown_round,
                 round_limit=1 if self.mode == "end_check" else self.review_rounds,
                 open_items=len(steps),
                 next_item=found[1].content if found is not None else None,

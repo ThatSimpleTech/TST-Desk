@@ -42,7 +42,7 @@ def _session(kind: TurnOwner) -> Session:
     [
         ("chat", True, False),
         ("grok", True, False),
-        ("charter_run", False, False),
+        ("charter_run", True, False),
         ("helper", False, True),
     ],
 )

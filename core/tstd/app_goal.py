@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .attachments import IMAGE_NOTE_OPENING
 from .autonomy.runner import CONTINUE_PREFIX
@@ -42,6 +43,9 @@ from .session_goal import goal_directive, parse_goal_command
 from .todo_notes import NOTE_PREFIX
 from .turn_wait import is_job_note
 from .worker_jobs import is_worker_note
+
+if TYPE_CHECKING:
+    from .autonomy.charter import Charter
 
 APP_QUALITY = "Everything the request names is there and works."
 APP_CHECK = (
@@ -128,6 +132,15 @@ def noted_goal(text: str) -> WorkGoal | None:
     if wrote is None:
         return None
     return WorkGoal(request=wrote.group(1), quality=APP_QUALITY, check=APP_CHECK)
+
+
+def charter_goal(charter: Charter) -> WorkGoal:
+    """The goal the app writes from a signed charter (TD-5604): its objective as the request,
+    and its definition of done as how it will be checked."""
+    request = _cut(" ".join(charter.objective.split()), REQUEST_MAX_CHARS)
+    done = "; ".join(" ".join(item.split()) for item in charter.definition_of_done if item.strip())
+    check = _cut(done, REQUEST_MAX_CHARS) if done else APP_CHECK
+    return WorkGoal(request=request, quality=APP_QUALITY, check=check)
 
 
 def app_goal(

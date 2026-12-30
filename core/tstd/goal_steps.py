@@ -107,7 +107,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
-from .app_goal import APP_WROTE, app_goal
+from .app_goal import APP_WROTE, app_goal, charter_goal
 from .clip_text import keep_end, keep_start
 from .config import GoalCheckMode, LoopEnforcement, LoopReview
 from .late import jsonschema
@@ -570,7 +570,7 @@ class TurnGoalSteps:
         session.goal_steps = self
 
     def active(self) -> bool:
-        """False for plan mode, unattended runs, delegate children and modes without a goal."""
+        """False for plan mode, delegate children and modes without a goal."""
         if not self.gate:
             return False
         if not owns_request(self.session):
@@ -954,7 +954,13 @@ class TurnGoalSteps:
             await self._save_goal(goal)
 
     def _app_goal(self, messages: Sequence[ChatMessage]) -> WorkGoal | None:
+        if self.session.autonomy and self.session.charter is not None:
+            return charter_goal(self.session.charter)
         return app_goal(self._asked, messages, self.session.event_log.all_events)
+
+    def note_app_goal(self, goal: WorkGoal) -> None:
+        """Record a goal the app already seeded at the start of a charter run."""
+        self._announced = goal
 
     async def _save_goal(self, goal: WorkGoal) -> None:
         session = self.session
