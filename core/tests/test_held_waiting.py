@@ -382,3 +382,163 @@ async def test_scheduled_at_end_run_gets_waiting_note_and_prunes(tmp_path: Path)
         assert not any("You ended the turn with" in m for m in model.seen_last)
         assert [a.arguments["command"] for a in listed(chat)] == ["./fetch.sh"]
         assert "Needed:" not in _visible_deltas(chat.event_log.all_events)
+
+
+async def test_needed_pruning_honored_when_ask_ahead_adds_entry(tmp_path: Path) -> None:
+    """Needed: 1 beside ask_ahead prunes #2 before re-listing #1 and the new entry (W3B-6)."""
+    folder = tmp_path / "deploy"
+    folder.mkdir()
+    model = RawScripted(
+        run("./build.sh"),
+        run("./unused.sh"),
+        say("Waiting on build and unused."),
+        Script(
+            kind="tool_call",
+            narration="Needed: 1\nDropping unused and asking ahead for deploy.",
+            tool_name="shell",
+            tool_arguments=json.dumps({"command": "./deploy.sh", "ask_ahead": True}),
+        ),
+        say("Ready for approval."),
+        say("Needed: 1, 2\nBoth build and deploy are needed."),
+    )
+    async with at_end(tmp_path / "data", folder, model) as (_, chat):
+        await chat.add_user_message("Build and deploy.")
+        await ended(chat)
+        commands = [a.arguments["command"] for a in listed(chat)]
+        assert commands == ["./build.sh", "./deploy.sh"]
+        waiting_notes = [m for m in model.seen_last if asks_for_needed(m)]
+        assert len(waiting_notes) == 2
+        assert "./unused.sh" not in waiting_notes[1]
+        assert "Needed:" not in _visible_deltas(chat.event_log.all_events)
+
+
+async def test_needed_pruning_survives_compaction_and_folded_reply(tmp_path: Path) -> None:
+    """Compaction or fold shrinking messages below _asks_noted_at still honors Needed: (W3B-6)."""
+    from tstd.held_asks import call_key
+    from tstd.session import Session
+    from tstd.todo_loop import TurnTodoLoop
+    from tstd.tools.results import ToolResult
+
+    # Case 1: messages compacted below _asks_noted_at, assistant Needed: message still present.
+    sess = Session(tmp_path)
+    loop = TurnTodoLoop(sess, "deploy")
+    a1 = HeldAsk(id="a1", kind="call", tool_name="shell", summary="Run `./keep.sh`")
+    a2 = HeldAsk(id="a2", kind="call", tool_name="shell", summary="Run `./drop.sh`")
+    await sess.asks.hold(a1, call_key("shell", {"command": "./keep.sh"}, folder=tmp_path))
+    await sess.asks.hold(a2, call_key("shell", {"command": "./drop.sh"}, folder=tmp_path))
+    msgs = [ChatMessage(role="user", content="deploy")]
+    for i in range(4):
+        msgs.append(ChatMessage(role="assistant", content=f"step {i}"))
+        msgs.append(ChatMessage(role="user", content=f"ok {i}"))
+    msgs.append(ChatMessage(role="assistant", content="Waiting."))
+    assert await loop.at_turn_end(msgs, "r1") == "retry"
+    folded = [
+        ChatMessage(role="user", content="[compacted summary]"),
+        ChatMessage(role="assistant", content="Needed: 1\nChecking files first."),
+        ChatMessage(role="tool", content="ok", tool_call_id="tc-read"),
+        ChatMessage(role="assistant", content="Finished checking."),
+    ]
+    assert len(folded) < loop._asks_noted_at
+    assert await loop.at_turn_end(folded, "r2") == "end"
+    assert [a.summary for a in sess.asks.waiting] == ["Run `./keep.sh`"]
+
+    # Case 2: even the assistant message carrying Needed: was folded away after after_batch.
+    sess2 = Session(tmp_path)
+    loop2 = TurnTodoLoop(sess2, "deploy")
+    await sess2.asks.hold(a1, call_key("shell", {"command": "./keep.sh"}, folder=tmp_path))
+    await sess2.asks.hold(a2, call_key("shell", {"command": "./drop.sh"}, folder=tmp_path))
+    msgs2 = [
+        ChatMessage(role="user", content="deploy"),
+        ChatMessage(role="assistant", content="W."),
+    ]
+    assert await loop2.at_turn_end(msgs2, "r1") == "retry"
+    msgs2.append(ChatMessage(role="assistant", content="Needed: 1\nChecking."))
+    msgs2.append(ChatMessage(role="tool", content="ok", tool_call_id="tc-read"))
+    await loop2.after_batch(
+        msgs2,
+        [("fs_read", {"path": "a.txt"})],
+        [ToolResult(tool_call_id="tc-read", name="fs_read", status="success", output="ok")],
+    )
+    folded2 = [
+        ChatMessage(role="user", content="[folded turn summary]"),
+        ChatMessage(role="assistant", content="Done checking."),
+    ]
+    assert await loop2.at_turn_end(folded2, "r2") == "end"
+    assert [a.summary for a in sess2.asks.waiting] == ["Run `./keep.sh`"]
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "Needed: 3 cups of flour\nMix well and bake at 350F.",
+        "Needed:\n- 3 cups of flour\n- 1 tsp salt",
+    ],
+)
+def test_non_numeric_needed_prose_is_not_hidden(prose: str) -> None:
+    """Only numeric/none Needed: lines are stripped; user-facing prose stays visible (W3B-9)."""
+    assert parse_needed(prose, 2) is None
+    assert split_needed(prose) is None
+    assert without_needed(prose) == prose
+    prefix = NeededPrefix()
+    app, shown = prefix.feed(prose)
+    end_app, end_shown = prefix.close()
+    assert (app or "") + (end_app or "") == ""
+    assert shown + end_shown == prose
+
+
+def test_show_again_clears_needed_after_plain_assistant_reply() -> None:
+    """show_again stops hiding Needed: after the assistant answers without tool calls (W3B-9)."""
+    convo = [
+        ChatMessage(role="user", content="Give me a recipe"),
+        ChatMessage(role="user", content=f"{WAITING_HEAD}\n1. Run `./a.sh`", check=True),
+        ChatMessage(role="assistant", content="Needed: 1\nWaiting on approval."),
+        ChatMessage(role="assistant", content="Needed: 1\nSecond plain reply."),
+        ChatMessage(role="assistant", content="Needed: 3 cups of flour\nMix well."),
+    ]
+    show_again(convo)
+    assert convo[2].shown == "Waiting on approval."
+    assert convo[3].shown is None
+    assert convo[4].shown is None
+
+
+async def test_needed_none_after_hidden_goal_on_non_job_turn_asks_for_answer(
+    tmp_path: Path,
+) -> None:
+    """A non-job turn whose only lines were hidden (Goal: + Needed: none) asks for an answer."""
+    folder = tmp_path / "office"
+    folder.mkdir()
+    model = RawScripted(
+        # Turn 1: job that runs review so ReplySides.goal becomes True.
+        _todo(("Write note", "in_progress"), goal="Write a.txt"),
+        call("fs_write", path="a.txt", content="hello\n"),
+        _todo(("Write note", "done", "wrote a.txt")),
+        say("Yes, a.txt is written.\nWrote a.txt."),
+        call("shell", command="cat a.txt"),
+        say("Wrote a.txt.\nGoal: met"),
+        say("Goal: met"),
+        # Turn 2: non-job turn holds ask_user, emits Goal: line (hidden by earlier=True),
+        # then drops the ask with Needed: none (hidden by NeededPrefix) -> must ask_for_answer.
+        call(
+            "ask_user",
+            questions=[
+                {
+                    "question": "Continue?",
+                    "options": [{"label": "Yes"}, {"label": "No"}],
+                }
+            ],
+        ),
+        say("Goal: not met, missing confirmation"),
+        say("Needed: none"),
+        say("All done, no confirmation was needed."),
+    )
+    async with at_end(tmp_path / "data", folder, model) as (_, chat):
+        await chat.add_user_message("Write a.txt.")
+        await ended(chat, turns=1)
+        assert chat.reply_sides is not None and chat.reply_sides.goal is True
+        before = len(chat.event_log.all_events)
+        await chat.add_user_message("Quick check without tasks.")
+        await ended(chat, turns=2)
+        turn2_events = chat.event_log.all_events[before:]
+        visible = _visible_deltas(turn2_events)
+        assert "All done, no confirmation was needed." in visible
+        assert endings(chat)[-1].asks_waiting == 0

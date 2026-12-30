@@ -85,20 +85,15 @@ FAILED = "exited with"
 def held_question(ask: HeldAsk) -> str:
     """What was held for the end, asked of the person: the agent's own question, or the first
     words of the call, which the list shows whole."""
-    return _held_questions(ask)[0]
-
-
-def _held_questions(ask: HeldAsk) -> list[str]:
-    """The same, with each of several questions: the person has to answer them all."""
     if ask.kind == "plan":
-        return [PLAN_READY]
-    if ask.kind == "question" and (
-        asked := [said for one in ask.questions if (said := one_sentence(one.question))]
-    ):
-        return asked
+        return PLAN_READY
+    if ask.kind == "question":
+        for one in ask.questions:
+            if said := one_sentence(one.question):
+                return said
     words = without_named_secrets(call_words(ask.summary))
     do = one_line(words.replace("`", ""), _MAY_IT_CHARS)
-    return [MAY_IT.format(do=do[:1].lower() + do[1:])]
+    return MAY_IT.format(do=do[:1].lower() + do[1:])
 
 
 # ── The rule ─────────────────────────────────────────────────────────────
@@ -127,8 +122,7 @@ def make_card(
     *answered*: the person has read a reply of the agent's in this turn.
     """
     if held:
-        first, *more = [said for ask in held for said in _held_questions(ask)]
-        return TurnCard(state="needs_you", line=first, more=len(more))
+        return TurnCard(state="needs_you", line=held_question(held[0]), more=len(held) - 1)
 
     def of(*kinds: str) -> list[TurnNeed]:
         return [need for need in needs if need.kind in kinds]

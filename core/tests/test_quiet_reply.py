@@ -970,3 +970,24 @@ def test_the_goal_line_has_more_forms(reply: str, state: str, what: str, waits: 
 )
 def test_a_form_sent_back_or_a_sentence_of_its_own_says_nothing(reply: str) -> None:
     assert read_goal(reply) is None
+
+
+def test_reply_sides_non_review_sent_back_does_not_arm_goal_stripping() -> None:
+    """TodoLoop(sent_back, asks_goal=False) must not strip user-requested Goal: lines (W3B-9)."""
+    from tstd.protocol import TodoLoop, UserTurn
+    from tstd.reply_sides import ReplySides
+
+    sides = ReplySides()
+    sides.take(UserTurn(session_id="s", turn_id="t1", content="End with 'Goal: met'", seq=1))
+    sides.take(TodoLoop(session_id="s", kind="sent_back", asks_goal=False, seq=2))
+    asked = sides.asked(step=False)
+    assert asked.goal is False
+    assert asked.at_end is True
+    assert (
+        said(sort_reply("Summary ready.\nGoal: met", asked)).strip() == "Summary ready.\nGoal: met"
+    )
+
+    sides.take(TodoLoop(session_id="s", kind="sent_back", asks_goal=True, seq=3))
+    asked_review = sides.asked(step=False)
+    assert asked_review.goal is True
+    assert said(sort_reply("Summary ready.\nGoal: met", asked_review)).strip() == "Summary ready."

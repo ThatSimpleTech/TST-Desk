@@ -724,7 +724,11 @@ async def _end_of_turn(
     if todo_end == "retry":
         return "goes_on"
     card = _card(session, turn_ending(todo, steps, stop_check))
-    if card is not None and card.line == NO_REPLY and await todo.ask_for_answer(messages):
+    sides = session.reply_sides
+    no_reply = (card is not None and card.line == NO_REPLY) or (
+        card is None and not session.asks.waiting and sides is not None and not sides.said_any
+    )
+    if no_reply and await todo.ask_for_answer(messages):
         return "goes_on"
     checked = await stop_check.at_turn_end(messages)
     if checked == "retry":
