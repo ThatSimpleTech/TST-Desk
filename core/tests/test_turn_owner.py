@@ -80,7 +80,7 @@ def test_only_a_helper_is_not_shown_a_list(kind: TurnOwner) -> None:
 #: about the goal, the list, the review rounds or the outcome is ``owns_request``.
 _OTHER_QUESTIONS = {
     "loop.agent_loop": "what an unattended run may use, and who gets the workflow note",
-    "loop._tell_of_repeats": "whether the app says that the same calls come again",
+    "loop._watches_repeats": "whether the progress guard watches and warns on repeated calls",
     "scheduler.proposals._refuse_unattended": "whether somebody is there to answer a proposal",
     "session.__init__": "sets both",
     "tools.ask_user.ask_user": "whether somebody is there to answer",
@@ -121,6 +121,17 @@ def _names(node: ast.AST) -> Iterator[str]:
 
 def test_one_place_says_whose_request_it_is() -> None:
     assert set(_ask_both()) == set(_OTHER_QUESTIONS)
+
+
+def test_repeat_guard_keeps_its_own_predicate_when_charter_runs_flip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tstd.loop import _watches_repeats
+
+    monkeypatch.setattr("tstd.turn_owner.OWNS_REQUEST", {**OWNS_REQUEST, "charter_run": True})
+    assert _watches_repeats(_session("chat")) is True
+    assert _watches_repeats(_session("charter_run")) is False
+    assert _watches_repeats(_session("helper")) is False
 
 
 # ── A helper's loop ──────────────────────────────────────────────────────

@@ -241,7 +241,6 @@ from .turn_card import NO_REPLY, goal_answer, make_card
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending, waits_for_answer
-from .turn_owner import owns_request
 from .turn_place import (
     CallsLeft,
     TurnFile,
@@ -428,6 +427,14 @@ async def _pause_as_stuck(session: Session, reason: str) -> None:
         session.todo_loop.in_pause = session.message_waits
 
 
+def _watches_repeats(session: Session) -> bool:
+    """Whether the progress guard watches for repeated tool batches (TD-5475).
+
+    Autonomy sessions keep their own breakers. A delegate child skips it too.
+    """
+    return not session.autonomy and session.delegate_depth < 1
+
+
 async def _tell_of_repeats(
     guard: ProgressGuard, session: Session, messages: list[ChatMessage]
 ) -> None:
@@ -439,7 +446,7 @@ async def _tell_of_repeats(
     sessions keep their own breakers. A delegate child skips it too.
     """
     told = guard.warned_at > 0
-    if session.autonomy or session.delegate_depth >= 1 or guard.before_model_call() != "warn":
+    if not _watches_repeats(session) or guard.before_model_call() != "warn":
         return
     if told and session.let_waiting_in():
         return
@@ -2871,7 +2878,7 @@ async def agent_loop(
         if session.stop_turn_requested:
             await _finish_stopped_turn(session, tier, turn_start, tracker)
             return "over"
-        if owns_request(session):
+        if _watches_repeats(session):
             guard.note_tools(notes)
         await rules.after_calls(messages, batch, collected)
         # TD-5524: no goal, and no message says what to do: more

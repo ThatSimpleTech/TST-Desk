@@ -26129,7 +26129,7 @@ Left as it was:
 
 ## 2026-12-29 — TD-5604: whose request a turn works on (Class B)
 
-- Eight places asked "an unattended run, or a helper?" to know one thing: whether the turn has a goal, a list, review
+- Seven places asked "an unattended run, or a helper?" to know one thing: whether the turn has a goal, a list, review
   rounds and an outcome of its own. They ask `owns_request` now, and one table answers for a chat, a Grok chat, an
   unattended run and a helper. Every answer is the one from before, also Grok's "yes": its loop has none of those steps.
 - Two places ask for a helper alone: whether the list goes with each request, and whether another text may leave it out.
@@ -26138,8 +26138,8 @@ Left as it was:
 - Whether somebody is there to answer stays a question of its own (`ask_user`, `exit_plan`, a job the agent proposes,
   the app's own next turn, the last words of a background command). A run with a request of its own still has nobody
   beside it. Other option: one question for all. Then the day such a run gets a goal, it would ask an empty room.
-- The note about the same calls again (`_tell_of_repeats`) stays as it is, as the plan says. The guard counts for whoever
-  `owns_request`.
+- Both halves of the repeated-calls guard (`_tell_of_repeats` and `run_calls`) stay on `_watches_repeats` (the plan's
+  exception for repeated calls), so they stay aligned when unattended runs get a request of their own.
 - `TurnRules` holds the steps by the moment at which they come, in the order they had. A helper's loop calls them only
   when the request is its own. Other option: always, with every step switched off. Then each helper would have a list
   loop that does nothing, and any step that forgot to ask would change it.

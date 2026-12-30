@@ -19515,7 +19515,7 @@ and replies that lost what the person needed to decide.
 
 ### TD-5604 — One place says whose request a turn works on
 
-An unattended run, a helper and a Grok chat are to work with the same goal, list and review rounds as a chat. Eight
+An unattended run, a helper and a Grok chat are to work with the same goal, list and review rounds as a chat. Seven
 places asked for an unattended run or a helper themselves, so each would have needed the same change, and a helper's
 loop had no way to those steps at all. This story changes nothing that a person or an agent sees.
 
