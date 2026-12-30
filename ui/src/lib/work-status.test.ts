@@ -134,6 +134,7 @@ describe("the status of a chat", () => {
 		],
 		["a model error", { failed: true, error_code: "auth_failed" }, "Failed", "Failed"],
 		["Stop", { error_code: "stopped" }, "Stopped", "Stopped"],
+		["a first version that is enough", { error_code: "stopped", card: card("unchecked") }, "Done, not checked", "Done, not checked"],
 		["a restart", { failed: true, error_code: "interrupted_by_restart" }, "Cut off", "Cut off"],
 	])("at the end of %s", (_name, fields, label, line) => {
 		const { state, apply } = session();

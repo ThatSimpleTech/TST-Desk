@@ -135,6 +135,28 @@
     "turn_id": "turn-1",
     "undoes": 9
   },
+  "open_result": {
+    "type": "open_result",
+    "session_id": "sess-1",
+    "path": "out/cards.pdf",
+    "send": false
+  },
+  "open_result_send": {
+    "type": "open_result",
+    "session_id": "sess-1",
+    "path": "out/cards.pdf",
+    "send": true
+  },
+  "show_turn_changes": {
+    "type": "show_turn_changes",
+    "session_id": "sess-1",
+    "turn_id": "turn-1"
+  },
+  "stop_turn_good_enough": {
+    "type": "stop_turn",
+    "session_id": "sess-1",
+    "good_enough": true
+  },
   "get_undo_size": {
     "type": "get_undo_size"
   },
@@ -1161,6 +1183,73 @@
     "git_state": [],
     "undoes": null
   },
+  "result_file": {
+    "type": "result_file",
+    "seq": 1,
+    "session_id": "sess-1",
+    "path": "out/cards.pdf",
+    "full_path": "/home/dev/recipes/out/cards.pdf",
+    "file": null,
+    "whole": true
+  },
+  "result_file_copy": {
+    "type": "result_file",
+    "seq": 1,
+    "session_id": "sess-1",
+    "path": "site/index.html",
+    "full_path": null,
+    "file": {
+      "artifact_id": "0123456789abcdef0123456789abcdef",
+      "title": "index.html",
+      "mime": "text/html",
+      "path": "artifacts/0123456789abcdef0123456789abcdef",
+      "kind": "sent_file",
+      "name": "index.html",
+      "size": 2048,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "caption": null,
+      "tool_call_id": ""
+    },
+    "whole": false
+  },
+  "turn_changes": {
+    "type": "turn_changes",
+    "seq": 1,
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "files": [
+      {
+        "path": "cards.html",
+        "change": "added",
+        "by": "this",
+        "also": false,
+        "unseen": null
+      },
+      {
+        "path": "notes.md",
+        "change": "changed",
+        "by": "this",
+        "also": true,
+        "unseen": null
+      },
+      {
+        "path": "out/cards.pdf",
+        "change": "added",
+        "by": "this",
+        "also": false,
+        "unseen": "text"
+      },
+      {
+        "path": ".env",
+        "change": "changed",
+        "by": "hand",
+        "also": false,
+        "unseen": "keys"
+      }
+    ],
+    "diff": "diff --git a/cards.html b/cards.html\n--- /dev/null\n+++ b/cards.html\n@@ -0,0 +1 @@\n+<h1>Pancakes</h1>\n",
+    "diff_truncated": false
+  },
   "files_restore_preview_empty": {
     "type": "files_restore_preview",
     "seq": 1,
@@ -1379,7 +1468,8 @@
     "line_comments": null,
     "typed": null,
     "attachments": null,
-    "masked": null
+    "masked": null,
+    "from_app": false
   },
   "user_turn_steer": {
     "type": "user_turn",
@@ -1399,7 +1489,8 @@
     "line_comments": null,
     "typed": null,
     "attachments": null,
-    "masked": null
+    "masked": null,
+    "from_app": false
   },
   "user_turn_line_comments": {
     "type": "user_turn",
@@ -1421,7 +1512,8 @@
     ],
     "typed": null,
     "attachments": null,
-    "masked": null
+    "masked": null,
+    "from_app": false
   },
   "user_turn_run_permissions": {
     "type": "user_turn",
@@ -1449,7 +1541,8 @@
     "line_comments": null,
     "typed": null,
     "attachments": null,
-    "masked": null
+    "masked": null,
+    "from_app": false
   },
   "user_message_accepted": {
     "type": "user_message_accepted",
@@ -1480,7 +1573,8 @@
         "line_comments": null,
         "typed": null,
         "attachments": null,
-        "masked": null
+        "masked": null,
+        "from_app": false
       },
       {
         "type": "assistant_delta",
@@ -2183,7 +2277,12 @@
     "not_loaded": null,
     "not_run": null,
     "failure": null,
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_failed": {
     "type": "turn_complete",
@@ -2208,7 +2307,12 @@
       "host": "mock.local",
       "credential": "mock"
     },
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_needs_you": {
     "type": "turn_complete",
@@ -2237,12 +2341,18 @@
     "card": {
       "state": "needs_you",
       "line": "Which login is for the host?",
-      "more": 1
+      "more": 1,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_unchecked": {
     "type": "turn_complete",
@@ -2266,12 +2376,18 @@
     "card": {
       "state": "not_finished",
       "line": "A test still fails, so it may not work.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_dropped": {
     "type": "turn_complete",
@@ -2295,12 +2411,18 @@
     "card": {
       "state": "done",
       "line": "One part was left out.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_left_open": {
     "type": "turn_complete",
@@ -2329,12 +2451,18 @@
     "card": {
       "state": "not_finished",
       "line": "Some of it is left. Write \"continue\" to go on.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_short": {
     "type": "turn_complete",
@@ -2358,12 +2486,18 @@
     "card": {
       "state": "not_finished",
       "line": "Some of it is left. Write \"continue\" to go on.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_changed": {
     "type": "turn_complete",
@@ -2387,12 +2521,18 @@
     "card": {
       "state": "unchecked",
       "line": "CHANGELOG.md was changed after the last test.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_from_before": {
     "type": "turn_complete",
@@ -2421,12 +2561,18 @@
     "card": {
       "state": "done",
       "line": "An older test still fails.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_not_run": {
     "type": "turn_complete",
@@ -2445,7 +2591,58 @@
     "not_loaded": null,
     "not_run": "Not run: npm run deploy",
     "failure": null,
-    "asks_waiting": 0
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
+  },
+  "turn_complete_result": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "checked",
+    "needs": [],
+    "before": [],
+    "card": {
+      "state": "done",
+      "line": null,
+      "more": 0,
+      "wakes": false
+    },
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [
+      "out/cards.pdf"
+    ],
+    "changed": [
+      {
+        "path": "cards.html",
+        "change": "added",
+        "by": "this",
+        "also": false,
+        "unseen": null
+      },
+      {
+        "path": "out/cards.pdf",
+        "change": "added",
+        "by": "this",
+        "also": false,
+        "unseen": null
+      }
+    ],
+    "changed_count": 2,
+    "turn_id": "turn-1",
+    "undo_point": 7
   },
   "turn_retried": {
     "type": "turn_retried",
@@ -3106,7 +3303,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_advice": {
     "type": "todo_loop",
@@ -3124,7 +3322,8 @@
     "about": null,
     "asks_goal": false,
     "model": "planner-large",
-    "advice": "The parser reads the year twice. Drop the second read, then run the tests."
+    "advice": "The parser reads the year twice. Drop the second read, then run the tests.",
+    "result": []
   },
   "todo_loop_older_asked": {
     "type": "todo_loop",
@@ -3142,7 +3341,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_compared": {
     "type": "todo_loop",
@@ -3160,7 +3360,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_goal_changed": {
     "type": "todo_loop",
@@ -3182,7 +3383,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_goal_by_app": {
     "type": "todo_loop",
@@ -3204,7 +3406,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "goal_check": {
     "type": "goal_check",
@@ -3261,7 +3464,8 @@
         "status": "running",
         "exit_code": null,
         "started_at": 1760000000.0,
-        "ended_at": null
+        "ended_at": null,
+        "awaited": false
       },
       {
         "job_id": "job-2",
@@ -3269,7 +3473,8 @@
         "status": "exited",
         "exit_code": 1,
         "started_at": 1760000010.0,
-        "ended_at": 1760000070.0
+        "ended_at": 1760000070.0,
+        "awaited": false
       }
     ]
   },
@@ -4616,7 +4821,8 @@
         "folded_turns": 2,
         "masked": null,
         "corrects": false,
-        "whole": "w0f1e2d3c4b5a6978"
+        "whole": "w0f1e2d3c4b5a6978",
+        "from_app": false
       },
       {
         "role": "user",
@@ -4626,7 +4832,8 @@
         "folded_turns": 0,
         "masked": null,
         "corrects": false,
-        "whole": null
+        "whole": null,
+        "from_app": false
       },
       {
         "role": "assistant",
@@ -4644,7 +4851,8 @@
         "folded_turns": 0,
         "masked": null,
         "corrects": false,
-        "whole": null
+        "whole": null,
+        "from_app": false
       }
     ],
     "user_turns": 3,
@@ -4670,7 +4878,8 @@
         "folded_turns": 0,
         "masked": null,
         "corrects": false,
-        "whole": null
+        "whole": null,
+        "from_app": false
       }
     ],
     "truncated": true,
@@ -5338,6 +5547,7 @@
     "detach",
     "edit_rule",
     "end_session",
+    "end_wait",
     "extract_attachment",
     "fork_from",
     "get_instruction_stack",
@@ -5347,6 +5557,7 @@
     "memory_edit",
     "memory_reject",
     "new_session",
+    "open_result",
     "preview_restore_files",
     "read_artifact_chunk",
     "remove_queued",
@@ -5366,9 +5577,14 @@
     "set_session_star",
     "set_tier",
     "set_ultracode",
+    "show_turn_changes",
     "stop_turn",
     "user_message"
   ],
+  "end_wait": {
+    "type": "end_wait",
+    "session_id": "session_id"
+  },
   "compact_context": {
     "type": "compact_context",
     "session_id": "session_id",
@@ -5389,10 +5605,6 @@
   "revoke_folder_trust": {
     "type": "revoke_folder_trust",
     "folder": "folder"
-  },
-  "stop_turn": {
-    "type": "stop_turn",
-    "session_id": "session_id"
   },
   "set_fast": {
     "type": "set_fast",
@@ -5465,6 +5677,19 @@
     "continues": true,
     "clean": true,
     "corrects": true
+  },
+  "turn_wait": {
+    "type": "turn_wait",
+    "seq": 1,
+    "session_id": "session_id",
+    "waiting": {
+      "job_id": "job_id",
+      "command": "command",
+      "file": "file",
+      "until": 1.0,
+      "why": "why"
+    },
+    "woken_by": "job"
   },
   "steering_written": {
     "type": "steering_written",

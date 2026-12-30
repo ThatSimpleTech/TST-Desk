@@ -378,7 +378,7 @@ class ServerWait:
 
 
 async def _until(session: Session, deadline: float, early: list[asyncio.Event]) -> bool:
-    """Until *deadline*, one of *early*, Stop or cancel. False at the deadline."""
+    """Until *deadline* (Unix seconds), one of *early*, Stop or cancel. False at the deadline."""
     waits: list[asyncio.Future[Any]] = [asyncio.ensure_future(e.wait()) for e in early]
     waits.append(asyncio.ensure_future(session.wait_for_turn_abort()))
     try:

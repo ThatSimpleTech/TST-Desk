@@ -192,8 +192,8 @@
 	const whole = (line: string): string | undefined => (look.current === "classic" ? undefined : line);
 	const NO_ANSWER_YET = "No response yet — the model may be slow or unreachable.";
 	const stepLine = $derived(
-		// A turn that waits for its server has a card, which says it better.
-		status !== null && status.live && chat.serverWait === null && !showTaskStrip(tasks, true)
+		// A turn that waits has a card, which says it better.
+		status !== null && status.live && chat.serverWait === null && chat.agentWait === null && !showTaskStrip(tasks, true)
 			? status.line
 			: null,
 	);
@@ -208,6 +208,7 @@
 			live: showCancel(chat.turnState),
 			stalled: chat.turnStalled,
 			serverWait: chat.serverWait !== null,
+			agentWait: chat.agentWait,
 			error: chat.lastTurnError,
 			card: chat.lastTurnCard,
 			undelivered,
@@ -268,6 +269,7 @@
 				messages={chat.messages}
 				turnLive={showCancel(chat.turnState)}
 				serverWait={chat.serverWait}
+				agentWait={chat.agentWait}
 				onretry={retryLastUserMessage}
 			/>
 		{/if}
@@ -317,10 +319,11 @@
 				<button class="chip continue" data-part="chat-continue button" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
-			{:else if chat.lastTurnError === "stopped"}
+			{:else if chat.lastTurnError === "stopped" && chat.lastTurnCard === null}
 				<!-- TD-5417 (A11Y-03's Fix): a stopped turn, from Stop or Escape in
 				     the message box, can be picked up again in one press. Continue
-				     is an ordinary message, as after a restart. -->
+				     is an ordinary message, as after a restart. With a card the
+				     person took the first version as it is (TD-5601). -->
 				<span class="cut" data-part="chat-status-cut">Turn stopped</span>
 				<button class="chip continue" data-part="chat-continue button" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue

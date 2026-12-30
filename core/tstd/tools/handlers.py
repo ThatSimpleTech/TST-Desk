@@ -57,6 +57,7 @@ from .steering_edit import propose_steering_edit
 from .stoppable import run_stoppable
 from .task_list import task_list
 from .tool_search import register_tool_search_handler
+from .wait_for import wait_for
 from .workflow import register_workflow_handler
 from .write import fs_edit, fs_write
 
@@ -585,7 +586,7 @@ async def _shell_under_live_allowlist(
     *,
     allowlist: Callable[[], tuple[str, ...] | None],
     background: bool = False,
-    on_timeout: OnTimeout = "kill",
+    on_timeout: OnTimeout = "background",
 ) -> str:
     """``run_shell`` with the allowlist read at the call, not at registration."""
     policy = ShellPolicy(allowed_commands=allowlist())
@@ -654,6 +655,7 @@ def register_builtin_handlers(
     dispatcher.register_handler("shell", shell)
     dispatcher.register_handler("shell_job_output", shell_job_output)
     dispatcher.register_handler("shell_job_stop", shell_job_stop)
+    dispatcher.register_handler("wait_for", wait_for)
     register_desktop_handlers(
         dispatcher,
         desktop_driver if desktop_driver is not None else MockDesktopDriver(),

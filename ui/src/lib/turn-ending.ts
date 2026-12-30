@@ -6,7 +6,8 @@
 // behind it, a failed check or a file changed since, stands in the Plan pane.
 
 import type { ChatMessage, TurnEnding } from "./chat-message";
-import type { CardState, TaskListItem, TurnCard, TurnComplete, TurnNeed, TurnOutcome } from "./protocol";
+import { leftBehind } from "./job-result";
+import type { CardState, ShellJobInfo, TaskListItem, TurnCard, TurnComplete, TurnNeed, TurnOutcome } from "./protocol";
 
 const TITLES: Record<CardState, string> = {
   needs_you: "Needs you",
@@ -42,7 +43,9 @@ export function endingFromEvent(event: TurnComplete): TurnEnding | null {
   const notRun = event.not_run ?? null;
   const card = cardOf(event);
   const nothing = card === null && needs.length === 0 && before.length === 0 && notRun === null;
-  return nothing ? null : { card, needs, before, notRun };
+  // Below a card alone: a turn that has none ended in another way (TD-5601).
+  const left = card === null ? null : leftBehind(event);
+  return nothing ? null : { card, needs, before, notRun, ...(left !== null && { left }) };
 }
 
 /** Whether the newest message is a reply that says how its job ended. */
@@ -70,6 +73,12 @@ export function belowTitle(card: TurnCard): string {
 export function cardLine(card: TurnCard): string {
   const below = belowTitle(card);
   return below === "" ? cardTitle(card.state) : `${cardTitle(card.state)}: ${below}`;
+}
+
+/** Whether the agent goes on by itself after this card: a command that it waits
+ *  for still runs (TD-5602). Once that was stopped, nothing wakes it. */
+export function goesOnByItself(card: TurnCard | null, jobs: readonly ShellJobInfo[]): boolean {
+  return card?.wakes === true && jobs.some((job) => job.awaited === true && job.status === "running");
 }
 
 /** Whether the Plan pane has more about it than the card says. */

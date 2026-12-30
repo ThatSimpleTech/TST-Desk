@@ -32,6 +32,7 @@ from .protocol import (
     ToolCall,
     ToolResult,
     TurnComplete,
+    TurnWait,
     UserTurn,
 )
 from .provider import ChatMessage, content_as_text
@@ -68,10 +69,12 @@ def _note(message: ChatMessage) -> str:
 
 def _someone_spoke(event: DaemonEvent) -> bool:
     """Whether the agent's next words answer somebody else than the app's last question: the
-    person, the app when it holds a call for them, a check of ``/goal`` that failed, or a stop
-    hook."""
+    person, the app when it holds a call for them or something woke the agent (TD-5602), a
+    check of ``/goal`` that failed, or a stop hook."""
     if isinstance(event, UserTurn):
         return event.steer is not None
+    if isinstance(event, TurnWait):
+        return event.woken_by not in (None, "stop")
     if isinstance(event, QuestionAnswered):
         return event.outcome == "answered"
     if isinstance(event, ToolResult):

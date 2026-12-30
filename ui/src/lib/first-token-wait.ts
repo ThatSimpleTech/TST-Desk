@@ -12,7 +12,7 @@
 // store decides *when* a wait begins and ends, from turn evidence; this decides
 // what a wait already in progress is worth.
 
-import type { ProviderWait } from "./protocol";
+import type { ProviderWait, TurnWaitsFor } from "./protocol";
 
 /** The slice of ChatState the wait owns. Everything else on the state is the
  *  store's; nothing here reads or writes past these fields. */
@@ -32,6 +32,9 @@ export interface FirstTokenWaitState {
   /** Those tries are spent and the turn waits for the server: the pane shows
    *  a card for it and no Working line. Null when no such wait runs. */
   serverWait: ProviderWait | null;
+  /** The agent waits for a background command or a time (TD-5602): a card for it,
+   *  and no Working line. */
+  agentWait: TurnWaitsFor | null;
 }
 
 /** First-token watchdog (TD-1713): a wait this long with no assistant_delta
@@ -54,6 +57,8 @@ export interface FirstTokenWait {
   /** The tries are spent and the turn waits for its model server. The person
    *  knows why nothing comes, so no clock runs and nothing is stalled. */
   forServer(waiting: ProviderWait): void;
+  /** The agent waits for something, or goes on when it is null (TD-5602). */
+  forAgent(waiting: TurnWaitsFor | null): void;
   /** Re-judge a wait in progress from the wall clock, after a suspension the
    *  timer slept through (TD-1716). */
   resume(): void;
@@ -98,6 +103,7 @@ export function createFirstTokenWait(state: FirstTokenWaitState): FirstTokenWait
       }
       state.awaitingFirstToken = true;
       state.serverWait = null;
+      state.agentWait = null;
       state.turnStalled = false;
       state.awaitingSince = Date.now();
       state.retryingReply = retryReason !== undefined;
@@ -113,6 +119,7 @@ export function createFirstTokenWait(state: FirstTokenWaitState): FirstTokenWait
       state.retryReason = null;
       state.tryingAgain = null;
       state.serverWait = null;
+      state.agentWait = null;
       clearStallTimer();
     },
 
@@ -127,6 +134,11 @@ export function createFirstTokenWait(state: FirstTokenWaitState): FirstTokenWait
     forServer(waiting: ProviderWait): void {
       this.end();
       state.serverWait = waiting;
+    },
+
+    forAgent(waiting: TurnWaitsFor | null): void {
+      this.end();
+      state.agentWait = waiting;
     },
 
     /** A suspended webview's timers do not fire, and the OS hands back the

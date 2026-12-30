@@ -52,7 +52,7 @@ async def sigue(j: Job) -> None:
     equal(end["outcome"], "needs_you", "how the first turn ended")
     left = [{"kind": "blocked", "text": PHOTO, "reason": waits}]
     equal(end["needs"], left, "what the person still has to give")
-    said = {"state": "needs_you", "line": "La foto de la tienda.", "more": 0}
+    said = {"state": "needs_you", "line": "La foto de la tienda.", "more": 0, "wakes": False}
     equal(end["card"], said, "the card")
     j.put("foto.png", "foto")
     end = await window.say("Sigue, la foto es foto.png.", approving=True)

@@ -18,13 +18,14 @@
 	import { CORRECTED, MASKED_NOTE, standingText } from "../../chat-message";
 	import { composing } from '../../ime';
 	import { readAloud } from "../../read-aloud.svelte.js";
-	import { forkFrom, loadPart, requestCompact, setBranch } from "../../chat-store.svelte.js";
+	import { chat, forkFrom, loadPart, requestCompact, setBranch } from "../../chat-store.svelte.js";
 	import { openRestore, takeUnsentEdit } from "../../rewind-store.svelte.js";
 	import { replyRows } from "../../reply-parts";
 	import { hasReasoning, hasThinkingParts } from "../../reasoning-disclosure.svelte.js";
 	import Icon from "../Icon.svelte";
 	import AttachmentChips from "./AttachmentChips.svelte";
 	import FileCards from "./FileCards.svelte";
+	import FirstVersionRow from "./FirstVersionRow.svelte";
 	import Markdown from "./Markdown.svelte";
 	import ReasoningBlock from "./ReasoningBlock.svelte";
 	import SteeringWrittenRow from "./SteeringWrittenRow.svelte";
@@ -135,7 +136,9 @@
 	// ends in text: a row ending in a running tool already shows life in
 	// the fold's shimmer.
 	const parts = $derived(message.parts);
-	const reply = $derived(replyRows(parts ?? [], message.complete));
+	// A message that joins the turn closes this row, and the check goes on (TD-5601).
+	const checking = $derived(turnLive && (!message.complete || chat.firstVersion === message.id));
+	const reply = $derived(replyRows(parts ?? [], message.complete, checking));
 	const lastResumed = $derived(parts?.findLastIndex((part) => part.kind === "resumed") ?? -1);
 	const lastTextIndex = $derived.by(() => {
 		if (parts === undefined) return -1;
@@ -161,6 +164,9 @@
 >
 	{#if message.role === "notice"}
 		<NoticeRow {message} />
+	{:else if message.fromApp}
+		<!-- TD-5602: a background command ended, and the agent goes on by itself. -->
+		<p class="from-app" data-part="message-resumed" role="note">{message.text}</p>
 	{:else if message.role === "assistant"}
 		<div class="assistant-msg" data-part="message-reply">
 			{#if showAuthor && message.author}<p class="author" data-part="message-author">{tierLabel(message.author.tier)} · {message.author.model}</p>{/if}
@@ -183,6 +189,8 @@
 						{#if part.tool.name === "send_file"}<FileCards block={part.tool} live={!message.complete} />{/if}
 					{:else if part.kind === "check"}
 						<CheckFold check={part.check} />
+					{:else if part.kind === "todo" && part.todo.result !== undefined}
+						<FirstVersionRow path={part.todo.result} />
 					{:else if part.kind === "todo"}
 						<TodoNoteRow note={part.todo} />
 					{:else if part.kind === "goal"}
@@ -396,6 +404,13 @@
 </div>
 
 <style>
+	.from-app {
+		margin: var(--space-1) 0;
+		font-size: var(--text-sm);
+		color: var(--color-ink-secondary);
+		overflow-wrap: anywhere;
+	}
+
 	.closing-note,
 	.moved {
 		overflow-wrap: anywhere;

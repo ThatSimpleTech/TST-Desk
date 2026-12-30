@@ -94,6 +94,8 @@ export function stepWords(name: string, args: Args): string {
 			return on("Running", "Running a command");
 		case "shell_job_output":
 			return "Reading a command's output";
+		case "wait_for":
+			return "Waiting";
 		case "shell_job_stop":
 			return "Stopping a command";
 		case "web_fetch":

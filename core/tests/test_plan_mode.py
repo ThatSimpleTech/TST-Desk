@@ -200,6 +200,8 @@ def test_every_builtin_is_decided_and_only_readers_run() -> None:
             "show_artifact",
             "task_list",
             "tool_search",
+            # TD-5602: waiting for a background command or a time.
+            "wait_for",
             "web_fetch",
             "web_search",
         }

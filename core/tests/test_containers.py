@@ -218,3 +218,22 @@ def test_a_container_has_its_name_and_at_most_one_network(tmp_path: Path) -> Non
     ]
     joined = [a for a in argv(name="tst-desk-2", join="tst-desk-1") if "network" in a]
     assert joined == ["--network=container:tst-desk-1"]
+
+
+async def test_a_container_that_a_crash_left_running_is_removed(
+    run: Session, tmp_path: Path
+) -> None:
+    """The next start ends the command's process, and that alone would leave its container."""
+    kept: list[object] = []
+
+    async def keep(row: object) -> None:
+        kept.append(row)
+
+    run.shell_jobs.keep = keep
+    await start_job(run, "echo $$ > pid; sleep 60")
+    pid = tmp_path / "ws" / "pid"
+    await _until(lambda: pid.exists() and pid.read_text().strip(), "the server runs")
+    after = Session(run.workspace_path)
+    await after.shell_jobs.restore([], kept[-1])
+    assert _gone(pid)
+    assert running(tmp_path) == []

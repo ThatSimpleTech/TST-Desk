@@ -57,8 +57,8 @@ export interface BindHold {
 /** Collaborators the reducer may touch. The store keeps the rest. */
 export interface ChatEventContext {
   state: ChatState;
-  wait: Pick<FirstTokenWait, "begin" | "end" | "again" | "forServer">;
-  queue: Pick<MessageQueue, "flushHead" | "settle" | "hasWaiting" | "release">;
+  wait: Pick<FirstTokenWait, "begin" | "end" | "again" | "forServer" | "forAgent">;
+  queue: Pick<MessageQueue, "flushHead" | "sendAll" | "settle" | "hasWaiting" | "release">;
   /** Messages the daemon has not confirmed (TD-5508, chat-delivery.ts). */
   delivery: Omit<Delivery, "send" | "bound" | "reconnected" | "stopped">;
   forks: BranchSnaps;
@@ -509,6 +509,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         siblingCount: 1,
         turnId: event.turn_id,
         ...(event.masked && shown.includes("[REDACTED]") && { masked: true }),
+        ...(event.from_app && { fromApp: true }),
       });
       numberUnconfirmed(state);
       return;
@@ -707,6 +708,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       sealInFlightAssistant(state, clockOf(event));
       state.lastTurnCard = ending?.card ?? null;
       state.review = null;
+      state.firstVersion = null;
       wait.end();
       // The turn is provably over; the session itself stays alive.
       state.turnState = null;
@@ -772,6 +774,16 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       wait.again(event.attempt, event.of);
       return;
     }
+    case "turn_wait": {
+      if (event.session_id !== state.sessionId) return;
+      // Null also when a turn that did not wait hears of a command that ended.
+      if (event.waiting) {
+        if (state.turnState !== "awaiting_approval") state.turnState = "running";
+        wait.forAgent(event.waiting);
+        if (ctx.drainsAt(event.seq)) ctx.queue.sendAll();
+      } else if (state.agentWait !== null) wait.forAgent(null);
+      return;
+    }
     case "session_state": {
       if (event.session_id !== state.sessionId) return;
       if (event.state === "running") {
@@ -785,6 +797,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         const turnLive =
           state.awaitingFirstToken ||
           state.serverWait !== null ||
+          state.agentWait !== null ||
           state.turnState === "awaiting_approval" ||
           (last !== undefined && last.role === "assistant" && !last.complete);
         state.turnState = turnLive ? "running" : null;
@@ -997,6 +1010,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (isSilent(event.kind)) return;
       const row = currentAssistant(ctx, eventMs(event));
       pushPart(row, { kind: "todo", todo: todoFromEvent(event) }, clockOf(event));
+      if (event.result?.length) state.firstVersion = row.id;
       if (event.kind === "review_started") {
         state.review = { round: event.round, limit: event.round_limit ?? 0 };
       } else if (event.kind.startsWith("review_")) {

@@ -19051,6 +19051,117 @@ The messages and the computer's side are the engine's half of this story.
 
 **Size:** 8 · **Depends on:** TD-5441, TD-5507 · **Status:** In review
 
+### TD-5600 — A review looks at the whole of any work, and sees what it was before
+
+Each review round read the same long text, and only pictures and pages were judged as a whole. A later round didn't
+know what the round before had changed, and an older version that was better was gone from its sight. In a review the
+agent could also write itself a smaller goal and meet that one.
+
+- [x] The first look of a review is at the whole, for every kind of work: a page on its first screen at the usual
+      sizes, an app used from the first screen to the end, a report read as its reader does, code read as one change
+      and called as it is really called. The first list, too, begins with the finished whole
+- [x] What a person would see, run into or be misled by comes first. A fault that nobody would ever see is named, and
+      not mended
+- [x] From the second look at the whole on the agent is told which files changed since the last one, and finds the
+      older ones beside them, to compare and to copy back. They come from the undo store, never from git, without the
+      files git ignores, without `.env` and the like, and without what the person changed too. They are gone when
+      the turn ends, and when the chat is opened again after a crash
+- [x] In a review the goal stays: what the agent sends adds to how it is checked. Once the person has written
+      something, the goal can become another one. An agent that finds it wrong or out of reach says so and asks
+- [x] The first look at the whole names up to three files that hold the first version, once a job. That is round 1, or
+      round 2 when round 1 begins with "not met". It names what the goal or the list names, else what the reply names
+      (a page, a table, a part to print, a bundle, any kind but source code), else the page or document that changed
+      last, else the last file of any other kind that no tool made by itself, else source code that the reply names. The
+      window's side is TD-5601
+- [x] The last words name what was made up or assumed, also where nobody asked
+- [x] Nothing is sent, paid or imported again only to check it: whole jobs with letters still send each once
+- [x] Whole jobs: the older file comes back, a check is added, the person changes the goal
+- [ ] A shorter text for the later rounds, which leaves alone what passed and hasn't changed. It is written
+      (`PUNCH_REVIEW_AGAIN`) and off: works with a known mistake have to show first that it finds at least as many
+
+**Size:** 8 · **Depends on:** TD-5555, TD-5594, TD-5607, TD-5609 · **Status:** In review
+
+### TD-5601 — The end of a job shows its result, and a first version is told early
+
+A job ended with "Done", and the person looked for the file. Now it lies in the card, with a button that opens it.
+
+- [x] The card at the end is one box: its title, its sentence where it has one, the result's file with "Open", and
+      "4 files changed". Nothing else came into it: what reached outside, what is left, the time and the cost stay
+      where they were
+- [x] The number counts what this chat changed since the message, with its commands and the programs it left running,
+      and without what git ignores. Behind it is a list of the files, each before and now. What the person or another
+      chat changed meanwhile is named apart and not counted. A file that holds keys (`.env`) is there by its name only
+- [x] "Open" opens the file on the computer. A phone, a browser and a window on another computer get a copy of it
+- [x] Only what an ending or a first version of this chat has named opens. Any other path is refused
+- [x] A file that is gone, that is too big to send or that lies outside the project says so where the button was. A
+      program can't be opened from a phone, and it says that before anybody presses. A page that needs files beside it
+      says that they are only on the computer
+- [x] Once a job, when its check begins: "A first version is ready: index.html. It is still being checked." with
+      "Open" and "Good enough, stop here", and one alert. The work goes on. A restart doesn't tell it again
+- [x] "Good enough, stop here" ends the check. The card says "Done, not checked" and has the file. When the check changed
+      files after the first version was shown, the card's one sentence says which, or how many
+- [x] In all three looks, light and dark, on the desktop and at a phone's width
+- [ ] The list behind the number gives the first version of a file back
+- [ ] A second and a third result: the event names them, the card shows the first
+- [ ] The same for jobs without a person at the window and for Grok
+
+**Size:** 8 · **Depends on:** TD-5600, TD-5607, TD-5571, TD-5599 · **Status:** In review
+
+### TD-5602 — Long commands go on, and the agent waits for them and is woken
+
+A build that took longer than its two minutes was killed, and the work with it. A server or a build in the background
+was not allowed in a scheduled job, in an unattended run or in a helper. No agent was told when such a command ended,
+so it asked again and again, or ended its turn with a promise that nothing kept.
+
+- [x] A command that reaches its time limit goes on in the background, in every kind of chat and also when eight run
+      already. The limit of eight is for those that the agent starts there itself. `on_timeout: "kill"` still ends it
+- [x] The agent waits with `wait_for`, for a command, for a time or for the first of the two. The turn stays open and
+      makes no model call. The chat says "Waiting for job-1" or "Until 14:20", with **Go on now** and **Stop**
+- [x] It also waits for a file: until the file is there and no longer grows, or, if it is there already, until it
+      changes. Alone or with a command or a time, and the answer says which came first. Without a reason from the
+      agent the chat says "Waiting for sales.csv". A file that the agent may not read is refused as `fs_read` does it
+- [x] A message ends the wait and joins the turn, also one that was in the queue. **Go on now** ends it and leaves the
+      command running. **Stop** ends the turn and the command it waited for
+- [x] A restart goes on waiting until the same time. The command does not outlive it, and the agent reads that at once
+- [x] A command that ends while the agent does something else is told before its next step, with the exit code and the
+      last lines. When the turn is over, the app starts one, and the chat shows one quiet line for it. Not after Stop,
+      a failed turn or a cap, and not for a command that the person or the agent stopped
+- [x] The card "Waiting" says for what, or "Write to me when it is finished." when the agent named nothing. When
+      nothing will wake the agent, it has the button "It's finished, go on"
+- [x] A chat that a command will wake has no button and no mark, and is not under "Needs attention". No notice, alert
+      or mail tells of that end; the woken turn is told when it ends
+- [x] Quitting asks first when a chat waits for a command. A server that nobody waits for doesn't count
+- [x] A scheduled run, `tst run`, an unattended run and a helper leave no command running when they end
+- [x] After a crash the next start ends the commands that were left, by process id and start time, so that none of
+      them holds a port
+- [x] An update waits for a command that the chat or its turn waits for, and not for a turn that waits for a time;
+      "Stop everything" wakes nobody after the next start
+- [x] A model with a small window gets `wait_for` with the other two tools for background commands, once one runs
+- [x] Whole jobs: a command that outlives its time and is waited for, the same with the engine killed and with a quit
+      in between, Stop while it waits, a command that ends while the person writes, a turn that ends waiting, and a
+      scheduled run that starts a server
+
+**Still open:** a background command does not outlive a restart of the engine itself. After a crash, a command whose
+first process is gone while its children live on is not found.
+
+In an unattended run every command had a container and a network of its own: a server that
+the agent started could not be reached by the test it was started for. A command that was stopped left its container
+running. And the agent could propose a new scheduled job but no other hour for one there was, so it proposed a second.
+
+- [x] A container of an unattended run has a name. While a background command runs, the next commands join its network
+      (`--network=container:<name>`): a test reaches the server on localhost, and the outside stays shut
+- [x] A command that ends by a Stop, by its time limit or by the agent takes its container with it (`podman rm --force`),
+      and so does the next start after a crash
+- [x] `schedule_propose` takes the `job_id` of a job in the same project, with what changes, or `stop`. The card shows
+      the job as it would be and as it is, and only the person's Save (Pause, for a stop) changes it
+- [x] What the person edited in the Scheduled pane meanwhile stays. A job that was deleted is not made anew
+- [x] A job that works freely goes back to asking when the agent rewrites its text, and the card says so
+- [x] Whole job: another hour and a pause, each proposed, refused once and saved
+
+**Still open:** tried with a stand-in for podman that has real network walls, not with podman itself.
+
+**Size:** 21 · **Depends on:** TD-5137, TD-5263, TD-5574, TD-5587, TD-5603, TD-5607 · **Status:** In review
+
 ### TD-5603 — Agents go on when the window is gone (the outer app)
 
 Quit stopped the agents or stopped nobody: there was no "finish first". A crash of the window took the engine and its
@@ -19082,6 +19193,34 @@ app behaves as before.
 - [ ] Tried on macOS and Windows, and at a real login
 
 **Size:** 13 · **Depends on:** TD-5583, TD-5605 · **Status:** In review
+
+### TD-5603 — Agents go on when the window is gone (the engine)
+
+The outer app could ask for it, but the engine didn't know how: it ended with its app, an update refused messages until
+every turn was over, and "Stop everything" was a plain quit after which the turns went on at the next start. A quit
+could also take so long on a busy disk that the engine was killed in the middle of it.
+
+- [x] With `--outlive` the engine goes on without the app that started it while a chat or a job is at work, or while a
+      window or `tst` on this computer is connected. Then it ends by itself, within a second or two
+- [x] A turn that a restart left open goes on first, and the engine ends after it
+- [x] An update waits between two steps: no new step begins, and what runs is waited for. A chat takes messages
+      meanwhile, and their turns begin after the restart by themselves, or at once when it doesn't come
+- [x] A turn that waits can still be stopped, and takes up what the person writes for it
+- [x] A chat whose turns don't go on after a restart (Grok) takes plain words meanwhile. These wait in the queue and
+      begin by themselves
+- [x] A quit no longer begins an answer in its last second that would be cut and paid for twice
+- [x] **Stop everything and quit** and the new `tst stop` end each turn as Stop does. Nothing goes on after the next
+      start, also not in chats that the engine had not opened yet. A message that waited behind a turn waits for Send
+- [x] A quit no longer waits for the disk once for each chat and twice for each database, but only while the disk is
+      quick: with one that takes 0.6 s for each wait it was killed after 5 s, and now ends after 1 to 2 s. The limit is
+      the same
+- [x] Killed at any moment of an update or a quit, no message, no answer and no point of undo is lost, and no step is
+      done twice
+- [x] After the restart the window shows a message that waits behind a turn, and it can be taken out (TD-5587)
+- [ ] The packaged app doesn't bring the `tst` command, so `tst stop` runs from a source checkout only
+- [ ] Tried on macOS and Windows
+
+**Size:** 8 · **Depends on:** TD-5587, TD-5605 · **Status:** In review
 
 ### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 
@@ -19206,7 +19345,7 @@ else. The app still asks and still reads the answers, and the to-do loop decides
 - [x] The agent is asked to weigh the goal in its thinking, to say what works, what doesn't and what it needs, and to
       put a new report below "New reply:"
 - [x] A blocked step has `ask` (what the person must decide, give or do) or `waits_for`, a sentence that the ending
-      says. Nothing wakes the agent for what comes by itself, so its card has "Go on now"
+      says. Nothing wakes the agent for what comes by itself, so its card has a button to go on (TD-5602)
 - [x] A restart at any moment from the report to the turn's end keeps the report. An older log opens as before
 - [x] The banner of a paused chat and the card of a run that stopped don't say how the work got on
 - [x] The card is a title and at most one plain sentence: "Needs you", "Not finished", "Waiting", "Done, not checked"
@@ -19308,51 +19447,3 @@ podman's `--entrypoint` as a list, `node -e`, `perl -e`, `tmux send-keys`, and a
 its way to the shell.
 
 **Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review
-
-### TD-5602 — In an unattended run a test reaches the server, and the agent can propose a change to a job
-
-Points 5 and 7 of the story. In an unattended run every command had a container and a network of its own: a server that
-the agent started could not be reached by the test it was started for. A command that was stopped left its container
-running. And the agent could propose a new scheduled job but no other hour for one there was, so it proposed a second.
-
-- [x] A container of an unattended run has a name. While a background command runs, the next commands join its network
-      (`--network=container:<name>`): a test reaches the server on localhost, and the outside stays shut
-- [x] A command that ends by a Stop, by its time limit or by the agent takes its container with it (`podman rm --force`)
-- [x] `schedule_propose` takes the `job_id` of a job in the same project, with what changes, or `stop`. The card shows
-      the job as it would be and as it is, and only the person's Save (Pause, for a stop) changes it
-- [x] What the person edited in the Scheduled pane meanwhile stays. A job that was deleted is not made anew
-- [x] A job that works freely goes back to asking when the agent rewrites its text, and the card says so
-- [x] Whole job: another hour and a pause, each proposed, refused once and saved
-
-**Still open:** tried with a stand-in for podman that has real network walls, not with podman itself. A container
-that a crash leaves behind is removed once the background commands are kept over a restart.
-
-**Size:** 8 · **Depends on:** TD-5263, TD-5587 · **Status:** In review
-
-### TD-5603 — Agents go on when the window is gone (the engine)
-
-The outer app could ask for it, but the engine didn't know how: it ended with its app, an update refused messages until
-every turn was over, and "Stop everything" was a plain quit after which the turns went on at the next start. A quit
-could also take so long on a busy disk that the engine was killed in the middle of it.
-
-- [x] With `--outlive` the engine goes on without the app that started it while a chat or a job is at work, or while a
-      window or `tst` on this computer is connected. Then it ends by itself, within a second or two
-- [x] A turn that a restart left open goes on first, and the engine ends after it
-- [x] An update waits between two steps: no new step begins, and what runs is waited for. A chat takes messages
-      meanwhile, and their turns begin after the restart by themselves, or at once when it doesn't come
-- [x] A turn that waits can still be stopped, and takes up what the person writes for it
-- [x] A chat whose turns don't go on after a restart (Grok) takes plain words meanwhile. These wait in the queue and
-      begin by themselves
-- [x] A quit no longer begins an answer in its last second that would be cut and paid for twice
-- [x] **Stop everything and quit** and the new `tst stop` end each turn as Stop does. Nothing goes on after the next
-      start, also not in chats that the engine had not opened yet. A message that waited behind a turn waits for Send
-- [x] A quit no longer waits for the disk once for each chat and twice for each database, but only while the disk is
-      quick: with one that takes 0.6 s for each wait it was killed after 5 s, and now ends after 1 to 2 s. The limit is
-      the same
-- [x] Killed at any moment of an update or a quit, no message, no answer and no point of undo is lost, and no step is
-      done twice
-- [x] After the restart the window shows a message that waits behind a turn, and it can be taken out (TD-5587)
-- [ ] The packaged app doesn't bring the `tst` command, so `tst stop` runs from a source checkout only
-- [ ] Tried on macOS and Windows
-
-**Size:** 8 · **Depends on:** TD-5587, TD-5605 · **Status:** In review

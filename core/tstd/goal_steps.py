@@ -129,7 +129,7 @@ from .task_list import (
     set_task_list,
 )
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
-from .todo_notes import NOT_TWICE, PUNCH_CHECK_GUIDE, with_page_check
+from .todo_notes import NOT_TWICE, PUNCH_CHECK_GUIDE, WHOLE_FIRST, with_page_check
 from .tools.task_list import TASK_LIST_TOOL
 from .verdict import NOT_FAILED_TO, SIGNS
 from .work_checks import EDIT_TOOLS, NOT_ENDED, is_change, took_effect
@@ -162,11 +162,11 @@ NO_GOAL = (
 #: ``NO_GOAL`` under ``loop.review: punch_list`` (TD-5482): the list asks for
 #: every concrete thing the request names, as the todo loop's own ask does.
 PUNCH_NO_GOAL = (
-    f"{NOTE_PREFIX} Not run: write the goal first. Call task_list with goal (request: the "
-    "user's request in your words; quality: what top quality means for this task; check: how "
-    "it will be checked) and your todo list: first every concrete thing the user's message "
-    "names, each as its own item with its check (each deliverable, detail and placement), then "
-    "your own steps. What one check proves is one step. "
+    f"{NOTE_PREFIX} Not run: write the goal first. {WHOLE_FIRST}Call task_list with goal "
+    "(request: the user's request in your words; quality: what top quality means for this task; "
+    "check: how it will be checked) and your todo list: first every concrete thing the user's "
+    "message names, each as its own item with its check (each deliverable, detail and placement), "
+    "then your own steps. What one check proves is one step. "
     + PUNCH_CHECK_GUIDE
     + " Then make this call again."
 )
@@ -369,7 +369,7 @@ def _yes_needs(run: str, shortfall: str | None, files: str | None, *, again: boo
     text = f" Yes needs a check that passes after your last edit, and the last one {shortfall}. "
     if shortfall == NOT_ENDED:
         or_else = ", or run it again" if again else f", but {NOT_TWICE}"
-        return f"{text}Read it with shell_job_output until it ends{or_else}."
+        return f"{text}Wait for its end with wait_for{or_else}."
     if shortfall == SHOWED_NOTHING:
         return f"{text}Look at what you changed, or check it {look}"
     then = f"run a check of the result that passes and changes nothing; {NOT_TWICE}"

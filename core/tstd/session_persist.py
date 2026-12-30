@@ -55,6 +55,9 @@ _TURN = "turn.json"
 _ASKS = "asks.json"
 # TD-5587: how far an unattended run is (autonomy/kept.py). Gone once it is over.
 _RUN = "run.json"
+# TD-5602: the processes of its background commands, for a start after a crash
+# (left_processes.py). Gone once none runs.
+_JOBS = "jobs.json"
 # MCP tools ``tool_search`` loaded (TD-5127). The conversation alone loses
 # them: compaction folds the calls that used them into a summary.
 _MCP_TOOLS = "mcp_tools.json"
@@ -690,6 +693,15 @@ class SessionPersist:
         """
         self._save_row(session_id, _ASKS, row)
 
+    def save_jobs(self, session_id: str, row: dict[str, Any] | None) -> None:
+        """Replace the file with the processes of the chat's background commands; None removes
+        it (TD-5602).
+
+        Raises:
+            OSError: The file could not be written or removed.
+        """
+        self._save_row(session_id, _JOBS, row)
+
     def _save_row(self, session_id: str, name: str, row: dict[str, Any] | None) -> None:
         path = self.dir_for(session_id) / name
         with self._write_lock:
@@ -713,6 +725,11 @@ class SessionPersist:
         """What waits for the person at the end; None when nothing does, the file cannot be
         read, or it is not as it was written: the agent asks again when it needs it."""
         return self._load_row(session_id, _ASKS)
+
+    def load_jobs(self, session_id: str) -> object:
+        """Which processes a crash left; None when TST Desk ended them itself, or the file is
+        not as it was written: then nothing is ended on its word."""
+        return self._load_row(session_id, _JOBS)
 
     def _load_row(self, session_id: str, name: str) -> object:
         try:

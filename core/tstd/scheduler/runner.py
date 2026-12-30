@@ -822,8 +822,8 @@ async def run_turn_on_daemon(
         stop = asyncio.create_task(in_flight.carry_stop(pin.job_id, session))
     if pin.opened is not None and pin.joins is None:
         await pin.opened(session_id)
-    # TD-5137: nobody watches this turn, so it cannot start background
-    # shell jobs that would outlive the run. Cleared on return.
+    # TD-5602: nobody watches this turn, so what it leaves running is
+    # stopped with it (``ends_with_the_turn``). Cleared on return.
     session.scheduled_run = True
     session.reports_to = pin.deliver_to  # the alerts take it back at the turn's end
     # TD-5263: read by the daemon's skip-all hooks for this session.

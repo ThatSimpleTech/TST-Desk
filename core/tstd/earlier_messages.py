@@ -58,6 +58,8 @@ class EarlierRow(BaseModel):
     blocked: bool = False
     #: The log hid a value in ``text`` that the model did read, as on ``user_turn`` (TD-5605).
     masked: bool = False
+    #: The app began this turn, not the person (TD-5602).
+    from_app: bool = False
     parts: list[EarlierPart] = Field(default_factory=list)
     #: A step came after the text, so what the reply says next takes its place.
     over: bool = False
@@ -150,6 +152,7 @@ def add_events(earlier: Earlier | None, dropped: Sequence[DaemonEvent]) -> Earli
                     turn=None if stopped else following,
                     blocked=stopped,
                     masked=bool(event.masked),
+                    from_app=event.from_app,
                 )
             )
             if following is not None and not stopped:
@@ -366,5 +369,9 @@ def shaped_row(row: EarlierRow) -> HistoryMessage:
     role: Literal["user", "assistant"] = "assistant" if row.text is None else "user"
     whole = whole_key(said, redact_secrets(said))
     return HistoryMessage(
-        role=role, text=cap(said, TEXT_CAP), masked=row.masked or None, whole=whole
+        role=role,
+        text=cap(said, TEXT_CAP),
+        masked=row.masked or None,
+        whole=whole,
+        from_app=row.from_app,
     )

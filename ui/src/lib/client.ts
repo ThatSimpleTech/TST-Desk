@@ -22,6 +22,7 @@ import { daemonWsUrl } from "./remote-connect";
  * not in any session's log, so they never touch the replay cursor:
  * design_hit (TD-3403), transcript (TD-4701), artifact_list and artifact
  * (TD-3201), artifact_chunk (TD-5143), files_restore_preview (TD-5125),
+ * result_file and turn_changes (TD-5601),
  * attachment_extracted (TD-5131), conversation_history (TD-5201),
  * folder_trust_local (TD-5401: sent after the replay, seq 1, so taken as
  * sequenced it was always dropped and the window never had the card's own
@@ -41,6 +42,8 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "artifact",
   "artifact_chunk",
   "files_restore_preview",
+  "result_file",
+  "turn_changes",
   "attachment_extracted",
   "conversation_history",
   "folder_trust_local",
@@ -63,6 +66,8 @@ const KNOWN_EVENT_TYPES = new Set([
   "conversation_reset",
   "files_restore_preview", // TD-5125
   "files_restored", // TD-5125
+  "result_file", // TD-5601
+  "turn_changes", // TD-5601
   "attachment_extracted", // TD-5131
   "user_turn",
   "queued_messages",
@@ -90,6 +95,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "turn_retried", // TD-5530
   "turn_resumed", // TD-5587
   "provider_retry", // TD-5530
+  "turn_wait", // TD-5602
   "tier_state",
   "chat_permissions", // TD-5586
   "asks_waiting", // TD-5593

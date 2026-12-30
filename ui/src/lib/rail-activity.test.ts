@@ -111,6 +111,19 @@ describe("rowActivity", () => {
 		expect([rowActivity(seen), rowWord(seen)]).toEqual(["finished", word]);
 	});
 
+	it("a chat that a command will wake waits, with no mark (TD-5602)", () => {
+		const wakes = row({ busy: true, attention: null, ended: null, card: "waiting" });
+		const open = { sessionId: wakes.sessionId, turnState: null, awaitingFirstToken: false, goesOn: true };
+		for (const pane of [undefined, open]) {
+			expect([rowActivity(wakes, pane), rowWord(wakes, pane)]).toEqual(["waits", "Waiting"]);
+		}
+		// The next turn takes the card away.
+		expect(rowActivity(row({ busy: true, card: null }))).toBe("working");
+		expect(rowActivity(wakes, { ...open, turnState: "running" })).toBe("working");
+		// Its command was stopped, which the open chat hears first.
+		expect(rowActivity(wakes, { ...open, goesOn: false })).toBe("finished");
+	});
+
 	it("a quiet chat says how its job ended, and a cut off one that it was cut off", () => {
 		expect(rowWord(row({ ended: null, card: "unchecked" }))).toBe("Done, not checked");
 		expect(rowWord(row({ ended: null, card: "done" }))).toBe("Done");

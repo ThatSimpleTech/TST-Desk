@@ -42,7 +42,7 @@ from ..config import McpToolSearchConfig, TierConfig
 from ..context.tokens import TokenCounter
 from ..logging import get_logger
 from ..provider import ChatMessage, FunctionDefinition, ToolDefinition
-from ..small_window import SMALL_CORE_TOOLS, SMALL_WINDOW, by_purpose
+from ..small_window import JOB_TOOLS, SMALL_CORE_TOOLS, SMALL_WINDOW, by_purpose
 from ..tools.registry import Tool, ToolRegistry
 from ..tools.tool_search import TOOL_SEARCH_NAME, is_mcp_tool, load_tools, server_of
 
@@ -72,8 +72,7 @@ CORE_TOOLS = frozenset(
         "fs_write",
         "fs_edit",
         "shell",
-        "shell_job_output",
-        "shell_job_stop",
+        *JOB_TOOLS,
         "web_search",
         "web_fetch",
         "task_list",
@@ -86,8 +85,6 @@ CORE_TOOLS = frozenset(
 PLAN_TOOLS = ("exit_plan_mode",)
 #: What the list of skills in the system prompt tells it to call.
 SKILL_TOOLS = ("load_skill",)
-#: What the result of a command that went on in the background names.
-JOB_TOOLS = ("shell_job_output", "shell_job_stop")
 DELEGATE_TOOLS = ("delegate", "delegate_output", "delegate_stop")
 ULTRACODE_TOOLS = ("workflow", *DELEGATE_TOOLS)
 #: Of no use before something asks for them (TD-5595). The catalog never names them: it stands

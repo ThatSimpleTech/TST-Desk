@@ -891,10 +891,11 @@ async def test_punch_list_review_checks_each_item_by_kind(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize("note", [PUNCH_REVIEW, PUNCH_END_CHECK])
 def test_what_people_look_at_is_judged_as_a_whole_first(note: str) -> None:
-    """TD-5555: checking part after part never asked whether the whole could look better."""
+    """TD-5555: checking part after part never asked whether the whole could look better. Since
+    TD-5600 this holds for every kind of work, each with a line of its own."""
     whole, request, parts = (
         note.index(words)
-        for words in ("judge the whole of it", "Re-read the user's request", "close-ups of each")
+        for words in ("Judge the whole of it", "Re-read the user's request", "close-ups of each")
     )
     assert whole < request < parts
     assert "the view a person opens on" in note
@@ -905,7 +906,7 @@ def test_what_people_look_at_is_judged_as_a_whole_first(note: str) -> None:
     # A round that changed files leads to another, so the parts must not wait for the next one.
     assert "Then do steps 2 to 4 in this same round" in note
     # Not for work with nothing to see, and no redesign after a small change.
-    assert "1. If the result is visual (" in note
+    assert "- Visual (" in note
     assert "a small change to something that exists, make no such changes" in note
 
 
@@ -1026,9 +1027,15 @@ _RERUN = _call("shell", command=_AGAIN)
         ([_quick(0, cwd="gone")], "0", PUNCH_CHECKS_UNENDED.format(state=CHECK_NOT_RUN)),
         # Stopped at its time limit.
         (
-            [_call("shell", command=_SLOW, timeout_secs=1)],
+            [_call("shell", command=_SLOW, timeout_secs=1, on_timeout="kill")],
             "0",
             PUNCH_CHECKS_UNENDED.format(state=CHECK_NOT_RUN),
+        ),
+        # It goes on after its time (TD-5602), and nobody looked.
+        (
+            [_call("shell", command=_SLOW, timeout_secs=1)],
+            "0",
+            PUNCH_CHECKS_UNENDED.format(state=CHECK_STILL_RUNS),
         ),
         # Started in the background, and nobody looked.
         (
@@ -1045,7 +1052,14 @@ _RERUN = _call("shell", command=_AGAIN)
         # The last word on the work is that it fails.
         ([_RERUN, _RERUN], "0 5 0", _failed(_AGAIN, 5)),
     ],
-    ids=["no-such-folder", "timed-out", "still-running", "failed-in-background", "failed-last"],
+    ids=[
+        "no-such-folder",
+        "timed-out",
+        "outlived",
+        "still-running",
+        "failed-in-background",
+        "failed-last",
+    ],
 )
 async def test_punch_list_a_round_needs_a_check_that_passed(
     tmp_path: Path, checks: list[Script], codes: str, note: str

@@ -19,6 +19,10 @@ SMALL_CORE_TOOLS: Final = frozenset(
     {"fs_read", "fs_list", "fs_grep", "fs_write", "fs_edit", "shell", "task_list", "ask_user"}
 )
 
+#: What the result of a command that went on in the background names. They go with ``shell``:
+#: from the start in a larger window, once a command runs on in a small one, and in a helper.
+JOB_TOOLS: Final = ("shell_job_output", "shell_job_stop", "wait_for")
+
 #: Share of the window the map of the folders may take.
 FOLDERS_WINDOW_PERCENT: Final = 3
 
@@ -30,10 +34,7 @@ PURPOSES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("search the web, read a page as text", ("web_search", "web_fetch")),
     ("open and check a web page or your own work, click and type", ("browser_*",)),
     ("give the user a file, show a report or a table", ("send_file", "show_artifact")),
-    (
-        "read or stop a command that runs in the background",
-        ("shell_job_output", "shell_job_stop"),
-    ),
+    ("read, stop or await a background command, a file or a time", JOB_TOOLS),
     ("search earlier chats", ("session_search",)),
     (
         "give work to helpers, follow and stop them",

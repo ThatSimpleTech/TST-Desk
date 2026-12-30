@@ -24821,6 +24821,27 @@ Room:
 - The copy of the data folder leaves `undo/` out: it can be many times as large as the chats.
 - A data folder of a newer version is only read, so it gets no points.
 
+## 2026-12-29 — TD-5585: a slow look takes commands out of the undo for one turn (Class B)
+
+- "A turn" is one of a person's messages in any chat of the folder: the store belongs to the folder. When a message
+  comes, the look for it is the next try. So a very large folder costs two slow looks, beside the model's first
+  answer, and then none until the engine starts anew.
+- A quick turn in between ends the row. Two chats in one folder count as they come; a turn never counts twice.
+- What commands did in the slow turn is found by the next look and stands under "Not certain who changed these".
+- The one line in the chat has to hold for both cases, so it says both: until the next message, and what follows if
+  that is too slow as well. It isn't said again, not even when the second turn makes it last.
+
+## 2026-12-29 — TD-5585: the agent is told which files the person put back (Class B)
+
+- A note at the end of the person's next message, as the line with the time it was sent. It is for the agent alone:
+  the chat doesn't show it, and neither the search, nor the summary, nor the rules take it for the person's words.
+- Up to 20 files by name, those that were put back and those that were deleted, then "and N more". A repository whose
+  branch went back is named too: the agent's commits are gone then.
+- What counts is what came of it. A restore that was undone before the message says nothing; undone after the agent
+  was told, it is news again.
+- Not with "Try again", which is no new message, nor after a Grok command such as `/compact`, which would read the
+  note as its argument. The message after it has the note. The same when a hook kept the message from the agent.
+
 ## 2026-12-28 — TD-5586: work freely, for one chat or one scheduled job (Class B)
 
 - The choice of a chat is kept apart from the switch for all chats, and the two are read apart. A chat that works
@@ -24850,6 +24871,36 @@ Room:
 - The menu says that "never" rules and limits hold, not "your rules": a rule that says ask is what "Work freely" lifts.
 - A phone with "Unattended runs" alone may change and start a job that works freely, as before. The switch on the
   Devices page says so now.
+
+## 2026-12-29 — TD-5586: other work for a job that works freely, from a phone (Class B)
+
+- Whoever may not send "Work freely" for a chat can't give a job that works freely other work: with a new text or
+  folder the job goes back to "Ask me". That is a phone without "Skip approvals". The computer, a phone with that
+  permission and a device with full trust leave the choice as it is. Another computer can't change jobs at all.
+- Text and folder only. A job has no goal beside its text. A new time, model, limit or channel leaves the choice, and
+  so do a start by hand and a save that changes nothing. Other option: every change. Then a pause from a phone would
+  end the choice too.
+- Also in a save that pauses the job: that needs no permission, and the job would run with the new text once somebody
+  resumes it.
+- A job that the agent proposed stops following the switch for all chats as well, as "Ask me" has it for such a job.
+- The computer is told: "saved the scheduled job …, which no longer works freely."
+
+## 2026-12-29 — TD-5586: the tick of a job the agent proposed, from a phone (Class B)
+
+- The lead's decision, by the principle of the job that works freely: what a phone may not switch on, it can't reach by
+  a detour. `allow_skip_all: true` in a `save_job` needs "Skip approvals", as `permissions: free` does, also in a save
+  that pauses the job. Taking the tick off needs no more than it did.
+- It is read off the message, so a `true` that would change nothing is refused too, and so is one for a job of the
+  person's own, where it means nothing. The app's own window sends neither.
+- A proposal saved from such a phone is stored without the tick. A new job has it by default, so that Save would have
+  given it without a word. Other option: refuse the save. Then a phone with "Unattended runs" could no longer answer
+  the agent's proposal at all.
+- The other ways of a phone: "Run now" carries no changes. There is no copy or import of jobs. A template and a draft
+  from a chat hold neither field. Undo of a delete brings the job back as it was. A new job of the phone's own is the
+  person's: it has no tick and follows the switch for all chats as their chats do.
+- A new text or folder from such a phone takes the tick off, as it ends "Work freely": whoever set it did so for the
+  text and folder the job had then. The form says so before the save, also while the switch for all chats is off, and
+  the computer is told.
 
 ## 2026-12-29 — TD-5587: a cut turn goes on by itself (Class B)
 
@@ -24891,6 +24942,35 @@ Room:
   Desk wrote is damaged, whatever is wrong in it.
 - A helper's open card gets its end at the start: "Not run: TST Desk restarted while this call waited for approval."
   So do its other open calls, and an open card of a turn that is closed there.
+
+## 2026-12-29 — TD-5587: the queue, unattended runs and scheduled runs go on (Class B)
+
+- What waited behind a cut turn follows it by itself, as it would have without the restart. This replaces TD-5155's
+  "every message waits for Send after a restart". It waits where nothing goes on: after a Stop, a pause, a second crash
+  and behind a turn that can't be taken up. What was held before stays held.
+- What waited between two turns when TST Desk ended, or in a new chat, begins by itself at the next start too. It would
+  have been next. The other option was to let it wait for Send, as nothing went on that it could follow. Nobody could
+  tell the two apart. In the chat of a scheduled job whose run has no receipt yet it waits: the job could take the
+  person's turn for its own. A message to Grok that had pictures waits, and what came after it: Grok would get it
+  without them.
+- The pictures of a queued message are in a file of their own, written once. Other option: in the list. Each change of
+  the list would write them again.
+- A message that was sent into the running turn joins it again.
+- An unattended run goes on under the charter it was started with, also when the file changed since. Only its
+  time at work counts for the hours it may have, as for a turn and for the time limit of a scheduled job: a run that
+  was cut has to finish its work. The time that it waits for its model server counts, for a scheduled job too.
+- Both checks before an unattended run are made again. Without a container it ends with a message, and what is queued
+  is dropped, as at any end of a run. A cut check of the goal is done once more.
+- After a restart the chat of an unattended run that was stopped is an ordinary chat.
+- Unattended runs and scheduled runs on the Grok engine are not taken up: that engine keeps its own state.
+- A job remembers its open run in its own row, set before the run begins. The scheduler looks for such runs before it
+  looks what is due. So a run has one receipt, and its slot isn't run a second time. An older version ignores the field
+  and runs the slot again, as it did before.
+- A run that waits for a yes keeps its card over a restart, and the next times are missed as before. This replaces
+  TD-3815's "approval never answered" after a restart; a cancelled run still says it.
+- After a second crash at one step the job is parked like one with an open card. Other option: end it as failed. The
+  person would lose a night's work to a crash that Resume may well pass.
+- "Run now" and a job that another one started go on, too.
 
 ## 2026-12-28 — TD-5588: three small leaks of cost (Class B)
 
@@ -25316,6 +25396,19 @@ Room:
 - When messages from a chat's file no longer fit into the first look, it stops there. Before, older ones that were
   small enough still came, and the gap was in the middle. Now all that is missing is in one place, at the top.
 
+## 2026-12-29 — TD-5597: the agent takes a rule back only with the person's newer words (Class B)
+
+- A rule that `task_list` lifts comes with `said`, a piece of what the person wrote to take it back. It is looked for
+  as the words of a new rule are: whole words, whatever case and quotes, in their messages, their answers and what they
+  said to a plan. Whether the piece really takes the rule back is not judged, as with a rule that is filed.
+- "Newer than the rule" is newer than the message that the rule was taken from. Words that stand in the same message
+  don't count. When they said the rule once more after the words, the rule is as new as that. One they worded in the
+  Plan pane is as new as their edit there.
+- Without `said`, or when it stands nowhere, the call still saves its list. Only the rule stays, and the answer says
+  what is missing. Other option: refuse the call. The list in it would be lost with it.
+- An option picked in a question counts as typed words, for a new rule as well. In a question that was held for the
+  end it did so already.
+
 ## 2026-12-29 — TD-5598: the computer stays awake while an agent works (Class B)
 
 - The lock is the system's own against going to sleep by itself, not against sleep. Other option: block sleep whole.
@@ -25431,6 +25524,148 @@ Room:
   phone's own classes run in the tests on a small Android written for them (`src/test/java/android`). Other option: a
   library that plays Android. It would be one more download for whoever builds the app.
 
+## 2026-12-29 — TD-5599: a question keeps its alert when the engine starts anew (Class B)
+
+- A question's alert has an id made from the chat, the call, its title and its text, and no longer a random one. After a
+  restart the same question gives the same id, so its notice on the phone stays and doesn't ring again. If it says
+  something else by then, it is another alert: nobody approves a text they were not shown.
+- A chat that goes on after a restart has its question open from the start, before the turn has come to it again. An
+  answer from the phone then waits for the turn, as one from the window does (TD-5587). If the call needs no answer any
+  more, the alert ends.
+- When the engine has just started, a phone gets its list of open alerts once the engine has looked which chats go on.
+  Until then its notices stay as they are. Other option: send an empty list at once. The phone would take the question
+  away and ring for it a second later.
+- A stop of the engine is no end of a question that is asked again after it, so the phone isn't told of one.
+
+## 2026-12-29 — TD-5600: what a review round asks, and what it sees (Class B)
+
+- All kinds of work are judged as a whole first, in one text. Other option: a text for each kind. The app would have to
+  know the kind, and one job often has several.
+- "A fault that nobody would ever see is named, not mended" is in the review text and nowhere else: no rule in the app
+  looks for it. The rounds stay as many as they were, and nothing ends a turn for want of progress.
+- The later rounds' own text has a field, `ReviewTexts.review_again`, and is the same as the first round's until a test
+  on works with a known mistake says otherwise. It is chosen once a round has looked at the whole. A round that began
+  because the goal was not met is no such look.
+- The older files are copies from the undo store in `.tst/scratch/<chat>/before/`. Other option: give the agent a tool
+  that reads the store. It would cost words in every request, and a copy goes with every program it already has.
+- Left out of the copies: what git ignores, files whose content the app never shows a model (`.env`), and files that
+  the person or another chat changed since. Those last are named, so that nobody copies an older one over their work.
+- At most 20 files are named, in 600 characters. The copies hold every file that qualifies.
+- A review doesn't make the goal smaller: request and quality stay, and new sentences are added to the check, within its
+  600 characters. It is our rule and not the owner's, for the quality too. The person's word is above it: anything they
+  wrote since the goal was set, also an answer to a question, lets the agent write another one. An agent that finds the
+  goal wrong or out of reach has a way: it says so and asks ("Goal: needs the user, ...").
+- The first version is named when the first look at the whole begins, not at the end: that is when a person can already
+  open it. That is round 1, or round 2 when round 1 went after what the agent itself called missing. Up to three files,
+  the first of these that there is: what the goal or the list names; what the reply names, but for source code; the page
+  or document that changed last, and with none of them the last file of any other kind but source code; source code
+  that the reply names. What a tool makes by itself (caches, logs, packages, hidden files, what git ignores) is never
+  the last one changed.
+- The app fits any kind of work, so the endings of source code are listed (scripts, sources, their settings and lock
+  files), and every other file that the reply names is a result, also one with an ending that the app doesn't know.
+  `.json`, `.yaml` and `.xml` count as settings. Other option: list what a person can open. A part to print or a bundle
+  would then stand behind any note that changed.
+- Of several files that are named, a README, a changelog and a licence come last: they only tell about the work.
+- A name in the reply counts only when it means exactly one file that the job made or changed. A name in a code block, in
+  a longer command or in a longer name doesn't count. Other option: take the likeliest of several. A wrong file under
+  "Open" is worse than the last one changed.
+- A turn that the app began, because a command in the background ended, goes on with the job of the person's message: it
+  names no first version again, and its words are not the person's.
+- `review: basic` stays as it was, so that the two can be compared.
+
+## 2026-12-29 — TD-5601: the result in the card, and a first version that can be enough (Class B)
+
+- The card has one file, the first one of the event's `result`, and the number of the changed files. What reached
+  outside, what is left, the time, the cost and "Save" were planned beside them and are left out: the approved picture
+  has a title, a file and a number. "Open" leads to the file, and a phone saves it from there.
+- The number counts from the message that this ending answers, so after "continue" it counts anew. The result is that of
+  the whole job, so a job that was only checked in its second turn still shows its file.
+- `changed_count` is null, and no number stands there, when the undo of this chat can't say what changed. Without it the
+  file tools' own calls still name the result.
+- The window asks for a result by its path (`open_result`) and the engine opens only what an ending or a first version
+  in the chat's log has named. Other option: let the window open any path of the project, as it does for a path in a
+  reply. A paired phone could then fetch every file.
+- A phone gets a copy in the chat's files, as with a file the agent sends, with the same limits. Pressed again, "Open"
+  finds the copy it has as long as the file is the same.
+- The list behind the number is made when it is opened, from what the undo has kept, and is not in the chat's log. When
+  the undo's copies are gone, it says so.
+- "Good enough, stop here" is `stop_turn` with `good_enough`. The turn ends as with Stop, and its card says "Done, not
+  checked". The files stay as they are at that moment; a write that is under way is waited for, a command is stopped.
+  No alert follows, because the person is there.
+- The person opened the first version, and the check may have changed it since. Then the card's sentence says so:
+  "cards.html was changed after the first version.", or "was added", or "was deleted", or "3 files were changed after
+  the first version." Nothing is put back unasked. Named is what this chat's calls changed for certain since the first
+  call after the first version; a file that was changed and changed back is not. A program that the chat left running and
+  that writes on its own, with no call after the first version, is not seen.
+- The list behind "4 files changed" doesn't offer the first version back. The undo has a button for a message and one for
+  a restore. The first version is neither, so it would be a button of a new kind, in a list that has none. "Restore
+  files to here" on the message still puts all of the job back.
+- The alert of a first version is its own kind, `first_version`. It comes from the event in the log, which is written
+  once a job, so an engine that starts again doesn't ring twice.
+
+## 2026-12-29 — TD-5602: long commands go on, and the agent waits for them (Class B)
+
+- The default of `on_timeout` is `background`. Other option: a longer time limit. Any limit is wrong for some build, and
+  a command that hangs is seen in the chat's list, where the person or the agent stops it.
+- `wait_for` is a call that takes long and not an end of the turn. The list, the goal and the review stay as they are,
+  and nothing has to be taken up again. A restart in the middle of a wait is no crash of the turn.
+- Stop while the agent waits also ends the command it waits for, because that is what the chat shows as running. The
+  other commands go on.
+- What the app writes to the agent about a command is a message of its own kind (`from_app`). It is not taken for the
+  person's words: not by the goal, the search, or the rules that the person gave. The chat shows one sentence of it.
+- The app starts a turn by itself only when the last one ended by itself. After Stop, a failure or a cap the next step
+  is the person's, and the news waits for their message. After a restart only a chat that waited for the command is
+  woken.
+- The agent reads the last 20 lines or 2,000 characters of a command that ended, and the rest with `shell_job_output`.
+- The time spent waiting does not count toward `caps.wall_clock_hours`, except in an unattended run, whose hours are
+  the person's limit for the whole of it.
+- What a chat waits for at the end of a turn are the commands named in the agent's sentence, or else those that outlived
+  their time or were waited for before. A server that was started in the background is neither.
+- The card "Waiting" says what for also when nothing will wake the chat. Its button then reads "It's finished, go on":
+  "Go on now", as on a wait that runs, sounded as if the work went on by itself later. "Write to me when it is
+  finished." is left for an agent that named nothing. If the person stops the command that would have woken the chat,
+  the button is there too.
+- The button sends "Continue", as before. That is true in the chat, and the engine reads it as a go-ahead for the
+  steps that wait. It doesn't know "It's finished, go on" as one.
+- A turn that ends "Waiting" and that a command will wake rings nowhere: not in the window, not on the phone, not by
+  Slack, ntfy, Discord, Telegram or mail. Nobody has to act. The woken turn rings when it ends.
+- A chat that a command will wake reads "Waiting" in the list, without a mark. It is at work for the question before a
+  quit.
+- An update (TD-5603) waits for a command that the chat or its open turn waits for, since a restart would end it. It does
+  not wait for a turn that waits only for a time: that one stands through the restart and waits until the same time.
+- "Stop everything and quit" lets go of the command that a chat waits for. The next start wakes nobody; the agent hears
+  with the next message that the command is lost.
+- Between the end of a command and the turn it starts, the chat counts as at work, so an engine without its app does not
+  quit in between. A chat that cannot be woken (its folder is gone) waits no more.
+- A file counts as written when two looks in a row, 2 seconds apart, found it as it was. No system says so from outside,
+  and a writer that pauses longer than that wakes the agent too early; it can wait again, for the change.
+- The agent waits for what it cannot know yet: a file that came or changed after the model was asked for the call is
+  news. Otherwise one that comes while a slow model still writes "wait for it" would be taken for an old one, and the
+  wait would never end.
+- A wait for a file is judged as `fs_read` of it: the project's wall, the rules for `fs_read`, the words of the card and
+  of a refusal. A rule for `wait_for` holds besides, and the stricter one counts. A yes holds for the whole wait, also
+  after a restart.
+- `why` is no longer required, since the name of a file says enough. The tool's text asks for it in the other waits.
+
+## 2026-12-29 — TD-5602: a network for the test, an end for the container, and a change to a job (Class B)
+
+- The commands of an unattended run join the network of the oldest background command that runs, and only if both have
+  the same wall. Other option: one container for the whole run. A stopped command could then not be ended for certain,
+  and the memory cap would hold for all of them together.
+- A command waits up to 10 seconds until the container it joins is up, and then runs with a network of its own.
+- `podman rm --force` ends a container, with no time to clear up (`--stop-timeout=0`), as a kill does outside. If podman
+  refuses because another container uses its network, the container is killed and removed later.
+- Hooks don't join: they are the person's, not a part of the test.
+- `stop` pauses a job and never deletes it, so a wrong yes costs nothing. The button says Pause, as the pane does.
+- Save sends no job id: the app knows from its own proposal which job it is. It makes the change on the job as it is by
+  then. What the card showed and the person left alone doesn't count as their edit.
+- A job set to work freely goes back to asking when its text is the agent's: the person let the work go that they knew.
+  Another time or a pause leaves that alone. Who proposed the job in the first place stays as it was.
+- An older window shows no card for a proposed pause: the text of the job is empty there. It would have shown a card
+  for a new job.
+- Other work that a phone without "Skip approvals" saves from the agent's card takes a leave off as an edit in the
+  Scheduled pane does (TD-5586): "Work freely", and an agent's job no longer follows the switch for all chats.
+
 ## 2026-12-29 — TD-5603: agents go on when the window is gone, the outer app (Class B)
 
 - Whose engine it is, a lock on `window.lock` says. Other option: the window's process id in a file. The system gives
@@ -25481,6 +25716,50 @@ Room:
   option: a step in the setup. The people who have the app already never see that again.
 - The copy of the engine on Windows is made again when size or date differ. Other option: compare the content at each
   start. The file is large.
+
+## 2026-12-29 — TD-5603: agents go on when the window is gone, the engine (Class B)
+
+- What keeps an engine without its app: a chat at work (also one that waits for the person or its model server), a
+  job, a window or `tst` on this computer that is connected, and the look at the chats after a start. A phone alone
+  doesn't: it can't start an engine either, and an idle one would stay for as long as the phone is on. Nor does a
+  background command that no chat waits for.
+- An update waits for the step that runs, however long it takes, and holds each other chat at its next step until then.
+  Other option: let the others go on until the last one is ready. With several busy chats that moment may never come.
+- Between two steps a message is taken when its turn can go on after a restart. What a restart would lose is refused as
+  before: the start of an unattended run, a job started by hand, the answer that a `tst run` waits for, a Grok command.
+  A chat with Grok or an unattended run takes plain words; they stay in the queue. With pictures they are refused, and
+  the window keeps them: the queue file holds no pictures.
+- A turn whose place can't be written to the disk doesn't wait between steps. It goes on, and the update waits for it.
+- A drain between steps also waits for a review, `/compact` and the summary for the memory: nothing makes them again.
+- `shutdown` with `stop_work` stops the turns inside the same 5 s as every quit. It first removes, for all chats, what
+  says that they go on, so an engine that is killed after that brings nothing back.
+- `tst stop` exits with 1 when the app is open: the app starts an engine again, which then has nothing to do. The other
+  way is to refuse while the app is open, but then nobody could end work that a window no longer answers for.
+- `tst stop` prints the names of the chats that it stopped. `tst drain` prints ids only, as its output goes into the
+  logs of a deploy.
+- A quit empties SQLite's logs into the databases for half a second at most, once no turn works any more. After that the
+  log stays beside the file, as after a kill, and the next start reads it. With a quick disk nothing changes. With a busy
+  one, a power cut in the seconds after a quit may cost the last commits of the undo and the search, as one does while
+  the app runs. The audit log waits for the disk at every row.
+  Other options: never to empty them at a quit, but then nobody who copies only the databases has everything. Or a longer
+  limit, which leaves the cause.
+- To read such a log SQLite makes a file beside it. In the folder of a newer version nothing may change, so there the
+  database and its log are copied to the temporary folder, read into memory, and the copy goes at once.
+
+## 2026-12-29 — TD-5587: the queue after a restart is seen, and joined with TD-5603 (Class B)
+
+- What follows a turn after a restart is listed in `queued_messages` as `following`, beside the held ones. The window
+  shows it over the composer like a message that was just sent. Other option: a bubble in the transcript. It would
+  stand above the rest of the turn that goes on, and move when its own turn begins.
+- `remove_queued` takes such a message out until its turn begins. An older window doesn't know the field and shows the
+  message when its turn begins.
+- A window that saw the engine go keeps "Send now" rows as sent. Before, they became ordinary rows again, and a message
+  that the engine still had could be sent a second time.
+- An unattended run goes on after a restart, so what a person writes for it during an update is taken like in any chat.
+  Only a chat with Grok still keeps it in the queue until the restart, and refuses pictures there.
+- The time that an update holds a scheduled or an unattended run between two steps doesn't count for its limit.
+- "Stop everything" also ends an unattended run between two turns, and a scheduled run that a crash had cut and that was
+  not taken up yet.
 
 ## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
 
@@ -25652,7 +25931,38 @@ Left as it was:
 - "Not run: npm run deploy" stands below the card as it did: it is the only place that says so.
 - What the card leaves out stands in the Plan pane: failed checks, files changed since and work left from before are
   below the list there. While a turn runs they are hidden, because they are about the turn before.
-- "Go on now" is only on the last message of a chat, and it sends "Continue".
+- The button on the card "Waiting" is only on the last message of a chat, and it sends "Continue".
+
+## 2026-12-29 — TD-5607: nothing below the card, and an answer about the goal above a report (Class B)
+
+- "Not run: npm run deploy" stands in the Plan pane, under "Also left", and no longer below the card. This replaces what
+  the entry on the card says of it. `tst run` still prints it: a terminal has no pane.
+- A mail no longer says "The done-check still fails: …". The card says how the job ended, and the pane why.
+- "Goal: met" or "Goal: not met", alone on the first line of a reply and with a report below it, goes to the reply's
+  thinking. Only that line, and only once the app has asked. "Goal: not met, the photo" on the first line stays: its
+  words may be the only place that says what is missing. Other option: every goal line. A report's own "Goal: not met,
+  40 of 50 sold" would go.
+- The app doesn't read that line as the answer. It reads the end of the reply, as before, and asks when nothing is there.
+
+## 2026-12-29 — TD-5571: one bounded wait that keeps a Stop (Class B)
+
+- Python 3.11's `asyncio.wait_for` loses a cancel that lands just as what it waits for ends: the caller gets the result
+  and goes on. A Stop then did nothing, very rarely. `tstd.in_time.in_time` takes its place everywhere in the engine. It
+  is built on `asyncio.timeout`, and a test finds every new `asyncio.wait_for`. Other option: mend the places that a
+  Stop can reach. Which those are changes with every caller.
+- `wait_for` ran a coroutine in a task of its own; `in_time` runs it in the caller's. So work that swallows a cancel
+  while it clears up would now take the caller's Stop with it, as `Session.wait_for_turn_abort` can. `in_time` looks
+  after the work whether a cancel is left over, and raises it.
+- With no time left, `in_time` still begins the work and gives what is there at once: a frame that already came in, a
+  program that has ended. `wait_for` gave it up without a look.
+
+## 2026-12-29 — TD-5607: a job's mail says nothing of the done-check (Class B)
+
+- "The done-check sent this text back (…):" and "Written after that:" are gone from the mail, from the job's row and from
+  what it sends to Slack, as "The done-check still fails: …" went before. A message holds the reply and the card; the
+  reason stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat
+  shows it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then
+  stand alone, without the report it belongs to.
 
 ## 2026-12-29 — TD-5608: checks and merges (Class B)
 
@@ -25675,6 +25985,37 @@ Left as it was:
   there. That is read from English words, so a check in another language that hides its code offers no button. Other
   option: after every refusal. A check that found a key in the files would then have a way round beside it.
 - The button is not offered beforehand and takes no focus. What was merged says that the check did not run.
+
+## 2026-12-29 — TD-5608: "never" and "ask" rules read a script that stands in the line (Class B)
+
+- Only these two kinds of the person's rules read it. "Always allow" rules, the list of dangerous commands, the
+  read-only list and the sandbox's `exclude` read a line as they did. Other option: every reader. Then lines that no
+  rule means would begin to ask.
+- `ssh host curl x` is read like `ssh host 'curl x'`: the other computer's shell gets the same words. A rule for
+  `git push*` so holds for `ssh host git push` too, which TD-5605 had left out.
+- A command that a program runs without a shell stays unread: `docker exec web curl x`, `uv run curl x`. Other option:
+  read them as well. It wasn't decided, and a rule `python *` would begin to hold for every `uv run python`.
+- What can't be told from the line's own words counts as nothing: a variable, a function's output, `sed` or
+  `base64 -d` in between, `node -e`, `perl -e`. A question whenever one of these stands before a shell would be a rule
+  that nobody wrote.
+- In Python only calls that start a program are read (`os.system`, `subprocess`, `os.exec…`, `asyncio`), with names
+  that were given a text or a list before. A part nobody can read is `?`, so `curl *` holds for `f"curl {url}"`.
+- Text that goes to a file counts as kept, not run, also when a later command starts that file (`tee run.sh; bash
+  run.sh`): the file is what brings it in.
+- To hold the engine's time: at most 16 scripts among one command's words, Python up to 200,000 letters. Beyond that
+  a line is read as it was before.
+
+## 2026-12-29 — TD-5608: the program that a container starts without a shell (Class B)
+
+- The lead's answer to what the entry above left out: `docker exec` and `run`, `docker compose exec` and `run` (also as
+  `docker-compose`), `podman exec` and `run` and `kubectl exec` are read with or without a shell. `uv run`, `nerdctl`
+  and `oc` stay as they are: there a shell's `-c` is read and nothing else. So does podman's `--entrypoint` as a list.
+- `docker container exec` and `docker container run` are the same two commands under their longer names, so they count.
+- The engine knows the options that take no value and takes every other long one to have one. Docker has 14 of the
+  first kind for `run` and 85 of the second, and a new one is more often of the second. An option it mistakes shifts
+  the reading by one word: a rule then misses that line, or sees the image's name.
+- `docker run --entrypoint curl image x` is `curl x`. Without a program in the line nothing is said: what an image
+  starts by itself isn't in it. Words that begin with `-` are for that program and name none.
 
 ## 2026-12-29 — TD-5609: a check never does the work again (Class B)
 
@@ -25716,237 +26057,6 @@ Left as it was:
   imported or deployed. Before, one sentence asked to rerun the experiment and never to repeat a step.
 - The goal the app writes itself says "Open the result, or run it if that does nothing twice". A chat from an older
   version keeps the old words and is still read.
-
-## 2026-12-29 — TD-5599: a question keeps its alert when the engine starts anew (Class B)
-
-- A question's alert has an id made from the chat, the call, its title and its text, and no longer a random one. After a
-  restart the same question gives the same id, so its notice on the phone stays and doesn't ring again. If it says
-  something else by then, it is another alert: nobody approves a text they were not shown.
-- A chat that goes on after a restart has its question open from the start, before the turn has come to it again. An
-  answer from the phone then waits for the turn, as one from the window does (TD-5587). If the call needs no answer any
-  more, the alert ends.
-- When the engine has just started, a phone gets its list of open alerts once the engine has looked which chats go on.
-  Until then its notices stay as they are. Other option: send an empty list at once. The phone would take the question
-  away and ring for it a second later.
-- A stop of the engine is no end of a question that is asked again after it, so the phone isn't told of one.
-
-## 2026-12-29 — TD-5607: nothing below the card, and an answer about the goal above a report (Class B)
-
-- "Not run: npm run deploy" stands in the Plan pane, under "Also left", and no longer below the card. This replaces what
-  the entry on the card says of it. `tst run` still prints it: a terminal has no pane.
-- A mail no longer says "The done-check still fails: …". The card says how the job ended, and the pane why.
-- "Goal: met" or "Goal: not met", alone on the first line of a reply and with a report below it, goes to the reply's
-  thinking. Only that line, and only once the app has asked. "Goal: not met, the photo" on the first line stays: its
-  words may be the only place that says what is missing. Other option: every goal line. A report's own "Goal: not met,
-  40 of 50 sold" would go.
-- The app doesn't read that line as the answer. It reads the end of the reply, as before, and asks when nothing is there.
-
-## 2026-12-29 — TD-5571: one bounded wait that keeps a Stop (Class B)
-
-- Python 3.11's `asyncio.wait_for` loses a cancel that lands just as what it waits for ends: the caller gets the result
-  and goes on. A Stop then did nothing, very rarely. `tstd.in_time.in_time` takes its place everywhere in the engine. It
-  is built on `asyncio.timeout`, and a test finds every new `asyncio.wait_for`. Other option: mend the places that a
-  Stop can reach. Which those are changes with every caller.
-- `wait_for` ran a coroutine in a task of its own; `in_time` runs it in the caller's. So work that swallows a cancel
-  while it clears up would now take the caller's Stop with it, as `Session.wait_for_turn_abort` can. `in_time` looks
-  after the work whether a cancel is left over, and raises it.
-- With no time left, `in_time` still begins the work and gives what is there at once: a frame that already came in, a
-  program that has ended. `wait_for` gave it up without a look.
-
-## 2026-12-29 — TD-5608: "never" and "ask" rules read a script that stands in the line (Class B)
-
-- Only these two kinds of the person's rules read it. "Always allow" rules, the list of dangerous commands, the
-  read-only list and the sandbox's `exclude` read a line as they did. Other option: every reader. Then lines that no
-  rule means would begin to ask.
-- `ssh host curl x` is read like `ssh host 'curl x'`: the other computer's shell gets the same words. A rule for
-  `git push*` so holds for `ssh host git push` too, which TD-5605 had left out.
-- A command that a program runs without a shell stays unread: `docker exec web curl x`, `uv run curl x`. Other option:
-  read them as well. It wasn't decided, and a rule `python *` would begin to hold for every `uv run python`.
-- What can't be told from the line's own words counts as nothing: a variable, a function's output, `sed` or
-  `base64 -d` in between, `node -e`, `perl -e`. A question whenever one of these stands before a shell would be a rule
-  that nobody wrote.
-- In Python only calls that start a program are read (`os.system`, `subprocess`, `os.exec…`, `asyncio`), with names
-  that were given a text or a list before. A part nobody can read is `?`, so `curl *` holds for `f"curl {url}"`.
-- Text that goes to a file counts as kept, not run, also when a later command starts that file (`tee run.sh; bash
-  run.sh`): the file is what brings it in.
-- To hold the engine's time: at most 16 scripts among one command's words, Python up to 200,000 letters. Beyond that
-  a line is read as it was before.
-
-## 2026-12-29 — TD-5586: other work for a job that works freely, from a phone (Class B)
-
-- Whoever may not send "Work freely" for a chat can't give a job that works freely other work: with a new text or
-  folder the job goes back to "Ask me". That is a phone without "Skip approvals". The computer, a phone with that
-  permission and a device with full trust leave the choice as it is. Another computer can't change jobs at all.
-- Text and folder only. A job has no goal beside its text. A new time, model, limit or channel leaves the choice, and
-  so do a start by hand and a save that changes nothing. Other option: every change. Then a pause from a phone would
-  end the choice too.
-- Also in a save that pauses the job: that needs no permission, and the job would run with the new text once somebody
-  resumes it.
-- A job that the agent proposed stops following the switch for all chats as well, as "Ask me" has it for such a job.
-- The computer is told: "saved the scheduled job …, which no longer works freely."
-
-## 2026-12-29 — TD-5585: a slow look takes commands out of the undo for one turn (Class B)
-
-- "A turn" is one of a person's messages in any chat of the folder: the store belongs to the folder. When a message
-  comes, the look for it is the next try. So a very large folder costs two slow looks, beside the model's first
-  answer, and then none until the engine starts anew.
-- A quick turn in between ends the row. Two chats in one folder count as they come; a turn never counts twice.
-- What commands did in the slow turn is found by the next look and stands under "Not certain who changed these".
-- The one line in the chat has to hold for both cases, so it says both: until the next message, and what follows if
-  that is too slow as well. It isn't said again, not even when the second turn makes it last.
-
-## 2026-12-29 — TD-5585: the agent is told which files the person put back (Class B)
-
-- A note at the end of the person's next message, as the line with the time it was sent. It is for the agent alone:
-  the chat doesn't show it, and neither the search, nor the summary, nor the rules take it for the person's words.
-- Up to 20 files by name, those that were put back and those that were deleted, then "and N more". A repository whose
-  branch went back is named too: the agent's commits are gone then.
-- What counts is what came of it. A restore that was undone before the message says nothing; undone after the agent
-  was told, it is news again.
-- Not with "Try again", which is no new message, nor after a Grok command such as `/compact`, which would read the
-  note as its argument. The message after it has the note. The same when a hook kept the message from the agent.
-
-## 2026-12-29 — TD-5597: the agent takes a rule back only with the person's newer words (Class B)
-
-- A rule that `task_list` lifts comes with `said`, a piece of what the person wrote to take it back. It is looked for
-  as the words of a new rule are: whole words, whatever case and quotes, in their messages, their answers and what they
-  said to a plan. Whether the piece really takes the rule back is not judged, as with a rule that is filed.
-- "Newer than the rule" is newer than the message that the rule was taken from. Words that stand in the same message
-  don't count. When they said the rule once more after the words, the rule is as new as that. One they worded in the
-  Plan pane is as new as their edit there.
-- Without `said`, or when it stands nowhere, the call still saves its list. Only the rule stays, and the answer says
-  what is missing. Other option: refuse the call. The list in it would be lost with it.
-- An option picked in a question counts as typed words, for a new rule as well. In a question that was held for the
-  end it did so already.
-
-## 2026-12-29 — TD-5608: the program that a container starts without a shell (Class B)
-
-- The lead's answer to what the entry above left out: `docker exec` and `run`, `docker compose exec` and `run` (also as
-  `docker-compose`), `podman exec` and `run` and `kubectl exec` are read with or without a shell. `uv run`, `nerdctl`
-  and `oc` stay as they are: there a shell's `-c` is read and nothing else. So does podman's `--entrypoint` as a list.
-- `docker container exec` and `docker container run` are the same two commands under their longer names, so they count.
-- The engine knows the options that take no value and takes every other long one to have one. Docker has 14 of the
-  first kind for `run` and 85 of the second, and a new one is more often of the second. An option it mistakes shifts
-  the reading by one word: a rule then misses that line, or sees the image's name.
-- `docker run --entrypoint curl image x` is `curl x`. Without a program in the line nothing is said: what an image
-  starts by itself isn't in it. Words that begin with `-` are for that program and name none.
-
-## 2026-12-29 — TD-5586: the tick of a job the agent proposed, from a phone (Class B)
-
-- The lead's decision, by the principle of the job that works freely: what a phone may not switch on, it can't reach by
-  a detour. `allow_skip_all: true` in a `save_job` needs "Skip approvals", as `permissions: free` does, also in a save
-  that pauses the job. Taking the tick off needs no more than it did.
-- It is read off the message, so a `true` that would change nothing is refused too, and so is one for a job of the
-  person's own, where it means nothing. The app's own window sends neither.
-- A proposal saved from such a phone is stored without the tick. A new job has it by default, so that Save would have
-  given it without a word. Other option: refuse the save. Then a phone with "Unattended runs" could no longer answer
-  the agent's proposal at all.
-- The other ways of a phone: "Run now" carries no changes. There is no copy or import of jobs. A template and a draft
-  from a chat hold neither field. Undo of a delete brings the job back as it was. A new job of the phone's own is the
-  person's: it has no tick and follows the switch for all chats as their chats do.
-- A new text or folder from such a phone takes the tick off, as it ends "Work freely": whoever set it did so for the
-  text and folder the job had then. The form says so before the save, also while the switch for all chats is off, and
-  the computer is told.
-
-## 2026-12-29 — TD-5607: a job's mail says nothing of the done-check (Class B)
-
-- "The done-check sent this text back (…):" and "Written after that:" are gone from the mail, from the job's row and from
-  what it sends to Slack, as "The done-check still fails: …" went before. A message holds the reply and the card; the
-  reason stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat
-  shows it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then
-  stand alone, without the report it belongs to.
-
-## 2026-12-29 — TD-5587: the queue, unattended runs and scheduled runs go on (Class B)
-
-- What waited behind a cut turn follows it by itself, as it would have without the restart. This replaces TD-5155's
-  "every message waits for Send after a restart". It waits where nothing goes on: after a Stop, a pause, a second crash
-  and behind a turn that can't be taken up. What was held before stays held.
-- What waited between two turns when TST Desk ended, or in a new chat, begins by itself at the next start too. It would
-  have been next. The other option was to let it wait for Send, as nothing went on that it could follow. Nobody could
-  tell the two apart. In the chat of a scheduled job whose run has no receipt yet it waits: the job could take the
-  person's turn for its own. A message to Grok that had pictures waits, and what came after it: Grok would get it
-  without them.
-- The pictures of a queued message are in a file of their own, written once. Other option: in the list. Each change of
-  the list would write them again.
-- A message that was sent into the running turn joins it again.
-- An unattended run goes on under the charter it was started with, also when the file changed since. Only its
-  time at work counts for the hours it may have, as for a turn and for the time limit of a scheduled job: a run that
-  was cut has to finish its work. The time that it waits for its model server counts, for a scheduled job too.
-- Both checks before an unattended run are made again. Without a container it ends with a message, and what is queued
-  is dropped, as at any end of a run. A cut check of the goal is done once more.
-- After a restart the chat of an unattended run that was stopped is an ordinary chat.
-- Unattended runs and scheduled runs on the Grok engine are not taken up: that engine keeps its own state.
-- A job remembers its open run in its own row, set before the run begins. The scheduler looks for such runs before it
-  looks what is due. So a run has one receipt, and its slot isn't run a second time. An older version ignores the field
-  and runs the slot again, as it did before.
-- A run that waits for a yes keeps its card over a restart, and the next times are missed as before. This replaces
-  TD-3815's "approval never answered" after a restart; a cancelled run still says it.
-- After a second crash at one step the job is parked like one with an open card. Other option: end it as failed. The
-  person would lose a night's work to a crash that Resume may well pass.
-- "Run now" and a job that another one started go on, too.
-
-## 2026-12-29 — TD-5602: a network for the test, an end for the container, and a change to a job (Class B)
-
-- The commands of an unattended run join the network of the oldest background command that runs, and only if both have
-  the same wall. Other option: one container for the whole run. A stopped command could then not be ended for certain,
-  and the memory cap would hold for all of them together.
-- A command waits up to 10 seconds until the container it joins is up, and then runs with a network of its own.
-- `podman rm --force` ends a container, with no time to clear up (`--stop-timeout=0`), as a kill does outside. If podman
-  refuses because another container uses its network, the container is killed and removed later.
-- Hooks don't join: they are the person's, not a part of the test.
-- `stop` pauses a job and never deletes it, so a wrong yes costs nothing. The button says Pause, as the pane does.
-- Save sends no job id: the app knows from its own proposal which job it is. It makes the change on the job as it is by
-  then. What the card showed and the person left alone doesn't count as their edit.
-- A job set to work freely goes back to asking when its text is the agent's: the person let the work go that they knew.
-  Another time or a pause leaves that alone. Who proposed the job in the first place stays as it was.
-- An older window shows no card for a proposed pause: the text of the job is empty there. It would have shown a card
-  for a new job.
-- Other work that a phone without "Skip approvals" saves from the agent's card takes a leave off as an edit in the
-  Scheduled pane does (TD-5586): "Work freely", and an agent's job no longer follows the switch for all chats.
-
-## 2026-12-29 — TD-5603: agents go on when the window is gone, the engine (Class B)
-
-- What keeps an engine without its app: a chat at work (also one that waits for the person or its model server), a
-  job, a window or `tst` on this computer that is connected, and the look at the chats after a start. A phone alone
-  doesn't: it can't start an engine either, and an idle one would stay for as long as the phone is on. Nor does a
-  background command that no chat waits for.
-- An update waits for the step that runs, however long it takes, and holds each other chat at its next step until then.
-  Other option: let the others go on until the last one is ready. With several busy chats that moment may never come.
-- Between two steps a message is taken when its turn can go on after a restart. What a restart would lose is refused as
-  before: the start of an unattended run, a job started by hand, the answer that a `tst run` waits for, a Grok command.
-  A chat with Grok or an unattended run takes plain words; they stay in the queue. With pictures they are refused, and
-  the window keeps them: the queue file holds no pictures.
-- A turn whose place can't be written to the disk doesn't wait between steps. It goes on, and the update waits for it.
-- A drain between steps also waits for a review, `/compact` and the summary for the memory: nothing makes them again.
-- `shutdown` with `stop_work` stops the turns inside the same 5 s as every quit. It first removes, for all chats, what
-  says that they go on, so an engine that is killed after that brings nothing back.
-- `tst stop` exits with 1 when the app is open: the app starts an engine again, which then has nothing to do. The other
-  way is to refuse while the app is open, but then nobody could end work that a window no longer answers for.
-- `tst stop` prints the names of the chats that it stopped. `tst drain` prints ids only, as its output goes into the
-  logs of a deploy.
-- A quit empties SQLite's logs into the databases for half a second at most, once no turn works any more. After that the
-  log stays beside the file, as after a kill, and the next start reads it. With a quick disk nothing changes. With a busy
-  one, a power cut in the seconds after a quit may cost the last commits of the undo and the search, as one does while
-  the app runs. The audit log waits for the disk at every row.
-  Other options: never to empty them at a quit, but then nobody who copies only the databases has everything. Or a longer
-  limit, which leaves the cause.
-- To read such a log SQLite makes a file beside it. In the folder of a newer version nothing may change, so there the
-  database and its log are copied to the temporary folder, read into memory, and the copy goes at once.
-
-## 2026-12-29 — TD-5587: the queue after a restart is seen, and joined with TD-5603 (Class B)
-
-- What follows a turn after a restart is listed in `queued_messages` as `following`, beside the held ones. The window
-  shows it over the composer like a message that was just sent. Other option: a bubble in the transcript. It would
-  stand above the rest of the turn that goes on, and move when its own turn begins.
-- `remove_queued` takes such a message out until its turn begins. An older window doesn't know the field and shows the
-  message when its turn begins.
-- A window that saw the engine go keeps "Send now" rows as sent. Before, they became ordinary rows again, and a message
-  that the engine still had could be sent a second time.
-- An unattended run goes on after a restart, so what a person writes for it during an update is taken like in any chat.
-  Only a chat with Grok still keeps it in the queue until the restart, and refuses pictures there.
-- The time that an update holds a scheduled or an unattended run between two steps doesn't count for its limit.
-- "Stop everything" also ends an unattended run between two turns, and a scheduled run that a crash had cut and that was
-  not taken up yet.
 
 ## 2026-12-29 — TD-5263: a job from the agent's proposal asks unless the person ticks otherwise (Class B)
 

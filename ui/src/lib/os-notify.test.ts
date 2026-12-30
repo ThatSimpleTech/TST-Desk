@@ -202,6 +202,13 @@ describe("noticeFor", () => {
 		expect(card("done", "One part was left out.")?.body).toBe("One part was left out.");
 	});
 
+	it("says nothing at an end that a command goes on from: the turn that it wakes does (TD-5602)", () => {
+		const card = { state: "waiting", line: "The build is running.", more: 0, wakes: true };
+		expect(ended({ outcome: "needs_you", needs: NEEDS, card })).toBeNull();
+		const alone = { title: "Waiting", body: "The build is running." };
+		expect(ended({ outcome: "needs_you", needs: NEEDS, card: { ...card, wakes: false } })).toMatchObject(alone);
+	});
+
 	it("has the title alone from an engine that makes no card", () => {
 		expect(ended({ outcome: "checked" })).toMatchObject({ title: "Done", body: "The agent finished the job" });
 		expect(ended({ outcome: "unchecked" })?.title).toBe("Done, not checked");
@@ -307,6 +314,23 @@ describe("noticeFor", () => {
 		expect(noticeFor({ ...approval(), session_id: remote } as DaemonEventUnion, nameOf)?.sessionId).toBe(remote);
 		// This computer's own sessions are unchanged.
 		expect(noticeFor(approval(), nameOf)?.title).toBe("Approval needed");
+	});
+});
+
+describe("a first version (TD-5601)", () => {
+	const round = (over: object) =>
+		({ type: "todo_loop", session_id: "s1", seq: 3, kind: "review_started", round: 1, ...over }) as DaemonEventUnion;
+
+	it("is one notice, with the file's name", () => {
+		expect(noticeFor(round({ result: ["site/index.html", "style.css"] }))).toEqual({
+			title: "A first version is ready",
+			body: "index.html. It is still being checked.",
+			kind: "turn",
+		});
+	});
+
+	it("is none in a later round, or from an engine that names no file", () => {
+		for (const over of [{ round: 2, result: [] }, {}, { kind: "sent_back" }]) expect(noticeFor(round(over))).toBeNull();
 	});
 });
 

@@ -25,9 +25,11 @@ MET = "definition of done met"
 SEND = "echo sent >> letters.txt; echo half > half.txt; sleep 60; echo sent > done.txt"
 
 
-async def _signed(j: Job, objective: str, done: str, **caps: Any) -> Window:
+async def _signed(
+    j: Job, objective: str, done: str, *, podman: str = PODMAN, **caps: Any
+) -> Window:
     """Sign a charter; the window shows the run, and the model has not answered it yet."""
-    j.program("podman", PODMAN)
+    j.program("podman", podman)
     j.put("todo.txt", f"{objective}\n")
     j.repository()
     window = await j.open_chat()
@@ -50,10 +52,11 @@ async def _there(j: Job, name: str) -> None:
             await asyncio.sleep(0.05)
 
 
-async def _killed(j: Job, window: Window, text: str = "") -> None:
-    """The engine dies once all is on disk, and nobody opens the chat after its next start."""
+async def _killed(j: Job, window: Window, text: str = "", *, alone: bool = False) -> None:
+    """The engine dies once all is on disk, and nobody opens the chat after its next start.
+    With *alone* what it started runs on, as after a crash."""
     await j.saved(text)
-    await j.engine.kill()
+    await j.engine.kill(alone=alone)
     await j.engine.start()
     await window.connect()
     await window.greet()

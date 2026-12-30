@@ -185,7 +185,7 @@ async def test_the_job_tools_come_with_a_command_in_the_background(tmp_path: Pat
         await session.shell_jobs.stop_all()
     first, second = (_names(made.tools) for made in [c for c in mock.calls if c.tools][:2])
     assert set(first) == SMALL_CORE_TOOLS | {"tool_search"}
-    assert second == [*first, "shell_job_output", "shell_job_stop"]
+    assert second == [*first, "shell_job_output", "shell_job_stop", "wait_for"]
 
 
 # ── The map of the project ──────────────────────────────────────────────

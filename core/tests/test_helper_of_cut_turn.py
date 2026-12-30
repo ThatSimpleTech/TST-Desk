@@ -70,7 +70,8 @@ async def _card(data: Path, session: Session, *, helper: bool) -> str:
             await _until(partial(_on_disk, data, session, ident))
             return ident
         assert session.resolve_approval(ident, approved=True)
-        await _until(lambda: not session._pending_approvals)
+        # The helper's own may come at once, so there may be no moment without any.
+        await _until(lambda sent=ident: sent not in session._pending_approvals)  # type: ignore[misc]
 
 
 @pytest.mark.parametrize("goes_on", [True, False])

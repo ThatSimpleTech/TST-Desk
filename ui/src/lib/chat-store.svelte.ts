@@ -139,8 +139,11 @@ export function requestCompact(guidance = "", userIndex?: number): boolean {
   return false;
 }
 export const cancelTurn: () => boolean = store.cancelTurn;
+/** "Good enough, stop here": the first version is taken as it is (TD-5601). */
+export const goodEnough: () => boolean = store.goodEnough;
 /** Ask the model server again now, while the turn waits for it. */
 export const tryServerNow: () => boolean = store.tryServerNow;
+export const goOnNow: () => boolean = store.goOnNow;
 /** Queue actions (TD-1704), bound for the queued-row controls. */
 export const sendQueuedNow: (id: string) => boolean = store.sendQueuedNow;
 export const editQueuedMessage: (id: string, text: string) => void = store.editQueuedMessage;

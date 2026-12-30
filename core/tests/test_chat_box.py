@@ -218,7 +218,7 @@ class TestShellTool:
     async def test_a_command_and_one_over_its_time(self, session: Session, box: ChatBox) -> None:
         said = await run_shell(session, "echo hello; exit 4")
         assert "exit code: 4" in said and "hello" in said
-        said = await run_shell(session, "echo before; sleep 30", timeout_secs=1)
+        said = await run_shell(session, "echo before; sleep 30", timeout_secs=1, on_timeout="kill")
         assert "timed out after 1s — process group killed" in said and "before" in said
         assert "back" in await run_shell(session, "echo back")
 

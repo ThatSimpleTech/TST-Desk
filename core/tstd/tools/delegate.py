@@ -77,6 +77,9 @@ from ..provider_refresh import host_label
 from ..reply_retry import goes_on, text_cut
 from ..server_wait import ServerWait, server_failed
 from ..session import Session
+from ..shell_jobs import ShellJobs
+from ..small_window import JOB_TOOLS
+from ..turn_wait import inject_job_notes
 from ..worker_jobs import STOPPED_CODE
 from ..worktree import SessionWorktree
 from .aliases import real_call
@@ -346,11 +349,14 @@ def worker_child_registry(
     *consult* adds ``consult`` (TD-5119): config offers it to the worker
     tier, which every child runs on. *names*, a named worker's allow list
     (TD-5133), replaces the kind's tools. *browser* names the browser tools
-    that are there, None for all of them (TD-5591).
+    that are there, None for all of them (TD-5591). Whoever has ``shell`` has the
+    tools for its background commands.
     """
     child = ToolRegistry()
     if names is None:
         names = (*CHILD_TOOLS[kind], CONSULT_TOOL_NAME) if consult else CHILD_TOOLS[kind]
+    if "shell" in names:
+        names = (*names, *JOB_TOOLS)
     for name in names:
         if name in ("delegate", "workflow"):
             continue
@@ -452,7 +458,7 @@ async def run_child_task(parent: Session, spec: ChildTask) -> ChildDone:
             parent, spec.worktree, forced=spec.isolate_writer and writes
         )
     try:
-        async with _own_page(runtime.dispatcher) as chat:
+        async with _helpers_commands() as commands, _own_page(runtime.dispatcher) as chat:
             end = await _child_loop(
                 parent=parent,
                 task=spec.task,
@@ -471,6 +477,7 @@ async def run_child_task(parent: Session, spec: ChildTask) -> ChildDone:
                 limits=spec.limits,
                 progress=spec.progress,
                 tag=spec.tag,
+                commands=commands,
                 chat=chat,
             )
     except HandlerRefusal as e:
@@ -531,7 +538,7 @@ async def run_worker_child(
     Returns the capped summary.
     """
     _, runtime = bound_runtime(parent, "delegate")
-    async with _own_page(runtime.dispatcher) as chat:
+    async with _helpers_commands() as commands, _own_page(runtime.dispatcher) as chat:
         end = await _child_loop(
             parent=parent,
             task=task,
@@ -541,9 +548,22 @@ async def run_worker_child(
             worktree=worktree,
             named=named,
             call_id=call_id,
+            commands=commands,
             chat=chat,
         )
     return end.summary
+
+
+@contextlib.asynccontextmanager
+async def _helpers_commands() -> AsyncIterator[list[ShellJobs]]:
+    """The background commands of a helper, which end with it, however it ends: nobody would
+    read or stop them any more (TD-5602)."""
+    commands: list[ShellJobs] = []
+    try:
+        yield commands
+    finally:
+        for jobs in commands:
+            await asyncio.shield(jobs.stop_all())
 
 
 async def _child_loop(
@@ -565,9 +585,12 @@ async def _child_loop(
     limits: WorkerLimits | None = None,
     progress: Callable[[float], Awaitable[None]] | None = None,
     tag: WorkerTag | None = None,
+    commands: list[ShellJobs],
     chat: str,
 ) -> _ChildEnd:
     """:func:`run_worker_child`'s loop, also saying why it stopped early.
+
+    The child's background commands join *commands*.
 
     *tag* is the run a background worker was given at spawn; without one the
     run is named and announced here, while its call is being dispatched.
@@ -633,6 +656,8 @@ async def _child_loop(
     child.parent_id = parent.id
     child.strands = parent.strands
     child.worker_tag = tag
+    child.shell_jobs.keep = parent.shell_jobs.keep_for(tag.worker_id)
+    commands.append(child.shell_jobs)
     child.boundary_config = parent.boundary_config
     # The session's own config, not the library cache (TD-4843): web_search
     # and web_fetch read their endpoints from it, the registry's host
@@ -806,6 +831,8 @@ async def _child_loop(
         violation = _child_cap_violation(parent, tracker, runtime.session_start, used, skip_all)
         if violation is not None:
             return stop(violation)
+        # TD-5602: a background command of its own that ended meanwhile.
+        await inject_job_notes(child, messages)
         runtime.child_calls += 1
         child_runtime.iterations = used + 1
 

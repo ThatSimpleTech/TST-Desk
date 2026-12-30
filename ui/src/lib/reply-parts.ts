@@ -65,8 +65,9 @@ function quietTodo(note: TodoNote): boolean {
 	return !LOUD_TODO.has(note.kind) && !note.byApp;
 }
 
-function isQuiet(part: ChatPart): part is NotePart {
-	return part.kind === "todo" && quietTodo(part.todo);
+/** That a first version is ready stays in sight while it is being checked (TD-5601). */
+function isQuiet(part: ChatPart, checking: boolean): part is NotePart {
+	return part.kind === "todo" && quietTodo(part.todo) && !(checking && part.todo.result !== undefined);
 }
 
 /** An answer about a step or the goal says how far the work is: only that a step
@@ -150,14 +151,14 @@ function repeatedAnswers(parts: readonly ChatPart[]): Map<number, string> {
 	return left;
 }
 
-export function replyRows(parts: readonly ChatPart[], rowComplete: boolean): ReplyLayout {
+export function replyRows(parts: readonly ChatPart[], rowComplete: boolean, checking = !rowComplete): ReplyLayout {
 	const rows: ReplyRow[] = [];
 	const notes: NotePart[] = [];
 	const closing: ChatPart[] = [];
 	const answers = parts.some((part) => part.kind === "goal") ? repeatedAnswers(parts) : null;
 	parts.forEach((part, index) => {
 		if (isForApp(part)) return;
-		if (isQuiet(part)) {
+		if (isQuiet(part, checking)) {
 			notes.push(part);
 			return;
 		}

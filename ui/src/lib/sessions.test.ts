@@ -7,7 +7,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createMessageOutbox } from "./message-outbox";
-import type { ClientMessageUnion, DaemonEventUnion, MachineSummary, SessionSummary } from "./protocol";
+import type { ClientMessageUnion, DaemonEventUnion, MachineSummary, SessionList as SessionListEvent, SessionSummary } from "./protocol";
 
 // Captures the handlers the store registers, the messages it sends, and the
 // re-targeting calls it makes into the single-session stores.
@@ -122,6 +122,7 @@ import {
   ACTIVITY_LABELS,
   COLLAPSED_STORAGE_KEY,
 } from "./sessions.svelte.js";
+import { shellJobs } from "./shell-jobs-store.svelte.js";
 import {
   confirmDelete,
   moveRow,
@@ -844,6 +845,27 @@ describe("turn activity (TD-1720)", () => {
     expect(liveActivity(sessions.rows[0]!)).toBe("waiting");
     mocks.chatState.turnState = null;
     expect(liveActivity(sessions.rows[0]!)).toBe("finished");
+  });
+
+  it("a chat that its command will wake waits, open or left (TD-5602)", () => {
+    const event = sessionList([["s1", "2026-08-14T10:00:00Z", "running"]]) as SessionListEvent;
+    Object.assign(event.sessions[0]!, { card: "waiting", ended: null, busy: true });
+    emit(event);
+    const row = () => sessions.rows[0]!;
+    expect(liveActivity(row())).toBe("waits");
+    const card = { state: "waiting", line: "The build is running.", more: 0, wakes: true };
+    Object.assign(mocks.chatState, { sessionId: "s1", turnState: null, lastTurnCard: card });
+    const job = { job_id: "job-1", command: "make", exit_code: null, started_at: 1, ended_at: null };
+    shellJobs.bySession["s1"] = [{ ...job, status: "running", awaited: true }];
+    // Opening it plays its last turn again.
+    emit({ type: "turn_complete", session_id: "s1", seq: 9 } as unknown as DaemonEventUnion);
+    expect([liveActivity(row()), row().busy]).toEqual(["waits", false]);
+    snapshotBoundActivity();
+    expect(row().busy).toBe(true);
+    shellJobs.bySession["s1"][0]!.status = "stopped";
+    expect(liveActivity(row())).toBe("finished");
+    delete shellJobs.bySession["s1"];
+    Object.assign(mocks.chatState, { lastTurnCard: null });
   });
 
   it("switching away snapshots the bound turn onto the leaving row", () => {

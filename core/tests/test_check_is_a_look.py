@@ -30,6 +30,7 @@ from tstd.todo_notes import (
     NOT_TWICE,
     PUNCH_CHECK_GUIDE,
     PUNCH_CHECKS_UNENDED,
+    PUNCH_REVIEW_AGAIN,
     REVIEW_TEXTS,
     checks_left_text,
     left_before_text,
@@ -263,7 +264,7 @@ async def test_what_still_runs_is_read_and_only_a_test_runs_again(
     await job.reply({REPORT: "done"})
     note = await job.reply(_shell("pwd"), text="Yes, it is right.")
     ends = ", or run it again." if again else f", but {NOT_TWICE}."
-    assert "the last one has not finished. Read it with shell_job_output until it ends" in note
+    assert "the last one has not finished. Wait for its end with wait_for" in note
     assert note.endswith(ends)
 
 
@@ -333,7 +334,8 @@ def test_the_whole_line_counts_and_not_what_is_shown_of_it() -> None:
 def test_every_ask_for_a_check_says_it() -> None:
     """The review, the end check, the advice, the guide and the tool that writes the list."""
     for texts in REVIEW_TEXTS.values():
-        for text in (texts.review, texts.run_checks, texts.end_check):
+        looks = (texts.review, texts.review_again, PUNCH_REVIEW_AGAIN)
+        for text in (*looks, texts.run_checks, texts.end_check):
             assert "what went out would go out twice" in text
             assert "run the item's own check" not in text and "Run each item's check" not in text
     for text in (ADVICE_CHECK, PUNCH_CHECKS_UNENDED, NONE_SINCE_CHANGE, CARRY_ON_FROM):

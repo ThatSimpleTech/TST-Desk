@@ -30,6 +30,7 @@ from .protocol import (
 )
 from .provider import ChatMessage, FunctionCall
 from .provider import ToolCall as WireCall
+from .turn_wait import NOTE_PREFIX
 
 #: Every call needs a reply, and the log has none for this one.
 NO_RESULT = "The result of this call is not in the chat's log."
@@ -106,7 +107,8 @@ def rebuilt(events: Sequence[DaemonEvent], earlier: Earlier | None) -> Rebuilt:
             messages += step.messages()
             step = _Step()
             steer = open_turn and event.steer is not None
-            messages.append(ChatMessage(role="user", content=event.content, steer=steer))
+            words = f"{NOTE_PREFIX} {event.content}" if event.from_app else event.content
+            messages.append(ChatMessage(role="user", content=words, steer=steer))
             open_turn = True
         elif isinstance(event, AssistantDelta) or (
             isinstance(event, AssistantReasoning) and event.for_app

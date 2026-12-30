@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -15,7 +16,7 @@ from tests.machine_helpers import eventually
 from tests.test_artifacts import _open, _shutdown
 from tests.test_delegate import _bind_runtime, _parent_dispatcher
 from tests.test_two_daemons import _Steps
-from tests.test_worktree import git, make_repo, on_disk
+from tests.test_worktree import git, make_repo, on_disk, write_config
 from tstd import worktree_session
 from tstd.config import WorktreeConfig
 from tstd.context.prompt import WORKSPACE_ROOT_LABEL
@@ -44,6 +45,10 @@ async def _send(daemon: Daemon, payload: dict[str, Any]) -> dict[str, Any]:
 async def _rows(daemon: Daemon) -> dict[str, dict[str, Any]]:
     listed = await _send(daemon, {"type": "list_sessions"})
     return {row["session_id"]: row for row in listed["sessions"]}
+
+
+def _notes(sess: Session) -> list[str]:
+    return [e.note for e in sess.event_log.all_events if isinstance(e, WorktreeState)]
 
 
 def _writer(name: str) -> _Steps:
@@ -399,12 +404,50 @@ async def test_a_failed_checkout_moves_the_session_back_to_its_folder(
     try:
         sess = daemon.session_registry.get(sid)
         assert sess is not None
-        await eventually(lambda: sess.worktree is None, within=10)
-        assert sess.workspace_path == str(repo)
+        # The last of it: the chat says so once it is back in its folder.
+        await eventually(
+            lambda: any("could not be checked out: disk full" in n for n in _notes(sess)), within=10
+        )
+        assert sess.worktree is None and sess.workspace_path == str(repo)
         assert (await _rows(daemon))[sid]["worktree"] is None
         assert git(repo, "branch", "--list", f"tst/wt/{sid[:8]}") == ""
-        notes = [e.note for e in sess.event_log.all_events if isinstance(e, WorktreeState)]
-        assert any("could not be checked out: disk full" in n for n in notes)
+    finally:
+        await _shutdown(daemon, sid)
+
+
+async def test_a_checkout_that_fails_while_the_chat_opens_does_not_keep_it_from_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worktree goes while the project's settings are copied into it (TD-5187)."""
+    repo = make_repo(tmp_path / "repo")
+    write_config(repo, "caps:\n  spend_usd: 3\n")
+    top = tmp_path / "data" / "worktrees"
+    copy, copies = shutil.copy2, 0
+
+    async def broken(_top: Path, _env: Mapping[str, str]) -> None:
+        raise WorktreeError("disk full")
+
+    def slow(src: Path, dst: Path) -> object:
+        nonlocal copies
+        copies += dst.is_relative_to(top)
+        if copies == 2 and dst.is_relative_to(top):  # the first made the worktree
+            until = time.monotonic() + 20
+            while any(top.iterdir()) and time.monotonic() < until:
+                time.sleep(0.01)
+        return copy(src, dst)
+
+    monkeypatch.setattr(worktree_session, "check_out", broken)
+    monkeypatch.setattr(shutil, "copy2", slow)
+    daemon = _wt_daemon(tmp_path / "data")
+    sid = await _open(daemon, repo)
+    try:
+        sess = daemon.session_registry.get(sid)
+        assert sess is not None
+        await eventually(lambda: any("disk full" in note for note in _notes(sess)), within=10)
+        assert sess.worktree is None and sess.workspace_path == str(repo)
+        assert copies == 2 and not any(top.iterdir())
+        # Nor does it say before or afterwards that it works in the worktree.
+        assert ["checked out: disk full" in note for note in _notes(sess)] == [True]
     finally:
         await _shutdown(daemon, sid)
 

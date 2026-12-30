@@ -29,6 +29,7 @@ from .plan_mode import PLAN_NOTE
 from .protocol import HistoryMessage, HistoryTool
 from .provider import ChatMessage, MessageContent, content_as_text, shown_text
 from .tools.delegate_named import WORKER_NOTE_PREFIX
+from .turn_wait import is_job_note, line_of
 
 MAX_ROWS = 400
 TEXT_CAP = 20_000
@@ -92,6 +93,7 @@ def _row(
             user_index=turn_of.get(index),
             masked=shown != typed or None,
             whole=whole_key(typed, shown),
+            from_app=is_job_note(content_as_text(message.content)),
         )
     if message.role == "assistant":
         return _assistant_row(message)
@@ -216,9 +218,16 @@ def _image_count(content: MessageContent | None) -> int:
     return sum(1 for part in content if part.get("type") == "image_url")
 
 
+def said_text(content: MessageContent | None) -> str:
+    """The words the chat shows for a user message: as typed, or the app's sentence for a
+    turn it began itself (TD-5602)."""
+    note = content_as_text(content)
+    return line_of(note) if is_job_note(note) else typed_text(content)
+
+
 def _user_text(content: MessageContent | None) -> str:
-    """A user message as typed. Images are counted; their bytes never go out."""
-    text = typed_text(content)
+    """A user message as the chat shows it. Images are counted; their bytes never go out."""
+    text = said_text(content)
     images = _image_count(content)
     if not images:
         return text

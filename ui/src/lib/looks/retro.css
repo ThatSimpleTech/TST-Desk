@@ -487,7 +487,7 @@
 	box-shadow: var(--retro-raised);
 }
 
-:root[data-look="retro"] :is([data-part~="chat-list"], [data-part~="chat-empty"], [data-part~="chat-opening"], [data-part~="rail-list"], [data-part~="activity-list"], [data-part~="files-list"], [data-part~="work-writes"], [data-part~="stack-sources"], [data-part~="usage-groups"], [data-part~="hooks-list"], [data-part~="workers-rows"], [data-part~="plan-jobs"], [data-part~="plan-pane"] [data-part~="task-list"], [data-part~="palette-list"], [data-part~="doctor-rows"], [data-part~="decisions-rows"], [data-part~="restore-files"], [data-part~="restore-diff"], [data-part~="trust-rules"], [data-part~="plan-review-plan"], [data-part~="approval-code"], [data-part~="steering-code"], [data-part~="memory-card-code"]) {
+:root[data-look="retro"] :is([data-part~="chat-list"], [data-part~="chat-empty"], [data-part~="chat-opening"], [data-part~="rail-list"], [data-part~="activity-list"], [data-part~="files-list"], [data-part~="work-writes"], [data-part~="stack-sources"], [data-part~="usage-groups"], [data-part~="hooks-list"], [data-part~="workers-rows"], [data-part~="plan-jobs"], [data-part~="plan-pane"] [data-part~="task-list"], [data-part~="palette-list"], [data-part~="doctor-rows"], [data-part~="decisions-rows"], [data-part~="restore-files"], [data-part~="restore-diff"], [data-part~="changes-files"], [data-part~="changes-diff"], [data-part~="trust-rules"], [data-part~="plan-review-plan"], [data-part~="approval-code"], [data-part~="steering-code"], [data-part~="memory-card-code"]) {
 	background: var(--color-ground);
 	border: var(--retro-frame-line);
 	border-image: var(--retro-frame);
@@ -991,7 +991,7 @@
 }
 
 :root[data-look="retro"] :is([data-part~="question-head"], [data-part~="plan-review-head"], [data-part~="memory-card-head"], [data-part~="schedule-card-head"], [data-part~="steering-card-head"], [data-part~="trust-card-head"]),
-:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="device-trust-title"]) {
+:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="changes-title"], [data-part~="device-trust-title"]) {
 	flex-wrap: nowrap;
 	height: 26px;
 	margin: 0 calc(3px - var(--retro-box-right)) 0 calc(3px - var(--retro-box-left));
@@ -1001,7 +1001,7 @@
 }
 
 :root[data-look="retro"] :is([data-part~="question-title"], [data-part~="plan-review-title"], [data-part~="memory-card-title"], [data-part~="schedule-card-title"], [data-part~="steering-card-title"], [data-part~="trust-card-title"]),
-:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="device-trust-title"]) {
+:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="changes-title"], [data-part~="device-trust-title"]) {
 	overflow: hidden;
 	font: 700 16px/24px var(--font-display);
 	color: inherit;
@@ -1009,7 +1009,7 @@
 	white-space: nowrap;
 }
 
-:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="device-trust-title"]) {
+:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="changes-title"], [data-part~="device-trust-title"]) {
 	padding-block: 1px;
 	color: var(--retro-title-ink);
 }
@@ -1061,7 +1061,7 @@
 	margin-top: 10px;
 }
 
-:root[data-look="retro"] [data-part~="restore-files"] {
+:root[data-look="retro"] :is([data-part~="restore-files"], [data-part~="changes-files"]) {
 	gap: 6px;
 	padding: 6px 8px;
 }
@@ -1071,7 +1071,7 @@
 	gap: 6px;
 }
 
-:root[data-look="retro"] [data-part~="restore-diff"] > * {
+:root[data-look="retro"] :is([data-part~="restore-diff"], [data-part~="changes-diff"]) > * {
 	border: 0;
 }
 
@@ -1096,8 +1096,8 @@
 	padding: 0 14px;
 }
 
-/* The two dialogs whose title is only a line of text. */
-:root[data-look="retro"] :is([data-part~="restore"], [data-part~="device-trust"]) {
+/* The dialogs whose title is only a line of text. */
+:root[data-look="retro"] :is([data-part~="restore"], [data-part~="changes"], [data-part~="device-trust"]) {
 	--retro-box-left: 16px;
 	--retro-box-right: 16px;
 
@@ -1918,7 +1918,7 @@
 
 /* ---- What a turn ends with ---- */
 
-:root[data-look="retro"] [data-part~="turn-ending"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="not_finished"]) {
+:root[data-look="retro"] :is([data-part~="turn-ending"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="not_finished"], [data-has~="result"]), [data-part~="first-version"]) {
 	border: 0;
 	background: var(--color-lifted);
 	box-shadow: var(--retro-raised-thin);
@@ -2774,7 +2774,7 @@
 
 	/* A title bar is as high as its letters, which the phone may make larger. */
 	:root[data-look="retro"] :is([data-part~="question-head"], [data-part~="plan-review-head"], [data-part~="memory-card-head"], [data-part~="schedule-card-head"], [data-part~="steering-card-head"], [data-part~="trust-card-head"]),
-	:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="device-trust-title"]) {
+	:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="changes-title"], [data-part~="device-trust-title"]) {
 		flex-shrink: 0;
 		height: auto;
 		min-height: 26px;

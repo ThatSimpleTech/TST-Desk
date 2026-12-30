@@ -697,6 +697,22 @@
     "session_id"
    ]
   },
+  "EndWait": {
+   "description": "End the wait the running turn is in (TD-5602).\n\nThe agent waits with `wait_for` for a background command or a time. The person may tell it to go on without; the command runs on. The daemon answers with the `turn_wait` that ends it.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "end_wait"
+    },
+    "session_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "session_id"
+   ]
+  },
   "CompactContext": {
    "description": "Compact the conversation now (TD-5109).\n\nWithout `user_index`: everything before the last user turn becomes a summary (`/compact` and the gauge's button). With it (\"Summarize from here\"): that user turn and everything after it become a summary, and earlier turns stay verbatim. `user_index` counts user turns from 0, as `fork_from` does. `guidance` heads the summary and decides what it keeps. Refused while a turn is in flight.",
    "type": "object",
@@ -842,6 +858,54 @@
     "session_id",
     "turn_id",
     "plan_id"
+   ]
+  },
+  "OpenResult": {
+   "description": "Open a file that is the result of a job of this chat (TD-5601).\n\n`path` stands in the `result` of a `turn_complete` or a `todo_loop` of the chat's log; no other is accepted. `send` is for a window that is not on this computer: the file is copied like one the agent sends, and its bytes come by `read_artifact_chunk`.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "open_result"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "path": {
+     "maxLength": 4096,
+     "minLength": 1,
+     "type": "string"
+    },
+    "send": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "path"
+   ]
+  },
+  "ShowTurnChanges": {
+   "description": "Ask for the files a turn changed, before and after it (TD-5601).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "show_turn_changes"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "turn_id": {
+     "maxLength": 200,
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "turn_id"
    ]
   },
   "Approve": {
@@ -1691,7 +1755,7 @@
    ]
   },
   "StopTurn": {
-   "description": "Stop the in-flight turn and leave the session open (TD-5003).\n\nThe composer stop control sends this. `cancel` still ends the session. A session with nothing in flight ignores it.",
+   "description": "Stop the in-flight turn and leave the session open (TD-5003).\n\nThe composer stop control sends this. `cancel` still ends the session. A session with nothing in flight ignores it. With `good_enough` the person takes the first version as it is (TD-5601): the same stop, whose end shows the result.",
    "type": "object",
    "properties": {
     "type": {
@@ -1699,6 +1763,10 @@
     },
     "session_id": {
      "type": "string"
+    },
+    "good_enough": {
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -6005,6 +6073,280 @@
     "diff_truncated"
    ]
   },
+  "ArtifactEntry": {
+   "description": "One artifact on `artifact_list` (TD-3201). Path, not bytes.\n\n`kind == \"sent_file\"` (TD-5143) is a copy the agent sent with `send_file`: it always carries `name`, `size`, `sha256` and `tool_call_id`, and its `path` is the folder `artifacts/<id>`, which clients never open. The bytes come from `read_artifact_chunk`.\n\nA daemon from before TD-5143 omits `kind`.",
+   "type": "object",
+   "properties": {
+    "artifact_id": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "mime": {
+     "type": "string"
+    },
+    "path": {
+     "type": "string"
+    },
+    "kind": {
+     "default": "artifact",
+     "enum": [
+      "artifact",
+      "sent_file"
+     ],
+     "type": "string"
+    },
+    "name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "size": {
+     "anyOf": [
+      {
+       "minimum": 0,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "sha256": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "caption": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "tool_call_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "artifact_id",
+    "title",
+    "mime",
+    "path"
+   ]
+  },
+  "ResultFile": {
+   "description": "Answer to `open_result` (TD-5601). This connection only.\n\n`full_path` is for a window on this computer, which opens it with `open_path`. `file` is the copy for any other. `whole` is false when the copy is a page with pictures, styles or scripts of its own beside it: they stay on the computer.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "result_file"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "path": {
+     "type": "string"
+    },
+    "full_path": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "file": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ArtifactEntry"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "whole": {
+     "default": true,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "path"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq",
+    "full_path",
+    "file",
+    "whole"
+   ]
+  },
+  "ChangedFile": {
+   "description": "One file that a turn changed (TD-5601).\n\n`by`: `this` chat, or one of its background programs that is `running`. In `turn_changes` also a file that this chat did not change for certain: an `other_chat`, somebody by `hand`, or `unsure`. `also`: somebody else changed the file meanwhile as well. `unseen` says why `diff` does not have it: it holds `keys`, is no `text`, is too `big`, or how it was is `gone`.",
+   "type": "object",
+   "properties": {
+    "path": {
+     "description": "Relative to the project's folder.",
+     "type": "string"
+    },
+    "change": {
+     "enum": [
+      "added",
+      "changed",
+      "removed"
+     ],
+     "type": "string"
+    },
+    "by": {
+     "default": "this",
+     "enum": [
+      "this",
+      "running",
+      "other_chat",
+      "hand",
+      "unsure"
+     ],
+     "type": "string"
+    },
+    "also": {
+     "default": false,
+     "type": "boolean"
+    },
+    "unseen": {
+     "anyOf": [
+      {
+       "enum": [
+        "keys",
+        "text",
+        "big",
+        "gone"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "path",
+    "change"
+   ]
+  },
+  "TurnChanges": {
+   "description": "The files that a turn changed, before and after it (TD-5601). This connection only.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "turn_changes"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "turn_id": {
+     "type": "string"
+    },
+    "files": {
+     "items": {
+      "$ref": "#/$defs/ChangedFile"
+     },
+     "type": "array",
+     "default": []
+    },
+    "diff": {
+     "default": "",
+     "type": "string"
+    },
+    "diff_truncated": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "turn_id"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq",
+    "files",
+    "diff",
+    "diff_truncated"
+   ]
+  },
   "AttachmentExtracted": {
    "description": "Answer to `extract_attachment` (TD-5131). This connection only.\n\nOn success: `kind` (`pdf` | `docx` | `xlsx`), `units` (pages or sheets; 0 for DOCX), `text_bytes` (what the caps measure) and `tokens` (an estimate at the daemon's chars-per-token). On a refusal `error_code` and `message` say why, in the copy the same file would earn on send, and the counts stay 0. A file that is not a document is `attachment_not_document`.",
    "type": "object",
@@ -6353,6 +6695,11 @@
       }
      ],
      "default": null
+    },
+    "from_app": {
+     "description": "Additive (TD-5602): no person wrote it. The app started the turn, because a background command ended; `content` says it in one sentence.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -9224,7 +9571,7 @@
    ]
   },
   "TurnCard": {
-   "description": "The card that ends a turn, made by the engine alone (TD-5607).\n\nEvery place that tells the person how a turn ended shows this, and none has words of its own: `state` is the title and `line` the one plain sentence below it, null when the title says all. `needs_you` asks them something and `waiting` says what comes without them, both in the agent's words. `more` counts what else is asked of them.",
+   "description": "The card that ends a turn, made by the engine alone (TD-5607).\n\nEvery place that tells the person how a turn ended shows this, and none has words of its own: `state` is the title and `line` the one plain sentence below it, null when the title says all. `needs_you` asks them something and `waiting` says what comes without them, both in the agent's words. `more` counts what else is asked of them. `wakes`: the app goes on by itself once that has come (TD-5602), and rings then, not now. A `waiting` without it has a button for them to say that it has.",
    "type": "object",
    "properties": {
     "state": {
@@ -9246,6 +9593,10 @@
      "default": 0,
      "minimum": 0,
      "type": "integer"
+    },
+    "wakes": {
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -9300,7 +9651,7 @@
    ]
   },
   "TurnComplete": {
-   "description": "Summary of a completed turn.\n\n`tokens`, `cost` and `duration` cover the whole turn — every provider call it made, tool round-trips included — not just the call that produced the final response (TD-1806).\n\n`failed` marks a turn that ended on a provider/keychain error rather than a model response; `error_code` carries the typed cause (e.g. `auth_failed`, `rate_limited`, `missing_api_key`) so clients can show tailored copy (TD-1008). A reply with no answer fails the turn too: `output_cap_thinking` when it spent the whole output cap thinking, after one retry with a larger cap where there was room (TD-5233), and `empty_completion` when it ended without writing anything and did not stop at the cap.\n\n`outcome` says how a job ended (TD-5521), and `needs` what it leaves for the person: what `needs_you` waits for, or the failed checks that make it `unchecked`. `before` is what an earlier job left and what says nothing of this one: checks, steps, an approved plan, an end that was not clear. A check and a step are named there once. None of it changes the outcome, and it may come with a turn that has none. `outcome` is `null` for a turn that was no job (a question answered), one that failed on an error or was stopped, plan mode, unattended steps, the grok engine and older daemons.\n\n`card` is the title and the sentence the person is shown for all of that (TD-5607), `null` when there is nothing to say.\n\n`not_loaded` names the project files the turn started without, because the folder's trust card was unanswered or declined (TD-5529): \"AGENTS.md and 2 more\". `null` when it had them all.\n\n`not_run` says what the turn left unrun because no goal was written (TD-5524): \"Not run: npm run deploy\". `null` when nothing was left so.\n\n`failure` says more about a call to a model that failed (TD-5530). Before it existed the same sentence was logged as an `assistant_delta` starting \"I encountered an error: \".",
+   "description": "Summary of a completed turn.\n\n`tokens`, `cost` and `duration` cover the whole turn — every provider call it made, tool round-trips included — not just the call that produced the final response (TD-1806).\n\n`failed` marks a turn that ended on a provider/keychain error rather than a model response; `error_code` carries the typed cause (e.g. `auth_failed`, `rate_limited`, `missing_api_key`) so clients can show tailored copy (TD-1008). A reply with no answer fails the turn too: `output_cap_thinking` when it spent the whole output cap thinking, after one retry with a larger cap where there was room (TD-5233), and `empty_completion` when it ended without writing anything and did not stop at the cap.\n\n`outcome` says how a job ended (TD-5521), and `needs` what it leaves for the person: what `needs_you` waits for, or the failed checks that make it `unchecked`. `before` is what an earlier job left and what says nothing of this one: checks, steps, an approved plan, an end that was not clear. A check and a step are named there once. None of it changes the outcome, and it may come with a turn that has none. `outcome` is `null` for a turn that was no job (a question answered), one that failed on an error or was stopped, plan mode, unattended steps, the grok engine and older daemons.\n\n`card` is the title and the sentence the person is shown for all of that (TD-5607), `null` when there is nothing to say.\n\n`not_loaded` names the project files the turn started without, because the folder's trust card was unanswered or declined (TD-5529): \"AGENTS.md and 2 more\". `null` when it had them all.\n\n`not_run` says what the turn left unrun because no goal was written (TD-5524): \"Not run: npm run deploy\". `null` when nothing was left so.\n\n`failure` says more about a call to a model that failed (TD-5530). Before it existed the same sentence was logged as an `assistant_delta` starting \"I encountered an error: \".\n\n`result` is what a person opens to see what the job made (TD-5601): paths as on `todo_loop`, the first one first. `changed` names the files this chat's calls changed since the message, commands included, the first fifty; `changed_count` counts them all, and is `null` when nobody can tell: the undo is off, or a look at the folder takes too long. `turn_id` is the message's, for `show_turn_changes`. All four come only with a card.",
    "type": "object",
    "properties": {
     "type": {
@@ -9441,6 +9792,60 @@
      "description": "How many things the chat held for the end and the person has yet to answer (TD-5593); the newest `asks_waiting` has them. 0 from a daemon before it.",
      "default": 0,
      "type": "integer"
+    },
+    "result": {
+     "description": "The files that hold the job's result, the one to open first at the front (TD-5601).",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 3,
+     "type": "array",
+     "default": []
+    },
+    "changed": {
+     "description": "The files the turn changed, by path: the first fifty of `changed_count`.",
+     "items": {
+      "$ref": "#/$defs/ChangedFile"
+     },
+     "maxItems": 50,
+     "type": "array",
+     "default": []
+    },
+    "changed_count": {
+     "description": "Null when nobody can tell how many, and from an older daemon.",
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "turn_id": {
+     "description": "The message that this ends, on a turn with a `result` or a `changed_count`.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "undo_point": {
+     "description": "The undo's point at the end of the turn; for the daemon alone.",
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -10079,7 +10484,7 @@
    ]
   },
   "TodoLoop": {
-   "description": "The todo loop acted on the model's task list (TD-5459).\n\n`list_asked`: work began with no list, so the model was asked for one. `sent_back`: the model ended the turn with items open and was sent back to `next_item`, or it was asked by name about those that the app keeps open, or that were blocked before the user wrote. `review_started`: every item was done or blocked, so review round `round` began. `review_clean`: that round changed nothing and its last check passed, so the turn ends. `review_failed` (TD-5520): it changed nothing and `check` failed, with nothing passed after it. `review_unchecked`: no check gave a clear result in it, or `check` has not passed, though another did. Each end names the items left `blocked_items`. `review_limit` (TD-5485): round `round` was the last `loop.review_rounds` allows, so the turn ends although it changed the work, or although `open_items` are left and the model stopped twice (TD-5521). `paused`, only in chats from before TD-5580: the model ended twice in a row with items open and nothing done in between, and the turn waited for the user. `older_asked`: the turn only answered, and the model was asked whether the message wants the `open_items` still open from before it, or the approved plan; a client shows neither that nor the \"Not asked for\" that answers it, which an `assistant_retract` withdraws. `compared`: the turn worked without a list of its own, so no review round comes, and its end is compared with the request by one question; no client shows a row for it. `promise_asked`: the turn had words for work, and the model was asked about that. It changed nothing and only said what comes next, or a call of it had come back unrun for want of a goal; no client shows a row for that either. `advice_asked`: the last review round comes and the job is still not right (a check fails, an item is blocked, something is missing for the second time), the model gives up earlier while a check fails, or it ended twice with items open, so the app asked the stronger `model`, once a turn; `advice_given` holds its `advice`, which goes to the working model with the next round or the open item, and `advice_failed` says it gave none. `goal_set` and `goal_changed` (TD-5466): the model wrote its goal, or changed it, and `goal` is the new one, so a goal never drifts out of the user's sight. `by_app` (TD-5524, additive) on a `goal_set`: the model wrote none, so the app did, from the user's own message.\n\n`round_limit` (TD-5522) is how many review rounds this turn may run, so a window can say \"round 1 of up to 5\"; 0 when nothing counts them. `about`, on `older_asked`, marks the work that question named: the same is not asked about twice. `asks_goal` (additive): a note of this turn asked for the line that says how the goal stands, so from here on that line is for the app.",
+   "description": "The todo loop acted on the model's task list (TD-5459).\n\n`list_asked`: work began with no list, so the model was asked for one. `sent_back`: the model ended the turn with items open and was sent back to `next_item`, or it was asked by name about those that the app keeps open, or that were blocked before the user wrote. `review_started`: every item was done or blocked, so review round `round` began. `review_clean`: that round changed nothing and its last check passed, so the turn ends. `review_failed` (TD-5520): it changed nothing and `check` failed, with nothing passed after it. `review_unchecked`: no check gave a clear result in it, or `check` has not passed, though another did. Each end names the items left `blocked_items`. `review_limit` (TD-5485): round `round` was the last `loop.review_rounds` allows, so the turn ends although it changed the work, or although `open_items` are left and the model stopped twice (TD-5521). `paused`, only in chats from before TD-5580: the model ended twice in a row with items open and nothing done in between, and the turn waited for the user. `older_asked`: the turn only answered, and the model was asked whether the message wants the `open_items` still open from before it, or the approved plan; a client shows neither that nor the \"Not asked for\" that answers it, which an `assistant_retract` withdraws. `compared`: the turn worked without a list of its own, so no review round comes, and its end is compared with the request by one question; no client shows a row for it. `promise_asked`: the turn had words for work, and the model was asked about that. It changed nothing and only said what comes next, or a call of it had come back unrun for want of a goal; no client shows a row for that either. `advice_asked`: the last review round comes and the job is still not right (a check fails, an item is blocked, something is missing for the second time), the model gives up earlier while a check fails, or it ended twice with items open, so the app asked the stronger `model`, once a turn; `advice_given` holds its `advice`, which goes to the working model with the next round or the open item, and `advice_failed` says it gave none. `goal_set` and `goal_changed` (TD-5466): the model wrote its goal, or changed it, and `goal` is the new one, so a goal never drifts out of the user's sight. `by_app` (TD-5524, additive) on a `goal_set`: the model wrote none, so the app did, from the user's own message.\n\n`round_limit` (TD-5522) is how many review rounds this turn may run, so a window can say \"round 1 of up to 5\"; 0 when nothing counts them. `about`, on `older_asked`, marks the work that question named: the same is not asked about twice. `asks_goal` (additive): a note of this turn asked for the line that says how the goal stands, so from here on that line is for the app.\n\n`result` (TD-5601, additive), only on the first `review_started`, which is round 2 when round 1 went after what was missing (`sent_back`): the files that hold the job's first version, so a person can open it while it is still being checked. A job says so once, also when a later message or a restart goes on with it: whoever sends an alert for it needs no memory of its own.",
    "type": "object",
    "properties": {
     "type": {
@@ -10215,6 +10620,15 @@
       }
      ],
      "default": null
+    },
+    "result": {
+     "description": "On the first `review_started`, once a job: the files of its first version, as the project has them (TD-5601). Empty when there is none, and from an older daemon.",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 3,
+     "type": "array",
+     "default": []
     }
    },
    "required": [
@@ -10416,6 +10830,11 @@
       }
      ],
      "default": null
+    },
+    "awaited": {
+     "description": "Additive (TD-5602): the turn is over, and the chat goes on once this ends.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -10475,6 +10894,149 @@
    ],
    "x-counted-on": [
     "jobs"
+   ]
+  },
+  "TurnWaitsFor": {
+   "description": "What a turn waits for (TD-5602): a background command, a file, a time, or the first of them.",
+   "type": "object",
+   "properties": {
+    "job_id": {
+     "description": "The background command, as `shell_jobs` lists it; null without one.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "command": {
+     "anyOf": [
+      {
+       "maxLength": 500,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "file": {
+     "description": "The file's path in the project, or the whole one outside of it; null without one.",
+     "anyOf": [
+      {
+       "maxLength": 500,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "until": {
+     "description": "Unix seconds; null without a time.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "why": {
+     "description": "What the agent says it waits for.",
+     "default": "",
+     "maxLength": 2000,
+     "type": "string"
+    }
+   },
+   "x-counted-on": [
+    "job_id",
+    "command",
+    "file",
+    "until",
+    "why"
+   ]
+  },
+  "TurnWokenBy": {
+   "description": "What woke the agent. `stop`: the turn was stopped while it waited.",
+   "type": "string",
+   "enum": [
+    "job",
+    "file",
+    "time",
+    "message",
+    "go_on",
+    "stop"
+   ]
+  },
+  "TurnWait": {
+   "description": "The running turn waits for something, or something woke the agent (TD-5602).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "turn_wait"
+    },
+    "seq": {
+     "description": "Monotonic per-session event sequence",
+     "exclusiveMinimum": 0,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "waiting": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/TurnWaitsFor"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "woken_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/TurnWokenBy"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "type",
+    "seq",
+    "session_id"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "waiting",
+    "woken_by"
    ]
   },
   "WorkerState": {
@@ -18554,6 +19116,11 @@
       }
      ],
      "default": null
+    },
+    "from_app": {
+     "description": "Additive (TD-5602): as on `user_turn`. The app began this turn, not the person.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -18705,95 +19272,6 @@
    "x-counted-on": [
     "seq",
     "messages"
-   ]
-  },
-  "ArtifactEntry": {
-   "description": "One artifact on `artifact_list` (TD-3201). Path, not bytes.\n\n`kind == \"sent_file\"` (TD-5143) is a copy the agent sent with `send_file`: it always carries `name`, `size`, `sha256` and `tool_call_id`, and its `path` is the folder `artifacts/<id>`, which clients never open. The bytes come from `read_artifact_chunk`.\n\nA daemon from before TD-5143 omits `kind`.",
-   "type": "object",
-   "properties": {
-    "artifact_id": {
-     "minLength": 1,
-     "type": "string"
-    },
-    "title": {
-     "type": "string"
-    },
-    "mime": {
-     "type": "string"
-    },
-    "path": {
-     "type": "string"
-    },
-    "kind": {
-     "default": "artifact",
-     "enum": [
-      "artifact",
-      "sent_file"
-     ],
-     "type": "string"
-    },
-    "name": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "size": {
-     "anyOf": [
-      {
-       "minimum": 0,
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "sha256": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "caption": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "tool_call_id": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    }
-   },
-   "required": [
-    "artifact_id",
-    "title",
-    "mime",
-    "path"
    ]
   },
   "ArtifactReady": {
@@ -19303,7 +19781,7 @@
      "default": null
     },
     "files": {
-     "description": "TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge back would commit. Absent from older daemons.",
+     "description": "TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge back would commit. TD-5601: on a refused `open_result`, the result it asked for. Absent from older daemons.",
      "anyOf": [
       {
        "items": {
@@ -21713,6 +22191,9 @@
      "$ref": "#/$defs/RetryTurn"
     },
     {
+     "$ref": "#/$defs/EndWait"
+    },
+    {
      "$ref": "#/$defs/CompactContext"
     },
     {
@@ -21720,6 +22201,12 @@
     },
     {
      "$ref": "#/$defs/PreviewRestoreFiles"
+    },
+    {
+     "$ref": "#/$defs/OpenResult"
+    },
+    {
+     "$ref": "#/$defs/ShowTurnChanges"
     },
     {
      "$ref": "#/$defs/RestoreFiles"
@@ -22227,9 +22714,12 @@
      "revoke_policy_rule": "#/$defs/RevokePolicyRule",
      "fork_from": "#/$defs/ForkFrom",
      "retry_turn": "#/$defs/RetryTurn",
+     "end_wait": "#/$defs/EndWait",
      "compact_context": "#/$defs/CompactContext",
      "set_branch": "#/$defs/SetBranch",
      "preview_restore_files": "#/$defs/PreviewRestoreFiles",
+     "open_result": "#/$defs/OpenResult",
+     "show_turn_changes": "#/$defs/ShowTurnChanges",
      "restore_files": "#/$defs/RestoreFiles",
      "extract_attachment": "#/$defs/ExtractAttachment",
      "set_skip_all_approvals": "#/$defs/SetSkipAllApprovals",
@@ -22411,6 +22901,12 @@
      "$ref": "#/$defs/FilesRestorePreview"
     },
     {
+     "$ref": "#/$defs/ResultFile"
+    },
+    {
+     "$ref": "#/$defs/TurnChanges"
+    },
+    {
      "$ref": "#/$defs/FilesRestored"
     },
     {
@@ -22520,6 +23016,9 @@
     },
     {
      "$ref": "#/$defs/ShellJobs"
+    },
+    {
+     "$ref": "#/$defs/TurnWait"
     },
     {
      "$ref": "#/$defs/WorktreeState"
@@ -22833,6 +23332,8 @@
      "session_state": "#/$defs/SessionState",
      "conversation_reset": "#/$defs/ConversationReset",
      "files_restore_preview": "#/$defs/FilesRestorePreview",
+     "result_file": "#/$defs/ResultFile",
+     "turn_changes": "#/$defs/TurnChanges",
      "files_restored": "#/$defs/FilesRestored",
      "attachment_extracted": "#/$defs/AttachmentExtracted",
      "user_turn": "#/$defs/UserTurn",
@@ -22870,6 +23371,7 @@
      "todo_loop": "#/$defs/TodoLoop",
      "goal_check": "#/$defs/GoalCheck",
      "shell_jobs": "#/$defs/ShellJobs",
+     "turn_wait": "#/$defs/TurnWait",
      "worktree_state": "#/$defs/WorktreeState",
      "stop_check": "#/$defs/StopCheck",
      "hook_run": "#/$defs/HookRun",

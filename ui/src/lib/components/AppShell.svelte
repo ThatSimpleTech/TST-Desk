@@ -72,6 +72,7 @@
 	import DoctorPane from './DoctorPane.svelte';
 	import DecisionsPane from './DecisionsPane.svelte';
 	import RestoreFilesDialog from './RestoreFilesDialog.svelte';
+	import TurnChangesDialog from './TurnChangesDialog.svelte';
 	import SettingsPane from './SettingsPane.svelte';
 	import CuPermissionsPane from './CuPermissionsPane.svelte';
 	import CommandPalette from './CommandPalette.svelte';
@@ -86,6 +87,7 @@
 	import { startDoctor, runDoctor, closeDoctor, doctor } from '../doctor.svelte.js';
 	import { startDecisions, openDecisions, closeDecisions, decisions } from '../decisions.svelte.js';
 	import { rewind, startRewind } from '../rewind-store.svelte.js';
+	import { changes, startJobResults } from '../job-result-store.svelte.js';
 	import { palette, openPalette, closePalette } from '../palette-store.svelte.js';
 	import { rightPane, setRightPaneOpen, showRightPane, toggleRightPane, type RightPaneTab } from '../right-pane.svelte.js';
 	import { startUsage, refreshUsage, usage } from '../usage.svelte.js';
@@ -198,6 +200,7 @@
 					settings.open ||
 					cuPermissions.open ||
 					rewind.phase !== 'closed' ||
+					changes.open ||
 					palette.open,
 				turnLive: showCancel(chat.turnState),
 				rowMenuOpen:
@@ -293,6 +296,7 @@
 		const offDoctor = startDoctor();
 		const offDecisions = startDecisions();
 		const offRewind = startRewind();
+		const offResults = startJobResults();
 		const offSettings = startSettings();
 		const offCuPerms = startCuPermissions();
 		const offUsage = startUsage();
@@ -380,6 +384,7 @@
 			offDoctor();
 			offDecisions();
 			offRewind();
+			offResults();
 			offSettings();
 			offCuPerms();
 			offUsage();
@@ -786,6 +791,7 @@
 <DoctorPane />
 <DecisionsPane />
 <RestoreFilesDialog />
+<TurnChangesDialog />
 <SettingsPane />
 <CuPermissionsPane />
 <CommandPalette />

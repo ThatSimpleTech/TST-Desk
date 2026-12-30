@@ -22,7 +22,10 @@
 	}: { messageId: string; block: ToolBlock; complete: boolean } = $props();
 
 	const live = $derived(isToolLive(block, complete));
-	const asked = $derived(look.current !== 'classic' && cardAsksAbout(block.toolCallId));
+	// What stands on a card below is not told twice: a question, and what the agent waits for.
+	const asked = $derived(
+		block.name === 'wait_for' || (look.current !== 'classic' && cardAsksAbout(block.toolCallId))
+	);
 	const expanded = $derived(isToolExpanded(messageId, block, complete, asked));
 	const label = $derived(toolLabel(block));
 	// A delegate's worker steps, kept out of the model's context (TD-5117).

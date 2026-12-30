@@ -14,9 +14,10 @@ missing; the rest are the app's. The first ending that fits wins, in the order o
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from pathlib import PurePath
 from typing import Any
 
-from .goal_end import NEVER_MADE, NO_ANSWER, is_form
+from .goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY, is_form
 from .late import late_re as re
 from .protocol import (
     CardState,
@@ -25,6 +26,7 @@ from .protocol import (
     HeldAsk,
     TaskList,
     TaskListItem,
+    TodoLoop,
     TurnCard,
     TurnComplete,
     TurnNeed,
@@ -32,6 +34,7 @@ from .protocol import (
     UserTurn,
 )
 from .quiet_reply import sentences
+from .reveal import reveal
 from .unmerged import UNMERGED
 
 TITLES: dict[CardState, str] = {
@@ -117,12 +120,15 @@ def make_card(
     goal: GoalCheck | None = None,
     items: Iterable[TaskListItem] = (),
     held: Sequence[HeldAsk] = (),
+    wakes: bool = False,
 ) -> TurnCard | None:
     """The card of an ending; None for a turn that was no job and leaves nothing to say.
 
     *goal* is the turn's last answer to how the goal stands. *items* is the task list, whose
     blocked steps have the agent's sentence to the person. *held* is what the chat asks of
     them at the end: it goes first, and a step that waits for it needs no words of its own.
+    *wakes*: a turn begins by itself once what the chat waits for is over (TD-5602). Without
+    it the card has a button for the person to say that it is.
     """
 
     def of(*kinds: str) -> list[TurnNeed]:
@@ -138,11 +144,12 @@ def make_card(
     ]
     wordless = not held and len(blocked) > len(asks) + len(waits)
     answer, words = (goal.answer, one_sentence(goal.reason)) if goal is not None else ("", "")
-    if answer == "needs_user" and words:
-        # The goal line's words stand for the steps that have none of their own.
+    if answer == "needs_user":
+        # The goal line's words stand for the steps that have none of their own; "" is a wait
+        # for something that nobody named.
         if goal is not None and goal.waits:
             waits, wordless = waits or [words], wordless and bool(waits)
-        elif not (asks or held):
+        elif words and not (asks or held):
             asks, wordless = [words], False
     if of("goal"):
         asks.append(NO_GOAL)
@@ -159,7 +166,8 @@ def make_card(
     if why:
         return TurnCard(state="not_finished", line=why[0])
     if waits:
-        return TurnCard(state="waiting", line=waits[0], more=len(waits) - 1)
+        line = waits[0] or (None if wakes else WRITE_WHEN_READY)
+        return TurnCard(state="waiting", line=line, more=len(waits) - 1, wakes=wakes)
     if not outcome:
         return None
     if outcome != "checked":
@@ -316,3 +324,22 @@ def card_line_of(event: TurnComplete) -> str | None:
 def below_title(event: TurnComplete) -> str:
     """What stands below the title, for a place that has the title already."""
     return _below(_as_json(event))
+
+
+# ── "A first version is ready" ───────────────────────────────────────────
+
+FIRST_VERSION = "A first version is ready"
+
+
+def file_name(path: str) -> str:
+    """The name of a result on one line, with every sign that hides or turns text visible."""
+    return " ".join(reveal(PurePath(path).name).split())
+
+
+def first_version(event: TodoLoop) -> str | None:
+    """What an alert says below that title: "index.html. It is still being checked." None for
+    any other step of the loop. It comes once a job, so whoever sends it has nothing to
+    remember."""
+    if event.kind != "review_started" or not event.result:
+        return None
+    return f"{file_name(event.result[0])}. It is still being checked."

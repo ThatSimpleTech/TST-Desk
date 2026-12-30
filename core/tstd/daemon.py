@@ -82,6 +82,7 @@ from .autonomy.runner import first_prompt, notify_autonomy_stop
 from .autonomy.start import may_go_on, run_autonomy_start
 from .autonomy.wakeup import tell_cannot_go_on
 from .background_checks import background_checks_on
+from .before_files import drop_before
 from .boundary_config import (
     boundary_from_mapping,
     save_spend_cap,
@@ -271,6 +272,7 @@ from .keychain import (
     get_api_key,
     store_api_key,
 )
+from .left_processes import end_left
 from .line_comments import LineCommentError, build_comments_turn
 from .local_servers import loopback_answers, scan_local_servers
 from .local_time import local_zone, sent_now
@@ -471,6 +473,7 @@ from .protocol import (
     EndpointModel,
     EndpointModels,
     EndSession,
+    EndWait,
     ExportAudit,
     ExportUsage,
     ExtractAttachment,
@@ -550,6 +553,7 @@ from .protocol import (
     NewSession,
     OpenArtifact,
     OpenInTerminal,
+    OpenResult,
     OpenWorkspace,
     PairingCompleted,
     ParseJob,
@@ -644,6 +648,7 @@ from .protocol import (
     SetupState,
     SetVoice,
     SetWorkspacePin,
+    ShowTurnChanges,
     Shutdown,
     SplitSharedRole,
     StartAutonomy,
@@ -877,6 +882,7 @@ from .turn_place import (
     fits,
     take_up,
 )
+from .turn_result import open_result, show_changes
 from .turn_retry import last_turn
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
@@ -888,6 +894,7 @@ from .turn_seal import (
     open_turn,
     repair_cut_conversation,
 )
+from .turn_wait import wake
 from .undo_keeper import UndoKeeper
 from .undo_store import close_all as close_undo_stores
 from .voice import (
@@ -1606,6 +1613,8 @@ def _turn_mark(event: TurnComplete) -> Literal["failed", "cut_off", "needs_you"]
     """What a turn that ended leaves on its chat's row until somebody opens it (TD-5523)."""
     if event.failed:
         return "cut_off" if event.error_code == INTERRUPTED_BY_RESTART else "failed"
+    if event.card is not None and event.card.wakes:
+        return None  # it goes on by itself (TD-5602)
     # Whatever its card calls it (TD-5607): work that is done stays quiet, the rest wants a look.
     wants_a_look = event.card is not None and event.card.state not in ("unchecked", "done")
     return "needs_you" if wants_a_look or event.outcome == "needs_you" else None
@@ -1613,7 +1622,8 @@ def _turn_mark(event: TurnComplete) -> Literal["failed", "cut_off", "needs_you"]
 
 def _turn_ending(event: TurnComplete) -> SessionEnding | None:
     """How the turn ended, for the row's word; None when it ended well (TD-5522)."""
-    if event.error_code == "stopped":  # never ``failed``: the person ended it (TD-5574)
+    # Never ``failed``: the person ended it (TD-5574). With a card it was good enough (TD-5601).
+    if event.error_code == "stopped" and event.card is None:
         return "stopped"
     return _turn_mark(event)
 
@@ -4575,12 +4585,17 @@ class Daemon:
         came = any(row.pop("came_in_hold", False) for row in rows)
         came = came or (bool(rows) and await self._begins_from_queue(record, rows))
         stands = await asyncio.to_thread(store.load_turn, sid) is not None
+        jobs = await asyncio.to_thread(store.load_jobs, sid)
+        waits = isinstance(jobs, dict) and jobs.get("waits") is True  # for a command (TD-5602)
         run = await self._kept_run(record) is not None
-        if not (came or stands or run or record.server_wait is not None):
+        if not (came or stands or waits or run or record.server_wait is not None):
             return False
         try:
             await write_off_loop(store.save_turn, sid, None)
             await write_off_loop(store.save_run, sid, None)
+            if isinstance(jobs, dict) and waits:
+                # What a crash left of them is ended when the chat is opened, right after this.
+                await write_off_loop(store.save_jobs, sid, {**jobs, "waits": False})
             if came:
                 rows = [{**row, "held": True} for row in rows]
                 await write_off_loop(store.save_queue, sid, rows)
@@ -4953,7 +4968,7 @@ class Daemon:
                 if sid in self._restore_pending:
                     row = await self._waiting_row(record, tail)
                     self._waiting_rows[sid] = row
-                    if row[3] is not None:
+                    if await self._waited_for_a_command(sid) or row[3] is not None:
                         # Nobody has to open it for its turn to go on.
                         await self._restore_one(record)
                 if await self._index_behind(sid, tail):
@@ -4975,6 +4990,18 @@ class Daemon:
             async with opened:
                 pass
         return caught
+
+    async def _waited_for_a_command(self, session_id: str) -> bool:
+        """End the commands that a crash left of a chat, whether or not anybody opens it
+        again: one may hold a port. True when the chat was to go on after one (TD-5602)."""
+        left = await asyncio.to_thread(self._session_persist.load_jobs, session_id)
+        if not isinstance(left, dict) or read_only() is not None:
+            return False
+        await asyncio.to_thread(end_left, left)
+        if left.get("waits") is True:
+            return True
+        await write_off_loop(self._session_persist.save_jobs, session_id, None)
+        return False
 
     async def _waiting_row(
         self, record: SessionRecord, tail: LogTail | None
@@ -5859,6 +5886,19 @@ class Daemon:
                 await self._scrub_reply(self.hub.finish(reply, connection), connection)
             )
 
+    async def _answer_result(
+        self, session: Session, msg: OpenResult | ShowTurnChanges, connection: Any
+    ) -> None:
+        """Send what the card at a job's end asked for (TD-5601)."""
+        if isinstance(msg, OpenResult):
+            reply = await open_result(session, msg, self._artifacts, self.config.session)
+        else:
+            reply = await show_changes(session, msg)
+        with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+            await connection.send(
+                await self._scrub_reply(self.hub.finish(reply, connection), connection)
+            )
+
     async def _answer_restore(
         self, session: Session, msg: PreviewRestoreFiles | RestoreFiles, connection: Any
     ) -> None:
@@ -6331,6 +6371,20 @@ class Daemon:
         if isinstance(msg, RetryTurn):
             return await self._handle_retry_turn(msg)
 
+        if isinstance(msg, EndWait):
+            found = self.session_registry.get(msg.session_id)
+            if found is not None and found.end_wait():
+                return None
+            why = f"Session {msg.session_id!r} not found"
+            if found is not None:
+                why = "This chat waits for nothing now."
+            return build_error(
+                "session_not_found" if found is None else "nothing_waits",
+                why,
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
+
         if isinstance(msg, ExtractAttachment):
             found = self.session_registry.get(msg.session_id)
             if found is None:
@@ -6352,6 +6406,24 @@ class Daemon:
                     )
 
             self._extractions.start(msg, found.boundary_config.attachments, send)
+            return None
+
+        if isinstance(msg, OpenResult | ShowTurnChanges):
+            found = self.session_registry.get(msg.session_id)
+            if found is None:
+                return build_error(
+                    "session_not_found",
+                    f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
+                    in_reply_to=msg.type,
+                )
+            # A big file takes a while, as a restore does: see there.
+            self._tasks.append(
+                asyncio.create_task(
+                    self._answer_result(found, msg, _connection),
+                    name=f"result:{msg.session_id[:8]}",
+                )
+            )
             return None
 
         if isinstance(msg, PreviewRestoreFiles | RestoreFiles):
@@ -6446,7 +6518,8 @@ class Daemon:
                     session_id=msg.session_id,
                 )
             # Stop answers its open approval cards: recorded as this connection's.
-            await found.stop_turn(by=self._approver(_connection))
+            by = self._approver(_connection)
+            await found.stop_turn(by=by, good_enough=msg.good_enough)
             return None
 
         if isinstance(msg, (RunVerify, DenyVerify)):
@@ -8138,7 +8211,10 @@ class Daemon:
         # TD-5263: and schedule proposals.
         await expire_restored_schedule(sess, loaded.events)
         # TD-5137: so did its background shell jobs.
-        await sess.shell_jobs.expire_restored(loaded.events)
+        # What a crash left of them is ended now (TD-5602).
+        waited = await sess.shell_jobs.restore(
+            loaded.events, await asyncio.to_thread(self._session_persist.load_jobs, session_id)
+        )
         # TD-5299: and its background workers.
         await restore_workers(sess, loaded.events)
         if stood is None:
@@ -8177,6 +8253,8 @@ class Daemon:
         )
         if goes_on:
             sess.run_last_turn(resumed=True)
+        else:
+            await drop_before(sess)
         sess.follow_turn(follow)
         if run is not None and between:
             if run.between and any(message.autonomy_step for message in follow):
@@ -8187,6 +8265,10 @@ class Daemon:
                 await self._first_prompt(sess, run.charter)
         if kept is not None and no_run is not None:
             await tell_cannot_go_on(sess, kept, no_run, self._notify_unattended_stop)
+        if waited and not goes_on and run is None and self._ends_work is None:
+            # TD-5602: the chat waited for a command, which the restart ended. A run that goes
+            # on takes the news with its next step.
+            await wake(sess)
         log.info(
             "revived session",
             extra={
@@ -8804,6 +8886,11 @@ class Daemon:
 
         sess.asks.save = _save_asks
 
+        async def _keep_jobs(row: dict[str, Any] | None) -> None:
+            await write_off_loop(self._session_persist.save_jobs, sess.id, row)
+
+        sess.shell_jobs.keep = _keep_jobs
+
         async def _save_accepted(message_id: str) -> None:
             await write_off_loop(self._session_persist.append_accepted, sess.id, message_id)
 
@@ -9081,7 +9168,12 @@ class Daemon:
             },
         )
         await self._emit_working_context(sess, source)
-        if opened is not None and (opened.worktree is not None or opened.note):
+        # Not once its checkout has failed already: the chat says that then (TD-5187).
+        if (
+            opened is not None
+            and sess.worktree is opened.worktree
+            and (opened.worktree is not None or opened.note)
+        ):
             await sess.event_log.add(state_event(sess, opened.note))
 
         await self.hub.push_rows(exclude=_ANSWERING.get())  # the other windows' lists (TD-5568)

@@ -28,6 +28,7 @@ from .no_page import says_no_page
 from .page_checks import CHECK, PageChecks, acts_in_page
 from .scratch import SCRATCH_PARTS
 from .shell_edits import ShellEdits, changes_files, shell_edits
+from .shell_jobs import JOB_READERS
 from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
 from .turn_seal import CUT_CODE
@@ -216,7 +217,7 @@ class ShellChecks:
 
     def reads(self, name: str, arguments: Mapping[str, Any]) -> bool:
         """Whether the call reads the output of a check that went to the background."""
-        return name == "shell_job_output" and arguments.get("job_id") in self._jobs
+        return name in JOB_READERS and arguments.get("job_id") in self._jobs
 
     def job_exit_code(self, arguments: Mapping[str, Any], result: ToolResult) -> int | None:
         """The exit code of the job :meth:`reads` found, or None while it runs.
@@ -479,11 +480,11 @@ class WorkChecks:
                 self._docs = set()
 
 
-def named_files(files: Sequence[str], chars: int) -> str | None:
-    """The first of *files* by name and the rest by number, in *chars* at most."""
+def named_files(files: Sequence[str], chars: int, most: int = _FILES_NAMED) -> str | None:
+    """The first *most* of *files* by name and the rest by number, in *chars* at most."""
     if not files:
         return None
-    for shown in range(min(len(files), _FILES_NAMED), 0, -1):
+    for shown in range(min(len(files), most), 0, -1):
         more = f" and {len(files) - shown} more" if len(files) > shown else ""
         text = ", ".join(files[:shown]) + more
         if len(text) <= chars:

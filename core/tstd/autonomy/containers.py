@@ -30,6 +30,7 @@ from .sandbox import autonomy_shell_argv
 
 log = get_logger(__name__)
 
+_PREFIX = "tst-desk-"
 #: How long one call of the runtime may take: to look at a container, or to remove it.
 _CALL_SECONDS = 15.0
 #: How long a command waits for the container whose network it is to share, and how often
@@ -109,7 +110,7 @@ class Containers:
 
         Raises :class:`~tstd.autonomy.sandbox.SandboxError` when it cannot be built.
         """
-        name = f"tst-desk-{uuid.uuid4().hex[:16]}"
+        name = f"{_PREFIX}{uuid.uuid4().hex[:16]}"
         joined = self._to_join(network)
         argv = autonomy_shell_argv(
             workspace,
@@ -194,6 +195,21 @@ async def ended(proc: asyncio.subprocess.Process) -> str | None:
     if container.trouble is None:
         return None
     return f"its container {container.name} may still be running ({container.trouble})"
+
+
+def row(proc: asyncio.subprocess.Process) -> dict[str, str] | None:
+    """The container of *proc*, if it has one, for a start after a crash."""
+    container = _of.get(proc)
+    return {"runtime": container.runtime, "name": container.name} if container else None
+
+
+def remove_left(kept: object) -> None:
+    """Remove the container that :func:`row` was written for: a crash left it. Blocks."""
+    if not isinstance(kept, dict):
+        return
+    runtime, name = kept.get("runtime"), kept.get("name")
+    if isinstance(runtime, str) and isinstance(name, str) and name.startswith(_PREFIX):
+        _told(runtime, "rm", "--force", "--ignore", name)
 
 
 async def _asked(runtime: str, *args: str) -> str:

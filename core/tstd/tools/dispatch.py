@@ -77,6 +77,7 @@ from .results import (
     truncate_output,
 )
 from .typed_text import mask_typed_text
+from .wait_for import waited_before
 
 if TYPE_CHECKING:
     from referencing import Registry
@@ -238,6 +239,21 @@ REFUSED_GOES_ON = (
 )
 
 _OUTSIDE_READABLE_TOOLS = frozenset({"fs_read", "fs_list", "fs_grep"})
+
+_FS_READ = Tool(name="fs_read", path_fields=("path",))
+
+
+def _as_read(tool: Tool, arguments: dict[str, Any]) -> tuple[Tool, dict[str, Any]]:
+    """The call that the user's rules, a card and a refusal go by: a wait for a file is a
+    look at it, so it is taken for the ``fs_read`` of that file (TD-5602)."""
+    if tool.name != "wait_for" or tool.read_path is None:
+        return tool, arguments
+    file = tool.read_path(arguments)
+    return (tool, arguments) if file is None else (_FS_READ, {"path": file})
+
+
+#: The stricter of two decisions has the smaller number.
+_STRICT = {"never": 0, "ask": 1, "auto": 2}
 
 
 def _check_path_field(
@@ -579,8 +595,9 @@ class ToolDispatcher:
         # folder while the person's real folder sits elsewhere, so every
         # call that works in the workspace is refused instead.
         root = self.path_guard.boundary.workspace_root if self.path_guard is not None else None
+        seen_as, seen_with = _as_read(tool, arguments)
         if (
-            (tool.path_fields or name == "shell")
+            (seen_as.path_fields or name == "shell")
             and root is not None
             and not await asyncio.to_thread(root.is_dir)
         ):
@@ -657,7 +674,7 @@ class ToolDispatcher:
                 # "anything the charter forbids"), even when the static
                 # table classified the call differently.
                 decision_class = DecisionClass.C
-                go_on = self._named_at_the_end(tool, arguments, e.reason)
+                go_on = self._named_at_the_end(seen_as, seen_with, e.reason)
                 output = f"Refused: {e.reason}"
                 # TD-5479: a throwaway file aimed at /tmp has a place to go.
                 if e.code == "outside_workspace" and tool.mutates:
@@ -687,24 +704,31 @@ class ToolDispatcher:
         effective_skip_all = skip_all or bool(
             run_permissions is not None and run_permissions.skip_all and not autonomy
         )
-        decision = resolve_explained(
-            with_worker_rules(
-                with_run_rules(
-                    self.policy if self.policy is not None else PolicyConfig(), run_permissions
-                ),
-                self.worker_rules,
+        policy = with_worker_rules(
+            with_run_rules(
+                self.policy if self.policy is not None else PolicyConfig(), run_permissions
             ),
-            tool,
-            arguments,
-            gate_class,
-            self.workspace,
-            skip_all=effective_skip_all,
-            autonomy=autonomy,
-            skip_reason=FREE_REASON if works_freely and not all_chats else SKIP_ALL_REASON,
+            self.worker_rules,
         )
+
+        def judged(tool: Tool, arguments: dict[str, Any]) -> PolicyDecision:
+            return resolve_explained(
+                policy,
+                tool,
+                arguments,
+                gate_class,
+                self.workspace,
+                skip_all=effective_skip_all,
+                autonomy=autonomy,
+                skip_reason=FREE_REASON if works_freely and not all_chats else SKIP_ALL_REASON,
+            )
+
+        decision = judged(seen_as, seen_with)
+        if seen_as is not tool:
+            decision = min(decision, judged(tool, arguments), key=lambda d: _STRICT[d.effect])
         go_on = ""
         if autonomy and gate_class is DecisionClass.C:
-            go_on = self._named_at_the_end(tool, arguments, decision.reason)
+            go_on = self._named_at_the_end(seen_as, seen_with, decision.reason)
         decision = self._sandbox_promotion(
             tool_call_id, name, arguments, gate_class, decision, session
         )
@@ -782,6 +806,8 @@ class ToolDispatcher:
                     error_code="hook_blocked",
                     decision_class=decision_class,
                 )
+        if effect == "ask" and waited_before(session, tool_call_id, arguments):
+            effect = "auto"  # TD-5602: allowed before a restart, and it goes on waiting
         if effect == "ask":
             if self.approval_handler is None:
                 raise UnclassifiedToolCall(
@@ -792,7 +818,7 @@ class ToolDispatcher:
             site = request.signed_in_site
             if site is not None and effect_reason == decision.reason and decision.rule is None:
                 effect_reason = site_reason(site)
-            summary = format_summary(tool, arguments, self.workspace)
+            summary = format_summary(seen_as, seen_with, self.workspace)
             if request.page is not None:
                 # TD-5591: its scripts read the whole folder, so the question says which.
                 summary = request.page.title

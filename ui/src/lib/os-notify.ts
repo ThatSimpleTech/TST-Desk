@@ -11,6 +11,7 @@ import { redact, REDACTED } from "./redact";
 import { hasHidden } from "./reveal";
 import { jobCard } from "./scheduled";
 import { GOES_ON, SERVER_WAIT } from "./server-wait";
+import { FIRST_VERSION, firstVersionLine } from "./todo-loop";
 import { belowTitle, cardOf, cardTitle } from "./turn-ending";
 
 /** The name a paired computer is shown under, by its `mch_` handle
@@ -95,10 +96,22 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 			kind: "turn",
 		};
 	}
+	if (event.type === "todo_loop") {
+		// TD-5601: something to look at already. The engine names a file once in a job.
+		const result = event.kind === "review_started" ? event.result?.[0] : undefined;
+		if (result === undefined) return null;
+		return {
+			title: onWhere(FIRST_VERSION, event.session_id, nameOf),
+			body: banner(firstVersionLine(result)),
+			kind: "turn",
+		};
+	}
 	if (event.type === "turn_complete") {
 		// TD-5607: a job says how it ended as its card does, a title and one sentence. What
 		// never ran (TD-5579) stands in the Plan pane.
 		const card = event.failed ? null : cardOf(event);
+		// TD-5602: a command goes on from here, and the turn that it wakes rings.
+		if (card?.wakes) return null;
 		if (card !== null) {
 			// Without a sentence: all is said, or an older engine sent none.
 			const alone = card.state === "done" ? "The agent finished the job" : "The agent finished a turn";

@@ -114,6 +114,8 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         "fork_from",
         # TD-5530: the failed last turn again, as it stands.
         "retry_turn",
+        # TD-5602: the agent goes on without what it waits for.
+        "end_wait",
         "set_branch",
         # TD-5154: /compact, "Summarize from here" and the gauge's button.
         # Like fork_from it rewrites only that session's model context.
@@ -123,6 +125,11 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         # leaves a file changed by hand alone unless the person ticks it.
         "preview_restore_files",
         "restore_files",
+        # TD-5601: the end of a job shows its result. The one opens a file that
+        # this chat's own log names as a result, and no other; the other reads
+        # which files a turn changed, as the preview above does.
+        "open_result",
+        "show_turn_changes",
         "set_tier",
         "set_plan",
         "set_effort",
