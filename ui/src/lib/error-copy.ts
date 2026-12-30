@@ -25,6 +25,9 @@ export interface NoticeSpec {
 	severity: NoticeSeverity;
 	title: string;
 	body: string;
+	/** The engine's code for a failure that has no words of its own here, for
+	 *  support: small, at the end (TD-5611). */
+	code?: string;
 }
 
 // ── Checkpoint / memory degradation notices (TD-705, TD-2104) ────────────
@@ -689,7 +692,7 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 		// call. The message says whether the call ran once or was refused.
 		return { severity: "toast", title: "Rule not saved", body: message };
 	}
-	return { severity: "toast", title: `Daemon error: ${code}`, body: message };
+	return { severity: "toast", title: "That didn't work", body: message, code };
 }
 
 /** A store file the daemon could not read at start (ERR2B-04). A banner:
