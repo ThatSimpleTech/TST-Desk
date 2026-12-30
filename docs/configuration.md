@@ -1528,11 +1528,17 @@ plan with no step on the list is named as "Left open" too.
 
 | Title | When | The sentence |
 |---|---|---|
-| Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more |
+| Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more. What was held for the end comes first, as "May the agent run `npm publish`?", and then only what you can answer there counts (TD-5612) |
 | Not finished | the goal is not met, a check fails, a file has two versions, a file was never written, or steps are open | what is missing in the agent's words, or one of the app's own, such as "A test still fails, so it may not work." |
 | Waiting | what is missing comes without you (`waits_for`) | what it waits for, with "Go on now", because nothing wakes the agent |
 | Done, not checked | nothing shows that the result is right | why, such as "notes.md was changed after the last test." |
 | Done | a check passed after the last change | none, or "One part was left out." or "An older test still fails." |
+
+The sentence is the agent's whole one, also behind a dash or a "but". Several short ones are joined with semicolons as
+long as they fit in about 160 characters. Else the first one ends with "…", and the Plan pane has them all. A job that
+is done and showed you nothing is asked for its answer once, and when none comes the sentence is "The agent wrote no
+answer." When you write while a job runs and it is stuck, the agent goes on with your message. If it only answers
+that, the card still names the job's open steps and the test that fails (TD-5612).
 
 A plain answer has no card. A turn that failed, was cut off or was stopped says so as before. The card names no
 step and repeats neither the goal nor a reason of the app's own. All of that is one tap on the title away, in the

@@ -25855,3 +25855,22 @@ Left as it was:
   reason stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat
   shows it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then
   stand alone, without the report it belongs to.
+
+## 2026-12-29 — TD-5612: what the card, the alerts and the reply say (Class B)
+
+- A text is cleaned of secrets and cut by one function (`core/tstd/clip_text.py`), in that order. The log cleans each
+  event anyway, but of a key that was cut before, only pieces are left that no pattern knows.
+- With something held for the end, the card counts the questions of that list and nothing else. Most blocked steps wait
+  for that same yes, and nothing tells for certain which don't. A step that needs something else stands in the Plan
+  pane, and is on the next card. Other option: count each step with an `ask`. In nine paid runs that gave up to three
+  things more than there were to press.
+- What stands above a goal line that isn't "met" is shown. Two replies in a row may then both say what is missing. Other
+  option: hide what the reply before it has too. That takes a judgement about sense, and a wrong one hides what the
+  person needs.
+- A line is progress talk only when all of it is. "The club's goal is met: 500 euros" stays.
+- The app asks for a missing answer before the done-check runs, so the check of the person runs once. Words beside a
+  call that doesn't tick off the last step are no answer. In 86 recorded jobs that ended as done, none would be asked.
+- A turn that a second message joined keeps the open steps of its own job for the card. A question in a turn of its
+  own, asked later over the same open steps, has none, as before.
+- A call of the browser, the computer or a service with arguments has "Open" and not "Approve" on an alert, since the
+  plain words no longer show what it would do.

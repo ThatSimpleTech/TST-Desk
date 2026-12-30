@@ -19296,3 +19296,27 @@ podman's `--entrypoint` as a list, `node -e`, `perl -e`, `tmux send-keys`, and a
 its way to the shell.
 
 **Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review
+
+### TD-5612 — What the card, the alerts and the reply say, after fresh readers tried them
+
+Readers who hadn't built the card found a key half on it, a card that said the opposite of the agent, JSON in an alert,
+and replies that lost what the person needed to decide.
+
+- [x] A secret goes before a text is cut, at every place that shows or sends one: card, list, alerts, mail, receipt, Plan
+      pane, the line of a failed check. One function does both, and a test finds a cut without it
+- [x] The card has the agent's whole sentence, also behind a dash, a "but" or an "except". Several are joined with
+      semicolons up to 160 characters; else the first ends with "…" and the Plan pane has the rest
+- [x] The marks that end a sentence in Chinese, Japanese, Arabic and Hindi are known
+- [x] No JSON: "May the agent click in the browser?", "May the agent use create_issue of github?"
+- [x] With something held for the end, "2 more things" counts what the person can answer there, each question by itself,
+      and neither the steps that wait for that yes nor a failed test
+- [x] When the end isn't "met", what the agent wrote above its goal line stays in the reply. Only lines that say nothing
+      but how far the work is go to the thinking, in a job of one step too
+- [x] A goal line is taken out only where it stands alone at the start or the end, never in a code block or a template
+- [x] "Goal changed" and the goal that the app wrote stand under "Notes on the work"
+- [x] A job never ends as done over an empty reply: the app asks once for the answer, and the card says when none came
+- [x] A second message that is only answered doesn't take the card of the unfinished job, and an alert without a card
+      has a text
+- [x] The list tool promises a job of one step no review rounds
+
+**Size:** 5 · **Depends on:** TD-5593, TD-5594, TD-5607 · **Status:** In review
