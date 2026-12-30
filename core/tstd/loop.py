@@ -2773,6 +2773,7 @@ async def agent_loop(
     # iteration counter the caps are measured against.
     # An unattended run's go on after a restart (autonomy/kept.py).
     _session_start = session.autonomy_started or time.time()
+    turn_start = time.time()
 
     async def untake_step() -> None:
         """The model call that failed is made again: it stays the same lead step."""
@@ -2784,10 +2785,14 @@ async def agent_loop(
         """Let *wait* for the turn's model server end (server_wait.py), then go
         on with what the chat is set to now and what the person wrote. *held*: it waits for
         an update of TST Desk instead (TD-5603)."""
-        nonlocal config, _session_start
+        nonlocal config, _session_start, turn_start
         waited = await wait
         session.steer_arrived.clear()
         runtime = session.delegate_runtime
+        if held:
+            # TD-5603: an update hold between steps does not count toward scheduled max_run
+            # (spent["lasted"]) after a restart either (W3B-4).
+            turn_start += waited
         if held or not session.autonomy:
             # The clock cap is for work. An autonomous run's charter still
             # counts the hours without a server, and ends the run with its wake-up.

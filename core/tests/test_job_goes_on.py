@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from tests.machine_helpers import ask, loopback_serve, window
-from tests.test_between_steps import _WAITS, _hold
+from tests.test_between_steps import _RELEASE, _WAITS, _hold
 from tests.test_goes_on import (
     _LONG,
     _chat,
@@ -501,3 +501,39 @@ async def test_the_second_run_of_a_day_stands_behind_the_one_that_was_cut(
         line = await _settled(data)
         assert line.session_id == first.id and len(mock.calls) == 1
         assert _job(data).paused and _job(data).next_run is None
+
+
+async def test_update_hold_time_is_excluded_from_lasted_after_restart(
+    tmp_path: Path, data: Path, work: Path
+) -> None:
+    """W3B-4: sit_out(held=True) shifts turn_start too so spent['lasted'] excludes update-hold
+    wait time and max_run does not kill a restarted scheduled job prematurely."""
+    import time
+
+    _save(data, work, max_run=60)
+    script = [_call("shell", command=_WAITS), _call("shell", command=_LONG)]
+    async with _daemon(data, script) as (daemon, _):
+        t0 = time.monotonic()
+        first = await _at_work(daemon, data)
+        await _has(work / "log.txt", "begun\n")
+        async with window(daemon) as ws:
+            asked = asyncio.create_task(ask(ws, _hold(), "drain_result"))
+            await _until(lambda: daemon._drain.between_steps)
+            (work / "go").touch()
+            await asked
+            assert first.held_between_steps
+            await asyncio.sleep(2.5)
+            await ask(ws, _RELEASE, "drain_result")
+        await _has(work / "log.txt", "begun\ndone\nbegun\n")
+        elapsed = time.monotonic() - t0
+        copy = _crash(data, tmp_path / "copy")
+    disk = SessionPersist(copy)
+    row = disk.load_turn(first.id)
+    assert isinstance(row, dict)
+    spent = row["spent"]
+    lasted, worked = float(spent["lasted"]), float(spent["worked"])
+    assert abs(lasted - worked) < 0.25, f"update hold leaked into lasted: {spent}"
+    assert lasted < elapsed - 2.0, f"lasted={lasted} did not exclude 2.5s hold (elapsed={elapsed})"
+    async with _daemon(copy, [_say("The inbox is read.")]) as (daemon, _):
+        line = await _settled(copy)
+        assert line.status == "ok" and line.session_id == first.id
