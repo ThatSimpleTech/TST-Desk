@@ -1461,7 +1461,7 @@ asked not to.
 - `Goal: waiting, <what>`: nothing is left to do now, and what is missing comes without you, such as a letter. The
   job ends in the same way. The card "Waiting" says what for, or "Write to me when it is finished." when the agent
   named nothing. Nothing in the app wakes the agent for it, so the card has the button "It's finished, go on", which
-  sends "Continue". Only a background command that the chat waits for wakes it (`wait_for`).
+  sends "It's finished. Continue." Only a background command that the chat waits for wakes it (`wait_for`).
 - A blocked step has its reason in `note` and one sentence to you: `ask` says what you are to decide, give or do,
   `waits_for` what else it waits for. The card says that sentence.
 - An item that stayed done though it fell short (see `goal_check`) is named in that question with its
@@ -1509,7 +1509,7 @@ blocked one still waits. A step that your message seems to name, with all of its
 comparison. Whether you ask for it, or say to leave it, is for the agent to say: it does the step, or says
 `Goal: met` and the step is named as from before like the others. Without either the job ends at best as "Done, not checked". Their goal is not the new job's either: the agent writes
 one for your message, or the app does. "Continue", "yes, continue", "keep going",
-"finish it" and the like, or "sigue" and "continúa con el trabajo" in Spanish, as the whole message, make them this turn's work, with an approved plan that
+"finish it" and the like, "It's finished. Continue." from the button of the card "Waiting", or "sigue" and "continúa con el trabajo" in Spanish, as the whole message, make them this turn's work, with an approved plan that
 is still open and what a job left without a clear end. A message you type into a chat that paused over
 repeated calls counts the same way: "continue" goes on with the open steps, any other is what the turn is about from there. After any
 other message that the agent only answered, in fewer than three calls, it is asked, out of sight,
@@ -3267,7 +3267,8 @@ When a server says `notifications/tools/list_changed` (on a newer server
 TST Desk asks for it with `subscriptions/listen`; an older one sends it
 on its stream), TST Desk lists the tools again and swaps that server's
 tools in every open session: the next model call is offered the new set,
-and a dropped tool is gone. Saving MCP settings reloads the servers;
+and a dropped tool is gone. It lists them once more when the server begins to tell of changes, since a tool that came
+before that was announced to nobody. Saving MCP settings reloads the servers;
 sessions already open keep the tools they had and stop following
 changes until they are reopened.
 
@@ -5120,6 +5121,9 @@ same time and for the same file. A command that ends by itself while the agent d
 its next step. When the turn is over by then, the app starts one with the exit code and the last
 lines, so that the agent goes on with what waited for it: not after Stop, a turn that failed or a cap,
 where the agent reads it with your next message, and not for a command that you or the agent stopped.
+A test or a build in the background counts with the exit code it ended with, also when the agent never read it, and as if
+it had ended before what was changed while it ran. A server counts for nothing, and a command still running at the end of
+the turn is named on the card.
 A chat whose turn ended with the card "Waiting" and that a command will wake has no mark in the list of
 chats and is not under "Needs attention", and TST Desk asks before it quits, since the command would end
 with it. No notice, alert or mail tells of that end of the turn; the turn that the command starts is told when

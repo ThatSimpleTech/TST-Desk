@@ -19346,7 +19346,12 @@ so it asked again and again, or ended its turn with a promise that nothing kept.
       last lines. When the turn is over, the app starts one, and the chat shows one quiet line for it. Not after Stop,
       a failed turn or a cap, and not for a command that the person or the agent stopped
 - [x] The card "Waiting" says for what, or "Write to me when it is finished." when the agent named nothing. When
-      nothing will wake the agent, it has the button "It's finished, go on"
+      nothing will wake the agent, it has the button "It's finished, go on", which says so in the chat
+- [x] A test or a build in the background counts with the exit code it ended with: read by either tool or by nobody, also
+      after a restart, in the next turn, and beside a helper's command of the same number. A red one is red. One that
+      still runs is named as such
+- [x] What a helper had found is there after a quit. Stop holds in the moment a connection opens too, and a reload of the
+      MCP servers leaves none open
 - [x] A chat that a command will wake has no button and no mark, and is not under "Needs attention". No notice, alert
       or mail tells of that end; the woken turn is told when it ends
 - [x] Quitting asks first when a chat waits for a command. A server that nobody waits for doesn't count
