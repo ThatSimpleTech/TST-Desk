@@ -52,7 +52,27 @@ def test_what_the_reply_names_is_ordered_as_what_the_goal_names(tmp_path: Path) 
     files = _made(tmp_path, "index.html", "a.md", "b.md", "c.md", "make.py")
     reply = "I wrote make.py, a.md, b.md, c.md and index.html."
     assert _picked(tmp_path, reply, files) == ["index.html", "c.md", "b.md"]
-    assert _picked(tmp_path, "All of it is in `make.py`.", files) == ["make.py"]
+
+
+def test_source_code_that_the_reply_names_comes_last(tmp_path: Path) -> None:
+    files = _made(tmp_path, "cards.html", "make.py", "style.css", "dist/tea.AppImage")
+    assert _picked(tmp_path, "All of it is in `make.py`.", files) == ["cards.html"]
+    assert _picked(tmp_path, "Run `make.py`, then see cards.html.", files) == ["cards.html"]
+    assert _picked(tmp_path, "Start dist/tea.AppImage.", files) == ["dist/tea.AppImage"]
+    # What changed last is a page or a document, never a program.
+    assert _picked(tmp_path, "Done.", files) == ["cards.html"]
+    code = [name for name in files if name != "cards.html"]
+    assert _picked(tmp_path, "It is in make.py and style.css.", code) == ["style.css", "make.py"]
+    # The goal and the list stand above all of it, also with source code.
+    assert _picked(tmp_path, "See cards.html.", files, "Write make.py") == ["make.py"]
+
+
+@posix
+def test_a_built_program_without_an_ending_is_one(tmp_path: Path) -> None:
+    files = _made(tmp_path, "notes.md", "bin/tea", "bin/list")
+    (tmp_path / "bin/tea").chmod(0o755)
+    assert _picked(tmp_path, "Start bin/tea.", files) == ["bin/tea"]
+    assert _picked(tmp_path, "The names are in bin/list.", files) == ["notes.md"]
 
 
 def test_a_file_that_the_job_did_not_change_is_none(tmp_path: Path) -> None:

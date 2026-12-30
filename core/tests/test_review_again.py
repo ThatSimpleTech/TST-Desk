@@ -348,6 +348,23 @@ async def test_the_user_changes_the_goal(chat: Chat) -> None:
 
 
 @posix
+async def test_in_a_review_the_agent_can_say_that_the_goal_is_out_of_reach(chat: Chat) -> None:
+    """The goal stays, and the agent has a way: it says so and asks. The turn ends with its
+    question, and what the person answers makes the goal another one."""
+    build = [write(OLD, "index.html"), listed(*STEPS, goal=SITE), say("Done.")]
+    less, ask = _anew(request="Write one page."), "the shop has no photos: is a page without them"
+    asks = say(f"Goal: needs the user, {ask} all right?")
+    ended = await chat.send("Make a small website.", *build, shell("true"), less, asks, asks)
+    assert "Goal: needs the user, <" in _rounds(chat)[0]  # the round names that way itself
+    assert ended.outcome == "needs_you"
+    assert [need.text for need in ended.needs] == [f"{ask} all right?"]
+    assert [request for _, request, _ in _goals(chat)] == ["Make a small website."]
+
+    await chat.send("Yes, leave them out.", less, shell("true"), *met("Checked.", 5))
+    assert _goals(chat)[-1][:2] == ("goal_changed", "Write one page.")
+
+
+@posix
 async def test_before_the_review_the_agent_may_word_its_goal_anew(chat: Chat) -> None:
     build = [listed(*STEPS, goal=SITE), _anew(request="Make a small website on tea.")]
     await chat.send("Make a small website.", *build, write(OLD, "index.html"), *met("Done.", 6))

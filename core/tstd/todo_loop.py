@@ -1961,6 +1961,7 @@ class TurnTodoLoop:
             if self._stopped():
                 return "retry"  # the loop sees the stop before the next request
         text = note
+        first_look = not note and not self.looked
         if not text:
             look = self.texts.review_again if self.looked else self.texts.review
             self.looked = True
@@ -1988,12 +1989,12 @@ class TurnTodoLoop:
             # an approval it had read past the words in a longer note.
             self.go_ahead_told = self.go_ahead_told or (blocked and not plan)
         await self._note(messages, _advised(text, advice, closing))
-        first = await self._first_version() if self.review_round == 1 and not note else ()
+        first = await self._first_version() if first_look else ()
         await self._event("sent_back" if note else "review_started", result=first)
         return "retry"
 
     async def _first_version(self) -> list[str]:
-        """The files a person can open while the first round checks them (TD-5600): named once
+        """The files a person can open while the first look checks them (TD-5600): named once
         in a job, whatever message or restart goes on with it."""
         session, root = self.session, self._root()
         events, goal = branch_events(session.event_log.all_events), session.work_goal

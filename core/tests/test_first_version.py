@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.chat_turns import Chat, call, listed, met, say, shell, write
+from tests.chat_turns import Chat, Script, call, listed, met, say, shell, write
 from tests.shell_told import told
-from tests.test_ending_table import project
+from tests.test_ending_table import TEST, project
 from tests.test_shell_tools import _python
 from tests.test_work_points import posix
 from tests.undo_chat import attach_undo
@@ -141,6 +141,38 @@ async def test_the_first_round_names_it_and_no_later_one(chat: Chat) -> None:
         ("review_started", 1, ["index.html"]),
         ("review_started", 2, []),
     ]
+
+
+@posix
+@pytest.mark.goal_gate
+async def test_a_job_whose_first_round_begins_with_not_met_names_it_at_the_first_look(
+    chat: Chat,
+) -> None:
+    """That round goes after what is missing and is no look at the whole. The one after it names
+    the first version, and no later one does."""
+    goal = {**SITE, "request": "Write a report on the sales."}
+    begin, done = (listed(("Write it", state), goal=goal) for state in ("in_progress", "done"))
+    build = [begin, write("Sales", "report.md"), shell(TEST), done]
+    missing = [say("Goal: not met, March is missing"), *_mended(2, "March")]
+    missing += [say("Yes, it is there.\n\nGoal: not met, April is missing"), *_mended(3, "April")]
+    more = [say("Yes.\n\nGoal: met"), shell(TEST), write("In words", "report.md"), shell(TEST)]
+    await chat.send("Write a report.", *build, *missing, *more, *met("Checked.", 8))
+    events = [e for e in chat.session.event_log.all_events if isinstance(e, TodoLoop)]
+    begun = [(e.kind, e.round, e.result) for e in events if e.kind in BEGINS and e.round]
+    assert begun[:3] == [
+        ("sent_back", 1, []),
+        ("review_started", 2, ["report.md"]),
+        ("review_started", 3, []),
+    ]
+
+
+BEGINS = ("sent_back", "review_started")
+
+
+def _mended(n: int, month: str) -> list[Script]:
+    """What was missing is there, and step *n* that the app wrote for it is done."""
+    done = call("task_list", tasks=[{"n": n, "status": "done"}])
+    return [write(f"Sales until {month}", "report.md"), shell(TEST), done]
 
 
 @posix

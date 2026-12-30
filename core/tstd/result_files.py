@@ -1,10 +1,14 @@
 """Which files a person opens to see what a job made (TD-5600).
 
-When the first review round starts, the window can say that a first version is ready, and name
-it. A job may have changed a hundred files by then. The result is what the goal or the list
-names among them, three at most; or else what the reply on the screen names
-(:mod:`tstd.reply_names`); or else the last page, document, picture, sound or film that changed.
-Source code counts only when it is named: opened, it shows nobody how the work is.
+When a review looks at the whole for the first time, the window can say that a first version is
+ready, and name it. A job may have changed a hundred files by then. The result is, three files at
+most, the first of these that there is:
+
+1. what the goal or the list names,
+2. a page, document, picture, sound, film or program that the reply on the screen names
+   (:mod:`tstd.reply_names`),
+3. the page, document, picture, sound or film that changed last,
+4. source code, or any other file, that the reply names: opened, it shows nobody how the work is.
 
 Only files that the job itself changed count, so what the person gave as a source is no result.
 """
@@ -12,9 +16,13 @@ Only files that the job itself changed count, so what the person gave as a sourc
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Collection, Iterable, Sequence
-from pathlib import Path
+import stat
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from functools import partial
+from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
+from .autonomy.classifier import INSTALLABLE_SUFFIXES
 from .late import late_re as re
 from .protocol import DaemonEvent, TaskListItem, TodoLoop, UserTurn, WorkGoal
 from .reply_names import named_in_reply
@@ -37,8 +45,18 @@ _SEEN = frozenset(
         *(".mp4", ".webm", ".mov", ".mkv", ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"),
     }
 )
+#: What a person starts. A program without an ending is one that the system may run.
+_STARTED = INSTALLABLE_SUFFIXES | {".run"}
+#: What kind of file it is, the one that a person sooner opens first.
+_READS, _SEES, _STARTS, _CODE = range(4)
 #: The page that a folder of pages opens on.
 _FIRST_PAGES = frozenset({"index.html", "index.htm"})
+
+
+class _Found(NamedTuple):
+    changed: int
+    kind: int
+
 
 _WORD = re.compile(r"[^\s\"'`<>()\[\]{},;:|*]+")
 
@@ -59,17 +77,19 @@ def result_files(
     to the person (:func:`said_in`). Reads the disk: only a file that is there and holds something
     is a result.
     """
-    times = {path: at for path in {*changed} if (at := _changed_at(path, folder)) is not None}
+    found = {path: at for path in {*changed} if (at := _look(path, folder)) is not None}
+    in_order = partial(_order, found=found)
     words = " ".join(part for step in steps for part in (step.content, step.check or ""))
     if goal is not None:
         words = f"{goal.request} {goal.quality} {goal.check} {words}"
-    said = named_in(words, list(times)) or named_in_reply(reply, list(times), folder)
-    if said:
-        shown = [path for path in said if _rank(path) < 2]
-        return sorted(shown or said, key=lambda path: _order(path, times))[:MOST]
-    others = [path for path in times if _rank(path) < 2]
-    others = sorted(set(others).difference(ignored(others)), key=lambda path: _order(path, times))
-    return others[:1]
+    wanted = named_in(words, list(found))
+    told = [] if wanted else named_in_reply(reply, list(found), folder)
+    shown = [path for path in wanted or told if found[path].kind < _CODE]
+    if wanted or shown:
+        return sorted(shown or wanted, key=in_order)[:MOST]
+    others = [path for path, at in found.items() if at.kind < _STARTS]
+    others = sorted(set(others).difference(ignored(others)), key=in_order)
+    return others[:1] or sorted(told, key=in_order)[:MOST]
 
 
 def said_in(events: Iterable[DaemonEvent]) -> str:
@@ -117,29 +137,36 @@ def named_in(text: str, paths: Sequence[str]) -> list[str]:
     return found
 
 
-def _changed_at(path: str, folder: Path) -> int | None:
-    """When the file *path* last changed; None for what is no result: gone, empty, no file, one
-    of the app's own, or one whose content is never shown."""
+def _look(path: str, folder: Path) -> _Found | None:
+    """When the file *path* last changed, and its kind; None for what is no result: gone, empty,
+    no file, one of the app's own, or one whose content is never shown."""
     if path.split("/")[0] == ".tst" or is_name_only(path):
         return None
     try:
-        found = os.stat(folder / path)
+        there = os.stat(folder / path)
     except (OSError, ValueError):
         return None
-    return found.st_mtime_ns if found.st_size and (folder / path).is_file() else None
+    if not there.st_size or not stat.S_ISREG(there.st_mode):
+        return None
+    return _Found(there.st_mtime_ns, _kind(PurePosixPath(path), there.st_mode))
 
 
-def _rank(path: str) -> int:
-    suffix = os.path.splitext(path)[1].casefold()
-    return 0 if suffix in _READ else 1 if suffix in _SEEN else 2
+def _kind(file: PurePosixPath, mode: int) -> int:
+    suffix = file.suffix.casefold()
+    if suffix in _READ:
+        return _READS
+    if suffix in _SEEN:
+        return _SEES
+    runs = suffix in _STARTED or ("." not in file.name and mode & stat.S_IXUSR)
+    return _STARTS if runs else _CODE
 
 
-def _order(path: str, times: dict[str, int]) -> tuple[object, ...]:
-    """The first page of the job's pages, then what is read, then what is seen; the last
+def _order(path: str, found: Mapping[str, _Found]) -> tuple[object, ...]:
+    """The first page of the job's pages, then what is read, seen and started; the last
     changed first."""
     parts = path.split("/")
     first = parts[-1].casefold() in _FIRST_PAGES
-    return (not first, len(parts) if first else 0, _rank(path), -times[path], path)
+    return (not first, len(parts) if first else 0, found[path].kind, -found[path].changed, path)
 
 
 def told_before(events: Iterable[DaemonEvent], goal: WorkGoal | None, *, goes_on: bool) -> bool:

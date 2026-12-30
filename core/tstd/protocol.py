@@ -5890,7 +5890,7 @@ TodoLoopKind = Literal[
 #: is true when the model wrote none and the app wrote it from the user's own message
 #: (TD-5524). `asks_goal` is true once a note of the turn has asked for the line that
 #: says how the goal stands: a report and `tst run` leave that line out of the replies
-#: after it. `result` (TD-5601), only on `review_started` with `round` 1 and once a job,
+#: after it. `result` (TD-5601), only on the first `review_started` and once a job,
 #: names up to three files that hold the job's first version: "A first version is ready:
 #: index.html. It is still being checked." A path is as the project has it, a full one for a
 #: file outside the project; empty when the job made no file. The window shows each as one
@@ -5939,10 +5939,11 @@ class TodoLoop(DaemonEvent):
     ``asks_goal`` (additive): a note of this turn asked for the line that says how the goal
     stands, so from here on that line is for the app.
 
-    ``result`` (TD-5601, additive), only on ``review_started`` of round 1: the files that hold
-    the job's first version, so a person can open it while it is still being checked. A job
-    says so once, also when a later message or a restart goes on with it: whoever sends an
-    alert for it needs no memory of its own.
+    ``result`` (TD-5601, additive), only on the first ``review_started``, which is round 2 when
+    round 1 went after what was missing (``sent_back``): the files that hold the job's first
+    version, so a person can open it while it is still being checked. A job says so once, also
+    when a later message or a restart goes on with it: whoever sends an alert for it needs no
+    memory of its own.
     """
 
     type: Literal["todo_loop"] = "todo_loop"
@@ -5971,7 +5972,7 @@ class TodoLoop(DaemonEvent):
     model: str | None = None
     #: What it answered, on ``advice_given``.
     advice: str | None = None
-    #: On ``review_started`` of round 1, once a job: the files of its first version, as the
+    #: On the first ``review_started``, once a job: the files of its first version, as the
     #: project has them (TD-5601). Empty when there is none, and from an older daemon.
     result: list[str] = Field(default_factory=list, max_length=3)
 

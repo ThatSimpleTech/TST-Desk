@@ -19313,10 +19313,11 @@ agent could also write itself a smaller goal and meet that one.
       files git ignores, without `.env` and the like, and without what the person changed too. They are gone when
       the turn ends, and when the chat is opened again after a crash
 - [x] In a review the goal stays: what the agent sends adds to how it is checked. Once the person has written
-      something, the goal can become another one
-- [x] When the first review round begins, the event names up to three files that hold the first version, once a job:
-      what the goal or the list names, else what the reply names, else the page or document that changed last. The
-      window's side is TD-5601
+      something, the goal can become another one. An agent that finds it wrong or out of reach says so and asks
+- [x] The first look at the whole names up to three files that hold the first version, once a job. That is round 1, or
+      round 2 when round 1 begins with "not met". It names what the goal or the list names, else a page, document,
+      picture or program that the reply names, else the page or document that changed last, else source code that the
+      reply names. The window's side is TD-5601
 - [x] The last words name what was made up or assumed, also where nobody asked
 - [x] Nothing is sent, paid or imported again only to check it: whole jobs with letters still send each once
 - [x] Whole jobs: the older file comes back, a check is added, the person changes the goal

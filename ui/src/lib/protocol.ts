@@ -3958,10 +3958,11 @@ export type TodoLoopKind =
  *  note of this turn asked for the line that says how the goal stands, so from here on that
  *  line is for the app.
  *
- *  `result` (TD-5601, additive), only on `review_started` of round 1: the files that hold
- *  the job's first version, so a person can open it while it is still being checked. A job
- *  says so once, also when a later message or a restart goes on with it: whoever sends an
- *  alert for it needs no memory of its own. */
+ *  `result` (TD-5601, additive), only on the first `review_started`, which is round 2 when
+ *  round 1 went after what was missing (`sent_back`): the files that hold the job's first
+ *  version, so a person can open it while it is still being checked. A job says so once,
+ *  also when a later message or a restart goes on with it: whoever sends an alert for it
+ *  needs no memory of its own. */
 export interface TodoLoop extends DaemonEvent {
   type: "todo_loop";
   session_id: string;
@@ -3989,7 +3990,7 @@ export interface TodoLoop extends DaemonEvent {
   model?: string | null;
   /** What it answered, on `advice_given`. */
   advice?: string | null;
-  /** On `review_started` of round 1, once a job: the files of its first version, as the
+  /** On the first `review_started`, once a job: the files of its first version, as the
    *  project has them (TD-5601). Empty when there is none, and from an older daemon. */
   result?: string[];
 }

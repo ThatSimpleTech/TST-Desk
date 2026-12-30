@@ -25871,11 +25871,15 @@ Left as it was:
   the person or another chat changed since. Those last are named, so that nobody copies an older one over their work.
 - At most 20 files are named, in 600 characters. The copies hold every file that qualifies.
 - A review doesn't make the goal smaller: request and quality stay, and new sentences are added to the check, within its
-  600 characters. This is the app's own choice and no rule of the owner's. The person's word is above it: anything they
-  wrote since the goal was set, also an answer to a question, lets the agent write another one.
-- The first version is named when the first round begins, not at the end: that is when a person can already open it. Up
-  to three files: those that the goal or the list names, else those that the reply on the screen names, else the one a
-  person would open. Source code counts only when it is named.
+  600 characters. It is our rule and not the owner's, for the quality too. The person's word is above it: anything they
+  wrote since the goal was set, also an answer to a question, lets the agent write another one. An agent that finds the
+  goal wrong or out of reach has a way: it says so and asks ("Goal: needs the user, ...").
+- The first version is named when the first look at the whole begins, not at the end: that is when a person can already
+  open it. That is round 1, or round 2 when round 1 went after what the agent itself called missing. Up to three files,
+  the first of these that there is: what the goal or the list names; a page, document, picture or program that the reply
+  names; the page or document that changed last; source code that the reply names.
+- A program is a file that installs or runs software when it is opened (the table that asks before one is sent), or one
+  without an ending that the system may run. A script counts as source code, and so does every other kind of file.
 - A name in the reply counts only when it means exactly one file that the job made or changed. A name in a code block, in
   a longer command or in a longer name doesn't count. Other option: take the likeliest of several. A wrong file under
   "Open" is worse than the last one changed.
