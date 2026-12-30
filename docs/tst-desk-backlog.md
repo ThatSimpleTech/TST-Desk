@@ -19649,3 +19649,17 @@ loop had no way to those steps at all. This story changes nothing that a person 
 - [x] The recorded jobs send the same requests as before, letter for letter
 
 **Size:** 3 · **Depends on:** TD-5459, TD-5466, TD-5580 · **Status:** In review
+
+### TD-5604 (Wave 5c) — Grok chats get review rounds, quiet replies, and a plain cut-turn notice
+
+Grok chats run Grok Build's own tool loop over ACP without TST Desk's `task_list`. Previously a Grok turn sent one prompt and ended even when files changed, had no review check or ending card, and after a restart showed only "Cut off by a restart" without saying that Grok cannot continue by itself.
+
+- [x] After a Grok turn that changed project files (seen through `WorkPoints`), TST Desk sends review follow-up prompts up to `loop.review_rounds` (5 by default, 1 under `enforcement: end_check`, none under `off`/`remind` or when `OWNS_REQUEST["grok"]` is false) until `Goal: met` without further changes, never stopping early for want of progress
+- [x] Slash commands (`/compact`, `/review`, `/clear`, etc.) and turns that change no project files (or only gitignored files, or changes reverted before prompt end) get no review follow-ups and no ending card
+- [x] Each review prompt runs inside its own `GrokTurn` for undo attribution, tokens and cost are summed across prompts, round 1 announces the first version once on `TodoLoop(kind="review_started")`, rounds 2+ lay out older versions under `.tst/scratch/<chat>/before/` and clean it up on exit, and `"Good enough, stop here"` names files changed after the first version
+- [x] Grok replies stream through `QuietReply`/`SortedReply` (`AssistantModel(clean=True)`), routing `Goal:` lines, progress talk, and unchanged confirmations to `AssistantReasoning(for_app=True)` and supporting `New reply:` replacement; `TurnComplete` gets an honest TD-5607 ending card (`Done`, `Needs you`, `Waiting`, `Not finished`, `Done, not checked`) plus `result`/`changed`/`changed_count`
+- [x] `grok_session_id` is written with mode `0600` (caught by `wholejobs/always.py`)
+- [x] Where a Grok turn was cut off by a restart (`interrupted_by_restart`), the chat status line, toast notice, and screen-reader announcement say plainly that Grok can't go on by itself (with safe single-line truncation and `Continue` intact across Modern, Classic, and Retro)
+- [x] Four whole jobs in `core/wholejobs/jobs/grok.py` cover file-change reviews, slash/no-change skip, the 5-round cap without progress-stopping, and cut-turn sealing
+
+**Size:** 5 · **Depends on:** TD-5604, TD-5585, TD-5600, TD-5601, TD-5607 · **Status:** In review
