@@ -151,6 +151,31 @@ describe("event stream", () => {
     expect(pending).toHaveLength(1);
   });
 
+  it("shows what the call would do now when it is asked again after a restart (TD-5593)", () => {
+    emit(request("tc-1", { diff: "-old\n+new" }));
+    emit(request("tc-2"));
+    emit(request("tc-1", { diff: "-mine\n+new" }));
+    expect(pending.map((p) => [p.toolCallId, p.diff])).toEqual([
+      ["tc-1", "-mine\n+new"],
+      ["tc-2", null],
+    ]);
+  });
+
+  it("shows the new card when the yes was for the old one (TD-5593)", () => {
+    emit(request("tc-1", { diff: "-old\n+new" }));
+    approve(pending[0]);
+    emit(request("tc-1", { diff: "-mine\n+new" }));
+    expect(pending).toHaveLength(0);
+    const refused = { type: "error", code: "no_pending_approval", message: "", session_id: "s1" };
+    emit({ ...refused, tool_call_id: "tc-other" } as DaemonEventUnion);
+    expect(pending).toHaveLength(0);
+    emit(request("tc-3"));
+    approve(pending[0]);
+    emit(request("tc-3", { diff: "-mine\n+new" }));
+    emit({ ...refused, tool_call_id: "tc-3" } as DaemonEventUnion);
+    expect(pending.map((p) => p.diff)).toEqual(["-mine\n+new"]);
+  });
+
   it("ignores an approval for a session that is not bound", () => {
     emit(request("tc-other", { session_id: "s-other" }));
     expect(pending).toHaveLength(0);

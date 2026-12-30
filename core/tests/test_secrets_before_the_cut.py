@@ -206,7 +206,7 @@ FINE = {
         autonomy/wakeup.py:_named browser/chrome_beside.py:keep browser/chrome_files.py:host_name
         browser/chrome_pipe.py:_write browser/page_read.py:element_from_box
         browser/page_read.py:parse_page_read browser/page_read.py:render_page_read
-        call_ids.py:own_ids code_feed.py:read_feed config.py:allocate_credential_id
+        call_ids.py:_own_id code_feed.py:read_feed config.py:allocate_credential_id
         prompt_images.py:cap_prompt_images session_persist.py:_parts_file
         config.py:slugify_credential_name config_yaml_edit.py:_replace_block_scalar
         context/manifest.py:_folders context_fit.py:_trim_steps file_rewind.py:_ls_tree
@@ -239,7 +239,7 @@ FINE = {
     "read, not shown": """
         goal_end.py:_not_made grok_loop.py:_is_leaked_tool_json logging.py:_line_end
         program_secrets.py:open_command quiet_reply.py:_is_label refusal_words.py:_in_prose
-        reply_names.py:_places
+        reply_names.py:_places undo_steps.py:words_of
         tools/edit_hint.py:_candidates tools/edit_hint.py:_closest
     """,
     "for the model alone, which has the whole text too": """

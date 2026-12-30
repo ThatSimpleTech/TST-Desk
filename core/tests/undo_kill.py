@@ -11,6 +11,7 @@ checks it. Counting on until the work ends by itself covers every step.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pickle
@@ -21,6 +22,7 @@ import sys
 import threading
 import time
 import traceback
+import zlib
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -51,14 +53,17 @@ def fill(p: Project) -> None:
     p.write("clip.mp4", os.urandom(BIG))
     (p.top / "link").symlink_to("src/0/f0.txt")
     (p.top / "empty").mkdir()
-    for path, text in {
-        "HEAD": "ref: refs/heads/main\n",
-        "refs/heads/main": "1" * 40 + "\n",
-        "objects/11/" + "1" * 38: "an object",
-        "objects/pack/pack-1.pack": "a pack",
-        "index": "the index",
+    blob = b"blob 9\0an object"
+    oid = hashlib.sha1(blob).hexdigest()
+    pack = b"a pack" + hashlib.sha1(b"a pack").digest()
+    for path, content in {
+        "HEAD": b"ref: refs/heads/main\n",
+        "refs/heads/main": b"1" * 40 + b"\n",
+        f"objects/{oid[:2]}/{oid[2:]}": zlib.compress(blob),
+        "objects/pack/pack-1.pack": pack,
+        "index": b"the index",
     }.items():
-        p.write(f".git/{path}", text)
+        p.write(f".git/{path}", content)
 
 
 def ruin(p: Project) -> None:

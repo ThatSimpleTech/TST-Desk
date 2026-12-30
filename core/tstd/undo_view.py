@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Sequence, Set
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -17,7 +18,8 @@ from .undo_pack import BIG, FOLDER, LINK, NOT_KEPT, SMALL
 from .undo_paths import shown
 from .undo_room import Held
 from .undo_scan import in_git
-from .undo_who import By, by, by_command, chats_of, together
+from .undo_steps import Step, threw_away
+from .undo_who import HAND, By, by, by_command, chats_of, doubted, together
 
 How = Literal["added", "changed", "removed"]
 Kind = Literal["file", "link", "folder"]
@@ -32,7 +34,9 @@ class Change:
     """One file that differs between two points, or a folder that has other rights.
 
     ``by`` is one word for all that happened to it in between, ``parts`` the
-    word of each change, oldest first. ``lost`` says why the older state can't
+    word of each change, oldest first; what a putting back made undone is left out.
+    ``as_it_was``: it doesn't differ, but somebody else had changed it in between
+    and this chat took that away again. ``lost`` says why the older state can't
     be given back (``overwritten``, ``room``, ``read``, ``online``,
     ``changing``, ``between``, ``gone``), or is None. "." is the project's own
     folder. ``command`` says that something else than a file tool may have had
@@ -49,24 +53,7 @@ class Change:
     chats: tuple[str, ...] = ()
     kind: Kind = "file"
     mark: str = ""
-
-
-@dataclass(frozen=True)
-class Step:
-    """One change of one file with its bytes before and after, to take single changes out.
-
-    ``whole`` is False when one of the two is no small file (it wasn't there,
-    is big, or was not kept): then there is nothing to merge. ``made`` and
-    ``gone`` say that there was nothing before, or is nothing after.
-    """
-
-    point: int
-    by: By
-    before: bytes
-    after: bytes
-    whole: bool
-    made: bool = False
-    gone: bool = False
+    as_it_was: bool = False
 
 
 @dataclass(frozen=True)
@@ -133,7 +120,14 @@ def _tells_nothing(path: bytes) -> bool:
     return own or inside.split(b"/", 1)[0] in _GITS_OWN
 
 
-def _named(path: str) -> bytes:
+def _took_from_others(parts: Sequence[By]) -> bool:
+    """Whether this chat, or maybe it, came after somebody else."""
+    first = next((i for i, part in enumerate(parts) if part in ("hand", "other_chat")), None)
+    return first is not None and any(p in ("this", "running", "unsure") for p in parts[first:])
+
+
+def named(path: str) -> bytes:
+    """*path* as the index has it."""
     return b"" if path == "." else os.fsencode(path)
 
 
@@ -157,8 +151,11 @@ class View:
             raise PointGone(points[chats.index(None)])
         return chats[0] or ""
 
-    def changed(self, a: int, b: int) -> list[Change]:
+    def changed(self, a: int, b: int, *, undone: bool = False) -> list[Change]:
+        """What differs. *undone* names as well what somebody else wrote into a file, or
+        a whole file of theirs, that this chat took away again: such a file is as it was."""
         chat = self.chat_of(a, b)
+        put_back = self.index.put_backs()
         grouped: dict[bytes, list[Row]] = {}
         for row in self.index.changes(a, b):
             if not of_git(row):
@@ -169,11 +166,15 @@ class View:
             if not (_is_folder(before) and _is_folder(after)):  # else its rights may differ
                 rows = [r._replace(before=as_file(r.before), after=as_file(r.after)) for r in rows]
                 before, after = rows[0].before, rows[-1].after
-            if before == after or self._same_big(before, after):
-                continue
-            rows = [r for r in rows if r.before != r.after]
+            rows = self._settled([r for r in rows if r.before != r.after], put_back, chat)
             parts = tuple(by(r.booked, chat) for r in rows)
-            how: How = "added" if before is None else "removed" if after is None else "changed"
+            lay = before or after
+            as_it_was = before == after or self._same_big(before, after)
+            if as_it_was:
+                if not (undone and _took_from_others(parts)) or _is_folder(before):
+                    continue
+                lay = next(s for r in reversed(rows) for s in (r.after, r.before) if s is not None)
+            how: How = "removed" if after is None else "added" if before is None else "changed"
             how = how if path else "changed"  # the project's own folder: a link lies there now
             others = {c for r in rows for c in chats_of(r.booked)} - {chat}
             found.append(
@@ -181,8 +182,9 @@ class View:
                     *(shown(path), how, together(parts), parts, self.why_lost(before)),
                     command=any(by_command(r.booked) for r in rows),
                     chats=tuple(sorted(others)),
-                    kind=_kind(before or after) if path else "folder",
+                    kind=_kind(lay) if path else "folder",
                     mark=_mark(before, after),
+                    as_it_was=as_it_was,
                 )
             )
         return found
@@ -193,13 +195,14 @@ class View:
             return False
         return self.held.big.same(int(a.obj[1:]), int(b.obj[1:]))
 
-    def read(self, point: int, path: str) -> bytes | None:
+    def read(self, point: int, path: str, *, before: bool = False) -> bytes | None:
         self.chat_of(point)
-        return self.content_at(point, _named(path))
+        at = self.index.before if before else self.index.at
+        return self.content(as_file(at(point, named(path))))
 
     def lay_out(self, point: int, path: str, target: Path) -> bool:
         self.chat_of(point)
-        state = as_file(self.index.at(point, _named(path)))
+        state = as_file(self.index.at(point, named(path)))
         if state is not None and state.obj[:1] == BIG:
             return self.held.big.copy_out(int(state.obj[1:]), target)
         content = self.content(state) if state is not None and state.obj[:1] == SMALL else None
@@ -207,9 +210,10 @@ class View:
             put(target.parent, target.name, content)
         return content is not None
 
-    def look(self, point: int, path: str) -> Kept | None:
+    def look(self, point: int, path: str, *, before: bool = False) -> Kept | None:
         self.chat_of(point)
-        state = self.index.at(point, _named(path))
+        at = self.index.before if before else self.index.at
+        state = at(point, named(path))
         if state is None:
             return None
         kind, rest, size = state.obj[:1], state.obj[1:], 0
@@ -228,21 +232,48 @@ class View:
 
     def steps(self, a: int, b: int, path: str) -> list[Step]:
         chat = self.chat_of(a, b)
-        found = []
-        for row in self.index.changes(a, b, _named(path)):
-            before, after = (
-                self.content(s) if s and s.obj[:1] == SMALL else None
-                for s in (row.before, row.after)
-            )
-            whole = before is not None and after is not None
-            found.append(
-                Step(
-                    *(row.point, by(row.booked, chat), before or b"", after or b"", whole),
-                    made=row.before is None,
-                    gone=row.after is None,
-                )
-            )
-        return found
+        rows = [
+            r._replace(before=as_file(r.before), after=as_file(r.after))
+            for r in self.index.changes(a, b, named(path))
+        ]
+        rows = [r for r in rows if r.before != r.after]
+        return [self._step(r, chat) for r in self._settled(rows, self.index.put_backs(), chat)]
+
+    def _settled(self, rows: Sequence[Row], put_back: Set[int], chat: str) -> list[Row]:
+        """*rows* of one path less what a putting back made undone.
+
+        It gave the path a state again that it had before: what lay between is over, the
+        putting back with it. That was the person's choice, whoever wrote it. But what the
+        chat had taken out before, and what isn't back either, they never got to see.
+        """
+        kept: list[Row] = []
+        for row in rows:
+            kept.append(row)
+            if row.point not in put_back:
+                continue
+            for i in range(len(kept) - 2, -1, -1):
+                if kept[i].before == row.after:
+                    if threw_away([self._step(r, chat) for r in kept[i:]]):
+                        del kept[i:]
+                    break
+        return kept
+
+    def _step(self, row: Row, chat: str) -> Step:
+        before, after = (
+            self.content(s) if s and s.obj[:1] == SMALL else None for s in (row.before, row.after)
+        )
+        return Step(
+            *(row.point, by(row.booked, chat), before, after),
+            stands=(row.before and row.before.obj, row.after and row.after.obj),
+            made=row.before is None,
+            gone=row.after is None,
+            alone=self._is_alone(row, chat),
+        )
+
+    def _is_alone(self, row: Row, chat: str) -> bool:
+        if chats_of(row.booked) != {chat}:
+            return False
+        return not doubted(row.booked) or self.index.typed_before(row.point, row.path, chat, HAND)
 
     def git_states(self, a: int, b: int) -> list[GitState]:
         chat = self.chat_of(a, b)
@@ -316,9 +347,9 @@ __all__ = [
     "Kept",
     "Kind",
     "PointGone",
-    "Step",
     "View",
     "as_file",
+    "named",
     "of_git",
     "repository",
 ]

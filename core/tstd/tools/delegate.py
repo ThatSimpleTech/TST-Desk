@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..autonomy import DecisionClass
 from ..browser.backend import is_browser_tool
+from ..call_ids import own_ids_of
 from ..clip_text import one_line
 from ..config import (
     DEFAULT_CHILD_MAX_ITERATIONS,
@@ -816,7 +817,7 @@ async def _child_loop(
             runtime.session_start = max(runtime.session_start, began + waited)
         return True
 
-    calls = 0
+    calls, used_ids = 0, set[str]()
     while calls < child_max:
         calls += 1
         if parent.cancel_requested or parent.stop_turn_requested:
@@ -887,6 +888,7 @@ async def _child_loop(
             await progress(cost)
 
         tool_calls = resp.message.tool_calls or []
+        own_ids_of(tool_calls, used_ids)
         content = content_as_text(resp.message.content)
         if content.strip():
             # A reply that goes on from a cut one makes one report with it.
@@ -1104,6 +1106,8 @@ def _child_dispatcher(
     child_dispatcher.run_permissions_fn = parent_dispatcher.run_permissions_fn
     child_dispatcher.on_refused = parent_dispatcher.on_refused
     child_dispatcher.browser_page = parent_dispatcher.browser_page
+    child_dispatcher.lands_on = parent_dispatcher.lands_on
+    child_dispatcher.answers = parent_dispatcher.answers
     # A named worker's rules sit beside the parent's (TD-5133); they can
     # only tighten, and a generic child has none.
     child_dispatcher.worker_rules = (

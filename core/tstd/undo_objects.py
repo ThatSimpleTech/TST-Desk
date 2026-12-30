@@ -136,6 +136,7 @@ class GitObjects:
         it, for the two are one file.
         """
         home, ruined = self._home(top + b"/" + objects), False
+        since_ns = int(since * 1_000_000_000)
         for here, _folders, names in os.walk(home):
             rel = os.path.relpath(here, home).replace(b"\\", b"/")
             if not names and rel != b".":
@@ -147,7 +148,7 @@ class GitObjects:
                     if there is None:
                         _give(kept, place, name)
                     elif os.path.samestat(there, os.lstat(kept)):
-                        late = there.st_mtime > since
+                        late = racy(there, since_ns)
                         ruined |= late and _is_whole(kept, rel, name) is False
                     elif not _alike(place, name, there, kept):
                         good = _is_whole(place.path(name), rel, name)

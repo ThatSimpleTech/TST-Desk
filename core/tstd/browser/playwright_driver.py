@@ -91,6 +91,9 @@ class PlaywrightBrowserDriver:
         except Exception as exc:
             raise self._map_error(exc) from exc
 
+    async def current_url(self) -> str:
+        return str(self._page.url) if self._page is not None else ""
+
     async def go(self, action: GoAction) -> dict[str, Any]:
         page = await self._ensure_page()
         try:

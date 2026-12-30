@@ -26,7 +26,7 @@ import asyncio
 import hashlib
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -36,7 +36,7 @@ from .autonomy.checkpoint_message import (
 )
 from .file_rewind_log import RewindError, _branch_tip, _Commit, _touched_since
 from .git_raw import GitRawError, checked_git, repo_top, run_git, temp_index
-from .git_restore import restore_blobs
+from .git_restore import restore_blobs, stamp_at
 from .git_stage import stage_paths
 from .restore_diff import cut_short, is_name_only
 
@@ -71,6 +71,8 @@ class RewindPlan:
     diff_truncated: bool
     tip: str | None = None
     target_tree: str | None = None
+    #: Each file as it lay there when it was compared (:func:`tstd.git_restore.stamp_at`).
+    seen: Mapping[str, str | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,8 @@ class RewindResult:
     pointers: tuple[str, ...]
     #: The folder the names count from.
     root: str = ""
+    #: Saved by somebody while the restore was at work, so left as they are.
+    changed: tuple[str, ...] = ()
 
 
 EMPTY_PLAN = RewindPlan(plan_id="none", files=(), diff="", diff_truncated=False)
@@ -121,6 +125,7 @@ async def plan_rewind(workspace: Path, session_id: str, since_seq: int) -> Rewin
         return EMPTY_PLAN
     paths = sorted(touched)
     target = await _target_tree(top, tip, touched, env)
+    seen = await asyncio.to_thread(lambda: {path: stamp_at(top, path) for path in paths})
     current = await _disk_tree(top, tip, paths, env)
     tip_tree = (await checked_git(top, "rev-parse", f"{tip}^{{tree}}", env=env)).decode().strip()
     for path, _code in await _raw_diff(top, tip_tree, current, env):
@@ -148,6 +153,7 @@ async def plan_rewind(workspace: Path, session_id: str, since_seq: int) -> Rewin
         diff_truncated=truncated,
         tip=tip,
         target_tree=target,
+        seen=seen,
     )
 
 
@@ -185,12 +191,13 @@ async def apply_rewind(
         [f.path for f in chosen if f.change != "delete"],
         remove=[f.path for f in chosen if f.change == "delete"],
         env=env,
+        seen={f.path: plan.seen.get(f.path, "") for f in chosen},
     )
     await _record_restore(
         top,
         session_id,
         plan.tip,
-        [f.path for f in chosen],
+        [f.path for f in chosen if f.path not in written.changed],
         turn_id=turn_id,
         log_seq=log_seq,
         env=env,
@@ -201,6 +208,7 @@ async def apply_rewind(
         left_alone=left,
         pointers=written.pointers,
         root=str(top),
+        changed=written.changed,
     )
 
 

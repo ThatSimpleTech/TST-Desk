@@ -184,6 +184,15 @@ def booking(calls: Iterable[Call], doubt: bool = False, unseen: bool = False) ->
     return json.dumps(sorted(tokens))
 
 
+#: The booking of a change that no call was open for.
+HAND = booking(())
+
+
+def doubted(booked: str) -> bool:
+    """Whether something speaks against those who are named."""
+    return DOUBT in json.loads(booked)
+
+
 def by(booked: str, chat: str) -> By:
     """How a booking looks from *chat*."""
     tokens = set(json.loads(booked))
@@ -267,6 +276,7 @@ def _overlap(a: bytes, b: bytes) -> bool:
 
 __all__ = [
     "DOUBT",
+    "HAND",
     "Board",
     "By",
     "Call",
@@ -275,5 +285,6 @@ __all__ = [
     "by",
     "by_command",
     "chats_of",
+    "doubted",
     "together",
 ]

@@ -22,6 +22,15 @@ from urllib.parse import urlsplit
 
 from .. import cu_gate, shell_sandbox
 from ..after_write import WRITE_TOOLS, run_after_write
+from ..asked_about import (
+    About,
+    LandsOn,
+    asking_about,
+    file_changed,
+    marks_of,
+    name_below,
+    place_changed,
+)
 from ..autonomy import (
     AmbiguousClassifier,
     Checkpointer,
@@ -34,7 +43,7 @@ from ..autonomy.classifier import NETWORK_OFF, PAGE_WITH_NET_OFF
 from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
-from ..held_asks import HELD_CODE
+from ..held_asks import HELD_CODE, REFUSED, HeldAsks, call_key
 from ..hooks import after_tool, before_tool, hook_runner
 from ..late import jsonschema
 from ..logging import get_logger, redact_secrets
@@ -83,6 +92,7 @@ if TYPE_CHECKING:
     from referencing import Registry
 
     from ..browser.served import ServedPage
+    from ..held_asks import CallKey
 
 __all__ = [
     "ToolDispatcher",
@@ -96,6 +106,9 @@ __all__ = [
 ]
 
 log = get_logger("tstd.dispatch")
+
+#: The ``error_code`` of a write that was allowed for another state of the file.
+FILE_CHANGED = "file_changed"
 
 
 class UnclassifiedToolCall(Exception):
@@ -404,6 +417,12 @@ class ToolDispatcher:
         self.browser_page: (
             Callable[[str, dict[str, Any], object], Awaitable[ServedPage | None]] | None
         ) = None
+        # TD-5593: by tool, what such a call lands on right now: the site of the page, the
+        # window in front, the server. A yes holds there. Set with the handlers.
+        self.lands_on: dict[str, LandsOn] = {}
+        # TD-5593: what the person answered at the end of a turn. A no holds here
+        # also where nobody would have been asked.
+        self.answers: HeldAsks | None = None
         # TD-5591: closes the page of a helper that has ended. Set with the handlers.
         self.browser_page_over: Callable[[str], Awaitable[None]] | None = None
         self._handlers: dict[str, Callable[..., Awaitable[str | HandlerOutput]]] = {}
@@ -464,6 +483,20 @@ class ToolDispatcher:
             return request
         site = await self.browser_site_check(request.tool_name, request.arguments, session)
         return replace(request, signed_in_site=site) if site else request
+
+    async def _about(
+        self, name: str, arguments: dict[str, Any], session: object, writes: Mapping[str, Path]
+    ) -> About:
+        """What the call would do something to as things are now (TD-5593)."""
+        lands_on, about = self.lands_on.get(name), About()
+        if lands_on is not None:
+            try:
+                about = await lands_on(arguments, session)
+            except Exception as e:  # there is no page or no window, and the call says why
+                said = {"tool_name": name, "error": type(e).__name__}
+                log.info("a call's place can't be read", extra={"extra_fields": said})
+        paths = {name_below(path, self.workspace): path for path in writes.values()}
+        return replace(about, files=await marks_of(paths))
 
     def has_handler(self, name: str) -> bool:
         """Whether a call to *name* would reach a handler."""
@@ -815,6 +848,20 @@ class ToolDispatcher:
                 )
         if effect == "ask" and waited_before(session, tool_call_id, arguments):
             effect = "auto"  # TD-5602: allowed before a restart, and it goes on waiting
+        if effect == "auto" and self.answers is not None and self.answers.has_refused:
+            here = await self._about(name, arguments, session, {})
+            key = call_key(name, arguments, server=here.server, place=here.place)
+            if self.answers.refuses(key):
+                return ToolResult(
+                    tool_call_id=tool_call_id,
+                    name=name,
+                    status="error",
+                    output=REFUSED,
+                    error_code="approval_denied",
+                    decision_class=decision_class,
+                )
+        asked: About | None = None
+        listed: CallKey | None = None
         if effect == "ask":
             if self.approval_handler is None:
                 raise UnclassifiedToolCall(
@@ -836,17 +883,20 @@ class ToolDispatcher:
             cards = site_cards(session)
             if site is not None:
                 cards[tool_call_id] = site
+            asked = await self._about(name, arguments, session, canonical_writes)
             try:
-                approval = await self.approval_handler(
-                    tool_call_id,
-                    tool,
-                    arguments,
-                    gate_class,
-                    summary,
-                    effect_reason,
-                )
+                with asking_about(asked):
+                    approval = await self.approval_handler(
+                        tool_call_id,
+                        tool,
+                        arguments,
+                        gate_class,
+                        summary,
+                        effect_reason,
+                    )
             finally:
                 cards.pop(tool_call_id, None)
+            listed = approval.listed
             if approval.approved and site is not None:
                 chat_sites(session).add(site)
             if not approval.approved:
@@ -865,7 +915,11 @@ class ToolDispatcher:
                     name=name,
                     status="error",
                     output=approval.message,
-                    error_code=HELD_CODE if approval.held else "approval_denied",
+                    error_code=HELD_CODE
+                    if approval.held
+                    else FILE_CHANGED
+                    if approval.changed
+                    else "approval_denied",
                     decision_class=decision_class,
                 )
             # Plan mode turned on while the call waited: skip-all or a
@@ -931,6 +985,23 @@ class ToolDispatcher:
         waited = await covered.begins(tool, bool(classification.allowed_by), canonical_writes)
         if waited and (stopped := _stopped(tool_call_id, name, session)) is not None:
             return stopped
+
+        # TD-5593: the yes was for what the person saw. Since then the file may have
+        # changed, or the page gone to another site.
+        if asked is not None and (asked.files or (asked.place and not asked.in_front)):
+            now = await self._about(name, arguments, session, canonical_writes)
+            others = [path for path, mark in asked.files.items() if now.files.get(path) != mark]
+            if others or now.place != asked.place:
+                return ToolResult(
+                    tool_call_id=tool_call_id,
+                    name=name,
+                    status="error",
+                    output=file_changed(others)
+                    if others
+                    else place_changed(asked.place, now.place),
+                    error_code=FILE_CHANGED if others else "page_changed",
+                    decision_class=decision_class,
+                )
 
         # TD-5587: from here on the call may have done something: a restart in the
         # middle of it does not run it again.
@@ -1036,6 +1107,9 @@ class ToolDispatcher:
                 output = f"{output}\n\n{lsp_note}"
 
         covered.over()
+        if asked is not None and listed is not None and asked.files and self.answers is not None:
+            wrote = await self._about(name, arguments, session, canonical_writes)
+            await self.answers.wrote(listed, asked.files, wrote.files)
 
         # 3.2.1 Touch-tracking (TD-503).  The handler ran, so the call's
         #      path targets are genuinely in play: record them on the

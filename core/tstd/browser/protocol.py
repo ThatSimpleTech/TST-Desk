@@ -107,6 +107,9 @@ class BrowserDriver(Protocol):
         the isolation boundary, so no page text, HTML, or URL crosses it.
         """
 
+    async def current_url(self) -> str:
+        """The address the page shows, or "" when none is open. Opens nothing."""
+
     async def aclose(self) -> None:
         """Release a live browser if this driver owns one."""
 

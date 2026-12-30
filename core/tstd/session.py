@@ -12,7 +12,15 @@ import contextlib
 import math
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import AbstractAsyncContextManager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -29,6 +37,7 @@ from .approval_record import (
     Approver,
     decision_for,
 )
+from .asked_about import asked_about, file_changed
 from .autonomy.charter import Charter
 from .autonomy.classifier import DecisionClass
 from .autonomy.containers import Containers
@@ -37,7 +46,7 @@ from .autonomy.kept import run_over
 from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
 from .event_memory import share_repeated
-from .held_asks import HELD, HELD_CODE, IMPORT_HELD, REFUSED, HeldAsks, call_key
+from .held_asks import HELD, HELD_CODE, IMPORT_HELD, REFUSED, CallKey, HeldAsks, call_key
 from .hooks import HookRunner
 from .in_time import in_time
 from .local_time import SentAt, sent_now
@@ -79,6 +88,7 @@ from .protocol import (
     WorkerResult,
     WorkGoal,
 )
+from .protocol import ApprovalRequest as ApprovalRequestEvent
 from .protocol import SessionState as SessionStateEvent
 from .protocol import ShellJobs as ShellJobsEvent
 from .protocol import WorkerJobs as WorkerJobsEvent
@@ -135,7 +145,7 @@ log = get_logger("tstd.session")
 LAST_WORDS_SECONDS = 1.0
 
 #: What the person says to a card of the agent's own.
-_Said = TypeVar("_Said", QuestionAnswered, PlanReviewed)
+_Said = TypeVar("_Said", QuestionAnswered, PlanReviewed, ApprovalRequestEvent)
 
 
 @dataclass(frozen=True)
@@ -255,6 +265,9 @@ class PendingApproval:
     #: a rule for the whole workspace, so it is never offered from, nor
     #: saved for, a child's call.
     from_worker: bool = False
+    #: The card shows something else than the one of this call from before a restart: the
+    #: file has changed since, or it is another page (TD-5593).
+    shows_anew: bool = False
     #: How it was decided and by whom, set by whoever resolves it (TD-5421).
     decided: tuple[ApprovalResult, Approver] | None = None
     #: Which of the things the turn does at the same time asks (strands.py).
@@ -849,6 +862,8 @@ class Session:
         # and what of it they took back. Every request ends with it (kept_rules.py).
         self.rules: list[str] = []
         self.lifted_rules: list[LiftedRule] = []
+        # By rule, the piece of it that the agent sent; not kept on disk.
+        self.rule_pieces: dict[str, str] = {}
         # TD-5161: the running turn's backup endpoints, so a tier_state the
         # daemon builds mid-turn (set_plan, set_tier) names the same model
         # as the loop's own report.
@@ -1802,18 +1817,22 @@ class Session:
         """Whether this message waits, for the loop or for the person to send it again."""
         return any(m.id == message_id for m in (*self._waiting, *self.held_messages))
 
-    async def _answered_at_end(self, key: str, tool_call_id: str) -> ApprovalOutcome | None:
+    async def _answered_at_end(
+        self, key: CallKey, tool_call_id: str, files: Mapping[str, str] | None = None
+    ) -> ApprovalOutcome | None:
         """The person's answer to a call that had waited for the end, or None (TD-5593)."""
-        said = await self.asks.said(key)
+        said = await self.asks.said(key, files)
         if said is None:
             return None
-        if isinstance(said, bool):
+        if said == "no":
             return ApprovalOutcome(False, REFUSED)
+        if said == "changed":
+            return ApprovalOutcome(False, file_changed(list(files or {})), changed=True)
         if self.approval_recorder is not None:
             self.approval_recorder(
                 decision_for(tool_call_id, ("approved", said), True, None, False, time.time())
             )
-        return ApprovalOutcome(True)
+        return ApprovalOutcome(True, listed=key)
 
     async def request_approval(
         self,
@@ -1846,28 +1865,41 @@ class Session:
         if self.stop_turn_requested or self.cancel_requested:
             return ApprovalOutcome(False, "Denied by user: stopped")
         in_copy = worker is not None and worker.worktree_branch is not None
-        key = call_key(tool.name, arguments, in_copy=in_copy)
-        answered = await self._answered_at_end(key, tool_call_id)
+        about = asked_about()
+        key = call_key(
+            tool.name,
+            arguments,
+            server=about.server,
+            place=about.place,
+            folder=self.workspace_path,
+            in_copy=in_copy,
+        )
+        answered = await self._answered_at_end(key, tool_call_id, about.files)
         if answered is not None:
             return answered
         if self.asks_at_end:
             from .tools.diff_preview import preview_write_diff
             from .tools.typed_text import mask_typed_text
 
+            place = about.place
             held = HeldAsk(
                 id=tool_call_id,
+                tool_call_id=tool_call_id,
+                place=place,
                 kind="call",
                 tool_name=tool.name,
                 summary=summary,
-                reason=reason,
+                reason=reason if not place or place in reason else f"{reason} On {place}.".strip(),
                 decision_class=cast(Any, decision_class.value),
                 arguments=mask_typed_text(tool.name, arguments),
                 diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
                 sandbox=self._approval_sandbox(tool.name, arguments),
                 worker=worker,
             )
-            await self.asks.hold(held, key)
-            return ApprovalOutcome(False, HELD, unattended=True, held=True)
+            await self.asks.hold(held, key, about.files)
+            where = self.asks.allowed_at(key)
+            told = HELD if where is None else f"{HELD} The user allowed it on {where}, only there."
+            return ApprovalOutcome(False, told, unattended=True, held=True)
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
         record = PendingApproval(
             future=fut,
@@ -1937,7 +1969,7 @@ class Session:
         worker: ApprovalWorker | None,
     ) -> None:
         """Log the card and park the session on it."""
-        from .protocol import ApprovalRequest as ApprovalRequestEvent
+        from .logging import redact_secrets
         from .tools.diff_preview import preview_write_diff
 
         # The rule "always allow" would write (TD-803), surfaced on the
@@ -1968,27 +2000,31 @@ class Session:
         site = self.browser_site_cards.get(tool_call_id) if worker is None else None
         if site is not None:
             proposed = None
-        await self.note_card(tool_call_id)
-        await self.event_log.add(
-            ApprovalRequestEvent(
-                session_id=self.id,
-                tool_call_id=tool_call_id,
-                tool_name=tool.name,
-                arguments=arguments,
-                decision_class=cast(Any, decision_class.value),
-                summary=summary,
-                reason=reason,
-                proposed_always_allow=rule_summary(proposed) if proposed is not None else None,
-                always_allow_label=f"Always allow on {site}" if site is not None else None,
-                proposed_allow_tool=rule_summary(whole_tool) if whole_tool is not None else None,
-                worker=worker,
-                worker_id=worker.id if worker is not None else None,
-                parent_call_id=worker.parent_call_id or None if worker is not None else None,
-                sandbox=self._approval_sandbox(tool.name, arguments),
-                diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
-                seq=1,
-            )
+        card = ApprovalRequestEvent(
+            session_id=self.id,
+            tool_call_id=tool_call_id,
+            tool_name=tool.name,
+            arguments=arguments,
+            decision_class=cast(Any, decision_class.value),
+            summary=summary,
+            reason=reason,
+            proposed_always_allow=rule_summary(proposed) if proposed is not None else None,
+            always_allow_label=f"Always allow on {site}" if site is not None else None,
+            proposed_allow_tool=rule_summary(whole_tool) if whole_tool is not None else None,
+            worker=worker,
+            worker_id=worker.id if worker is not None else None,
+            parent_call_id=worker.parent_call_id or None if worker is not None else None,
+            sandbox=self._approval_sandbox(tool.name, arguments),
+            diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
+            seq=1,
         )
+        before = self.said_before(ApprovalRequestEvent, tool_call_id)
+        if before is not None and (record := self._pending_approvals.get(tool_call_id)):
+            # The log hides what looks like a key.
+            shows = [redact_secrets(text) for text in (card.diff or "", card.reason)]
+            record.shows_anew = shows != [before.diff or "", before.reason]
+        await self.note_card(tool_call_id)
+        await self.event_log.add(card)
         if self._state != "awaiting_approval":
             await self.set_state("awaiting_approval", reason=reason)
 
@@ -2118,7 +2154,6 @@ class Session:
         reason: str,
     ) -> ApprovalOutcome:
         """:meth:`request_approval` for what no tool of the engine does: an import, Grok's call."""
-        from .protocol import ApprovalRequest as ApprovalRequestEvent
 
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
         record = PendingApproval(
@@ -2205,6 +2240,7 @@ class Session:
         if outcome is None and self.asks_at_end:
             held = HeldAsk(
                 id=tool_call_id,
+                tool_call_id=tool_call_id,
                 kind="import",
                 tool_name="external_import",
                 summary=f"Read {path}",
@@ -2288,6 +2324,11 @@ class Session:
         if pending is None or pending.future.done():
             return None
         return pending
+
+    def card_shows_anew(self, tool_call_id: str) -> bool:
+        """The open card shows something else than the one of this call from before a restart."""
+        record = self._pending_approvals.get(tool_call_id)
+        return record is not None and record.shows_anew
 
     def resolve_approval(
         self,
@@ -2792,6 +2833,7 @@ class Session:
         self._drain_user_queue()
         reset = self._emit_reset(user_index, text)
         await follow_branch(self, reset)
+        await self.asks.follow_branch(reset)
         sent = await asyncio.to_thread(sent_now, self.person_zone)
         reset = self._emit_reset(user_index, text)
         await self.add_user_message(QueuedUserMessage(display=text, provider=text, sent=sent))
@@ -3032,6 +3074,7 @@ class Session:
             user_index, text, user_turns=len(window_user_turns(self.conversation))
         )
         await follow_branch(self, reset)
+        await self.asks.follow_branch(reset)
         async with self._queue_lock:
             await self._write_queue()
         return reset

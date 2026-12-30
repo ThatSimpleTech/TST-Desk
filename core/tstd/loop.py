@@ -2643,6 +2643,8 @@ async def agent_loop(
             tool_dispatcher.workspace = Path(session.workspace_path)
         if tool_dispatcher.approval_handler is None:
             tool_dispatcher.approval_handler = session.request_approval
+        if tool_dispatcher.answers is None:
+            tool_dispatcher.answers = session.asks
         # TD-5118: the turn's ``tst run`` rules join the policy gate.
         if tool_dispatcher.run_permissions_fn is None:
             tool_dispatcher.run_permissions_fn = lambda: session.run_permissions

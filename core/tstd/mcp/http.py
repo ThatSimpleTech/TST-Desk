@@ -7,6 +7,7 @@ import contextlib
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
+from ..asked_about import mark_of
 from ..in_time import in_time
 from ..late import httpx, httpx_sse
 from ..logging import get_logger
@@ -73,6 +74,7 @@ class HttpMcpClient:
     ) -> None:
         assert_http_url(url, allow_remote=allow_remote)
         self._url = url
+        self.server_mark = mark_of(url)
         self._use_proxy = use_proxy
         self._user_headers = dict(headers or {})
         self._timeout = timeout

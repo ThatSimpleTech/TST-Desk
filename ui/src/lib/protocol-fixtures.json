@@ -2057,6 +2057,8 @@
     "asks": [
       {
         "id": "tc-1",
+        "tool_call_id": "",
+        "place": "",
         "kind": "call",
         "tool_name": "shell",
         "summary": "Run `npm publish`",
@@ -2073,6 +2075,8 @@
       },
       {
         "id": "tc-q",
+        "tool_call_id": "",
+        "place": "",
         "kind": "question",
         "tool_name": "ask_user",
         "summary": "Which database?",

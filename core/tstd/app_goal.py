@@ -182,15 +182,15 @@ def _is_work(need: TurnNeed) -> bool:
     return need.kind not in ("changed", "dropped") and need.text != NO_ANSWER
 
 
-def words_of(events: Iterable[DaemonEvent]) -> list[str]:
+def words_of(events: Iterable[DaemonEvent], *, lines: bool = False) -> list[str]:
     """The person's messages in *events*, oldest first, also those sent while a turn
-    ran. What the app sends as a user message is left out."""
+    ran. What the app sends as a user message is left out. Each on one line, or with the
+    *lines* it was written in."""
+    own = own_text if lines else own_words
     return [
         _comments(event.line_comments)
         if event.line_comments
-        else own_words(
-            event.typed or event.content, [file.name for file in event.attachments or []]
-        )
+        else own(event.typed or event.content, [file.name for file in event.attachments or []])
         for event in events
         if isinstance(event, UserTurn) and not event.from_app and not sent_by_app(event.content)
     ]

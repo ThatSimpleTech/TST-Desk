@@ -45,6 +45,7 @@ from .store_recovery import keep_damaged
 if TYPE_CHECKING:
     # Type hints only.  A runtime import would cycle: tools/__init__ →
     # dispatch → policy (TD-802 wires the policy gate into dispatch).
+    from .held_asks import CallKey
     from .tools.registry import Tool
 
 log = get_logger("tstd.policy")
@@ -171,12 +172,16 @@ class ApprovalOutcome:
     deny-and-continue`` turn gives instead of asking (TD-5118): no person
     answered, so it binds that turn only and is never remembered as theirs.
     ``held``: refused for now, and asked at the end of the turn (TD-5593).
+    ``listed``: which answer of such a list allowed it. ``changed``: one did, but for
+    what the file was then.
     """
 
     approved: bool
     message: str = ""
     unattended: bool = False
     held: bool = False
+    listed: CallKey | None = None
+    changed: bool = False
 
 
 # ── Argument summaries ──────────────────────────────────────────────────
