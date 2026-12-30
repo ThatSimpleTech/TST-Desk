@@ -19649,3 +19649,15 @@ loop had no way to those steps at all. This story changes nothing that a person 
 - [x] The recorded jobs send the same requests as before, letter for letter
 
 **Size:** 3 · **Depends on:** TD-5459, TD-5466, TD-5580 · **Status:** In review
+
+### TD-5604 / TD-5596 — Helpers check their own work, research helpers compare once, and helper waits stay warm
+
+Helpers previously ran without a list, review rounds, or an outcome line, so a coding helper could return untested or broken work and a research helper was never asked to compare its findings against its task. A helper's own slow commands also let its prompt fall out of the provider's cache.
+
+- [x] `turn_owner.py` distinguishes `helper_changes` (coding/editing helpers), `helper_reads` (read-only research helpers), and `helper_check` (workflow checkers, `owns_request=False`); `has_list(session)` separates list-bearing helpers from read-only helpers
+- [x] Coding/editing helpers (`worker` and writing named workers) receive `task_list` (worded via `worded_for`), goal gate, step checks, review rounds, isolated `.tst/scratch/<parent>/before-<child>/` snapshots cleaned on exit, `WorkPoints` attributed to `parent.id`, `page_checks` when `browser_check` is bound, `refused_for_the_list` fallback to `app_goal`, `no_answer` preservation on review failure/empty/cap, and a summary ending with `Outcome: checked.` or `Outcome: not finished.` / `Outcome: not checked.` listing what is missing (fitted inside `SUMMARY_TOKEN_CAP`)
+- [x] Read-only research helpers (`research` and read-only named workers) get one comparison against their task at turn end with no `task_list`, no goal gate, and no looping; they keep their clean findings when `Goal: met` and report what is missing or unsettled otherwise
+- [x] The person sees nothing of a helper's internal list, step answers, review rounds, or `Goal:` lines in chat, cards, alerts, `parent.event_log`, `parent.task_list`, helper `done.summary`, or helper `done.steps` transcript (routed through `quiet_reply.sort_reply`)
+- [x] Helper tool waits (`dispatch_worker_child_tools`) keep the helper's prompt warm under `keep_prompt_warm` using `KeepWarm` with `worker_id` / `parent_call_id`, recording `source="keep"` off-turn on `parent.cost_tracker` (session cost, not turn cost, without disturbing `parent.cost_tracker.keep_warm` or `full_reads`, and honouring background `WorkerLimits`)
+
+**Size:** 5 · **Depends on:** TD-5604, TD-5596, TD-5607 · **Status:** In review
