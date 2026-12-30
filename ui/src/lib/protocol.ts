@@ -3801,7 +3801,8 @@ export type TurnOutcome = "checked" | "unchecked" | "needs_you";
  *  plan, an end that was not clear. A check and a step are named there once. None of it
  *  changes the outcome, and it may come with a turn that has none. `outcome` is `null` for
  *  a turn that was no job (a question answered), one that failed on an error or was
- *  stopped, plan mode, unattended steps, the grok engine and older daemons.
+ *  stopped, plan mode and older daemons; charter runs and Grok turns that change files send
+ *  outcomes and cards too (TD-5604).
  *
  *  `card` is the title and the sentence the person is shown for all of that (TD-5607),
  *  `null` when there is nothing to say.

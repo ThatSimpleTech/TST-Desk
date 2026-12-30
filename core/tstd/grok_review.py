@@ -33,6 +33,7 @@ from .goal_end import (
     read_goal,
     saved_files,
 )
+from .named_secrets import without_named_secrets
 from .result_files import result_files, said_in, told_before
 from .scratch import SCRATCH_PARTS
 from .todo_notes import _NOTHING_AGAIN, _WHAT_FIRST, MADE_UP, NOT_TWICE, NOTE_PREFIX
@@ -269,7 +270,8 @@ async def grok_changed_later(
     if len(later) > 1:
         return f"{len(later)} files were changed after the first version."
     if len(later) == 1:
-        return f"{file_name(later[0].path)} was {_HOW_LATER[later[0].how]} after the first version."
+        name = without_named_secrets(file_name(later[0].path))
+        return f"{name} was {_HOW_LATER[later[0].how]} after the first version."
     return None
 
 

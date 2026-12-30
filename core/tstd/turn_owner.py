@@ -1,9 +1,9 @@
 """Whose request a turn works on (TD-5604).
 
-A chat works on what its person asked for, and an unattended run works to its signed charter.
-Each has a goal, a list and review rounds of its own, and its end says how the job came out:
-the steps in :mod:`tstd.turn_rules`. A helper works on what its chat gave it, and those steps
-leave it alone until helpers own their request too.
+A chat works on what its person asked for, an unattended run works to its signed charter, a Grok
+chat runs review rounds and quiet replies without ``task_list``, and a writing or reading helper
+works on the task its parent gave it. Each has its own steps in :mod:`tstd.turn_rules` (or
+:mod:`tstd.grok_loop` for Grok); workflow checkers (``helper_check``) follow their chat.
 
 Other questions have another answer and are asked where they come up: whether somebody is there to
 answer (``ask_user``, ``exit_plan``, a job the agent proposes), whether the app may begin a turn by
@@ -34,7 +34,7 @@ TurnOwner = Literal[
 OWNS_REQUEST: Mapping[TurnOwner, bool] = MappingProxyType(
     {
         "chat": True,
-        # Its request is the person's too, but ``grok_loop`` has none of those steps.
+        # Its request is the person's too; ``grok_loop`` runs review rounds without ``task_list``.
         "grok": True,
         "charter_run": True,
         "helper_changes": True,

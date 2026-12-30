@@ -35,6 +35,7 @@ from .data_writes import write_off_loop
 from .goal_end import says_go_on
 from .job_checks import helpers_files
 from .logging import get_logger, redact_secrets
+from .named_secrets import without_named_secrets
 from .protocol import (
     ChangedFile,
     DaemonEvent,
@@ -227,7 +228,7 @@ async def changed_later(session: Session, left: Left) -> str | None:
     if len(files) > 1:
         return f"{len(files)} files were changed after the first version."
     for path, how in files.items():
-        return f"{file_name(path)} was {_HOW[how]} after the first version."
+        return f"{without_named_secrets(file_name(path))} was {_HOW[how]} after the first version."
     return None
 
 

@@ -5616,7 +5616,8 @@ class TurnFailure(BaseModel):
 #: plan with no step on the list, and `unclear`, when nothing clear was said about the
 #: goal, with what the reply named as not done in `text`, or with why no answer came in
 #: `reason` when a review of the finished list got none. A turn that was no job, a
-#: stopped one, plan mode, unattended steps and the grok engine send no outcome. A
+#: stopped one, plan mode and older daemons send no outcome; charter runs and Grok turns
+#: that change files send outcomes and cards too (TD-5604). A
 #: scheduled run whose model stops twice with items open ends this way instead of
 #: pausing. `card` (TD-5607) is what a person is shown of all this: one title (`state`),
 #: at most one plain sentence (`line`) and how many `more` things there are, `{state,
@@ -5660,7 +5661,8 @@ class TurnComplete(DaemonEvent):
     outcome, and it may come with a turn that has none. ``outcome`` is ``None``
     for a turn that
     was no job (a question answered), one that failed on an error or was
-    stopped, plan mode, unattended steps, the grok engine and older daemons.
+    stopped, plan mode and older daemons; charter runs and Grok turns that
+    change files send outcomes and cards too (TD-5604).
 
     ``card`` is the title and the sentence the person is shown for all of that
     (TD-5607), ``None`` when there is nothing to say.

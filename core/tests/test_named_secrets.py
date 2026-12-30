@@ -245,3 +245,39 @@ def test_keep_end_redacts_named_secret_when_cut_slices_its_name() -> None:
     clipped = keep_end(wholly_inside, 80)
     assert f"API_KEY={PASSWORD}" in clipped
     assert PASSWORD not in without_named_secrets(clipped)
+
+
+async def test_changed_later_redacts_named_secret_filenames(tmp_path: Path) -> None:
+    """W3B-1 / 5c seam: 'Good enough' TurnCard.line never leaks a named-secret filename."""
+    from tstd.grok_review import grok_changed_later
+    from tstd.protocol import ToolCall, ToolResult
+    from tstd.turn_result import Left, changed_later
+    from tstd.undo_store import Change
+
+    secret_file = f"password={PASSWORD}.txt"
+    session = Session(str(tmp_path))
+
+    class _FakePoints:
+        async def changed(self, _before: str | None, _after: str | None) -> list[Change]:
+            return [Change(path=secret_file, kind="file", how="changed", by="this")]
+
+    grok_line = await grok_changed_later(session, _FakePoints(), "p1", "p2")  # type: ignore[arg-type]
+    assert grok_line is not None and REDACTED in grok_line and PASSWORD not in grok_line
+
+    await session.event_log.add(
+        TodoLoop(session_id=session.id, kind="review_started", round=1, result=["a.txt"], seq=1)
+    )
+    await session.event_log.add(
+        ToolCall(
+            session_id=session.id,
+            tool_call_id="c1",
+            name="fs_write",
+            arguments={"path": str(tmp_path / secret_file)},
+            seq=1,
+        )
+    )
+    await session.event_log.add(
+        ToolResult(session_id=session.id, tool_call_id="c1", status="success", output="ok", seq=1)
+    )
+    native_line = await changed_later(session, Left())
+    assert native_line is not None and REDACTED in native_line and PASSWORD not in native_line

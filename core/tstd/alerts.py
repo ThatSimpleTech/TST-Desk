@@ -120,12 +120,14 @@ def _ending_kind(event: TurnComplete | AutonomySummary) -> AlertKind | None:
 
 
 def goes_on_unattended(event: DaemonEvent, *, charter: bool) -> bool:
-    """Whether *event* ends only a round of an unattended run, which goes on by itself.
+    """Whether *event* is only progress of an unattended run, which goes on by itself.
 
-    Each round ends a turn, so a run of forty rounds rang forty times. The run
-    tells its own end. A round that failed is news.
+    Each round ends a turn and may start a review, so a run of forty rounds would ring
+    repeatedly. The run tells its own end. A round that failed is news.
     """
-    return charter and isinstance(event, TurnComplete) and not event.failed
+    return charter and (
+        (isinstance(event, TurnComplete) and not event.failed) or isinstance(event, TodoLoop)
+    )
 
 
 def _approval(event: ApprovalRequest) -> AlertText:

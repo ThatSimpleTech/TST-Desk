@@ -658,6 +658,10 @@ async def test_a_deleted_chat_takes_its_alerts_along(desk: Desk) -> None:
 
 async def test_ten_rounds_with_one_failure_ring_twice(desk: Desk) -> None:
     line = await desk.dial()
+    first = TodoLoop(
+        session_id=desk.chat.id, kind="review_started", round=1, result=["out.txt"], seq=1
+    )
+    await desk.says(first, charter=True)
     for number in range(10):
         failed = {"failed": True, "error_code": "model_error"} if number == 4 else {}
         await desk.says(desk.ended(**failed), charter=True)

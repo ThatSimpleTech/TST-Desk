@@ -25,6 +25,7 @@ from tstd.protocol import (
     QuestionOption,
     QuestionRequest,
     SessionState,
+    TodoLoop,
     TurnCard,
     TurnComplete,
     TurnNeed,
@@ -196,7 +197,10 @@ def test_a_long_question_is_cut_as_on_the_banner() -> None:
 
 
 def test_a_round_of_an_unattended_run_is_no_news_but_a_failed_one_is() -> None:
+    review = TodoLoop(session_id="s1", kind="review_started", round=1, result=["out.txt"], seq=1)
     assert goes_on_unattended(_turn(), charter=True)
+    assert goes_on_unattended(review, charter=True)
     assert not goes_on_unattended(_turn(), charter=False)
+    assert not goes_on_unattended(review, charter=False)
     assert not goes_on_unattended(_turn(failed=True, error_code="x"), charter=True)
     assert not goes_on_unattended(_summary(DOD_MET), charter=True)
