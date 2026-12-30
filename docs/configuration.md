@@ -750,7 +750,7 @@ Resume, and a job the agent proposes. The start is not held back.
 | `slack` | mapping | see below | Slack incoming webhook. Default channel. |
 | `ntfy` | mapping | see below | ntfy topic POST. |
 | `discord` | mapping | see below | Discord incoming webhook. |
-| `telegram` | mapping | see below | Telegram Bot API `sendMessage`. |
+| `telegram` | mapping | see below | Messages of a Telegram bot, with Approve, Deny and Open under one that asks. |
 | `email` | mapping | see below | Report for a scheduled job (TD-3820), and alerts to your own mailbox (TD-5507). |
 
 A scheduled job that delivers its report to Slack or ntfy sends that channel one message about how it ended, the
@@ -787,6 +787,37 @@ Same keys as Slack. Store the webhook URL in the keychain as
 Same keys as Slack. Store `https://<host>/bot<token>/sendMessage?chat_id=<id>`
 in the keychain as `tst-telegram-bot`. `chat_id` is a query parameter on
 that secret URL, not a yaml field. Set `host` to that URL's hostname.
+
+An alert that asks for something has buttons (TD-5599): Approve and Deny for a
+command or another call, and Open under every one. They are there for people
+without TST Desk's own phone app, on an iPhone for example.
+
+- **Whoever holds that Telegram account can answer.** Telegram asks for no
+  fingerprint and no code before a press counts, and every device that is
+  signed in to the account shows the buttons. Only presses from the saved chat
+  count, and only from its own account.
+- Approve stands only under a message that shows all that the call does, as on
+  the paired phone. A long command, one with a password in it, or a change to a
+  file has Deny and Open. A question or a plan has Open alone, and is answered
+  in TST Desk.
+- Open sends the whole command, question or plan into the chat, without its
+  passwords and keys, up to what one message holds. What a file is to hold
+  isn't sent.
+- A question loses its buttons as soon as it is answered, wherever that was, and
+  the message says how it ended. A press that comes late does nothing, and the
+  message says that too.
+- The buttons need a private chat with the bot. In a group or a channel the
+  alert is a plain message, as before.
+- TST Desk asks Telegram for presses only while a message with buttons is open.
+  It then takes everything that is sent to that bot, so give TST Desk a bot of
+  its own. If another program receives the bot's messages through a webhook,
+  alerts have no buttons. Two computers can share one bot: each takes the
+  answers to its own questions.
+- Messages go through Telegram's servers. On Android, Telegram's own alerts come
+  through Google. TST Desk's phone app doesn't use it.
+- The audit log names such an answer `telegram`. If the computer's policy
+  switches remote attach off (`remote.bind: ""`), nothing can be answered from
+  Telegram and the alerts have no buttons.
 
 #### `notify.email`
 
@@ -2892,7 +2923,8 @@ it or the background worker asking was stopped at it, `timed_out` after `approva
 (`window`, `os_notification` for the OS notification's Approve or Deny, `cli`
 for `tst run`, `tst attach` or any other client on this computer, `phone`,
 `paired_computer` (each as its paired-device record says, never as the client
-claims), `remote_token` for the legacy remote token, `tst_desk` when no person
+claims), `remote_token` for the legacy remote token, `telegram` for a button
+under an alert in your Telegram chat (TD-5599), `tst_desk` when no person
 decided, as on a timeout or a worker stopped by `delegate_stop` or its turn's
 end; the window's Stop on a worker is that window), the device's name (a phone's or another
 computer's as it was paired; its id if the pairing is gone), a deny reason, and

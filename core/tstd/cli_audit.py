@@ -57,7 +57,8 @@ def add_audit_commands(sub: Any, add_data_dir: Callable[[argparse.ArgumentParser
     export_p.add_argument(
         "--approver",
         help="only approvals (and the calls they decided) by this device kind or name"
-        " (window, os_notification, cli, phone, paired_computer, or part of a device name)",
+        " (window, os_notification, cli, phone, paired_computer, telegram, or part of a"
+        " device name)",
     )
     export_p.add_argument(
         "--allowed-by", help="only calls the shell allow list let run, by an entry with this text"

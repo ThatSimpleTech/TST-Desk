@@ -84,7 +84,7 @@ class AuditRow(BaseModel):
     #: own: approved, denied, always_allowed, skip_all, stopped, timed_out.
     approval_outcome: str | None = None
     #: The approver's device kind: window, os_notification, cli, phone,
-    #: paired_computer, remote_token, tst_desk.
+    #: paired_computer, remote_token, tst_desk, telegram.
     approver_kind: str | None = None
     #: The device's display name or id, where the kind does not say it all.
     approver: str | None = None

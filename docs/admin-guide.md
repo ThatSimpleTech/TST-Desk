@@ -145,6 +145,7 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | `engine/<version>/` | Only on Windows: the copy of the daemon that runs. |
 | `remote-token`, `remote-attach.yaml`, `remote-devices.yaml`, `device-trust.yaml`, `phone-permissions.yaml`, `computers.yaml`, `machine-id` | Remote attach, paired phones and paired computers. |
 | `scheduler/jobs.json` | Scheduled jobs. |
+| `telegram-alerts.json` | Only with Telegram on: which messages in the chat still have buttons, with their text, and which presses were read. No token and no address. |
 | `logs/` | `tstd.log`, `tstd.stderr.log`, `host.log` (§8). |
 | `exports/` | Audit and usage exports, and support bundles. |
 | `updates/` | The updater's download area (one `stage-<process id>/` per open window) and its install log (`apply.log`). |

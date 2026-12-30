@@ -63,7 +63,7 @@ def test_a_v10_log_with_chained_rows_still_verifies_after_v11(tmp_path: Path) ->
     _v10_log(db)
     store = AuditStore(db)
     try:
-        assert store.schema_version == len(MIGRATIONS) == 12
+        assert store.schema_version == len(MIGRATIONS) == 13
         assert kept_files(db) == []  # not set aside: v11 is this build's structure
         report = store.verify_chain()
         assert report.ok and report.first_bad is None, report

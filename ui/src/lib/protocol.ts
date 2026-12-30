@@ -6169,7 +6169,7 @@ export interface AuditRow {
    *  denied, always_allowed, skip_all, stopped, timed_out. */
   approval_outcome: string | null;
   /** The approver's device kind: window, os_notification, cli, phone, paired_computer,
-   *  remote_token, tst_desk. */
+   *  remote_token, tst_desk, telegram. */
   approver_kind: string | null;
   /** The device's display name or id, where the kind does not say it all. */
   approver: string | null;

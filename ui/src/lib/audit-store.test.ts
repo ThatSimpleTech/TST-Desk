@@ -263,6 +263,7 @@ describe("audit approvals (TD-5421)", () => {
 			"Timed out · TST Desk",
 		);
 		expect(approverText(row(1, { approver_kind: "os_notification" }))).toBe("OS notification");
+		expect(approvalText(row(1, { approval_outcome: "denied", approver_kind: "telegram" }))).toBe("Denied · Telegram");
 		expect(approvalText(row(1))).toBe("");
 	});
 

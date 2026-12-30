@@ -19649,3 +19649,31 @@ loop had no way to those steps at all. This story changes nothing that a person 
 - [x] The recorded jobs send the same requests as before, letter for letter
 
 **Size:** 3 · **Depends on:** TD-5459, TD-5466, TD-5580 · **Status:** In review
+
+### TD-5599 — Approve, Deny and Open under an alert in Telegram
+
+On a phone without TST Desk's own app, such as an iPhone, a Telegram alert only told that the agent waited and could not
+answer it. Telegram alerts that ask now carry buttons, under the same safety rules as the phone's own alerts.
+
+- [x] An approval alert in a private Telegram chat carries Approve, Deny and Open; a long command, one with a secret or a
+      file change carries Deny and Open; a dangerous command, a question or a plan carries Open alone. Same rule as the
+      paired phone (`alerts.alert_for`)
+- [x] Open sends the whole command, question or plan into the chat, with secrets taken out before any cut and without file
+      contents
+- [x] TST Desk fetches presses (`getUpdates`) only while a message with buttons is open, and only presses from the saved
+      private chat and its own user count. A group, a channel, a bot with a webhook, or a computer whose managed policy
+      switches remote attach off gets plain text alerts with no buttons
+- [x] An answer belongs to the exact call it was shown for, by the app's alert id; the buttons leave as soon as the
+      question is answered anywhere, and the message says how it ended
+- [x] A press that comes late — after an answer, a restart, a lost connection or the computer's sleep — does nothing and
+      says so in the message. Double presses count once. Two engines can share one bot
+- [x] Open messages survive a restart in `telegram-alerts.json`: a question that goes on keeps its message, and one that
+      doesn't loses its buttons. The bot token stands in no log, error, audit row or state file
+- [x] The audit log names such an answer `telegram` (schema v13)
+- [x] Settings note states that on Android Telegram's own alerts come through Google while TST Desk's phone app doesn't;
+      the configuration guide states that whoever holds that Telegram account can answer with no fingerprint
+- [x] Stand-in server tests cover lost connections, sleep, double presses, old presses after restart, two engines on one
+      bot, stranger chats, webhooks, policy locks and token redaction; whole job `answered-in-telegram`
+- [ ] Real-phone Telegram check (five-step checklist in the build report)
+
+**Size:** 5 · **Depends on:** TD-4707, TD-5587, TD-5599 (engine), TD-5612 · **Status:** In review

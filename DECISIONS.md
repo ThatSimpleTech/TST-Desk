@@ -26423,9 +26423,6 @@ appended a commit's message to the start file of a shell, and the next shell ran
 - **3d + held-words / walk seed (`core/tstd/e2e_ui.py`, `core/wholejobs/jobs/schedule_cut.py`):** marked `_seed_held_session`'s queued rows `"held": True` (matching `3d`'s `waited_between_turns` rule so un-held rows after a normal turn auto-resume), and updated `cut-night-job-asks-once` to expect the `held-words` Round 4a waiting note (`WAITING` / `Needed: 1`) instead of `"Review round 1"` while a call waits for morning approval.
 - **3e + held-words + small window (`core/tstd/tools/shell_offer.py`, `core/tstd/tools/delegate.py`, `core/tests/test_worktree_daemon.py`):** `shell_offered` omits `ask_ahead` whenever `not session.asks_at_end` (matching `outside`), and delegate helpers inherit `parent.permissions`; this keeps 8,000-token small-window first requests under the 90%/94% room budget without loosening any threshold, while `dispatch.py` still handles explicit `ask_ahead` calls with `ASKS_AT_ONCE`. Updated `test_worktree_daemon.py`'s mid-open removal race hook from `shutil.copy2` to `worktree_config._copy_over` after `3e` migrated config copies onto `held_folder.put`.
 
-- A call of the browser, the computer or a service with arguments has "Open" and not "Approve" on an alert, since the
-  plain words no longer show what it would do.
-
 ## 2026-12-29 — TD-5604: whose request a turn works on (Class B)
 
 - Seven places asked "an unattended run, or a helper?" to know one thing: whether the turn has a goal, a list, review
@@ -26444,3 +26441,26 @@ appended a commit's message to the start file of a shell, and the next shell ran
   loop that does nothing, and any step that forgot to ask would change it.
 - A test names the functions that look at both marks themselves, with what they want to know. A new one has to be named
   there or ask `owns_request`.
+
+## 2026-12-30 — TD-5599: Approve, Deny and Open in Telegram (Class B)
+
+- Telegram buttons are offered to everybody who enabled `notify.telegram` with a private chat (numeric `chat_id`), not
+  gated to iOS — TST Desk cannot tell which phone reads the Telegram account. The settings help states plainly that on
+  Android Telegram's own alerts pass through Google while TST Desk's phone app does not, and the guide warns that whoever
+  holds that Telegram account can answer with no fingerprint.
+- Buttons carry `verb:tag:alert_id`, where `tag` is this data directory's own random mark (kept in `telegram-alerts.json`)
+  and `alert_id` hashes the chat, the call, the title and the shown text (`phone_alerts._id_of`). A press therefore binds
+  to the exact call and text shown, and two engines sharing one bot leave each other's presses unconfirmed for up to 15 s
+  (with a 5 s pause before polling again) so the other computer can claim its own.
+- Because Telegram's `callback_query` carries no timestamp for when a button was pressed, any press fetched when the
+  engine has not heard from Telegram within 10 s (after a restart, a lost connection, or the computer's sleep) is treated
+  as late: it does nothing and appends a note asking to press again if the question is still open. Other option: accept
+  queued presses on reconnect. A stale tap from hours earlier would then approve a command nobody remembers.
+- Long-polling (`getUpdates`, 30 s hold) runs only while at least one Telegram message still has buttons, plus one short
+  check after the last message loses them. A bot with a webhook receives plain-text alerts instead of removing the user's
+  webhook; if a webhook is set later, the first 409 conflict removes the buttons and tells the user to answer in TST Desk.
+- `PhoneAlerts` forwards only question alerts (`tool_call_id is not None`) and their ends to `Elsewhere`
+  (`TelegramAlerts`), isolated so a Telegram failure never affects paired phones or chats. Non-question alerts stay on
+  `notify.telegram.send`.
+- Audit schema v13 recreates the `approvals` table to add `'telegram'` to the `approver_kind` CHECK constraint while
+  copying all existing rows in id order so the hash chain stays intact.

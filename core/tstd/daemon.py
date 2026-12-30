@@ -349,7 +349,7 @@ from .older_history import history_part, offered
 from .ollama import OllamaServer, Settled, settle_window, tier_changes
 from .own_files import leave_out_old_log
 from .peer_policy import PeerView, outbound_event, service_hosts
-from .phone_alerts import PhoneAlerts
+from .phone_alerts import NOBODY_WAITS, PhoneAlerts
 from .phone_never import never_refusal
 from .phone_permissions import (
     APPROVAL_SWITCHES,
@@ -874,6 +874,7 @@ from .store_recovery import (
 )
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 from .task_list import keep_task_list_visible, log_task_list, restore_task_list
+from .telegram_alerts import ASKS, TelegramAlerts
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
 from .turn_attachments import turn_attachments
@@ -2030,11 +2031,19 @@ class Daemon:
             on_handshake=self._on_handshake,
         )
         self.ws_server.outlive = outlive
+        self.telegram_alerts = TelegramAlerts(
+            lambda: self.config,
+            self.data_dir,
+            self._answer_in_telegram,
+            self._chat_name,
+            self._restore_done,
+        )
         self.phone_alerts = PhoneAlerts(
             self.ws_server.deliver,
             self.remote_devices.begins_alerts,
             self._chat_name,
             looked=self._restore_done,
+            elsewhere=self.telegram_alerts,
         )
         # TD-5015: paired computers. Only the bridge's links dial, only to
         # paired Tailscale hosts (dial_policy is the tests' seam).
@@ -4474,6 +4483,7 @@ class Daemon:
             # every chat is revived (the audit of 0.5.8).
             self.start_heartbeat.advance("listening")
         self._restore_started = True
+        self.telegram_alerts.start()
         self._tasks.append(asyncio.create_task(self._restore_in_background(), name="revive"))
         if sys.platform == "darwin":
             from .cu_host import start_cu_socket
@@ -4692,6 +4702,7 @@ class Daemon:
             if not task.done():
                 task.cancel()
         await phases.run("stay_awake", self.awake.close())
+        await phases.run("telegram_alerts", self.telegram_alerts.close())
         if self._streaming_tasks:
             await phases.run(
                 "streaming",
@@ -5736,7 +5747,9 @@ class Daemon:
             task = schedule_discord_notify(self.config, event)
             if task is not None:
                 self._tasks.append(task)
-            task = schedule_telegram_notify(self.config, event)
+            # A question goes there with its buttons (TD-5599).
+            asks = live is not None and isinstance(event, ASKS)
+            task = schedule_telegram_notify(self.config, event) if not asks else None
             if task is not None:
                 self._tasks.append(task)
         waiting = self.session_registry.get(session_id) if isinstance(session_id, str) else None
@@ -6013,24 +6026,45 @@ class Daemon:
             reply = await self._share_the_setup(reply)
         return _name_form(reply, msg.type) if msg.type in _FORMS else reply
 
-    async def _answer_when_asked(
-        self, session: Session, msg: _CardAnswer, by: Approver, connection: Any
-    ) -> None:
+    async def _answer_in_telegram(
+        self, session_id: str, tool_call_id: str, approved: bool
+    ) -> str | None:
+        """Approve or Deny under an alert in Telegram (TD-5599). None: it counts. Else why not."""
+        msg = (Approve if approved else Deny)(session_id=session_id, tool_call_id=tool_call_id)
+        by = Approver("telegram")
+        found = self.session_registry.get(session_id)
+        if found is not None and found.asks_again(tool_call_id):
+            reply = await self._take_when_asked(found, msg, by)
+        else:
+            reply = await self._dispatch_parsed(msg, None, by=by)
+        if reply is None:
+            return None
+        why = str(json.loads(reply)["message"])
+        # What names the call is meant for a program.
+        return NOBODY_WAITS if repr(tool_call_id) in why else why
+
+    async def _take_when_asked(
+        self, session: Session, msg: _CardAnswer, by: Approver
+    ) -> str | None:
         """The person answered a card from before a restart, and the turn has yet to open it
         again (TD-5587): the answer counts as soon as it is there."""
         assert session.turn_place is not None
         await session.turn_place.asked_again(msg.tool_call_id)
         if isinstance(msg, _Allows) and session.card_shows_anew(msg.tool_call_id):
             # The yes was for what the old card showed (TD-5593).
-            reply: str | None = build_error(
+            return build_error(
                 "no_pending_approval",
                 "What this call would do has changed since. Look at its new card.",
                 session_id=msg.session_id,
                 tool_call_id=msg.tool_call_id,
             )
-        else:
-            # Whoever sent it was let through already, and may have closed the window since.
-            reply = await self._dispatch_parsed(msg, None, by=by)
+        # Whoever sent it was let through already, and may have closed the window since.
+        return await self._dispatch_parsed(msg, None, by=by)
+
+    async def _answer_when_asked(
+        self, session: Session, msg: _CardAnswer, by: Approver, connection: Any
+    ) -> None:
+        reply = await self._take_when_asked(session, msg, by)
         if reply is not None and connection is not None:
             with contextlib.suppress(websockets.exceptions.ConnectionClosed):
                 await connection.send(

@@ -208,7 +208,8 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "NotifyConfig.ntfy": "ntfy topic. Sent without Google, so an alert can come up to 15 "
     "minutes later in the ntfy app from Google's store.",
     "NotifyConfig.discord": "Discord incoming webhook.",
-    "NotifyConfig.telegram": "Telegram bot message.",
+    "NotifyConfig.telegram": "Telegram bot message, with Approve, Deny and Open. On Android, "
+    "Telegram's own alerts come through Google. TST Desk's phone app doesn't use it.",
     "NotifyConfig.email": "Email for scheduled job reports.",
     "SlackNotifyConfig.enabled": _ON_OFF_CHANNEL,
     "SlackNotifyConfig.host": _HOST_CHANNEL,
