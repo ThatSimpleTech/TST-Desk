@@ -117,10 +117,23 @@ describe("noticeFor", () => {
 		expect(asks({ path: "a.md" }, "Read a.md")).toEqual(["Approve", "Deny"]);
 	});
 
-	it("offers Open where the words say what a tool does, not with what (TD-5612)", () => {
+	it("offers Approve below a tool's arguments, and Open where they can't all stand there (TD-5612)", () => {
 		expect(asks({ id: 7, labels: ["a", "b"] }, 'Call tag({"id":7,"labels":["a","b"]})')).toEqual(["Open", "Deny"]);
-		expect(asks({ to: "x", text: "" }, 'Call note({"text":"","to":"x"})')).toEqual(["Open", "Deny"]);
+		expect(asks({ to: "x", text: "" }, 'Call note({"text":"","to":"x"})')).toEqual(["Approve", "Deny"]);
 		expect(asks({}, "Call browser_screenshot({})")).toEqual(["Approve", "Deny"]);
+	});
+
+	it("shows no password that only its name gives away, in no notice (TD-5612)", () => {
+		const secret = "deploy --password madeuphorse with API_KEY=madeuphorse";
+		const ask = { ...approval(), type: "question_request", questions: [{ question: secret, options: [] }] };
+		const plan = { ...approval(), type: "plan_review", plan: secret };
+		const ended = { ...turn(), card: { state: "needs_you", line: secret, more: 0 } };
+		const call = { ...approval(), arguments: { command: secret }, summary: `Run \`${secret}\`` };
+		const before = runStamps([jobRow({ id: "j" })]);
+		const ran = scheduledNotices(before, [jobRow({ id: "j", last_run: "2026-08-21T18:00:00+00:00", last_status: "ok", last_summary: secret })]);
+		for (const notice of [...[ask, plan, ended, call].map((event) => noticeFor(event as unknown as DaemonEventUnion)), ...ran]) {
+			expect(notice?.body).toContain("deploy --password [REDACTED] with API_KEY=[REDACTED]");
+		}
 	});
 
 	it("offers Open for a file that is emptied, and for a text that only happens to be in the path (TD-5605)", () => {

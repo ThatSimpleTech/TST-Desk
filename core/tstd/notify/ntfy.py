@@ -15,6 +15,7 @@ from ..alert_text import message_for
 from ..keychain import KeychainError, get_ntfy_topic_url
 from ..late import httpx
 from ..logging import get_logger
+from ..named_secrets import without_named_secrets
 from ..net import direct_transport
 from ..protocol import DaemonEvent
 
@@ -78,7 +79,8 @@ async def send(
         async with httpx.AsyncClient(
             timeout=timeout, transport=transport or direct_transport(dest)
         ) as client:
-            response = await client.post(dest, content=message, headers=_HEADERS)
+            text = without_named_secrets(message)
+            response = await client.post(dest, content=text, headers=_HEADERS)
             response.raise_for_status()
     except httpx.HTTPError:
         # httpx error text often includes the request URL — do not log it.

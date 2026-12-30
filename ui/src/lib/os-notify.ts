@@ -5,8 +5,9 @@
 // does not know about Tauri.
 
 import { machineOf } from "./bridged-id";
-import { callWords } from "./call-words";
+import { callWords, WHOLE_CHARS, withArguments } from "./call-words";
 import { namedTurnFailureCopy } from "./error-copy";
+import { withoutNamedSecrets } from "./named-secrets";
 import type { DaemonEventUnion, JobEntry } from "./protocol";
 import { redact, REDACTED } from "./redact";
 import { hasHidden } from "./reveal";
@@ -44,17 +45,24 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		// The daemon redacts at event-log insertion; this is the same belt
 		// the diagnostics report gets — a notification banner is a human-
 		// facing surface too (TD-4801).
-		const said = redact(event.summary);
+		const said = clean(event.summary);
 		const summary = callWords(said);
 		// What the card warns of stands here too: Approve is below it (TD-5605).
 		const sandbox = event.sandbox && event.sandbox.level !== "full" ? event.sandbox.line : "";
 		const body = [summary, sandbox].filter((text) => text !== "").join(". ");
-		// What a tool does in plain words says nothing of its arguments.
-		const plain = summary !== said && Object.keys(event.arguments ?? {}).length > 0;
-		const whole = !plain && body.length <= _WHOLE_CHARS && !event.diff && standsWhole(event.arguments, summary);
+		let all: string | null = body;
+		if (summary === said) {
+			if (body.length > WHOLE_CHARS || event.diff || !standsWhole(event.arguments, summary)) all = null;
+		} else {
+			// What a tool does in plain words says nothing of its arguments, nor of the site for
+			// which the yes counts too.
+			const onASite = event.reason.startsWith(_ON_A_SITE);
+			all = event.diff || sandbox || onASite ? null : withArguments(said, event.arguments ?? {});
+		}
+		const whole = all !== null;
 		return {
 			title: onWhere("Approval needed", event.session_id, nameOf),
-			body: body || `The agent wants to run ${event.tool_name}`,
+			body: (all ?? body) || `The agent wants to run ${event.tool_name}`,
 			kind: "approval",
 			sessionId: event.session_id,
 			toolCallId: event.tool_call_id,
@@ -121,15 +129,21 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 	return null;
 }
 
-/** What a system's banner shows without being opened: about two lines. */
-const _WHOLE_CHARS = 100;
+/** How the reason begins of a call on a site where the person is signed in. */
+const _ON_A_SITE = "The model wants to act on ";
+
+/** *text* as a notice may show it: a banner is read by whoever sees the screen, so a password
+ *  goes also when only its name says what it is. */
+function clean(text: string): string {
+	return withoutNamedSecrets(redact(text));
+}
 
 /** Whether *line* shows all that the call does: one short line with every text of
  *  the call in it, none of it hidden. A text counts only at a place of its own: "a"
  *  is in every path, and an empty text in every line, so a file that was to be
  *  emptied read as shown (TD-5605). */
 function standsWhole(args: unknown, line: string): boolean {
-	if (line === "" || line.length > _WHOLE_CHARS || /[\r\n]/.test(line)) return false;
+	if (line === "" || line.length > WHOLE_CHARS || /[\r\n]/.test(line)) return false;
 	if (line.includes(REDACTED) || hasHidden(line)) return false;
 	const texts = Object.values(args ?? {})
 		.filter((value) => value !== null && value !== false && typeof value !== "number")
@@ -161,7 +175,7 @@ function placeOf(text: string, line: string): number {
  *  cancelled) stays the code itself, redacted. */
 function failedTurnBody(code: string | null): string {
 	if (code === null) return "The turn did not finish";
-	return namedTurnFailureCopy(code)?.title ?? redact(code);
+	return namedTurnFailureCopy(code)?.title ?? clean(code);
 }
 
 /** A banner is a glance, not a transcript. The daemon caps a run summary
@@ -169,9 +183,9 @@ function failedTurnBody(code: string | null): string {
 const _BANNER_CHARS = 200;
 
 function banner(text: string): string {
-	const clean = redact(text).trim();
-	if (clean.length <= _BANNER_CHARS) return clean;
-	return `${clean.slice(0, _BANNER_CHARS - 1).trimEnd()}…`;
+	const said = clean(text).trim();
+	if (said.length <= _BANNER_CHARS) return said;
+	return `${said.slice(0, _BANNER_CHARS - 1).trimEnd()}…`;
 }
 
 /** Receipt identity. A parked approval settles without moving `last_run`,

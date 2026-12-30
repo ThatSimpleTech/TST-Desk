@@ -152,8 +152,11 @@ private fun JSONObject.text(name: String): String = if (isNull(name)) "" else op
 
 enum class AlertButton(val label: String) { APPROVE("Approve"), DENY("Deny"), OPEN("Open") }
 
-/** A notice shows this much, on one line of its own text. The engine and the window hold to the same. */
+/** A notice shows this much. The engine and the window hold to the same. */
 const val WHOLE_CHARS = 100
+
+/** Below what a call does stands each of its arguments on a line of its own (TD-5612). A command has one line. */
+private val ARGUMENT = Regex("[^:]+: .+")
 
 /**
  * The buttons under an alert. The computer says what may be answered here: a
@@ -162,7 +165,7 @@ const val WHOLE_CHARS = 100
  */
 fun alertButtons(alert: Alert, fits: Boolean): List<AlertButton> {
     if (!alert.waits || !(alert.canApprove || alert.canDeny)) return emptyList()
-    val whole = alert.text.length in 1..WHOLE_CHARS && alert.text.none { it == '\n' || it == '\r' }
+    val whole = alert.text.length in 1..WHOLE_CHARS && '\r' !in alert.text && alert.text.split('\n').drop(1).all(ARGUMENT::matches)
     return listOfNotNull(
         AlertButton.APPROVE.takeIf { alert.canApprove && whole && fits },
         AlertButton.DENY.takeIf { alert.canDeny },

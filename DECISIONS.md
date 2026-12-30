@@ -25872,5 +25872,16 @@ Left as it was:
   call that doesn't tick off the last step are no answer. In 87 recorded jobs that ended as done, none would be asked.
 - A turn that a second message joined keeps the open steps of its own job for the card. A question in a turn of its
   own, asked later over the same open steps, has none, as before.
-- A call of the browser, the computer or a service with arguments has "Open" and not "Approve" on an alert, since the
-  plain words no longer show what it would do.
+- An alert for a call of the browser, the computer or a service has Approve when each argument fits below the plain words
+  on a line of its own: at most four lines and 100 characters in all, as a banner shows them without being opened. It has
+  Open when one is longer, nested, has no value, was taken out or says nothing to a person (`ref`, a place on the
+  screen, an id), for text that the agent types, for a tool that has no words here, and on a site where the person is
+  signed in: the yes counts for that site, and only the approval card names it. The messages to ntfy, Slack, Discord,
+  Telegram and mail have no buttons and keep the plain words alone.
+- A password that only its name gives away is taken out by a step of its own (`core/tstd/named_secrets.py`), and not by
+  `redact_secrets`: the agent reads through that one, and a manual with "password: ..." must reach it whole. The step
+  stands where a text leaves the chat: in each channel's `send`, in the phone's alerts, the window's notices and the
+  card. "password: x" as a sentence has it stays there too. Any name with one of the words counts, so `sort --key 2` shows
+  `[REDACTED]` as well. Other option: only names that end with one. Then `SECRET_KEY_BASE=...` would leave.
+- What only says how far the work is goes whichever question of the app a reply answers. After a message of the person's it
+  stays until the agent has replied: they may have asked for just that.

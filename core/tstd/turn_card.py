@@ -21,6 +21,7 @@ from .card_words import one_sentence
 from .clip_text import one_line
 from .goal_end import NEVER_MADE, NO_ANSWER
 from .late import late_re as re
+from .named_secrets import without_named_secrets
 from .protocol import (
     CardState,
     DaemonEvent,
@@ -92,7 +93,8 @@ def _held_questions(ask: HeldAsk) -> list[str]:
         asked := [said for one in ask.questions if (said := one_sentence(one.question))]
     ):
         return asked
-    do = one_line(call_words(ask.summary).replace("`", ""), _MAY_IT_CHARS)
+    words = without_named_secrets(call_words(ask.summary))
+    do = one_line(words.replace("`", ""), _MAY_IT_CHARS)
     return [MAY_IT.format(do=do[:1].lower() + do[1:])]
 
 
