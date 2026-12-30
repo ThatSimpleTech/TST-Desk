@@ -76,6 +76,13 @@ _projects: set[Path] = set()
 _shared: set[Path] = set()
 _LIST = ".projects.json"
 
+_MET = re.compile(r"Read-only file system|Device or resource busy")
+_NOTE = (
+    "git on this computer can change this project and the repositories it pushes to, nothing "
+    "else, and keeps its settings and hooks for git config, git remote and git push -u. For a "
+    "file elsewhere let git print it and use > or tee"
+)
+
 
 def load(box: Path) -> None:
     """The projects that had a space on this computer; *box* is where spaces keep things."""
@@ -116,6 +123,12 @@ def has_walls(folder: str | Path) -> bool:
         return True
     top = above(real)
     return top is not None and common_folder(top) in _shared
+
+
+def note(command: str, workspace: str, said: str) -> str:
+    """What the agent is told when git met the walls in *command*, which *said* that."""
+    met = _MET.search(said) and re.search(r"\bgit\b", command) and has_walls(workspace)
+    return _NOTE if met else ""
 
 
 # ── The walls ───────────────────────────────────────────────────────────────

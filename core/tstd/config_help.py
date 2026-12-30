@@ -50,7 +50,7 @@ SECTION_TITLES: dict[str, str] = {
     "prompt_caching": "Prompt caching",
     "keep_prompt_warm": "Keeping the prompt while a turn waits",
     "shell": "Shell",
-    "sandbox": "Shell sandbox",
+    "sandbox": "Commands in a closed-off space",
     "provider_retry": "Provider retries",
     "scheduler": "Scheduler",
     "worktree": "Worktrees",
@@ -157,21 +157,23 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "forget the chat and read it again at the full price. Only models it was measured with, "
     "by the host they are on. Empty: never.",
     "ModelConfig.shell": "The read-only shell list: commands that run without asking.",
-    "ModelConfig.sandbox": "The shell sandbox for every workspace on this computer (Linux).",
+    "ModelConfig.sandbox": "Commands in a closed-off space, for every workspace on this "
+    "computer (Linux).",
     "SandboxDefaults.default": (
-        "off: only a workspace that turns it on is sandboxed. on: every shell command is. "
-        "require: the same, and a partial sandbox refuses instead of asking."
+        "off: only in a workspace that turns it on do commands run in it. on: every shell "
+        "command does. require: the same, and one that only partly holds refuses instead of "
+        "asking."
     ),
     "SandboxDefaults.on_partial": (
-        "Where the sandbox only partly holds: ask before each command, or refuse it."
+        "Where the closed-off space only partly holds: ask before each command, or refuse it."
     ),
     "SandboxDefaults.auto_allow": (
-        "Inside a full sandbox, a command that would ask runs without asking."
+        "In a closed-off space that holds in full, a command that would ask runs without asking."
     ),
-    "SandboxDefaults.hidden_paths": "More paths no sandboxed command may read.",
+    "SandboxDefaults.hidden_paths": "More paths that no command in the closed-off space may read.",
     "SandboxDefaults.network": (
-        "deny: no network in the sandbox. allowlist: only a workspace's boundary.network "
-        "hosts, through the sandbox proxy."
+        "deny: no network in the closed-off space. allowlist: only its websites and a "
+        "workspace's boundary.network hosts, through a proxy."
     ),
     "ModelConfig.provider_retry": "How long to keep retrying a provider failure that can be "
     "retried (429, 5xx, a dropped connection).",

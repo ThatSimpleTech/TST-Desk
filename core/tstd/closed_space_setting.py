@@ -45,7 +45,7 @@ _KEYS: tuple[tuple[str, str | bool], ...] = (
     ("default", "on"),
 )
 #: What the reasons advise a person who has it on already.
-_ADVICE = re.compile(r"[,;]? (?:or )?turn the sandbox off.*")
+_ADVICE = re.compile(r"[,;]? (?:or )?turn (?:it|the closed-off space) off.*")
 
 
 def is_on(config: ModelConfig) -> bool:

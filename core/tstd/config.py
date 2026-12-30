@@ -2902,8 +2902,8 @@ def _close_section(config: ModelConfig, section: str) -> str:
         config.sandbox.network = "deny"
         config.sandbox._locked = True
         return (
-            "the shell sandbox is required, with no network, nothing auto-allowed, "
-            "and a partial sandbox refuses"
+            "the closed-off space is required, with no network, nothing auto-allowed, "
+            "and one that only partly holds refuses"
         )
     if section == "remote":
         config.remote.bind = ""

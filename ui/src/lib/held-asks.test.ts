@@ -146,11 +146,11 @@ describe("the list at the end", () => {
 
 	it("says which helper asks and what the command would run in, as an approval card does", () => {
 		const worker = { id: "w1", parent_call_id: "d1", via: "delegate", kind: "worker", label: "Ship it", worktree_branch: "tst/w1" } as const;
-		const sandbox = { level: "none", backend: "bwrap", outside: true, line: "Runs on your computer, outside the sandbox." } as const;
+		const sandbox = { level: "none", backend: "bwrap", outside: true, line: "Runs on your computer, outside the closed-off space." } as const;
 		waits({ ...PUBLISH, worker: { ...worker }, sandbox: { ...sandbox } });
 		expect(words(rows()[0])).toContain("A worker is asking, on: Ship it. It works in a copy of its own (tst/w1)");
 		expect(target.querySelector('[data-part="approval-sandbox"]')?.getAttribute("data-state")).toBe("weak");
-		expect(words(rows()[0])).toContain("Runs on your computer, outside the sandbox.");
+		expect(words(rows()[0])).toContain("Runs on your computer, outside the closed-off space.");
 	});
 
 	it("is the chat's own, and stands beside the chat only", () => {

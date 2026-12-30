@@ -1428,17 +1428,17 @@ def _check_sandbox() -> DiagnosticCheck:
     status = sandbox_reprobe()
     if status.enforcement is Enforcement.FULL:
         return DiagnosticCheck(
-            name="sandbox", status="ok", detail=f"{status.backend}: full, every promise held"
+            name="closed_space", status="ok", detail=f"{status.backend}: full, every promise held"
         )
     if status.enforcement is Enforcement.PARTIAL:
         return DiagnosticCheck(
-            name="sandbox",
+            name="closed_space",
             status="warn",
             detail=f"{status.backend}: partial. {status.gap_text()}. "
             "Commands still run in it, but none runs without asking",
         )
     return DiagnosticCheck(
-        name="sandbox", status="skip", detail=f"cannot run here: {status.unavailable}"
+        name="closed_space", status="skip", detail=f"cannot run here: {status.unavailable}"
     )
 
 

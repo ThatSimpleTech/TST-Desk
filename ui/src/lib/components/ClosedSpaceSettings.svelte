@@ -72,7 +72,7 @@
 	<p class="hint" data-part="settings-hint hint" id="{uid}-help">
 		Most commands of a chat no longer ask. They can change the project, and nothing else on this computer, and
 		reach only the websites on the list. What needs more still asks: another website, another folder,
-		docker, git push.
+		docker, git push. A token in the environment that TST Desk was started with is passed on to them.
 	</p>
 	{#if on}
 		<label class="field" data-part="settings-field form-field">

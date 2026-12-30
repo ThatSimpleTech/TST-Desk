@@ -43,19 +43,19 @@ class BwrapBackend:
             return BackendStatus(
                 "none",
                 Enforcement.NONE,
-                unavailable="the shell sandbox needs Linux (bubblewrap) for now; "
-                "turn the sandbox off here (sandbox.enabled, or sandbox.default)",
+                unavailable="the closed-off space needs Linux (bubblewrap) for now; "
+                "turn it off here (sandbox.enabled, or sandbox.default)",
             )
         if not seccomp_supported():
             return self._none(
-                f"the shell sandbox supports x86_64 and aarch64, not {platform.machine()}; "
-                "turn the sandbox off here (sandbox.enabled, or sandbox.default)"
+                f"the closed-off space supports x86_64 and aarch64, not {platform.machine()}; "
+                "turn it off here (sandbox.enabled, or sandbox.default)"
             )
         found = shutil.which(self._bwrap)
         if found is None:
             return self._none(
                 "bubblewrap is not installed; install it (apt install bubblewrap / "
-                "dnf install bubblewrap) or turn the sandbox off "
+                "dnf install bubblewrap) or turn the closed-off space off "
                 "(sandbox.enabled, or sandbox.default)"
             )
         base = [found, "--die-with-parent", "--unshare-all", "--ro-bind", "/", "/"]
@@ -64,9 +64,9 @@ class BwrapBackend:
         if tried is None or tried.returncode != 0:
             said = tried.stderr.decode(errors="replace").strip()[:200] if tried else "no answer"
             return self._none(
-                f"bubblewrap is installed but could not start a sandbox here ({said}); "
+                f"bubblewrap is installed but could not open a closed-off space here ({said}); "
                 "check that unprivileged user namespaces are allowed, or turn "
-                "the sandbox off (sandbox.enabled, or sandbox.default)"
+                "the closed-off space off (sandbox.enabled, or sandbox.default)"
             )
         nested = _run([*base, "/bin/sh", "-c", _NESTED])
         if nested is None or nested.returncode == 127:

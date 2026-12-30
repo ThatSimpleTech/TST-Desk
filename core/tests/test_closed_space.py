@@ -166,7 +166,7 @@ async def test_only_a_name_is_a_website(tmp_path: Path, folder: Path, name: str)
                 "bwrap",
                 Enforcement.NONE,
                 unavailable="bubblewrap is not installed; install it (apt install bubblewrap / "
-                "dnf install bubblewrap) or turn the sandbox off (sandbox.enabled, or "
+                "dnf install bubblewrap) or turn the closed-off space off (sandbox.enabled, or "
                 "sandbox.default)",
             ),
             "Not possible on this computer: bubblewrap is not installed; install it (apt install "
@@ -314,7 +314,7 @@ async def test_what_must_leave_asks_and_runs_on_the_computer(
         await eventually(lambda: chat.state == "awaiting_approval", within=20)
         [card] = cards(chat)
         assert card.sandbox is not None and card.sandbox.outside
-        assert card.sandbox.line == "Runs on your computer, outside the sandbox"
+        assert card.sandbox.line == "Runs on your computer, outside the closed-off space"
         assert not file.exists()
         yes = {"type": "approve", "session_id": chat.id, "tool_call_id": card.tool_call_id}
         await d.ws.send(json.dumps(yes))

@@ -289,7 +289,7 @@ DEFAULT_CONFIG_TEMPLATE = """\
 #   # only this folder and a private /tmp, no network, ~/.ssh, ~/.aws and
 #   # the keyrings unreadable (TD-5138).
 #   enabled: false
-#   auto_allow: false  # inside the sandbox, a command that would ask runs
+#   auto_allow: false  # in the closed-off space, a command that would ask runs
 #   exclude: []        # globs ("docker *"); these run outside, asking as usual
 #   hidden_paths: []   # more paths to make unreadable inside
 

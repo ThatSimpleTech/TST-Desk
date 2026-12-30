@@ -154,7 +154,7 @@ class Names:
                 os.unlink(link)
                 now.discard(link)
                 notes.append(
-                    f"blocked: the sandboxed command put a link to {to} at {link}, "
+                    f"blocked: the command in the closed-off space put a link to {to} at {link}, "
                     "where git would write through it; the link was removed"
                 )
         self._links = now

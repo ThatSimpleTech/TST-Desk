@@ -297,3 +297,11 @@ async def test_a_file_that_gits_settings_include_is_shut_in_the_space(
         await box.close()
         names.let_go()
     assert file.exists() == bool(says) and (not says or file.read_text() == says)
+
+
+def test_the_agent_is_told_what_git_met(project: Path, agent: Git) -> None:
+    done = agent("git archive -o ../out.tar HEAD")
+    assert done.returncode != 0
+    assert "nothing else" in git_outside.note("git archive", str(project), done.stderr)
+    assert git_outside.note("cp a /etc/b", str(project), done.stderr) == ""
+    assert git_outside.note("git status", str(project), "clean") == ""

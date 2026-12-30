@@ -192,7 +192,11 @@ def _sandbox_loosened(section: SandboxSection, default: str) -> list[Loosened]:
         # TD-5306: a sandboxed command could reach boundary.network's hosts.
         out.append(Loosened("sandbox.network", "allowlist", "deny (no network)"))
     if on_by_default and section.exclude:
-        out.append(Loosened("sandbox.exclude", ", ".join(section.exclude), "none (all sandboxed)"))
+        out.append(
+            Loosened(
+                "sandbox.exclude", ", ".join(section.exclude), "none (all in the closed-off space)"
+            )
+        )
     return out
 
 

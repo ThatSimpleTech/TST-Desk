@@ -110,7 +110,7 @@ _WALLS = (
 )
 _NO_WEBSITES = "no network"
 _WEBSITES = "network only to the listed websites"
-AUTO_REASON = "runs inside the shell sandbox (sandbox.auto_allow)"
+AUTO_REASON = "runs in the closed-off space (sandbox.auto_allow)"
 
 
 class SandboxSection(BaseModel):
@@ -195,9 +195,9 @@ def partial_decision(
         defaults.default == "require" or defaults.on_partial == "refuse"
     )
     if refuse:
-        return PolicyDecision("never", f"the shell sandbox only partly holds here: {gaps}", None)
+        return PolicyDecision("never", f"the closed-off space only partly holds here: {gaps}", None)
     if decision.effect == "auto":
-        return PolicyDecision("ask", f"the shell sandbox only partly holds here: {gaps}", None)
+        return PolicyDecision("ask", f"the closed-off space only partly holds here: {gaps}", None)
     return None
 
 
@@ -380,7 +380,7 @@ def seccomp_file() -> Path:
     global _seccomp_file
     found = _seccomp_arch()
     if found is None:
-        raise ValueError("the shell sandbox has no seccomp filter for this machine")
+        raise ValueError("the closed-off space has no seccomp filter for this machine")
     program = seccomp_program(*found)
     path = _seccomp_file
     with contextlib.suppress(OSError):
@@ -467,7 +467,7 @@ def _aside(path: Path) -> Path:
     stamp = time.strftime("%Y%m%d%H%M%S")
     n = 0
     while True:
-        dest = path.with_name(f"{path.name}.sandbox-blocked-{stamp}{f'-{n}' if n else ''}")
+        dest = path.with_name(f"{path.name}.blocked-{stamp}{f'-{n}' if n else ''}")
         if not os.path.lexists(dest):
             return dest
         n += 1
@@ -494,7 +494,10 @@ def guard_restore(workspace: str, before: dict[str, _Seen]) -> list[str]:
             try:
                 os.rename(path, dest)
             except OSError as e:
-                notes.append(f"the sandboxed command changed {name} and it could not be moved: {e}")
+                notes.append(
+                    f"the command in the closed-off space changed {name} and it could not be "
+                    f"moved: {e}"
+                )
                 continue
             moved = f"; moved what it left to {dest.name}"
         if was.kind == "link":
@@ -502,7 +505,7 @@ def guard_restore(workspace: str, before: dict[str, _Seen]) -> list[str]:
                 os.symlink(was.link, path)
                 moved += f"; restored the {name} symlink"
         notes.append(
-            f"blocked: the sandboxed command changed {name}, which shell commands "
+            f"blocked: the command in the closed-off space changed {name}, which shell commands "
             f"may not write{moved}"
         )
     return notes

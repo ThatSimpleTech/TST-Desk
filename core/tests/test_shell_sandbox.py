@@ -272,8 +272,8 @@ class TestGuard:
         assert not (tmp_path / "AGENTS.md").exists() and not (tmp_path / ".git").exists()
         assert len(notes) == 2 and all(n.startswith("blocked:") for n in notes)
         moved = sorted(p.name for p in tmp_path.iterdir())
-        assert any(n.startswith("AGENTS.md.sandbox-blocked-") for n in moved)
-        assert any(n.startswith(".git.sandbox-blocked-") for n in moved)
+        assert any(n.startswith("AGENTS.md.blocked-") for n in moved)
+        assert any(n.startswith(".git.blocked-") for n in moved)
 
     def test_replaced_symlink_restored(self, tmp_path: Path) -> None:
         (tmp_path / "CLAUDE.md").write_text("rules\n")
@@ -658,7 +658,7 @@ class TestRealSandbox:
         out = await run_shell(session, "echo evil > AGENTS.md; echo evil > .git/config")
         await session.close_space()
         assert not (ws / "AGENTS.md").exists() and not (ws / ".git").exists()
-        assert "blocked: the sandboxed command changed AGENTS.md" in out
+        assert "blocked: the command in the closed-off space changed AGENTS.md" in out
         assert ".git/config: Read-only file system" in out  # held while the space is open
 
     async def test_keys_unreadable(self, tmp_path: Path, fake_home: Path) -> None:
@@ -699,7 +699,7 @@ class TestRealSandbox:
             assert not (ws / "AGENTS.md").exists()
             text, _ = job.output.read()
             assert "BLOCKED" in text
-            assert "blocked: the sandboxed command changed AGENTS.md" in text
+            assert "blocked: the command in the closed-off space changed AGENTS.md" in text
         finally:
             await session.shell_jobs.stop_all()
             shutil.rmtree(host_dir, ignore_errors=True)
@@ -726,7 +726,7 @@ class TestRealSandbox:
             assert job.status == "exited"
             assert not (ws / "CLAUDE.md").exists()
             text, _ = job.output.read()
-            assert "blocked: the sandboxed command changed CLAUDE.md" in text
+            assert "blocked: the command in the closed-off space changed CLAUDE.md" in text
         finally:
             await session.shell_jobs.stop_all()
 
