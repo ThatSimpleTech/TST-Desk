@@ -9,9 +9,11 @@
 	import { onMount, untrack } from 'svelte';
 	import {
 		ARM_MS,
+		REARM_MS,
 		armAt,
 		cardKey,
 		clickDecides,
+		disarm,
 		newArming,
 		notePress,
 		type Place
@@ -21,6 +23,7 @@
 		ALLOW_TOOL_OFFER,
 		alwaysAllowLabel,
 		alwaysAllowOffer,
+		approvalShown,
 		callParts,
 		diffHeadline,
 		isAlwaysAllowable,
@@ -29,7 +32,7 @@
 		workerLine
 	} from '../approval';
 	import { isBridged } from '../bridged-id';
-	import { cardAnswer } from '../card-answers';
+	import { cardAnswer, markOf } from '../card-answers';
 	import { alwaysAllow, alwaysAllowTool, approve, canDecide, deny } from '../approval-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
 	import { above } from '../chat-permissions.svelte.js';
@@ -66,24 +69,28 @@
 	let offer = $derived(alwaysAllowOffer(approval, toolAllowable));
 	// TD-5015: another computer's call waits for that computer to be reachable.
 	let waiting = $derived(canDecide(approval) ? null : approvalWaitCopy(machineNameFor(approval.sessionId) ?? ''));
-	// What was typed and ticked is kept: the card goes with its view and its chat.
-	const kept = untrack(() =>
-		cardAnswer(
-			approval.sessionId,
-			`approval:${approval.toolCallId}`,
-			[approval.toolName, approval.summary, approval.arguments, approval.diff ?? null, approval.workerId ?? null],
+	function answerFor(a: PendingApproval) {
+		return cardAnswer(
+			a.sessionId,
+			`approval:${a.toolCallId}`,
+			approvalShown(a),
 			{ note: '', scope: null as 'call' | 'tool' | null },
-		),
-	);
-	let note = $state(kept.was?.note ?? '');
+		);
+	}
+	// What was typed and ticked is kept: the card goes with its view and its chat.
+	let kept = $state.raw(untrack(() => answerFor(approval)));
+	let shownMark = untrack(() => markOf(approvalShown(approval)));
+	let note = $state(untrack(() => kept.was?.note ?? ''));
 	// "Always allow" is a scope on the approval, not a third verb: ticking it
 	// turns Approve into the rule-writing form of itself. A tool from outside
 	// has two scopes, this call and the whole tool (TD-5586); one holds.
-	let scope = $state<'call' | 'tool' | null>(kept.was?.scope ?? null);
+	let scope = $state<'call' | 'tool' | null>(untrack(() => kept.was?.scope ?? null));
 	$effect(() => kept.keep(note !== '' || scope !== null ? { note, scope } : null));
 	let remember = $derived((scope === 'call' && alwaysAllowable) || (scope === 'tool' && toolAllowable));
 	let cardEl: HTMLElement | undefined;
-	let arming = $state(newArming());
+	let arming = $state(untrack(() => ((approval.revision ?? 0) > 0 ? disarm() : newArming())));
+	let pointerDown = false;
+	let stalePress = false;
 	const keys = new KeyHints();
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 	const chord = mac ? '⌘⏎' : 'Ctrl ⏎';
@@ -106,14 +113,34 @@
 		return { x: cardEl.offsetLeft, y: cardEl.offsetTop };
 	}
 
-	function armLater(): void {
+	function armLater(delay = ARM_MS): void {
 		if (armTimer) clearTimeout(armTimer);
-		armTimer = setTimeout(() => (arming = armAt(arming, place())), ARM_MS);
+		armTimer = setTimeout(() => (arming = armAt(arming, place())), delay);
 	}
+
+	// If a caller updates the `approval` prop in place without remounting, reset
+	// per-card state and re-arm so what was typed/ticked for the old call never
+	// carries over to the new one.
+	$effect.pre(() => {
+		const nextMark = markOf(approvalShown(approval));
+		if (nextMark === shownMark) return;
+		untrack(() => {
+			shownMark = nextMark;
+			kept = answerFor(approval);
+			note = kept.was?.note ?? '';
+			scope = kept.was?.scope ?? null;
+			if (pointerDown) {
+				stalePress = true;
+				pointerDown = false;
+			}
+			arming = disarm();
+			armLater(REARM_MS);
+		});
+	});
 
 	onMount(() => {
 		announced = true;
-		armLater();
+		armLater(arming.armed ? ARM_MS : REARM_MS);
 		return () => {
 			if (armTimer) clearTimeout(armTimer);
 		};
@@ -122,12 +149,21 @@
 	function press(): void {
 		const before = arming.armed;
 		arming = notePress(arming, place());
+		if (arming.armed) {
+			pointerDown = true;
+			stalePress = false;
+		}
 		// INTERACT-02: it moved under the pointer since it armed; arm again
 		// in its new place, so only a press made after that decides.
 		if (before && !arming.armed) armLater();
 	}
 
 	function clicked(event: MouseEvent, act: () => void): void {
+		pointerDown = false;
+		if (event.detail > 0 && stalePress) {
+			stalePress = false;
+			return;
+		}
 		if (!clickDecides(arming, event.detail)) return;
 		arming = { ...arming, pressed: false };
 		act();

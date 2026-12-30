@@ -151,13 +151,16 @@ describe("event stream", () => {
     expect(pending).toHaveLength(1);
   });
 
-  it("shows what the call would do now when it is asked again after a restart (TD-5593)", () => {
+  it("shows what the call would do now and bumps revision when it is asked again after a restart (TD-5593, W3C-1)", () => {
     emit(request("tc-1", { diff: "-old\n+new" }));
     emit(request("tc-2"));
+    expect(pending[0].revision).toBeUndefined();
+    emit(request("tc-1", { diff: "-old\n+new" }));
+    expect(pending[0].revision).toBeUndefined();
     emit(request("tc-1", { diff: "-mine\n+new" }));
-    expect(pending.map((p) => [p.toolCallId, p.diff])).toEqual([
-      ["tc-1", "-mine\n+new"],
-      ["tc-2", null],
+    expect(pending.map((p) => [p.toolCallId, p.diff, p.revision])).toEqual([
+      ["tc-1", "-mine\n+new", 1],
+      ["tc-2", null, undefined],
     ]);
   });
 

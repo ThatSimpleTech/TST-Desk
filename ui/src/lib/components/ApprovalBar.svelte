@@ -31,7 +31,7 @@
 {#if pending.length > 0}
 	{#if inView}
 		<footer class="approval-bar" data-part={folded ? 'approval-bar bar-folded' : 'approval-bar bar'} aria-label="Pending approvals" data-toasts-above>
-			{#each pending as approval, index (approval.toolCallId)}
+			{#each pending as approval, index (`${approval.toolCallId}:${approval.revision ?? 0}`)}
 				<ApprovalCard
 					{approval}
 					chat={chatLabel(approval.sessionId, sessions.rows)}

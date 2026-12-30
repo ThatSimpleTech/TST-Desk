@@ -41,6 +41,27 @@ export interface PendingApproval {
   sandbox: ApprovalSandbox | null;
   /** APPROVE-03: the diff a write would make, from the daemon, or null. */
   diff: string | null;
+  /** Bumped when an existing card's shown call changes under the same toolCallId (TD-5593). */
+  revision?: number;
+}
+
+/** What a card shows of a call: used to detect when a re-asked call under the
+ *  same toolCallId changed and to scope kept answers to that exact call. */
+export function approvalShown(approval: PendingApproval): unknown[] {
+  return [
+    approval.toolName,
+    approval.summary,
+    approval.arguments,
+    approval.diff ?? null,
+    approval.reason,
+    approval.decisionClass,
+    approval.proposedAlwaysAllow,
+    approval.proposedAllowTool,
+    approval.alwaysAllowText,
+    approval.sandbox,
+    approval.worker ?? null,
+    approval.workerId ?? null,
+  ];
 }
 
 /** "New file, N lines" or "Changes N lines", for a write card's diff (APPROVE-03). */

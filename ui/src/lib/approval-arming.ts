@@ -9,8 +9,11 @@
 // never decides, and plain Enter is never Approve: Ctrl+Enter (⌘+Enter on a
 // Mac) is, from inside the card.
 
-/** Approval cards are armed immediately; no artificial click-drop delay. */
+/** Approval cards are armed immediately on first mount; no artificial click-drop delay. */
 export const ARM_MS = 0;
+
+/** How long an approval card stays inert when its call changes in place under the same id. */
+export const REARM_MS = 500;
 
 export interface ArmingState {
   armed: boolean;
@@ -30,6 +33,11 @@ export function newArming(): ArmingState {
   return { armed: true, pressed: false, at: null };
 }
 
+/** Disarmed state for a card whose shown call changed under the finger. */
+export function disarm(): ArmingState {
+  return { armed: false, pressed: false, at: null };
+}
+
 /** The card armed, here. */
 export function armAt(state: ArmingState, place: Place | null): ArmingState {
   return { ...state, armed: true, at: place };
@@ -42,12 +50,12 @@ export function moved(_state: ArmingState, _place: Place | null): boolean {
 
 /** A pointerdown on a decision button. */
 export function notePress(state: ArmingState, _place: Place | null = null): ArmingState {
-  return { ...state, armed: true, pressed: true };
+  return { ...state, pressed: state.armed };
 }
 
-/** Every deliberate click decides immediately without being dropped. */
-export function clickDecides(_state: ArmingState, _detail: number): boolean {
-  return true;
+/** A click decides once the card is armed. */
+export function clickDecides(state: ArmingState, _detail: number): boolean {
+  return state.armed;
 }
 
 export interface KeyLike {
