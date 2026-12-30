@@ -441,3 +441,161 @@ async def test_a_file_nobody_can_read_is_no_reason_to_fall_silent(
     assert desk.took == [("c1", True)]
     assert (desk.data / "telegram-alerts.json").stat().st_mode & 0o77 == 0
     await desk.telegram.close()
+
+
+# ── Freshness on 409, managed policy across restart, and alert races ──
+
+
+async def test_a_409_conflict_does_not_execute_stale_pre_restart_press(
+    desk: Desk, server: Telegram, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W5A-1: 409 Conflict from another poller must never stamp _heard as fresh."""
+    monkeypatch.setattr(telegram_alerts, "_LEFT_SECONDS", 5.0)
+    server.conflict = "refuses the new one"
+    asked = desk.asks("rm -rf ./prod")
+    desk.says(asked)
+    await shown(server)
+    await desk.telegram.close()
+
+    # User taps Approve while Engine A is offline; 300s later Engine A restarts into a 409 Conflict.
+    server.press("Approve", 1)
+    desk.slept = 300.0
+    server.refuses["getUpdates"] = (409, {})
+    other = Desk(tmp_path / "other")
+    other.looked.set()
+    try:
+        other.says(other.asks("echo b", call="x1"))
+        await eventually(lambda: len(server.messages) == 2)
+        # Engine A restarts: its first getUpdates hits 409, then its next drain gets the old press.
+        desk.begin()
+        desk.alerts.still_asks(desk.chat, asked)
+        desk.looked.set()
+        await eventually(lambda: LATE in server.messages[1].text, 10.0)
+        assert desk.took == []
+        assert server.messages[1].text.endswith(f"{LATE} Press again.")
+        assert server.messages[1].labels == ["Approve", "Deny", "Open"]
+        # A fresh press made AFTER the drain counts normally.
+        server.press("Approve", 1)
+        await eventually(lambda: desk.took == [("c1", True)], 10.0)
+    finally:
+        await other.telegram.close()
+
+
+async def test_remote_off_across_restart_retires_buttons_without_polling_or_opening(
+    desk: Desk, server: Telegram
+) -> None:
+    """W5A-5: managed remote.bind='' across restart retires old buttons and stops polling."""
+    asked = desk.asks("echo sensitive_args")
+    desk.says(asked)
+    await shown(server)
+    await desk.telegram.close()
+    polls_before = server.asked
+    msgs_before = len(server.messages)
+
+    lock = {"remote": {"bind": ""}}
+    desk.config._managed = ManagedPolicy(desk.data / "policy.yaml", "active", lock=lock)
+    desk.begin()
+    desk.alerts.still_asks(desk.chat, asked)
+    desk.looked.set()
+    await eventually(lambda: not server.messages[1].buttons)
+    await asyncio.sleep(0.2)
+    assert server.asked == polls_before
+    assert len(server.messages) == msgs_before
+    assert server.messages[1].text.endswith(
+        "\n\nThis computer's policy allows no answer from here."
+    )
+
+
+async def test_remote_off_blocks_open_and_retires_buttons(desk: Desk, server: Telegram) -> None:
+    """W5A-5: Open is blocked just like Approve/Deny when remote.bind='' is active."""
+    desk.says(desk.asks("echo sensitive_args"))
+    await shown(server)
+    lock = {"remote": {"bind": ""}}
+    desk.config._managed = ManagedPolicy(desk.data / "policy.yaml", "active", lock=lock)
+    server.press("Open")
+    await eventually(lambda: bool(server.toasts))
+    assert "policy" in server.toasts[0][1]
+    await eventually(lambda: not server.messages[1].buttons and server.standing == 0)
+    polls_after = server.asked
+    await asyncio.sleep(0.2)
+    assert server.asked == polls_after
+    assert len(server.messages) == 1
+    assert server.messages[1].text.endswith(
+        "\n\nThis computer's policy allows no answer from here."
+    )
+
+
+async def test_late_press_racing_with_over_keeps_end_reason_and_late_note(
+    desk: Desk, server: Telegram
+) -> None:
+    """Read-not-shown #1: _late acquiring asked.line before _tell_end must not lose the note."""
+    desk.says(desk.asks())
+    await shown(server)
+    [asked] = list(desk.telegram._asked.values())
+    bot = await desk.telegram._bot()
+    assert bot is not None
+    deny_data = dict(server.messages[1].buttons)["Deny"]
+    press = telegram_alerts._Press(
+        id="q-race",
+        verb="d",
+        tag=desk.telegram._tag,
+        alert=asked.id,
+        message=1,
+        text=server.messages[1].text,
+        buttons=True,
+    )
+    assert deny_data.startswith("d:")
+    asked.over = "Approved on the computer."
+    # Run _late before _tell_end (exact race window after over() sets asked.over).
+    await desk.telegram._late(bot, press, asked)
+    await desk.telegram._tell_end(asked)
+    expected = "\n\nApproved on the computer.\n\nThe press on Deny came late and did nothing."
+    assert server.messages[1].text.endswith(expected)
+    assert server.messages[1].buttons == []
+
+
+async def test_open_persists_offset_so_restart_does_not_replay_it_as_late(
+    desk: Desk, server: Telegram
+) -> None:
+    """Read-not-shown #2: _take persists _offset/_done after Open across restart."""
+    asked = desk.asks("echo detail")
+    desk.says(asked)
+    await shown(server)
+    server.press("Open")
+    await shown(server, 2)
+    kept = json.loads((desk.data / "telegram-alerts.json").read_text(encoding="utf-8"))
+    assert kept["read"]["next"] is not None
+    # Re-inject the same update_id as if Telegram hadn't seen offset confirmation before restart.
+    last_id = int(kept["read"]["next"]) - 1
+    assert last_id in kept["read"]["done"]
+    await desk.again(asked)
+    await shown(server, 2)
+    await asyncio.sleep(0.2)
+    assert "came late" not in server.messages[1].text
+
+
+async def test_listening_exit_clears_left_updates(desk: Desk, server: Telegram) -> None:
+    """Read-not-shown #3: _left is cleared when _listening exits."""
+    desk.says(desk.asks())
+    await shown(server)
+    desk.telegram._left[42] = (1.0, 1.0)
+    desk.answered()
+    await quiet(server)
+    assert desk.telegram._left == {}
+
+
+async def test_tell_end_stops_retrying_when_telegram_toggled_off(
+    desk: Desk, server: Telegram
+) -> None:
+    """Read-not-shown #4: _tell_end exits retries when notify.telegram.enabled is False."""
+    desk.says(desk.asks())
+    await shown(server)
+    await server.stop()
+    desk.answered()
+    await asyncio.sleep(0.15)
+    desk.config = _config(enabled=False, host="127.0.0.1")
+    await eventually(lambda: not desk.telegram._asked)
+    calls_before = len(server.calls)
+    await server.start()
+    await asyncio.sleep(0.25)
+    assert len(server.calls) == calls_before

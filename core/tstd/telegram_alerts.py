@@ -86,6 +86,7 @@ _WHOLE_UNITS = 4_000
 _LABELS = {"a": "Approve", "d": "Deny", "o": "Open"}
 _NOT_HERE = "Another program uses this bot, so no button works here. Answer in TST Desk."
 _NOBODY_THERE = "The TST Desk that asked this isn't listening. Answer it on that computer."
+_POLICY_OFF = "This computer's policy allows no answer from here."
 
 #: The wall's clock and the computer's own: the first can be set, the second stands still in sleep.
 Moment = tuple[float, float]
@@ -181,23 +182,27 @@ class TelegramAlerts:
         before = list(self._asked.values())
         await self._looked.wait()
         bot = await self._bot(anew=True)
+        allowed = self._allowed()
         for asked in before:
             if not asked.session_id:
                 self.over(asked.id, NOBODY_WAITS)
             elif bot is not None and asked.bot != bot.key:
                 asked.messages.clear()  # another chat since: it is told there
                 self._do(self._send(asked))
+            elif not allowed:
+                self.over(asked.id, _POLICY_OFF)
         self._listen()
 
     def asks(self, alert_id: str, session_id: str, said: AlertText, event: DaemonEvent) -> None:
         """A question is open. The same one may be told again: its message stays."""
-        if not self._config().notify.telegram.enabled or said.tool_call_id is None:
+        if not self._enabled() or said.tool_call_id is None:
             return
         asked = self._asked.get(alert_id)
         if asked is not None and asked.over is not None:
             asked = None  # asked again while its end was on the way: a new message
         new = asked is None
         if asked is None:
+            self._ended.pop(alert_id, None)
             asked = self._asked[alert_id] = _Asked(alert_id)
         text = keep_start(without_named_secrets(said.text), _TEXT_CHARS)
         # As on the phone: Approve stands below all that the call does, or not at all.
@@ -255,9 +260,10 @@ class TelegramAlerts:
         async with asked.line:
             bot = await self._bot() if asked.messages else None
             if bot is not None and bot.key == asked.bot:
-                self._ended[asked.id] = text = f"{asked.text}\n\n{asked.over}"
+                text = self._ended.get(asked.id) or f"{asked.text}\n\n{asked.over}"
+                self._ended[asked.id] = text
                 for message in asked.messages:
-                    await self._edit(bot, message, text, None, lambda: True)
+                    await self._edit(bot, message, text, None, self._enabled)
         if self._asked.get(asked.id) is asked:
             del self._asked[asked.id]
         if asked.messages:
@@ -302,7 +308,7 @@ class TelegramAlerts:
     ) -> Any:
         """Call until Telegram took it or refused it, or nobody wants it any more."""
         tries = 0
-        while wanted():
+        while wanted() and self._enabled():
             try:
                 return await telegram.call(bot, method, **params)
             except BotError as e:
@@ -313,6 +319,10 @@ class TelegramAlerts:
         return None
 
     # ── the presses ──────────────────────────────────────────────────
+
+    def _enabled(self) -> bool:
+        """Whether Telegram alerts are switched on."""
+        return self._config().notify.telegram.enabled
 
     def _allowed(self) -> bool:
         """The computer's policy lets somebody answer from elsewhere."""
@@ -343,7 +353,11 @@ class TelegramAlerts:
     def _listen(self) -> None:
         """Fetch presses for as long as a message has buttons."""
         self._count()
-        if not self._quiet.is_set() and (self._listener is None or self._listener.done()):
+        if (
+            self._allowed()
+            and not self._quiet.is_set()
+            and (self._listener is None or self._listener.done())
+        ):
             self._listener = self._do(self._listening())
 
     async def _listening(self) -> None:
@@ -351,6 +365,10 @@ class TelegramAlerts:
         refused = False
         while True:
             last = self._quiet.is_set()
+            if not self._allowed():
+                for asked in [each for each in self._asked.values() if each.messages]:
+                    self.over(asked.id, _POLICY_OFF)
+                break
             bot = await self._bot(anew=refused)
             if bot is None:
                 break  # Telegram was switched off, or its address is gone
@@ -380,6 +398,7 @@ class TelegramAlerts:
             if self._left:
                 await self._rest(_ROOM_SECONDS)
         self._ended.clear()
+        self._left.clear()
         # Telegram's numbers begin anew after a quiet week; what was done with stays known.
         self._offset = None
 
@@ -409,11 +428,6 @@ class TelegramAlerts:
             if not asking.done():
                 return False  # no button is left, and what came meanwhile comes again
             updates = asking.result()
-        except BotError as e:
-            if e.code == 409:
-                # Another one was listening, so nothing had been left lying here.
-                self._heard = self._clock()
-            raise
         finally:
             for task in (asking, quiet):
                 task.cancel()
@@ -434,6 +448,7 @@ class TelegramAlerts:
         slow = _apart(began, ended) > POLL_SECONDS + bot.timeout + FRESH_SECONDS
         left: dict[int, Moment] = {}
         confirmed = self._offset
+        before_read = (self._offset, set(self._done))
         for update in updates:
             number = update["update_id"]
             press = _Press.of(update, bot.chat_id) if number not in self._done else None
@@ -451,6 +466,8 @@ class TelegramAlerts:
             self._offset = min(left, default=max(u["update_id"] for u in updates) + 1)
         # The number this was asked with is what Telegram has dropped up to by now.
         self._done = {n for n in self._done if n >= (confirmed or 0)}
+        if (self._offset, self._done) != before_read:
+            self._save()
 
     def _pressed(self, bot: Bot, press: _Press, since: Moment | None, began: Moment) -> None:
         """One press in the saved chat. *since*: up to then all presses were known."""
@@ -466,7 +483,11 @@ class TelegramAlerts:
             if since is None
             else min(_apart(since, began), _apart(asked.sent, began) if asked else float("inf"))
         )
-        if asked is None or asked.over is not None or waited > FRESH_SECONDS:
+        if asked is None or asked.over is not None:
+            self._do(self._late(bot, press, asked))
+        elif not self._allowed():
+            self._do(self._toast(bot, press, _POLICY_OFF))
+        elif waited > FRESH_SECONDS:
             self._do(self._late(bot, press, asked))
         elif press.verb not in asked.buttons:
             self._do(self._toast(bot, press, "Answer this one in TST Desk."))
@@ -476,8 +497,6 @@ class TelegramAlerts:
             else:
                 asked.opened = True
                 self._do(self._open(bot, press, asked))
-        elif not self._allowed():
-            self._do(self._toast(bot, press, "This computer's policy allows no answer from here."))
         elif asked.answering:
             self._do(self._toast(bot, press, "You answered this already."))
         else:
@@ -532,12 +551,15 @@ class TelegramAlerts:
             else:
                 said = self._ended.get(press.alert)
                 if said is None:
-                    said = f"{press.text}\n\n{NOBODY_WAITS}" if press.buttons else press.text
+                    if asked is not None and asked.over is not None:
+                        said = f"{asked.text}\n\n{asked.over}"
+                    else:
+                        said = f"{press.text}\n\n{NOBODY_WAITS}" if press.buttons else press.text
                 if note not in said:
                     said = f"{said}\n\n{note}"
-                if press.alert in self._ended:
+                if press.alert in self._ended or (asked is not None and asked.over is not None):
                     self._ended[press.alert] = said
-                await self._edit(bot, press.message, said, None, lambda: True)
+                await self._edit(bot, press.message, said, None, self._enabled)
 
     async def _toast(self, bot: Bot, press: _Press, text: str) -> None:
         """The answer to the press itself: a line over the chat for a moment."""
