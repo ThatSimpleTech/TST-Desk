@@ -16,6 +16,8 @@ The window's notices do the same (``ui/src/lib/named-secrets.ts``). Both are tes
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 from .late import late_re as re
 from .logging import REDACTED
 
@@ -52,11 +54,10 @@ def names_secret(name: str) -> bool:
     return any(word == "key" or word.endswith(_SECRET) for word in name_words(name))
 
 
-def without_named_secrets(text: str) -> str:
-    """*text* with [REDACTED] for each value whose name says that it is a secret."""
-    out: list[str] = []
+def secret_spans(text: str) -> Iterator[tuple[int, int, int]]:
+    """Yield ``(match_start, value_start, value_end)`` for each named secret in *text*."""
     quotes = _Quotes(text)
-    done = at = 0
+    at = 0
     while found := _PAIR.search(text, at):
         at = found.end()
         name = found["field"] or found["set"] or found["flag"]
@@ -70,8 +71,17 @@ def without_named_secrets(text: str) -> str:
             end = _word_end(text, at, quotes.open_at(found.start()))
         if end == at or _NO_SECRET.fullmatch(text, at, end):
             continue
-        out += [text[done:at], REDACTED]
-        done = at = end
+        yield found.start(), at, end
+        at = end
+
+
+def without_named_secrets(text: str) -> str:
+    """*text* with [REDACTED] for each value whose name says that it is a secret."""
+    out: list[str] = []
+    done = 0
+    for _, start, end in secret_spans(text):
+        out += [text[done:start], REDACTED]
+        done = end
     return "".join([*out, text[done:]])
 
 

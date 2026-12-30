@@ -30,6 +30,7 @@ from ..chat_permissions import read_permissions
 from ..form_refusal import sentence
 from ..late_model import BaseModel
 from ..logging import redact_secrets
+from ..named_secrets import without_named_secrets
 from ..protocol import CardState, ChatPermissions, TurnOutcome
 from .calendar_path import CalendarPathError, normalize_skip_calendar, normalize_skip_match
 from .grace import GraceError, parse_grace
@@ -674,7 +675,7 @@ def normalize_summary(raw: str | None) -> str | None:
     """
     if raw is None:
         return None
-    text = redact_secrets(raw).strip()
+    text = without_named_secrets(redact_secrets(raw)).strip()
     if len(text) > MAX_SUMMARY_CHARS:
         text = text[:MAX_SUMMARY_CHARS] + "…"
     return text or None

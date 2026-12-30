@@ -206,10 +206,12 @@ def _why_not_finished(
     conflicts = [n for n in (*left, *before) if n.kind == "left" and n.reason == UNMERGED]
     if conflicts:
         one = len(conflicts) == 1 and _is_one(conflicts[0].text)
-        why.append(CONFLICT.format(file=conflicts[0].text) if one else CONFLICTS)
+        why.append(
+            CONFLICT.format(file=without_named_secrets(conflicts[0].text)) if one else CONFLICTS
+        )
     unmade = [need for need in left if need.kind == "left" and need.reason == NEVER_MADE]
     if unmade:
-        why.append(NEVER_WRITTEN.format(file=unmade[0].text))
+        why.append(NEVER_WRITTEN.format(file=without_named_secrets(unmade[0].text)))
     if any(need not in conflicts and need not in unmade for need in left):
         why.append(STEPS_LEFT)
     return why
@@ -223,7 +225,7 @@ def _why_not_checked(needs: Sequence[TurnNeed]) -> str:
         files = kinds["changed"]
         # "the project folder" and "the work of a helper" are no names.
         named = f"T{files[1:]}" if files.startswith("the ") else files
-        return CHANGED.format(file=named) if _is_one(files) else CHANGED_MORE
+        return CHANGED.format(file=without_named_secrets(named)) if _is_one(files) else CHANGED_MORE
     return NO_WORD if "unclear" in kinds else NO_TEST
 
 
@@ -294,7 +296,9 @@ def title_of(event: Mapping[str, Any]) -> str | None:
 def _below(event: Mapping[str, Any]) -> str:
     card = event.get("card") or {}
     more = card.get("more") or 0
-    return " ".join(filter(None, (card.get("line"), f"{more_things(more)}." if more else "")))
+    raw = card.get("line")
+    line = without_named_secrets(raw) if isinstance(raw, str) else raw
+    return " ".join(filter(None, (line, f"{more_things(more)}." if more else "")))
 
 
 def more_things(more: int) -> str:
@@ -306,7 +310,9 @@ def card_line(event: Mapping[str, Any]) -> str | None:
     """The ending on one line for the command line: the card, and what never ran for want of a
     goal (TD-5579). A terminal has no Plan pane, where the window has that. None for a turn
     that has neither."""
-    line, not_run = _on_one_line(event), event.get("not_run")
+    line = _on_one_line(event)
+    raw_not_run = event.get("not_run")
+    not_run = without_named_secrets(raw_not_run) if isinstance(raw_not_run, str) else raw_not_run
     return f"{line.rstrip('.')}. {not_run}" if line and not_run else line or not_run
 
 
@@ -345,4 +351,4 @@ def first_version(event: TodoLoop) -> str | None:
     remember."""
     if event.kind != "review_started" or not event.result:
         return None
-    return f"{file_name(event.result[0])}. It is still being checked."
+    return f"{without_named_secrets(file_name(event.result[0]))}. It is still being checked."

@@ -14,7 +14,9 @@ import pytest
 from tests.test_dispatch import make_config
 from tstd import notify
 from tstd.alerts import alert_for
+from tstd.clip_text import keep_end
 from tstd.config import ModelConfig
+from tstd.goal_end import NEVER_MADE
 from tstd.logging import REDACTED, redact_secrets
 from tstd.named_secrets import without_named_secrets
 from tstd.notify import email_transport
@@ -27,11 +29,16 @@ from tstd.protocol import (
     Question,
     QuestionOption,
     QuestionRequest,
+    TodoLoop,
     TurnCard,
     TurnComplete,
     TurnNeed,
 )
-from tstd.turn_card import make_card
+from tstd.scheduler.models import normalize_summary
+from tstd.scheduler.park import pending_tool_summary, waiting_line
+from tstd.session import Session
+from tstd.turn_card import card_line, first_version, make_card
+from tstd.unmerged import UNMERGED
 
 CASES: list[dict[str, str]] = json.loads(
     (Path(__file__).parent / "fixtures" / "named_secrets.json").read_text(encoding="utf-8")
@@ -173,3 +180,68 @@ async def test_no_channel_sends_it(
         await send(config, message, transport=httpx.MockTransport(post), **{url: address})
     assert sent and any(REDACTED in part for part in sent)
     assert not [part for part in sent if PASSWORD in part]
+
+
+@said_in
+async def test_cards_cli_and_scheduled_receipts_strip_named_secrets(
+    words: str, tmp_path: Path
+) -> None:
+    """W3B-1: NEVER_WRITTEN, CONFLICT, CHANGED, CLI card_line not_run, first_version, and
+    scheduled receipts never expose low-entropy named secrets."""
+    cards = [
+        make_card("not_finished", [TurnNeed(kind="left", text=words, reason=NEVER_MADE)], []),
+        make_card("not_finished", [TurnNeed(kind="left", text=words, reason=UNMERGED)], []),
+        make_card("unchecked", [TurnNeed(kind="changed", text=words)], []),
+    ]
+    for card in cards:
+        assert card is not None and card.line is not None
+        assert REDACTED in card.line and PASSWORD not in card.line
+
+    ended = TurnComplete(
+        session_id="s",
+        tokens=1,
+        cost=0.0,
+        tier="brain",
+        duration=0.1,
+        outcome="needs_you",
+        card=cards[0],
+        not_run=f"Did not run: {words}",
+        seq=1,
+    )
+    cli = card_line(ended.model_dump())
+    assert cli is not None and REDACTED in cli and PASSWORD not in cli
+
+    first = first_version(TodoLoop(session_id="s", kind="review_started", result=[words], seq=1))
+    assert first is not None and REDACTED in first and PASSWORD not in first
+
+    sched = Session(str(tmp_path))
+    await sched.event_log.add(_approval(words))
+    receipt = pending_tool_summary(sched)
+    line = waiting_line("UTC", None, receipt)
+    assert REDACTED in receipt and PASSWORD not in receipt
+    assert REDACTED in line and PASSWORD not in line
+    norm = normalize_summary(f"Run `{words}`")
+    assert norm is not None and REDACTED in norm and PASSWORD not in norm
+
+
+def test_keep_end_redacts_named_secret_when_cut_slices_its_name() -> None:
+    """W3B-1: keep_end never slices off a flag or variable name leaving a naked secret value,
+    nor pushes the cut into an adjacent named secret."""
+    long_cmd = f"mysql --password {PASSWORD} " + "x" * 120
+    for limit in range(118, len(long_cmd) + 2):
+        clipped = keep_end(long_cmd, limit)
+        assert len(clipped) <= limit
+        assert PASSWORD not in without_named_secrets(clipped)
+
+    adjacent = f"--password a --token {PASSWORD} " + "x" * 100
+    for limit in range(95, len(adjacent) + 2):
+        clipped = keep_end(adjacent, limit)
+        assert len(clipped) <= limit
+        assert PASSWORD not in without_named_secrets(clipped)
+
+    # Named secrets wholly after the cut keep their name so agent-facing callers still read them
+    # and downstream without_named_secrets still redacts them.
+    wholly_inside = "prefix " * 30 + f"API_KEY={PASSWORD} npm start"
+    clipped = keep_end(wholly_inside, 80)
+    assert f"API_KEY={PASSWORD}" in clipped
+    assert PASSWORD not in without_named_secrets(clipped)

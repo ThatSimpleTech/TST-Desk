@@ -338,6 +338,22 @@ def test_a_password_on_the_next_line_of_a_command_goes_too() -> None:
     assert _PASSWORD not in one_line(f"mysql --password \\\n  {_PASSWORD} shop", 200)
 
 
+def test_keep_end_does_not_strand_a_low_entropy_named_secret() -> None:
+    from tstd.named_secrets import without_named_secrets
+
+    secret = "madeuphorse"
+    for cmd in (
+        f"mysql --password {secret} ",
+        f"API_KEY={secret} ",
+        f'{{"password": "{secret}"}} ',
+    ):
+        text = cmd + "x" * 120
+        for limit in range(115, len(text) + 1):
+            clipped = keep_end(text, limit)
+            assert len(clipped) <= limit
+            assert secret not in without_named_secrets(clipped)
+
+
 @pytest.mark.parametrize("cut", [keep_start, keep_end])
 def test_a_very_long_text_is_not_read_to_its_other_end(cut: Callable[[str, int], str]) -> None:
     """A minified file is one line of megabytes; what is far from the cut does not count."""
