@@ -141,6 +141,8 @@ class _Mounts:
     open: tuple[str, ...]
     steering: tuple[str, ...] = ()
     settings: tuple[str, ...] = ()
+    #: Hooks and internal git plumbing that stay shut even for ``settings`` commands.
+    always_shut: tuple[str, ...] = ()
     #: The folder with the private parts of the copies.
     copies: tuple[str, ...] = ()
 
@@ -150,7 +152,8 @@ class _Mounts:
             *self.open,
             *(() if what == "files" else self.steering),
             *(() if what == "settings" else self.settings),
-            *(() if what in ("settings", "worktree") else self.copies),
+            *self.always_shut,
+            *(() if what == "worktree" else self.copies),
         ]
 
 
@@ -163,10 +166,8 @@ def _kind(name: str, args: Sequence[str]) -> What:
 
 
 def _shut(paths: Sequence[Path]) -> tuple[str, ...]:
-    """Read-only, each that is there now and when git starts."""
-    return tuple(
-        word for path in paths if path.exists() for word in ("--ro-bind-try", str(path), str(path))
-    )
+    """Read-only whenever present at the moment git starts."""
+    return tuple(word for path in paths for word in ("--ro-bind-try", str(path), str(path)))
 
 
 def _open(paths: Sequence[Path]) -> tuple[str, ...]:
@@ -183,22 +184,32 @@ def _mounts(top: Path) -> _Mounts:
     steering = _shut([(folder / name).resolve() for folder in folders for name in names])
     walls = git_walls(top)
     if walls is not None:
+        modules = _modules(top / ".git" / "modules")
         copies = [path for path in walls.shut if path.name == "worktrees"]
+        config_files = [path for path in walls.shut if path.name in _SETTINGS_FILES]
+        always_shut = [
+            path for path in walls.shut if path not in copies and path not in config_files
+        ]
         return _Mounts(
-            open=_open([top, *walls.open, *_modules(top / ".git" / "modules")]),
+            open=_open([top, *walls.open, *modules]),
             steering=steering,
-            settings=_shut([path for path in walls.shut if path not in copies])
-            + _shut([m / name for m in _modules(top / ".git" / "modules") for name in _OF_MODULE]),
+            settings=_shut(config_files) + _shut([m / "config" for m in modules]),
+            always_shut=_shut(always_shut) + _shut([m / "hooks" for m in modules]),
             copies=_shut(copies),
         )
     git = common_folder(top)
     if git is None or top in _projects:
         # In a space all of it is shut, for a reason of :mod:`.git_walls`.
         return _Mounts(_open([top]), steering, _shut([top / ".git"]) if git else ())
-    return _Mounts(_open([top, git]), steering, _shut([git / name for name in _OF_MODULE]))
+    return _Mounts(
+        _open([top, git]),
+        steering,
+        settings=_shut([git / "config"]),
+        always_shut=_shut([git / "hooks"]),
+    )
 
 
-_OF_MODULE = ("config", "hooks")
+_SETTINGS_FILES = frozenset({"config", "config.worktree"})
 
 
 def _modules(folder: Path) -> list[Path]:

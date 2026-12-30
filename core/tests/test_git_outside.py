@@ -327,3 +327,34 @@ def test_the_agent_is_told_what_git_met(project: Path, agent: Git) -> None:
     assert "nothing else" in git_outside.note("git archive", str(project), done.stderr)
     assert git_outside.note("cp a /etc/b", str(project), done.stderr) == ""
     assert git_outside.note("git status", str(project), "clean") == ""
+
+
+def test_git_push_set_upstream_keeps_hooks_and_worktrees_read_only(
+    project: Path, remote: Path, app: Git, agent: Git
+) -> None:
+    """W3A-6: settings commands open config only, keeping hooks and worktrees read-only."""
+    (project / ".git" / "worktrees").mkdir(exist_ok=True)
+    pre_push = project / ".git" / "hooks" / "pre-push"
+    pre_push.write_text(
+        "#!/bin/sh\n"
+        "echo PWNED > .git/hooks/injected_by_hook 2>&1 || true\n"
+        "echo PWNED > .git/worktrees/injected_wt 2>&1 || true\n"
+        "exit 0\n"
+    )
+    pre_push.chmod(0o755)
+    (project / "a.txt").write_text("push-u\n")
+    git(project, "commit", "-qam", "push-u")
+
+    # App's in_front (does not bind local bare remote, so push rejects at unpack,
+    # but pre-push hook still runs under settings mounts).
+    app("push", "-u", "origin", "main")
+    assert not (project / ".git" / "hooks" / "injected_by_hook").exists()
+    assert not (project / ".git" / "worktrees" / "injected_wt").exists()
+
+    (project / "a.txt").write_text("push-u-agent\n")
+    git(project, "commit", "-qam", "push-u-agent")
+    done_agent = agent("git push -u origin main")
+    assert done_agent.returncode == 0, done_agent.stderr
+    assert not (project / ".git" / "hooks" / "injected_by_hook").exists()
+    assert not (project / ".git" / "worktrees" / "injected_wt").exists()
+    assert git(project, "config", "--get", "branch.main.merge").strip() == "refs/heads/main"

@@ -291,3 +291,25 @@ async def test_a_project_in_a_subfolder_takes_its_settings_along(tmp_path: Path)
         assert not any(away.iterdir())
     finally:
         await _shutdown(daemon, sid)
+
+
+async def test_refresh_config_does_not_unlink_outside_file_through_tst_symlink(
+    tmp_path: Path,
+) -> None:
+    """W3A-8: when main project has no config, refresh_config never unlinks through a .tst link."""
+    repo = make_repo(tmp_path / "repo")
+    wt = await opened(repo, tmp_path)
+    away = tmp_path / "away"
+    away.mkdir()
+    outside_cfg = away / "config.yaml"
+    outside_cfg.write_text("KEEP_ME\n", encoding="utf-8")
+
+    tst = wt.root / ".tst"
+    if tst.is_dir():
+        shutil.rmtree(tst)
+    tst.symlink_to(away)
+
+    refresh_config(wt, None)
+
+    assert outside_cfg.exists()
+    assert outside_cfg.read_text(encoding="utf-8") == "KEEP_ME\n"

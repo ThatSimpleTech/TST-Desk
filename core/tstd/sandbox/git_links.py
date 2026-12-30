@@ -29,7 +29,7 @@ from pathlib import Path
 
 from ..held_folder import held, put
 from ..shell_sandbox import aside
-from ..undo_place import reach
+from ..undo_place import WINDOWS, Place, reach
 from .git_walls import GitWalls
 
 _ASIDE = re.compile(r"\.blocked-\d{14}(-\d+)?$")
@@ -45,6 +45,13 @@ _TIP = 4096
 _COARSE: int = getattr(time, "CLOCK_REALTIME_COARSE", 5)
 #: The link is gone, or a program is swapping it: the look after that program sees what it left.
 _SWAPPED = (errno.ENOENT, errno.ENOTDIR, errno.EINVAL)
+_LIST_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_DIRECTORY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+)
+_READ_SEARCH = stat.S_IRUSR | stat.S_IXUSR
 
 
 def _now_ns() -> int:
@@ -55,30 +62,118 @@ def _now_ns() -> int:
     return time.time_ns()
 
 
+def _listed_entries(here: Place) -> list[tuple[bytes, os.DirEntry[bytes]]]:
+    """The entries of *here*, opened from its own directory fd so mode changes take effect."""
+    if here.fd is None:
+        return here.entries()
+    fd = os.open(b".", _LIST_FLAGS, dir_fd=here.fd)
+    with Place(fd, here.full) as listed:
+        return listed.entries()
+
+
+def _ensure_mode(here: Place, need: int) -> int | None:
+    """Ensure *here* has all *need* owner bits; return prior mode if changed, else None."""
+    if WINDOWS:
+        return None
+    mode = stat.S_IMODE(here.stat().st_mode)
+    if (mode & need) == need:
+        return None
+    here.set_own_mode(mode | need)
+    return mode
+
+
 def _entries(
-    top: Path, deep: bool = True, skip: Collection[bytes] = ()
-) -> Iterator[tuple[str, os.DirEntry[bytes]]]:
-    """The path of all that lies below *top*, with its entry. Never through a link."""
-    whole, todo = os.fsencode(top), [b""]
-    while todo:
-        rel = todo.pop()
-        with contextlib.suppress(OSError), reach(whole, rel, listed=True) as here:
-            for name, entry in here.entries():
+    top: Path,
+    deep: bool = True,
+    skip: Collection[bytes] = (),
+    unreadable: list[str] | None = None,
+) -> Iterator[tuple[str, os.DirEntry[bytes], tuple[str, str] | None]]:
+    """The path of all that lies below *top*, its entry, and ``(readlink, realpath)`` for links.
+
+    Never walks through a symlink. Temporarily adds owner read/search bits to user-owned
+    directories (e.g. ``chmod 0100`` or ``0000``) via their open directory fd so a command cannot
+    hide links behind restrictive modes, and records any directory that still cannot be inspected
+    into *unreadable*.
+    """
+    try:
+        root = reach(os.fsencode(top), listed=False)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except OSError as e:
+        if unreadable is not None and e.errno in (errno.EACCES, errno.EPERM):
+            unreadable.append(f"{top}: {e}")
+        return
+
+    def _walk(
+        here: Place, rel_len: int
+    ) -> Iterator[tuple[str, os.DirEntry[bytes], tuple[str, str] | None]]:
+        restore: int | None = None
+        try:
+            with contextlib.suppress(OSError):
+                restore = _ensure_mode(here, _READ_SEARCH)
+            try:
+                items = _listed_entries(here)
+            except OSError as e:
+                if unreadable is not None and e.errno in (errno.EACCES, errno.EPERM):
+                    unreadable.append(f"{os.fsdecode(here.full)}: {e}")
+                return
+            for name, entry in items:
                 full = here.full + b"/" + name
                 if full in skip:
                     continue
-                yield os.fsdecode(full), entry
-                below = rel + b"/" + name if rel else name
-                if deep and entry.is_dir(follow_symlinks=False) and len(below) < _LONGEST:
-                    todo.append(below)
+                decoded = os.fsdecode(full)
+                link_info: tuple[str, str] | None = None
+                if entry.is_symlink():
+                    with contextlib.suppress(OSError):
+                        link_info = (os.fsdecode(here.readlink(name)), os.path.realpath(decoded))
+                yield decoded, entry, link_info
+                child_len = rel_len + 1 + len(name) if rel_len else len(name)
+                if deep and entry.is_dir(follow_symlinks=False) and child_len < _LONGEST:
+                    try:
+                        child = here.folder(name, listed=False)
+                    except (FileNotFoundError, NotADirectoryError):
+                        continue
+                    except OSError as e:
+                        if unreadable is not None and e.errno in (errno.EACCES, errno.EPERM):
+                            unreadable.append(f"{decoded}: {e}")
+                        continue
+                    with child:
+                        yield from _walk(child, child_len)
+        finally:
+            if restore is not None:
+                with contextlib.suppress(OSError):
+                    here.set_own_mode(restore)
+
+    with root:
+        yield from _walk(root, 0)
 
 
 @contextlib.contextmanager
-def _folder(folder: Path, top: Path) -> Iterator[Path]:
-    """*folder* below *top*, held open with no symlink on the way."""
-    rel = b"" if folder == top else os.fsencode(folder.relative_to(top))
-    with reach(os.fsencode(top), rel) as here:
+def _folder(folder: Path, top: Path, *, writable: bool = False) -> Iterator[Path]:
+    """*folder* below *top*, held open with no symlink on the way.
+
+    When *writable* is true, ensures *top*, intermediate directories and *folder* have owner rwx
+    via their open directory fds so ``chmod 0500``/``0100`` cannot pin an outbound link in place.
+    """
+    parts = () if folder == top else tuple(map(os.fsencode, folder.relative_to(top).parts))
+    here = reach(os.fsencode(top), listed=False)
+    try:
+        if writable:
+            with contextlib.suppress(OSError):
+                _ensure_mode(here, stat.S_IRWXU)
+        for part in parts:
+            if writable:
+                with contextlib.suppress(OSError):
+                    _ensure_mode(here, stat.S_IRWXU)
+            deeper = here.folder(part, listed=False)
+            here.close()
+            here = deeper
+        if writable:
+            with contextlib.suppress(OSError):
+                _ensure_mode(here, stat.S_IRWXU)
         yield Path(os.fsdecode(here.path(b"")))
+    finally:
+        here.close()
 
 
 def _aside_name(path: Path, top: Path) -> Path:
@@ -113,8 +208,7 @@ class GitLinks:
         # While links are moved: the path of each inode in the git folder, once it is asked for.
         self._places: dict[int, str] | None = None
         self._known: dict[str, tuple[str, str]] = {}
-        links = self._take_in()
-        self._known = {path: (to, os.path.realpath(path)) for path, to in links.items()}
+        self._known = self._take_in()
 
     def look(self, ran: bool) -> list[str]:
         """Move the links aside that came since the last look; one note for each.
@@ -123,66 +217,131 @@ class GitLinks:
         """
         notes: list[str] = []
         before = self._was, self._since, self._tips
-        links = self._take_in()
+        unreadable: list[str] = []
+        links = self._take_in(unreadable)
         new = self._new(links)
         if not ran:
-            self._known = {path: (to, os.path.realpath(path)) for path, to in links.items()}
-        elif new:
-            self._was, self._since, self._tips = before
-            self._places = None
-            seen: set[str] = set()
-            while new:
-                link = new.pop()
-                if link in seen:
-                    continue
-                seen.add(link)
-                notes += self._move(link)
-                if self._was.get(link, (0, False))[1]:  # the folder is back, maybe with links in it
-                    new += self._new(self._links(_entries(Path(link))))
-            self._take_in()
+            self._known = links
+        else:
+            if new:
+                self._was, self._since, self._tips = before
+                self._places = None
+                seen: set[str] = set()
+                while new:
+                    link = new.pop()
+                    if link in seen:
+                        continue
+                    seen.add(link)
+                    notes += self._move(link)
+                    if self._was.get(link, (0, False))[1]:  # folder is back, maybe with links
+                        new += self._new(self._links(_entries(Path(link), unreadable=unreadable)))
+                self._take_in()
+            for missed in unreadable:
+                notes.append(f"blocked: could not inspect {missed} in .git for links")
         return notes
 
-    def _new(self, links: dict[str, str]) -> list[str]:
+    def _new(self, links: dict[str, tuple[str, str]]) -> list[str]:
         """Those of *links* to move, sorted so ``pop()`` takes them in path order."""
         out: list[str] = []
-        for path, to in links.items():
-            end = os.path.realpath(path)
+        for path, (to, end) in links.items():
             if self._known.get(path) != (to, end) and self._leads_out(end):
                 out.append(path)
         return sorted(out, reverse=True)
 
+    @staticmethod
+    def _below(place: str, tops: list[str]) -> bool:
+        return any(place == top or place.startswith(top + "/") for top in tops)
+
     def _leads_out(self, end: str) -> bool:
-        """Whether *end* lies where a command may not write. Git's own ``HEAD`` can be a link."""
+        """Whether *end* lies where a command may not write, or is a directory.
 
-        def below(place: str, tops: list[str]) -> bool:
-            return any(place == top or place.startswith(top + "/") for top in tops)
+        Git's own legacy ``HEAD`` is a link to a file, never a directory; a new directory symlink
+        under ``.git`` can either reach a shut ancestor (e.g. ``../..``) or hide outbound links in
+        an arbitrary folder outside ``GITS_OWN``.
+        """
+        return (
+            self._below(end, self._shut) or not self._below(end, self._open) or os.path.isdir(end)
+        )
 
-        return below(end, self._shut) or not below(end, self._open)
+    def _looked_at(
+        self, unreadable: list[str] | None = None
+    ) -> Iterator[tuple[str, os.DirEntry[bytes], tuple[str, str] | None]]:
+        top_real = os.path.realpath(self._walls.top)
+        shut_bytes = {os.fsencode(path) for path in self._walls.shut}
+        deep_bytes = {os.fsencode(path) for path in self._walls.deep}
+        seen_dirs = {os.path.realpath(path) for path in self._walls.deep}
+        extra_dirs: list[str] = []
 
-    def _looked_at(self) -> Iterator[tuple[str, os.DirEntry[bytes]]]:
-        for folder in self._walls.flat:
-            yield from _entries(folder, deep=False)
-        for folder in self._walls.deep:
-            yield from _entries(folder)
+        def maybe_follow(link_info: tuple[str, str] | None) -> None:
+            if link_info is None:
+                return
+            _, end = link_info
+            if (
+                end not in seen_dirs
+                and os.path.isdir(end)
+                and self._below(end, self._open)
+                and not self._below(end, self._shut)
+                and (end == top_real or end.startswith(top_real + "/"))
+            ):
+                seen_dirs.add(end)
+                extra_dirs.append(end)
 
-    def _links(self, entries: Iterable[tuple[str, os.DirEntry[bytes]]]) -> dict[str, str]:
-        """The links among *entries* and what they say, but for those that a look moved."""
-        links = {}
+        # Ensure top itself is searchable during inspection (e.g. if a command ran chmod 0100 .git).
+        top_restore: int | None = None
+        top_place: Place | None = None
+        with contextlib.suppress(OSError):
+            top_place = reach(os.fsencode(self._walls.top), listed=False)
+            top_restore = _ensure_mode(top_place, _READ_SEARCH)
+        try:
+            for folder in self._walls.flat:
+                for path, entry, info in _entries(folder, deep=False, unreadable=unreadable):
+                    maybe_follow(info)
+                    yield path, entry, info
+            for folder in self._walls.deep:
+                for path, entry, info in _entries(folder, unreadable=unreadable):
+                    maybe_follow(info)
+                    yield path, entry, info
+            skip_extra = shut_bytes | deep_bytes
+            while extra_dirs:
+                target_dir = extra_dirs.pop()
+                for path, entry, info in _entries(
+                    Path(target_dir), deep=True, skip=skip_extra, unreadable=unreadable
+                ):
+                    maybe_follow(info)
+                    yield path, entry, info
+        finally:
+            if top_place is not None:
+                if top_restore is not None:
+                    with contextlib.suppress(OSError):
+                        top_place.set_own_mode(top_restore)
+                top_place.close()
+
+    def _links(
+        self, entries: Iterable[tuple[str, os.DirEntry[bytes], tuple[str, str] | None]]
+    ) -> dict[str, tuple[str, str]]:
+        """The links among *entries* and ``(readlink, realpath)``, skipping moved links."""
+        links: dict[str, tuple[str, str]] = {}
         top = os.fspath(self._walls.top)
-        for path, entry in entries:
-            if entry.is_symlink() and not (os.path.dirname(path) == top and _ASIDE.search(path)):
-                with contextlib.suppress(OSError):
-                    links[path] = os.readlink(path)
+        for path, entry, info in entries:
+            if (
+                info is not None
+                and entry.is_symlink()
+                and not (os.path.dirname(path) == top and _ASIDE.search(path))
+            ):
+                links[path] = info
         return links
 
-    def _take_in(self) -> dict[str, str]:
+    def _take_in(self, unreadable: list[str] | None = None) -> dict[str, tuple[str, str]]:
         """Remember what stands where now; the links there are."""
         self._since = _now_ns()
         was, tips = self._was, self._tips
         self._was, self._tips = {}, {}
-        entries = list(self._looked_at())
-        for path, entry in entries:
+        links: dict[str, tuple[str, str]] = {}
+        top = os.fspath(self._walls.top)
+        for path, entry, info in self._looked_at(unreadable):
             if entry.is_symlink():
+                if info is not None and not (os.path.dirname(path) == top and _ASIDE.search(path)):
+                    links[path] = info
                 continue
             now = self._was[path] = (entry.inode(), entry.is_dir(follow_symlinks=False))
             if now[1] or not self._is_tip(path):
@@ -194,7 +353,7 @@ class GitLinks:
                     tip = _read(Path(path), _TIP)
             if tip is not None and len(tip) < _TIP:
                 self._tips[path] = tip
-        return self._links(entries)
+        return links
 
     def _is_tip(self, path: str) -> bool:
         folder, name = os.path.split(path)
@@ -211,7 +370,7 @@ class GitLinks:
         said = "the command in the closed-off space put a link"
         to = ""
         try:
-            with _folder(path.parent, top) as folder:
+            with _folder(path.parent, top, writable=True) as folder:
                 here = folder / path.name
                 to = os.readlink(here)
                 to_place = _aside_name(path, top)
@@ -256,7 +415,7 @@ class GitLinks:
             self._places = {
                 entry.inode(): path
                 for folder in self._walls.open
-                for path, entry in _entries(folder, skip=shut)
+                for path, entry, _ in _entries(folder, skip=shut)
                 if not entry.is_symlink()
             }
         place = self._places.get(inode)
