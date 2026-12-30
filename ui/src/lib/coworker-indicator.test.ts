@@ -342,17 +342,21 @@ describe("startCoworkerIndicator", () => {
 	});
 
 	it("ignores Tauri host-visibility listen rejection outside Tauri (W3C-7)", async () => {
+		const proc = process as unknown as {
+			on(event: "unhandledRejection", fn: (reason: unknown) => void): void;
+			off(event: "unhandledRejection", fn: (reason: unknown) => void): void;
+		};
 		const unhandled: unknown[] = [];
 		const onUnhandled = (reason: unknown): void => {
 			unhandled.push(reason);
 		};
-		process.on("unhandledRejection", onUnhandled);
+		proc.on("unhandledRejection", onUnhandled);
 		try {
 			stop = startCoworkerIndicator();
 			await new Promise((resolve) => setTimeout(resolve, 25));
 			expect(unhandled).toEqual([]);
 		} finally {
-			process.off("unhandledRejection", onUnhandled);
+			proc.off("unhandledRejection", onUnhandled);
 		}
 	});
 });
