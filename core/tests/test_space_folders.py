@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -19,6 +18,7 @@ from tstd.sandbox.space_folders import (
     project_folder,
     set_aside,
     space_folders,
+    take_away,
 )
 from tstd.session import Session
 from tstd.shell_sandbox import SandboxSection
@@ -33,7 +33,7 @@ def base(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     (made / "project").mkdir()
     monkeypatch.setenv("HOME", str(made / "home"))
     yield made
-    shutil.rmtree(made, ignore_errors=True)
+    take_away(made)
 
 
 def chat(base: Path, name: str = "one") -> Session:
@@ -81,6 +81,10 @@ async def test_downloads_are_the_projects_and_tmp_is_the_chats(base: Path) -> No
     folder = project_folder(base / "data", base / "project")
     assert [p.name for p in (folder / "tmp").iterdir()] == [two.scratch_id]
     assert (folder / "caches/npm/a").exists()
+    # To close one makes nothing where the app's folder is gone.
+    take_away(base / "data")
+    await two.close_space()
+    assert not (base / "data" / "box").exists()
 
 
 def test_each_tool_is_told_a_place_in_the_space() -> None:

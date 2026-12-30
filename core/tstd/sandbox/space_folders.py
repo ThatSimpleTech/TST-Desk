@@ -57,6 +57,11 @@ def project_folder(data_dir: Path, workspace: Path) -> Path:
     return data_dir / FOLDER_NAME / hashlib.sha256(whole).hexdigest()[:24]
 
 
+def chat_tmp(data_dir: Path, workspace: Path, chat: str) -> Path:
+    """Where the ``/tmp`` of *chat* is, if it is there."""
+    return project_folder(data_dir, workspace) / "tmp" / chat
+
+
 def space_folders(data_dir: Path, workspace: Path, chat: str, home: Path) -> SpaceFolders:
     """The folders for *chat*, made if they are missing.
 
@@ -64,7 +69,7 @@ def space_folders(data_dir: Path, workspace: Path, chat: str, home: Path) -> Spa
         OSError: They can't be made.
     """
     folder = project_folder(data_dir, workspace)
-    own = SpaceFolders(folder / "tmp" / chat, folder / "caches", _npmrc(folder, home))
+    own = SpaceFolders(chat_tmp(data_dir, workspace, chat), folder / "caches", _npmrc(folder, home))
     for path in (folder.parent, folder, own.tmp.parent, own.tmp, own.caches):
         path.mkdir(mode=0o700, exist_ok=True, parents=True)
     return own

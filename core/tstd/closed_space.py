@@ -31,6 +31,7 @@ from .sandbox.chat_box import BoxEnded, ChatBox
 from .sandbox.space_folders import (
     CACHE_ENV,
     FOLDER_NAME,
+    chat_tmp,
     project_folder,
     space_folders,
     take_away,
@@ -294,7 +295,11 @@ class ClosedSpace:
             if self._own is not None:
                 await asyncio.to_thread(shutil.rmtree, self._own, True)
             elif self._folder:
-                await asyncio.to_thread(lambda: take_away(self.folders().tmp))
+                await asyncio.to_thread(self._clear_tmp)
+
+    def _clear_tmp(self) -> None:
+        chat = self._session
+        take_away(chat_tmp(self._data_dir(), Path(chat.workspace_path), chat.scratch_id))
 
 
 __all__ = ["ClosedSpace"]
