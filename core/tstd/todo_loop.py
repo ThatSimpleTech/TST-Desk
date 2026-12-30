@@ -1831,6 +1831,8 @@ class TurnTodoLoop:
         """``end_check``: the work on the list is checked once."""
         if not (self.touched and self.session.task_list):
             return "end"
+        if self._rounds_before >= 1 and not self.end_checked:
+            return "end"
         if self.end_checked:
             await self._end_round()
         if self.end_checked:

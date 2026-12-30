@@ -375,3 +375,83 @@ async def test_fourth_turn_after_five_rounds_starts_no_sixth_round(tmp_path: Pat
     )
     assert session.autonomy_review_rounds == 5
     assert session.autonomy_stop_reason == DOD_MET
+
+
+async def test_charter_end_check_mode_checks_once_across_turns(tmp_path: Path) -> None:
+    """Under loop.enforcement='end_check', the 1 check round also counts for the whole run."""
+    session = Session(str(tmp_path))
+    charter = make_charter(max_iterations=20, definition_of_done=["b.txt exists"])
+    _wire_autonomy(session, charter)
+    polls = 0
+
+    async def _poll() -> DodPoll:
+        nonlocal polls
+        polls += 1
+        return DodPoll((DodItemResult("b.txt exists", polls >= 2, "", "worker"),))
+
+    session.dod_poller = _poll
+    config = make_config()
+    config.loop.enforcement = "end_check"
+    registry, dispatcher = _dispatcher(session)
+    mock = MockProvider(
+        sequences={
+            "test-brain": [
+                _task_list(("Step 1", "in_progress"), ("Step 2", "pending")),
+                _call("fs_write", path="a.txt", content="a\n"),
+                _task_list(("Step 1", "done"), ("Step 2", "done")),
+                _say("Done with a."),
+                # Turn 1 end_check round 1:
+                _call("fs_read", path="a.txt"),
+                _say("Checked a."),
+                # Turn 2: already used the 1 end_check round, so no second round starts.
+                _call("fs_write", path="b.txt", content="b\n"),
+                _say("Done with b."),
+            ]
+        }
+    )
+    await start_loop(session, TierRouter(lead_turns=99), mock, config, registry, dispatcher)
+    await session.add_user_message(first_prompt(charter))
+    await wait_for_state(session, "complete")
+
+    started = [
+        e.round
+        for e in session.event_log.all_events
+        if isinstance(e, TodoLoop) and e.kind == "review_started"
+    ]
+    assert started == [1]
+    assert session.autonomy_review_rounds == 1
+    assert session.autonomy_stop_reason == DOD_MET
+
+
+async def test_gave_up_on_goal_charter_turn_still_advances_autonomy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even if a charter turn gives up on writing a goal, run_calls still advances autonomy."""
+    from tstd.goal_steps import TurnGoalSteps
+
+    session = Session(str(tmp_path))
+    charter = make_charter(max_iterations=20)
+    _wire_autonomy(session, charter)
+    polls = 0
+
+    async def _poll() -> DodPoll:
+        nonlocal polls
+        polls += 1
+        return DodPoll((DodItemResult("The suite is green", True, "GREEN", "worker"),))
+
+    session.dod_poller = _poll
+
+    async def _give_up(self: TurnGoalSteps, *args: Any, **kwargs: Any) -> None:
+        self.gave_up_on_goal = True
+
+    monkeypatch.setattr(TurnGoalSteps, "after_batch", _give_up)
+    registry, dispatcher = _dispatcher(session)
+    mock = MockProvider(sequences={"test-brain": [_call("fs_write", path="a.txt", content="a\n")]})
+    await start_loop(session, TierRouter(lead_turns=99), mock, make_config(), registry, dispatcher)
+    await session.add_user_message(first_prompt(charter))
+    await wait_for_state(session, "complete")
+
+    assert polls == 1
+    assert session.autonomy_turns == 1
+    assert session.autonomy_stop_reason == DOD_MET
+    assert any(isinstance(e, AutonomySummary) for e in session.event_log.all_events)
