@@ -62,6 +62,7 @@ from .autonomy.worker import JudgmentAudit
 from .before_files import drop_before
 from .browser.backend import is_browser_tool
 from .call_ids import own_ids
+from .clip_text import keep_start
 from .compaction import ContextMeter, budget_threshold, estimate_tokens
 from .compaction_files import FileAccess
 from .compaction_model import compact_auto
@@ -205,6 +206,7 @@ from .session_goal import (
     parse_goal_command,
     set_goal,
 )
+from .shell_jobs import ShellJob
 from .shell_read_only import probe_git
 from .size_recovery import (
     MAX_SIZE_RETRIES,
@@ -235,7 +237,7 @@ from .tools.pictures import with_compact_pictures
 from .tools.results import ToolResult as DispatchResult
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
-from .turn_card import goal_answer, make_card
+from .turn_card import NO_REPLY, goal_answer, make_card
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending, waits_for_answer
@@ -420,7 +422,7 @@ def _nobody_can_resume(session: Session) -> bool:
 async def _pause_as_stuck(session: Session, reason: str) -> None:
     """Pause a turn that does not get on, until the person resumes it or writes: then the
     todo loop counts from their message."""
-    await session.pause_at_cap(reason[:_GUARD_REASON_LIMIT], stuck=True)
+    await session.pause_at_cap(keep_start(reason, _GUARD_REASON_LIMIT, ""), stuck=True)
     await session.wait_for_resume()
     if session.todo_loop is not None:
         session.todo_loop.in_pause = session.message_waits
@@ -588,6 +590,29 @@ def _provider_failure(
     )
 
 
+def _waited_for(session: Session) -> Sequence[ShellJob]:
+    """The commands whose end begins the chat's next turn (TD-5602)."""
+    goal = goal_answer(session.event_log.all_events)
+    return session.shell_jobs.waited_for(waiting_words(goal, session.task_list))
+
+
+def _card(session: Session, ending: TurnEnding | None) -> TurnCard | None:
+    """The card of *ending*, with what the chat knows of it."""
+    if ending is None:
+        return None
+    sides = session.reply_sides
+    return make_card(
+        ending.outcome,
+        ending.needs,
+        ending.before,
+        goal_answer(session.event_log.all_events),
+        session.task_list,
+        held=session.asks.waiting,
+        wakes=bool(_waited_for(session)),
+        answered=sides is None or sides.answered,
+    )
+
+
 async def _emit_turn_complete(
     session: Session,
     tier: TierName,
@@ -628,21 +653,11 @@ async def _emit_turn_complete(
     if not failed and error_code is None:
         ending = waits_for_answer(ending, session.asks.need())
     duration = time.time() - turn_start
-    card = TurnCard(state="unchecked") if good_enough else None
-    if ending is not None:
-        goal = goal_answer(session.event_log.all_events)
-        waits = session.shell_jobs.waited_for(waiting_words(goal, session.task_list))
-        card = make_card(
-            ending.outcome,
-            ending.needs,
-            ending.before,
-            goal,
-            session.task_list,
-            held=session.asks.waiting,
-            wakes=bool(waits),
-        )
-        if card is not None and card.wakes:
-            await session.shell_jobs.leave(waits)
+    card = _card(session, ending)
+    if ending is None and good_enough:
+        card = TurnCard(state="unchecked")
+    if card is not None and card.wakes:
+        await session.shell_jobs.leave(_waited_for(session))
     left = await left_behind(session) if card is not None else Left()
     if good_enough and card is not None:
         card.line = await changed_later(session, left)
@@ -704,6 +719,9 @@ async def _end_of_turn(
         session.snapshot_branches()
         return "sealed"
     if todo_end == "retry":
+        return "goes_on"
+    card = _card(session, turn_ending(todo, steps, stop_check))
+    if card is not None and card.line == NO_REPLY and await todo.ask_for_answer(messages):
         return "goes_on"
     checked = await stop_check.at_turn_end(messages)
     if checked == "retry":

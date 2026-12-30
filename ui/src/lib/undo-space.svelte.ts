@@ -18,7 +18,8 @@ export const undoSpace = $state<{
 	error: string | null;
 }>({ size: null, freed: null, asking: false, busy: false, error: null });
 
-export function reduceUndoSpace(event: DaemonEventUnion): void {
+/** True when *event* is a refusal that this panel now shows. */
+export function reduceUndoSpace(event: DaemonEventUnion): boolean {
 	if (event.type === "undo_size") {
 		undoSpace.size = event.size_bytes;
 		undoSpace.error = null;
@@ -26,12 +27,13 @@ export function reduceUndoSpace(event: DaemonEventUnion): void {
 			undoSpace.freed = event.freed_bytes;
 			undoSpace.busy = false;
 		}
-		return;
+		return false;
 	}
-	if (event.type !== "error" || event.machine) return;
-	if (event.in_reply_to !== "get_undo_size" && event.in_reply_to !== "free_up_undo") return;
+	if (event.type !== "error" || event.machine) return false;
+	if (event.in_reply_to !== "get_undo_size" && event.in_reply_to !== "free_up_undo") return false;
 	undoSpace.busy = false;
 	undoSpace.error = event.code === "loopback_only" ? COMPUTER_ONLY : event.message;
+	return true;
 }
 
 /** The panel opened: ask, and again whenever the connection comes back. Returns the end of it. */

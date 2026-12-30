@@ -34,7 +34,7 @@ from tstd.protocol import (
     UserTurn,
 )
 from tstd.provider import content_as_text
-from tstd.session import QueuedUserMessage, Session
+from tstd.session import QueuedUserMessage, Session, SessionEventLog
 from tstd.session_persist import AppendResult
 from tstd.turn_seal import CUT_BY_RESTART, INTERRUPTED_BY_RESTART
 
@@ -292,6 +292,72 @@ async def test_a_turn_that_waited_for_a_helper_goes_on(
         assert told.startswith(
             CUT_BY_RESTART if ending == "crash" else "Stopped before finishing: parent cancelled."
         )
+
+
+def _busy_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a call came to takes a moment to be written, as on a busy computer."""
+    real = SessionEventLog.add
+
+    async def add(self: SessionEventLog, event: DaemonEvent) -> Any:
+        if event.type == "tool_result":
+            await asyncio.sleep(0.2)
+        return await real(self, event)
+
+    monkeypatch.setattr(SessionEventLog, "add", add)
+
+
+def _helper_that_found_something() -> list[Script]:
+    look = _call("fs_list", path=".")
+    look.narration = "It says 42."
+    return [_call("delegate", task="read a.txt"), look, DOWN]
+
+
+async def test_what_a_helper_had_found_comes_over_a_quit(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when the disk is busy: the turn has the time to write down what came of its call."""
+    _busy_disk(monkeypatch)
+    config = make_config()
+    config.presets["test"].worker.slug = "test-brain"
+    async with _daemon(tmp_path / "d", *_helper_that_found_something(), config=config) as (
+        daemon,
+        _,
+    ):
+        first = await _asked(daemon, work, "look")
+        await _until(lambda: first.server_down is not None)
+    async with _daemon(tmp_path / "d", _say("It says 42.")) as (daemon, mock):
+        assert not (await _ended(_again(daemon, first.id), 1)).failed
+        told = content_as_text(mock.calls[0].messages[-1].content)
+    assert told.startswith("Stopped before finishing: parent cancelled. What it had:")
+    assert "It says 42." in told
+
+
+@pytest.mark.parametrize("quits", [False, True], ids=["alone", "and-quit"])
+async def test_a_stop_while_a_helper_waits_holds(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, quits: bool
+) -> None:
+    """Nothing is asked after it, also when the app quits before the turn has ended."""
+    _busy_disk(monkeypatch)
+    config = make_config()
+    config.presets["test"].worker.slug = "test-brain"
+    data = tmp_path / "d"
+    async with _daemon(data, *_helper_that_found_something(), config=config) as (daemon, mock):
+        first = await _asked(daemon, work, "look")
+        await _until(lambda: first.server_down is not None)
+        asked = len(mock.calls)
+        await first.stop_turn()
+        if not quits:
+            await _ended(first, 1)
+            await asyncio.sleep(0.1)
+            assert not first.turn_in_flight
+    assert len(mock.calls) == asked
+    async with _daemon(data) as (daemon, mock):
+        row = await _row(daemon, first.id)
+        assert not row["waiting_for_server"] and not row["busy"]
+        assert daemon.session_registry.get(first.id) is None, "nothing takes it up"
+        await daemon._ensure_restored(first.id)
+        await asyncio.sleep(0.1)
+        assert not _again(daemon, first.id).turn_in_flight and not mock.calls
 
 
 async def test_every_window_hears_that_a_chat_waits_and_that_it_is_over(

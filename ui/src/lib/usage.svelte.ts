@@ -9,6 +9,8 @@
 // cycle.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { rightPane } from "./right-pane.svelte.js";
+import { claimInline } from "./inline-errors";
 import { showRightPane } from "./right-pane.svelte.js";
 import type { DaemonEventUnion, UsageRollup } from "./protocol";
 import type { UsageBucket } from "./usage";
@@ -57,6 +59,10 @@ export function resetUsage(): void {
 	usage.error = null;
 }
 
+function onScreen(): boolean {
+	return rightPane.open && rightPane.tab === "usage";
+}
+
 function reduce(event: DaemonEventUnion): void {
 	if (event.type === "usage_report") {
 		usage.loading = false;
@@ -82,11 +88,13 @@ function reduce(event: DaemonEventUnion): void {
 	if (event.code === "usage_unreadable" && usage.loading) {
 		usage.loading = false;
 		usage.error = event.message;
+		if (onScreen()) claimInline(event);
 		return;
 	}
 	if (usage.exporting) {
 		usage.exporting = false;
 		usage.error = event.message;
+		if (event.in_reply_to === "export_usage" && onScreen()) claimInline(event);
 	}
 }
 

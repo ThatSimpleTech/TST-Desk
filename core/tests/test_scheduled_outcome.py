@@ -218,16 +218,20 @@ COMPARED = "I compared it with the request and nothing is missing."
     ],
     ids=["with the line", "only the line", "needs the user", "never the line", "other words"],
 )
-@pytest.mark.usefixtures("either_gate")
 async def test_what_a_job_sends_is_its_report_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    either_gate: str,
     channel: DeliverTo,
     last: str,
     outcome: str,
     report: str,
 ) -> None:
-    """It is asked for its final reply more than once, with a line for the app."""
+    """It is asked for its final reply more than once, with a line for the app. How the goal
+    stands is none of the report in other words either, once the app has asked (TD-5612). With
+    the gate on, the first question is about the step, and the words may be its report."""
+    if last.startswith(COMPARED) and either_gate == "gate off":
+        report = REPORT
     mails: list[str] = []
 
     async def send(self: Daemon, job: Job, body: str, when: datetime) -> None:

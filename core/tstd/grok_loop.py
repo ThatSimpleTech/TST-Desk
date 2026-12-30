@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
+from .clip_text import keep_start
 from .grok_acp import (
     AcpClient,
     GrokEngineError,
@@ -258,7 +259,7 @@ def _tool_output(update: dict[str, Any]) -> tuple[str, str | None]:
 
 def json_preview(value: dict[str, Any]) -> str:
     try:
-        return json.dumps(value, indent=2)[:8000]
+        return keep_start(json.dumps(value, indent=2), 8000, "")
     except TypeError:
         return str(value)
 

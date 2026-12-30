@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from .clip_text import keep_start
 from .compaction_text import is_fold, is_summary, with_carry
 from .protocol import ConversationReset, DaemonEvent, TaskList, TaskListItem, TodoLoop, WorkGoal
 from .protocol import ToolCall as ToolCallEvent
@@ -820,7 +821,7 @@ def _one_line(value: object) -> str | None:
 def _fitted(field: str, value: object) -> str | None:
     """*value* as one line, cut to what *field* holds."""
     text, limit = _one_line(value), ITEM_MAX_CHARS[field]
-    return text if text is None or len(text) <= limit else text[: limit - 1] + "…"
+    return text if text is None or len(text) <= limit else keep_start(text, limit)
 
 
 def item_from_call(task: Mapping[str, object]) -> TaskListItem:

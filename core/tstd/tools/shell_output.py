@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ..clip_text import keep_end, keep_start
 from ..full_output import FullOutput
 from .results import call_result_chars
 
@@ -58,7 +59,7 @@ class StreamCapture:
             if room <= 0:
                 return None
             self.total = self.cap
-            return text[:room]
+            return keep_start(text, room, "")
         self.total += len(text)
         return text
 
@@ -91,9 +92,10 @@ async def _fitted(capture: StreamCapture, room: int) -> str:
     # The marker with the longest numbers it can have, so the text always fits.
     longest = len(cut_marker(capture.seen, capture.seen, full, problem)) + 2
     start, end = split_room(min(room - longest, capture.cap))
-    head = capture.text[:start]
-    tail = capture.tail[-end:] if end else ""
-    marker = cut_marker(capture.seen - len(head) - len(tail), capture.seen, full, problem)
+    head = keep_start(capture.text, start, "")
+    tail = keep_end(capture.tail, end) if end else ""
+    left = capture.seen - len(capture.text[:start]) - len(capture.tail[-end:] if end else "")
+    marker = cut_marker(left, capture.seen, full, problem)
     return f"{head}\n{marker}\n{tail}"
 
 

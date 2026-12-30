@@ -40,8 +40,9 @@ from typing import TYPE_CHECKING, Any
 
 from .app_goal import says_a_job, words_of
 from .branch_log import branch_events, jobs
-from .check_commands import CheckLine, CheckName, inline_program, read_line
+from .check_commands import STILL_RAN, CheckLine, CheckName, inline_program, read_line
 from .checks_gone import checks_gone
+from .clip_text import keep_start
 from .goal_end import NEVER_MADE, says_go_on
 from .job_checks import HIDDEN, JobChecks, LeftCheck, helpers_files, shown_name
 from .plain_checks import INTERPRETERS, kinds_of
@@ -193,14 +194,20 @@ class LastEnding:
         work.track(before[_first_of_last_runs(before, named) :], self._root)
         # One line can leave two: `npm run lint; npm test` hides how the first ended.
         known = {(check.command, check.reason): check for check in work.left}
-        left = [
-            known.get((need.text, need.reason or "")) or self._unseen(need, before)
-            for need in named
-        ]
-        for check, need in zip(left, named, strict=True):
-            check.unsettled = need.kind == "unsettled"
+        left = []
+        for need in named:
+            check = known.get((need.text, need.reason or ""))
+            if check is None and need.reason == STILL_RAN and work.has_ended(need.text):
+                # The log has a read from when it ran; how it ended since is known (TD-5602).
+                check = next((c for c in work.left if c.command == need.text), None)
+                if check is None:
+                    continue  # it passed
+            elif check is None or check.failed or not check.job:
+                check = check or self._unseen(need, before)
+                check.unsettled = need.kind == "unsettled"
             check.told = need not in self.needs
             check.files, check.steps = self._job_of(need)
+            left.append(check)
         # An inline script has no name to be run again by: nobody can settle it.
         found = [replace(c, left=code, gone=True) for c in left if (code := _inline(c))]
         left = [replace(check, left=check.left - _inline(check)) for check in left]
@@ -255,7 +262,7 @@ class LastEnding:
         """The commands it named. The done-check's items are left out: the
         done-check runs again at the end of every turn."""
         items = {
-            item.item[:NEED_TEXT_CHARS]
+            keep_start(item.item, NEED_TEXT_CHARS, "")
             for event in self._before
             if isinstance(event, StopCheck)
             for item in event.items

@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..autonomy import DecisionClass
 from ..browser.backend import is_browser_tool
+from ..clip_text import one_line
 from ..config import (
     DEFAULT_CHILD_MAX_ITERATIONS,
     ModelConfig,
@@ -1041,8 +1042,7 @@ def _child_cap_violation(
 
 
 def _one_line(text: str, limit: int) -> str:
-    flat = " ".join(text.split())
-    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+    return one_line(text, limit)
 
 
 def worker_summary(worker: ApprovalWorker, summary: str) -> str:

@@ -160,12 +160,13 @@ class StepChecks(WorkChecks):
         """Take in the calls that *ran*; True when one of them ends the wait for a check."""
         self._root, self.ran_check = root, False
         seen, looked, self.went_on = self.late_looks(), False, False
+        ran = [*self.unread_ends(ran, root), *ran]
         for call in (_without_echo(*each, root) for each in ran):
             had = frozenset(self._held)
             if took_effect(call[2]):
                 self._take_edits(call[0], call[1])
             edits, open_before = self.edits, self.unchecked
-            checked = super().track([call], root)
+            checked = self._take_in(call, root)
             if self.edits != edits:
                 self._looks.forget()  # they show the work as it was
                 self._still_ran.clear()

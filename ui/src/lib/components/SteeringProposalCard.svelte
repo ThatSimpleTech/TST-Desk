@@ -3,6 +3,7 @@
 	// Steering proposal card (TD-5140): the agent's proposed edit to a
 	// steering file as a diff. Accept, or Edit then Save, is the only thing
 	// that writes it, and the daemon does the write; Reject writes nothing.
+	import { cardAnswer } from '../card-answers';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, dismiss, reject, saveEdit } from '../steering-proposal-store.svelte.js';
 	import { actionTitle, type PendingSteeringProposal } from '../steering-proposal';
@@ -26,7 +27,13 @@
 
 	// The draft belongs to the proposal it was opened on: a fresh diff after
 	// a stale Accept is a different proposal and starts from its own text.
-	let editing = $state<{ id: string; text: string } | null>(null);
+	// It is kept: the card goes with its chat, and Accept would stand in the place
+	// of Save (TD-5611).
+	const kept = untrack(() =>
+		cardAnswer(proposal.sessionId, `steering:${proposal.proposalId}`, proposal.file, { id: '', text: '' }),
+	);
+	let editing = $state<{ id: string; text: string } | null>(kept.was);
+	$effect(() => kept.keep(editing));
 	// A card the daemon no longer holds shows the diff, never the editor.
 	const draft = $derived(
 		proposal.open && editing !== null && editing.id === proposal.proposalId ? editing : null

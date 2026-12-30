@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from ..clip_text import keep_start
 from ..context.tokens import HeuristicTokenCounter, TokenCounter
 from ..protocol import WorkerStep
 from .results import HandlerRefusal
@@ -171,7 +172,7 @@ class TranscriptRecorder:
             self._sink.append(WorkerStep(kind="note", text=CUT_NOTE))
             self._full = True
             return
-        kept = text[:STEP_CHAR_CAP]
+        kept = keep_start(text, STEP_CHAR_CAP, "")
         self._used += len(kept)
         self._sink.append(
             WorkerStep(

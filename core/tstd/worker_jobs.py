@@ -24,6 +24,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from .approval_record import TST_DESK, Approver
+from .clip_text import one_line
 from .protocol import WorkerJobInfo, WorkerResult, WorkerState, WorkerStep
 
 #: The error code of a foreground ``delegate`` cut off before it finished
@@ -51,8 +52,7 @@ def stopper() -> Approver:
 
 
 def _cut(text: str, limit: int) -> str:
-    flat = " ".join(text.split())
-    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+    return one_line(text, limit)
 
 
 @dataclass

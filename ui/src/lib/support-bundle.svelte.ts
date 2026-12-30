@@ -21,31 +21,30 @@ export const supportBundle = $state<{
 	error: string | null;
 }>({ planning: false, plan: null, saving: false, saved: null, error: null });
 
-export function reduceSupportBundle(event: DaemonEventUnion): void {
+/** True when *event* is a refusal that this panel now shows. */
+export function reduceSupportBundle(event: DaemonEventUnion): boolean {
 	if (event.type === "support_bundle_plan") {
-		if (!supportBundle.planning) return;
+		if (!supportBundle.planning) return false;
 		supportBundle.planning = false;
 		supportBundle.plan = event;
-		return;
+		return false;
 	}
 	if (event.type === "support_bundle_saved") {
 		supportBundle.saving = false;
 		supportBundle.plan = null;
 		supportBundle.saved = event;
-		return;
+		return false;
 	}
-	if (event.type !== "error" || event.machine) return;
-	if (event.in_reply_to === "plan_support_bundle" || event.in_reply_to === "save_support_bundle") {
-		supportBundle.planning = false;
-		supportBundle.saving = false;
-		if (event.code === "support_bundle_not_planned") {
-			// The daemon holds another list now, or none (a newer list, a restart): this one cannot be saved.
-			supportBundle.plan = null;
-			supportBundle.error = NOT_CURRENT;
-			return;
-		}
-		supportBundle.error = event.code === "loopback_only" ? COMPUTER_ONLY : event.message;
-	}
+	if (event.type !== "error" || event.machine) return false;
+	if (event.in_reply_to !== "plan_support_bundle" && event.in_reply_to !== "save_support_bundle") return false;
+	supportBundle.planning = false;
+	supportBundle.saving = false;
+	if (event.code === "support_bundle_not_planned") {
+		// The daemon holds another list now, or none (a newer list, a restart): this one cannot be saved.
+		supportBundle.plan = null;
+		supportBundle.error = NOT_CURRENT;
+	} else supportBundle.error = event.code === "loopback_only" ? COMPUTER_ONLY : event.message;
+	return true;
 }
 
 /** A request lost with the connection is never answered: nothing may stay waiting on it. */

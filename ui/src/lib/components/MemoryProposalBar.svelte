@@ -10,7 +10,7 @@
 </script>
 
 {#if pending.length > 0}
-	<footer class="memory-bar" data-part={folded ? 'memory-card-bar bar-folded' : 'memory-card-bar bar'} aria-label="Memory proposal">
+	<footer class="memory-bar" data-part={folded ? 'memory-card-bar bar-folded' : 'memory-card-bar bar'} aria-label="Memory proposal" data-toasts-above>
 		{#each pending as proposal (proposal.proposalId)}
 			<MemoryProposalCard {proposal} />
 		{/each}

@@ -19124,7 +19124,12 @@ so it asked again and again, or ended its turn with a promise that nothing kept.
       last lines. When the turn is over, the app starts one, and the chat shows one quiet line for it. Not after Stop,
       a failed turn or a cap, and not for a command that the person or the agent stopped
 - [x] The card "Waiting" says for what, or "Write to me when it is finished." when the agent named nothing. When
-      nothing will wake the agent, it has the button "It's finished, go on"
+      nothing will wake the agent, it has the button "It's finished, go on", which says so in the chat
+- [x] A test or a build in the background counts with the exit code it ended with: read by either tool or by nobody, also
+      after a restart, in the next turn, and beside a helper's command of the same number. A red one is red. One that
+      still runs is named as such
+- [x] What a helper had found is there after a quit. Stop holds in the moment a connection opens too, and a reload of the
+      MCP servers leaves none open
 - [x] A chat that a command will wake has no button and no mark, and is not under "Needs attention". No notice, alert
       or mail tells of that end; the woken turn is told when it ends
 - [x] Quitting asks first when a chat waits for a command. A server that nobody waits for doesn't count
@@ -19444,6 +19449,69 @@ podman's `--entrypoint` as a list, `node -e`, `perl -e`, `tmux send-keys`, and a
 its way to the shell.
 
 **Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review
+
+### TD-5611 — A choice stays what it was, and a button allows only what was seen
+
+On the list at the end a "No" was "Allow" again after a look at another page, and one press allowed what the agent had
+added meanwhile. Around it stood smaller things of the same kind: a strip that named another call than the card, a list
+of chats that could not be tapped behind a card, and a Quit that asked nothing because the engine was silent.
+
+- [x] A No, a pick, a note and a typed answer stay on a card that waits: over another page, another chat and a restart
+      of the window. A second window on the same computer shows them. It holds for the list at the end and for the cards
+      of an approval, a question, a plan, a rule, a schedule and a memory
+- [x] What comes onto the list later has no answer yet, stands there as new, and isn't allowed with the rest. An entry
+      that wasn't on the screen isn't either
+- [x] A list with a question that nobody answered can be sent: the question is left to the agent. The engine had refused
+      the whole answer
+- [x] What is kept leaves the computer's storage as soon as it is sent, when its card is gone, and with its chat. A
+      refused answer is back on its card
+- [x] When the list changes it says so, and a press within half a second of it does nothing on a button that means
+      something else now. One that the change left as it was takes it. The same for what Restore files offers once it
+      has looked, for the buttons of a queued message, and for the second press of a double press on a card that came
+      up under it
+- [x] A press on Send or Stop within half a second of the turn's end or beginning waits until that time is over, and
+      counts then if it still means the same. Typing, pasting and attaching hold nothing back
+- [x] The strip and the update's banner name the call whose card is shown. With several: "2 things need your OK"
+- [x] The list of chats has a narrow window to itself, in the three looks, at 390 px and from 600 px of height. A
+      request for a yes leaves one line there, whose Review leads to it
+- [x] A tap on a chat shows it, from every page and also when it is the open one
+- [x] A refusal that a panel or a card says in its own words isn't said again by a notice with the engine's code. If
+      its place isn't on the screen any more, the notice stays
+- [x] A failure without words of its own is "That didn't work", the engine's sentence, and its code small at the end. A
+      tap anywhere on a notice puts it away
+- [x] Quit, "Stop everything and quit" and an update ask when the engine doesn't answer within three seconds
+- [x] The app starts with the computer only when the person was told so: on a full disk an error stood beside an entry
+      that was on
+- [x] A notice stands above whatever asks for an answer, and wholly on the screen
+- [x] An answer about the computer's permissions that was lost with the connection is no longer waited for
+- [x] On Linux the window finds out whose engine runs without starting a program for each process above it. With many
+      processes, or started from a deep shell, joining another window's engine took more than a second
+
+**Size:** 5 · **Depends on:** TD-5567, TD-5593, TD-5603 · **Status:** In review
+
+### TD-5612 — What the card, the alerts and the reply say, after fresh readers tried them
+
+Readers who hadn't built the card found a key half on it, a card that said the opposite of the agent, JSON in an alert,
+and replies that lost what the person needed to decide.
+
+- [x] A secret goes before a text is cut, at every place that shows or sends one: card, list, alerts, mail, receipt, Plan
+      pane, the line of a failed check. One function does both, and a test finds a cut without it
+- [x] The card has the agent's whole sentence, also behind a dash, a "but" or an "except". Several are joined with
+      semicolons up to 160 characters; else the first ends with "…" and the Plan pane has the rest
+- [x] The marks that end a sentence in Chinese, Japanese, Arabic and Hindi are known
+- [x] No JSON: "May the agent click in the browser?", "May the agent use create_issue of github?"
+- [x] With something held for the end, "2 more things" counts what the person can answer there, each question by itself,
+      and neither the steps that wait for that yes nor a failed test
+- [x] When the end isn't "met", what the agent wrote above its goal line stays in the reply. Only lines that say nothing
+      but how far the work is go to the thinking, in a job of one step too
+- [x] A goal line is taken out only where it stands alone at the start or the end, never in a code block or a template
+- [x] "Goal changed" and the goal that the app wrote stand under "Notes on the work"
+- [x] A job never ends as done over an empty reply: the app asks once for the answer, and the card says when none came
+- [x] A second message that is only answered doesn't take the card of the unfinished job, and an alert without a card
+      has a text
+- [x] The list tool promises a job of one step no review rounds
+
+**Size:** 5 · **Depends on:** TD-5593, TD-5594, TD-5607 · **Status:** In review
 
 ### TD-5604 — One place says whose request a turn works on
 

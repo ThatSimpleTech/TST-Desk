@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from ..clip_text import keep_end, keep_start
 from ..goal_end import only_met
 from ..provider import ChatMessage, content_as_text
 from ..tools.results import ToolResult
@@ -179,7 +180,8 @@ def judged_part(reply: str) -> str:
     if len(reply) <= JUDGED_CHARS:
         return reply
     mark = "\n…\n"
-    return reply[:_JUDGED_HEAD] + mark + reply[-(JUDGED_CHARS - _JUDGED_HEAD - len(mark)) :]
+    tail = JUDGED_CHARS - _JUDGED_HEAD - len(mark)
+    return keep_start(reply, _JUDGED_HEAD, "") + mark + keep_end(reply, tail)
 
 
 def dod_worker_prompt(item: str, objective: str, last_assistant: str, seen: str = "") -> str:
@@ -237,9 +239,9 @@ def make_dod_poller(
             return None, str(exc)
         ran.append(("shell", {"command": command}, result))
         if result.status != "success":
-            return None, result.output[:_DETAIL_CHARS]
+            return None, keep_start(result.output, _DETAIL_CHARS, "")
         met = command_met(command, result.output, session.workspace_path)
-        return met, result.output[:_DETAIL_CHARS]
+        return met, keep_start(result.output, _DETAIL_CHARS, "")
 
     async def _ask_worker(item: str) -> tuple[bool | None, str]:
         if ask_worker is None:
@@ -256,7 +258,7 @@ def make_dod_poller(
             text = await ask_worker(prompt)
         except Exception as exc:
             return None, str(exc)
-        return parse_dod_verdict(text), text[:_DETAIL_CHARS]
+        return parse_dod_verdict(text), keep_start(text, _DETAIL_CHARS, "")
 
     async def _poll() -> DodPoll:
         charter = session.charter

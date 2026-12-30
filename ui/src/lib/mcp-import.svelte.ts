@@ -6,6 +6,8 @@
 // a value: the daemon does not send one.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { sectionInView } from "./settings.svelte.js";
+import { claimInline } from "./inline-errors";
 import type { DaemonEventUnion, McpImportChoice, McpImportServer } from "./protocol";
 
 export interface ImportRow {
@@ -144,5 +146,6 @@ function reduce(event: DaemonEventUnion): void {
 		mcpImport.busy = false;
 		importing = false;
 		mcpImport.error = event.message;
+		if (sectionInView("mcp")) claimInline(event);
 	}
 }

@@ -47,8 +47,8 @@ to name the check run or what falls short, and takes "yes" only when a
 check (:class:`~tstd.step_checks.StepChecks`: a command off the read-only
 list, a browser or desktop tool, or a look at what was edited) ran after
 the last edit. A command that exited non-zero is no such check, nor is one
-still running as a background job until ``shell_job_output`` shows it ended
-with 0 (TD-5502): the item reopens with the exit code in its note, and no
+still running as a background job until it has ended with 0 (TD-5502), whoever
+reads that (TD-5602): the item reopens with the exit code in its note, and no
 look answers that. It does end the wait after a not sure, so the model can
 fix what the check found. A look is a check here because for many steps it
 is the only one: an archive, a copy, a new name. One that shows nothing of
@@ -108,6 +108,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from .app_goal import APP_WROTE, app_goal
+from .clip_text import keep_end, keep_start
 from .config import GoalCheckMode, LoopEnforcement, LoopReview
 from .late import jsonschema
 from .logging import get_logger
@@ -351,7 +352,7 @@ def read_answer(text: str, scope: Scope) -> tuple[GoalAnswer, str, bool] | None:
         if keep is not None:
             kept = True
             reason = keep.group(1).strip()
-    return answer, reason[:_REASON_CHARS], kept
+    return answer, keep_start(reason, _REASON_CHARS, ""), kept
 
 
 #: The request itself is at fault: a bad request, or one that cannot be processed.
@@ -395,7 +396,7 @@ def _is_one(command: str, checks: Sequence[str]) -> bool:
 def _with_note(item: TaskListItem, text: str) -> TaskListItem:
     """*item* with *text* after its note, the newest kept when it is too long."""
     note = f"{item.note} | {text}" if item.note else text
-    return item.model_copy(update={"note": note[-_NOTE_CHARS:]})
+    return item.model_copy(update={"note": keep_end(note, _NOTE_CHARS)})
 
 
 def sets_goal(calls: Sequence[tuple[str, Mapping[str, Any]]], session: Session) -> bool:
@@ -1173,7 +1174,7 @@ class TurnGoalSteps:
                 self._short.pop(name, None)
                 if name in self._said_no:
                     self._said_no.remove(name)
-        await self._record("item", "closer", reason, item="; ".join(names)[:200])
+        await self._record("item", "closer", reason, item=keep_start("; ".join(names), 200, ""))
 
     async def _act_on_items(
         self, answer: GoalAnswer, reason: str, messages: list[ChatMessage]
@@ -1184,7 +1185,7 @@ class TurnGoalSteps:
         self._carried -= set(names)
         # TD-5481: per item, a yes needs a check run after the last edit,
         # and one that passed (TD-5502).
-        self._checks.late_looks()
+        self._checks.track([], self._root())  # what has ended since
         unchecked = answer == "closer" and not self.per_change and self.unchecked
         unchecked, self._looked_at = unchecked and not self._looked_at, False
         shortfall = self.shortfall if unchecked else None
@@ -1197,7 +1198,7 @@ class TurnGoalSteps:
         if unchecked:
             answer = "not_sure"
             said = f"Yes, but the last check {shortfall}" if shortfall else _UNCHECKED
-            reason = f"{said}: {reason}"[:_REASON_CHARS] if reason else said
+            reason = keep_start(f"{said}: {reason}", _REASON_CHARS, "") if reason else said
         if answer == "closer":
             await self._accept(names, stay, reason)
             return
@@ -1208,7 +1209,9 @@ class TurnGoalSteps:
         back = [name for name in names if name not in stay]
         for group, kept in ((back, False), (stay, True)):
             if group:
-                await self._record("item", answer, reason, item="; ".join(group)[:200], kept=kept)
+                await self._record(
+                    "item", answer, reason, item=keep_start("; ".join(group), 200, ""), kept=kept
+                )
         label = "Fell short" if answer == "not_closer" else "Not sure it does its part"
         checks = {item.content: item.check for item in self.session.task_list if item.check}
         may_run = {name: ch for name, ch in checks.items() if self._may_run(ch, [name])}
@@ -1360,7 +1363,7 @@ class TurnGoalSteps:
                 item=item,
                 kept=kept,
                 undone=list(undone)[:200],
-                undo_note=undo_note[:_UNDO_NOTE_CHARS] if undo_note else None,
+                undo_note=keep_start(undo_note, _UNDO_NOTE_CHARS, "") if undo_note else None,
                 seq=1,
             )
         )

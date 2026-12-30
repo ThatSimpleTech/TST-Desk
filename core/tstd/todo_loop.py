@@ -114,12 +114,14 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from .before_files import changed_text
 from .branch_log import branch_events
+from .clip_text import keep_start
 from .compaction import estimate_tokens
 from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
 from .context.tokens import TokenCounter
 from .file_changes import files_of, not_there
 from .goal_end import (
     AN_ANSWER,
+    ANSWER_ASK,
     COMES_BY_ITSELF,
     IF_DONE_ALREADY,
     MET_BUT_NEVER_MADE,
@@ -251,6 +253,7 @@ from .work_checks import (
     is_change,
     is_check,
     plainly_checks,
+    read_of,
     shown_command,
     shows_the_work,
     took_effect,
@@ -293,7 +296,7 @@ MAX_GOAL_ASKS = 2
 _PLACE = (
     *("touched", "goes_on", "told_on", "own_goal", "owns_plan", "changed", "tool_calls"),
     *("calls_since_end", "listed", "work_calls", "had_goal", "change_replies", "came_back"),
-    *("never_made", "never_made_told", "acted_on_screen"),
+    *("never_made", "never_made_told", "acted_on_screen", "answer_asked"),
     *("list_asked", "work_began", "calls_since_list", "sent_back", "older_asked"),
     *("review_round", "round_calls", "round_shortfall", "round_nudged", "round_edits"),
     *("end_checked", "round_unchecked", "round_found", "advised", "at_limit", "_over_at"),
@@ -306,7 +309,7 @@ _PLACE = (
 _PLACE_MAPS = ("from_before", "reasons", "opened_at", "first_run")
 _PLACE_SETS = (
     *("older", "named", "offered", "still_needed", "answered", "asked_about", "let_go"),
-    "had_steps",
+    *("had_steps", "paused"),
 )
 #: What a question at the turn's end changes of all that: it is put back when no answer comes.
 _ASKED = (
@@ -410,7 +413,7 @@ def sent_back_text(
 def _fits(what: str) -> str:
     """*what* as the text of a step on the list."""
     limit = ITEM_MAX_CHARS["content"]
-    return what if len(what) <= limit else what[: limit - 1] + "\u2026"
+    return what if len(what) <= limit else keep_start(what, limit)
 
 
 def _with_text(content: Any, text: str) -> Any:
@@ -617,6 +620,8 @@ class TurnTodoLoop:
         self.advised = False
         # The app has paused the turn because it did not get on, and a message came.
         self.in_pause = False
+        # The steps that the turn's own job had open when a message joined it there.
+        self._paused: set[str] = set()
         # The app's question that is open at the turn's end, and whether the end is found
         # without it (:meth:`no_answer`).
         self._question: _Question | None = None
@@ -727,6 +732,8 @@ class TurnTodoLoop:
         self._older_note = ""
         # It only said what comes next, or left a command that came back, and was asked.
         self.promise_asked = False
+        # The person had read nothing at the end of the job, so the app asked for the answer.
+        self.answer_asked = False
         # "Continue" with nothing open: its first request names what the last job dropped.
         self.names_dropped = False
         # The last reply that stands: the app asked something after it. Its goal line
@@ -1038,6 +1045,7 @@ class TurnTodoLoop:
         they are what the turn is about now, as at its start.
         """
         if self.in_pause:
+            self._paused = {i.content for i in self.mine()}
             self._begin(next((text for text in texts if says_go_on(text)), texts[-1]))
         else:
             self._answered |= {i.content for i in self._left().waits}
@@ -1074,7 +1082,8 @@ class TurnTodoLoop:
             if old in self._from_before:
                 self._from_before[new] = self._from_before.pop(old)
                 self._reasons[new] = self._reasons.pop(old, "")
-            sets = (self._older, self._named, self._offered, self._answered, self._asked_about)
+            sets = [self._older, self._named, self._offered, self._answered]
+            sets += [self._asked_about, self._paused]
             for names in sets:
                 if old in names:
                     names.remove(old)
@@ -1161,6 +1170,16 @@ class TurnTodoLoop:
             item.status in UNFINISHED and item.content not in self._older
             for item in self.session.task_list
         )
+
+    def mine(self) -> list[TaskListItem]:
+        """The steps, open or blocked, that this turn leaves: those of the job it worked at when
+        a message joined it in a pause too, though the message was only answered (TD-5612)."""
+        return [
+            item
+            for item in self.session.task_list
+            if item.status in UNFINISHED
+            and (item.content in self._paused or (self.touched and item.content not in self._older))
+        ]
 
     def older_open(self) -> list[TaskListItem]:
         """The steps from before the message that this turn has not taken up, open or blocked:
@@ -1425,6 +1444,10 @@ class TurnTodoLoop:
             self.round_calls += len(calls)
             return
         checks = self._shell_checks
+        read = {arguments.get("job_id") for name, arguments in calls if name in JOB_READERS}
+        ended = [read_of(job) for job in checks.ended(root) if job.job_id not in read]
+        calls = [*((name, arguments) for name, arguments, _ in ended), *calls]
+        results = [*(result for *_, result in ended), *results]
         counted = False
         for (name, arguments), result in zip(calls, results, strict=True):
             polled = checks.reads(name, arguments)
@@ -1460,6 +1483,14 @@ class TurnTodoLoop:
             self.round_calls = 0
             self.round_shortfall = checks_left_text(self.work.left)
 
+    def take_ends(self) -> None:
+        """Take in the checks that ended in the background and that nobody read: how they
+        ended is known all the same (TD-5602)."""
+        root = self._root()
+        self.work.track([], root)
+        if self.review_round:
+            self._count_checks([], [], root)
+
     def _told(self, line: CheckLine, code: int) -> tuple[int | None, str]:
         """The exit code as the checks of *line* have it: 0 when they passed, None
         with the reason when it does not say."""
@@ -1487,6 +1518,7 @@ class TurnTodoLoop:
 
         *response_id* is the reply's, to withdraw one that only answers the app.
         """
+        self.take_ends()
         self.work.set_gone_aside()
         self.session.quiet_round_open = False
         if not self.active() or self.mode == "remind":
@@ -1564,12 +1596,16 @@ class TurnTodoLoop:
             await self._withdraw(response_id, "nothing_new")
             return await self.at_turn_end(messages, steps.ended_by)
         asked, self._question = self._question, None
-        if asked is None or not self.active():
+        # The work was done before the app asked for the answer (:meth:`ask_for_answer`).
+        done = self.answer_asked and self._over_at == self.tool_calls
+        if not self.active() or (asked is None and not done):
             return None
         await self._withdraw(response_id, "nothing_new")
         if messages and messages[-1].check:
             messages.pop()
             await self.session.conversation_changed()
+        if asked is None:
+            return "end"
         for name, value in asked.before.items():
             setattr(self, name, value)
         self.no_answer_why = why.rstrip(".")
@@ -2341,7 +2377,7 @@ class TurnTodoLoop:
         content = _fits(what)
         if content != what:
             note = f"{note}: {what}" if note else what
-        note = note[: ITEM_MAX_CHARS["note"]] if note else None
+        note = keep_start(note, ITEM_MAX_CHARS["note"], "") if note else None
         items, goal = list(session.task_list), session.work_goal
         if self.old_job:
             # The first item of another job: the finished steps are not its, nor is the
@@ -2453,6 +2489,16 @@ class TurnTodoLoop:
     async def _note(self, messages: list[ChatMessage], text: str) -> None:
         self.line_asked = self.line_asked or asks_for_goal(text)
         await add_note(self.session, messages, text)
+
+    async def ask_for_answer(self, messages: list[ChatMessage]) -> bool:
+        """The job is done, and the person has read nothing of it: whether the agent is asked
+        for the answer now. It is asked once, and for nothing else (TD-5612)."""
+        if not self.active() or not self._once("answer_asked"):
+            return False
+        # The end is found: what comes next is the answer, unless the work goes on.
+        self._over_at = self.tool_calls
+        await self._note(messages, ANSWER_ASK)
+        return True
 
     async def ask_for_work(self, messages: list[ChatMessage], *, unrun: str = "") -> None:
         """Ask about words without work: they only say what comes next, or the *unrun*

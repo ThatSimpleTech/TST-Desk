@@ -10,7 +10,9 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::process::{Child, Command};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{new_handle, pid_is_alive, run_supervision, DaemonHandle, DaemonStatus, Spawn};
+use super::{
+    new_handle, pid_is_alive, run_supervision, AtStake, DaemonHandle, DaemonStatus, Spawn,
+};
 
 /// What the windows were told, in order.
 type Told = Arc<Mutex<Vec<(String, u64)>>>;
@@ -194,7 +196,7 @@ async fn a_window_stops_the_engine_it_started_and_knows_what_that_costs() {
     let (h, _) = host(&dir, Arc::new(move |dir| Ok(start.engine(dir, "60", true))));
     until("connected", || connected(&h)).await;
 
-    assert_eq!(h.work_at_stake().await, Some(2));
+    assert_eq!(h.work_at_stake().await, AtStake::Agents(2));
     let pid = h.child_pid().unwrap();
     h.request_shutdown();
     until("asked to stop", || port.heard("shutdown")).await;
@@ -209,7 +211,7 @@ async fn nothing_is_at_stake_in_another_windows_engine() {
     let _engine = port.engine(&dir, "60", true);
     let (h, _) = host(&dir, no_spawn());
     until("attached", || connected(&h)).await;
-    assert_eq!(h.work_at_stake().await, None);
+    assert_eq!(h.work_at_stake().await, AtStake::Agents(0));
 }
 
 /// u-three-restarts: after three failed starts the host gave up for good.

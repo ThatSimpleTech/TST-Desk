@@ -222,6 +222,21 @@ describe.each(OWN_LOOKS)("what the sheets of %s say", (id) => {
 	});
 });
 
+describe("the title of a card in Retro", () => {
+	it("goes on in a second line when it is long, and its bar grows with it (TD-5602)", () => {
+		const css = bare(read("src/lib/looks/retro.css"));
+		const names = [...svelteSources().join("\n").matchAll(/data-part="([a-z-]+-title) (?:card|dialog)-title title"/g)].map(([, name]) => name);
+		expect(names).toContain("wait-title");
+		const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, of]) =>
+			names.some((name) => of.includes(`"${name}"`) || of.includes(`"${name.replace(/-title$/, "-head")}"`)),
+		);
+		expect(rules.length).toBeGreaterThan(2);
+		for (const [, of, body] of rules) {
+			for (const cut of ["white-space: nowrap", "text-overflow", " height: 26px"]) expect(body.replaceAll("\t", " "), of.trim()).not.toContain(cut);
+		}
+	});
+});
+
 describe("the title bar of Retro on a phone", () => {
 	it("lets the words of the state give way: they end in dots, and never run under a button", () => {
 		const css = bare(read("src/lib/looks/retro.css"));

@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from .clip_text import keep_start
 from .hooks_config import (
     HOOK_EVENTS,
     TOOL_EVENTS,
@@ -121,8 +122,7 @@ class HookVerdict:
 
 
 def _clip(text: str, limit: int = MAX_TEXT_CHARS) -> str:
-    text = text.strip()
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    return keep_start(text.strip(), limit)
 
 
 def interpret(event: HookEvent, exit_code: int, stdout: str, stderr: str) -> HookOutcome:

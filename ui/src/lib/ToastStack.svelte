@@ -1,8 +1,9 @@
 <script lang="ts">
 	// Transient toasts (TD-1008): self-expiring notices for failures that don't
 	// block — rate limits, provider 5xx, context overflow. Each auto-dismisses
-	// on the store's timer; the close button is the manual path. Lives in a
-	// fixed stack so it never displaces the workspace layout.
+	// on the store's timer; a tap anywhere on it is the manual path (TD-5611), and
+	// its cross for keys and screen readers. Lives in a fixed stack so it never
+	// displaces the workspace layout.
 	import { modal } from './modal-open.svelte.js';
 	import { toasts, dismiss } from './notifications.svelte.js';
 	import { readAloud } from './read-aloud.svelte.js';
@@ -30,6 +31,12 @@
 
 	// Clear of read aloud's Stop, which sits below an open dialog (TD-5538).
 	const overStop = $derived(modal.open && readAloud.messageId !== null);
+
+	/** Not at the end of a drag that marked some of its words, to copy them. */
+	function tapped(id: number, toast: HTMLElement): void {
+		const marked = window.getSelection();
+		if (marked === null || marked.isCollapsed || !marked.containsNode(toast, true)) dismiss(id);
+	}
 </script>
 
 {#if toasts.length > 0}
@@ -41,6 +48,7 @@
 		class:over-stop={overStop}
 		data-state={overStop ? 'raised' : undefined}
 		style:--clear="{clear}px"
+		style:--own-height="{height}px"
 		bind:offsetHeight={height}
 		role="status"
 		aria-live="polite"
@@ -48,11 +56,14 @@
 		data-browser-ignore
 	>
 		{#each toasts as toast (toast.id)}
-			<div class="toast" data-part="toast card">
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+			<div class="toast" data-part="toast card" onclick={(event) => tapped(toast.id, event.currentTarget)}>
 				<span class="dot" data-part="toast-dot dot" aria-hidden="true"></span>
 				<div class="toast-text" data-part="toast-text">
 					<span class="toast-title" data-part="toast-title">{toast.title}</span>
-					<span class="toast-body" data-part="toast-body">{toast.body}</span>
+					<span class="toast-body" data-part="toast-body"
+						>{toast.body}{#if toast.code}{' '}<span class="toast-code" data-part="toast-code">{toast.code}</span>{/if}</span
+					>
 				</div>
 				<button
 					class="toast-close"
@@ -69,7 +80,8 @@
 <style>
 	.toast-stack {
 		position: fixed;
-		bottom: calc(var(--clear, 0px) + var(--space-4));
+		/* With little room over a card it stays on the screen, over the header. */
+		bottom: min(calc(var(--clear, 0px) + var(--space-4)), calc(100% - var(--own-height, 0px) - var(--space-2)));
 		right: var(--space-4);
 		display: flex;
 		flex-direction: column;
@@ -125,6 +137,13 @@
 		line-height: 1.4;
 		/* Long tokens in copy (config paths, error codes) wrap, never overflow. */
 		overflow-wrap: break-word;
+	}
+
+	/* On the last line of the sentence, where there is room. */
+	.toast-code {
+		font-family: var(--font-mono);
+		font-size: 0.85em;
+		color: var(--color-ink-muted);
 	}
 
 	.toast-close {

@@ -7,6 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::daemon::AtStake;
 use crate::finishing;
 use crate::host::Host;
 
@@ -30,20 +31,24 @@ enum Leave {
     Stay,
 }
 
-fn still_working(working: Option<usize>) -> Option<String> {
-    match working.filter(|n| *n > 0)? {
-        1 => Some("An agent is still working.".into()),
-        n => Some(format!("{n} agents are still working.")),
+fn still_working(work: AtStake) -> Option<String> {
+    match work {
+        AtStake::Agents(0) => None,
+        AtStake::Agents(1) => Some("An agent is still working.".into()),
+        AtStake::Agents(n) => Some(format!("{n} agents are still working.")),
+        AtStake::Unknown => Some("The engine doesn't answer. Agents may still be working.".into()),
     }
 }
 
 /// `None` when nothing is at work. *jobs*: what is scheduled. Without a tray
 /// "Keep working" leaves the windows in the task bar ([`finishing`]).
-fn quit_text(working: Option<usize>, jobs: &[String], with_tray: bool) -> Option<String> {
-    let mut text = still_working(working)?;
+fn quit_text(work: AtStake, jobs: &[String], with_tray: bool) -> Option<String> {
+    let mut text = still_working(work)?;
     let puts_away = if with_tray { "closes" } else { "minimises" };
-    text.push_str(&match working {
-        Some(1) => format!(" Keep working {puts_away} the window and quits when it is done."),
+    text.push_str(&match work {
+        AtStake::Agents(1) => {
+            format!(" Keep working {puts_away} the window and quits when it is done.")
+        }
         _ => format!(" Keep working {puts_away} the windows and quits when they are done."),
     });
     if !jobs.is_empty() {
@@ -71,9 +76,12 @@ fn named(job: &str) -> String {
 }
 
 /// `None` when an update cuts nothing off.
-fn update_text(working: Option<usize>) -> Option<String> {
-    let text = still_working(working)?;
-    let them = if working == Some(1) { "it" } else { "them" };
+fn update_text(work: AtStake) -> Option<String> {
+    let text = still_working(work)?;
+    let them = match work {
+        AtStake::Agents(1) => "it",
+        _ => "them",
+    };
     Some(format!("{text} Restarting stops {them}."))
 }
 
@@ -84,13 +92,14 @@ async fn ask<H: Host>(host: &H, title: &str, text: &str, buttons: &[&str]) -> Op
     label
 }
 
-/// Whether to restart for an update: true at once when no agent is at work,
-/// else what the person answers. False while a question is open already.
-pub(crate) async fn may_update<H: Host>(host: &H) -> bool {
+/// Whether to restart for an update that would cut *work* off: true at once when
+/// no agent is at work, else what the person answers. False while a question is
+/// open already.
+pub(crate) async fn may_update<H: Host>(host: &H, work: AtStake) -> bool {
     if host.asking().swap(true, Ordering::SeqCst) {
         return false;
     }
-    let go = match update_text(host.daemon().work_at_stake().await) {
+    let go = match update_text(work) {
         Some(text) => {
             let answer = ask(host, "Restart to update?", &text, &[UPDATE, KEEP]).await;
             answer.as_deref() == Some(UPDATE)
@@ -103,12 +112,14 @@ pub(crate) async fn may_update<H: Host>(host: &H) -> bool {
 
 async fn how_to_leave<H: Host>(host: &H) -> Leave {
     let daemon = host.daemon();
-    let working = daemon.work_at_stake().await;
-    if still_working(working).is_none() {
-        return Leave::Now;
-    }
-    let jobs = daemon.scheduled_jobs().await;
-    let Some(text) = quit_text(working, &jobs, host.has_tray().await) else {
+    let work = daemon.work_at_stake().await;
+    let jobs = match work {
+        AtStake::Agents(0) => return Leave::Now,
+        AtStake::Agents(_) => daemon.scheduled_jobs().await,
+        // It would not name them either.
+        AtStake::Unknown => Vec::new(),
+    };
+    let Some(text) = quit_text(work, &jobs, host.has_tray().await) else {
         return Leave::Now;
     };
     let answer = ask(host, "Quit TST Desk?", &text, &[KEEP, STOP, CANCEL]).await;
@@ -164,35 +175,49 @@ async fn leave<H: Host>(host: H, everything: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use AtStake::{Agents, Unknown};
 
     #[test]
     fn asks_only_while_agents_work() {
-        assert_eq!(quit_text(None, &[], true), None);
+        assert_eq!(quit_text(Agents(0), &[], true), None);
         assert_eq!(
-            quit_text(Some(0), &["Check the backups".into()], true),
+            quit_text(Agents(0), &["Check the backups".into()], true),
             None
         );
-        assert_eq!(update_text(Some(0)), None);
+        assert_eq!(update_text(Agents(0)), None);
     }
 
     #[test]
     fn says_how_many_and_what_happens_to_them() {
         assert_eq!(
-            quit_text(Some(1), &[], true).unwrap(),
+            quit_text(Agents(1), &[], true).unwrap(),
             "An agent is still working. Keep working closes the window and quits when it is done."
         );
         assert_eq!(
-            quit_text(Some(2), &[], true).unwrap(),
+            quit_text(Agents(2), &[], true).unwrap(),
             "2 agents are still working. \
              Keep working closes the windows and quits when they are done."
         );
         assert_eq!(
-            update_text(Some(2)).unwrap(),
+            update_text(Agents(2)).unwrap(),
             "2 agents are still working. Restarting stops them."
         );
         assert_eq!(
-            update_text(Some(1)).unwrap(),
+            update_text(Agents(1)).unwrap(),
             "An agent is still working. Restarting stops it."
+        );
+    }
+
+    #[test]
+    fn says_so_when_the_engine_does_not_answer() {
+        assert_eq!(
+            quit_text(Unknown, &[], true).unwrap(),
+            "The engine doesn't answer. Agents may still be working. \
+             Keep working closes the windows and quits when they are done."
+        );
+        assert_eq!(
+            update_text(Unknown).unwrap(),
+            "The engine doesn't answer. Agents may still be working. Restarting stops them."
         );
     }
 
@@ -201,12 +226,12 @@ mod tests {
     #[test]
     fn says_that_the_windows_stay_when_there_is_no_tray() {
         assert_eq!(
-            quit_text(Some(1), &[], false).unwrap(),
+            quit_text(Agents(1), &[], false).unwrap(),
             "An agent is still working. \
              Keep working minimises the window and quits when it is done."
         );
         assert_eq!(
-            quit_text(Some(2), &[], false).unwrap(),
+            quit_text(Agents(2), &[], false).unwrap(),
             "2 agents are still working. \
              Keep working minimises the windows and quits when they are done."
         );
@@ -223,7 +248,7 @@ mod tests {
         .map(String::from)
         .to_vec();
         let line = |n: usize| {
-            let text = quit_text(Some(1), &jobs[..n], true).unwrap();
+            let text = quit_text(Agents(1), &jobs[..n], true).unwrap();
             text.split_once("\n\n").unwrap().1.to_string()
         };
         let start = "Scheduled jobs don't run while TST Desk is not open:";

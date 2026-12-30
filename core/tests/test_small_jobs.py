@@ -20,11 +20,13 @@ from tests.test_ending_table import TEST, project
 from tests.test_shell_tools import _python
 from tests.test_work_points import Job, Ran, _puts, _run, _write, data, posix, root
 from tests.undo_chat import attach_undo
+from tstd.goal_end import ANSWER_ASK
 from tstd.mock import Script
 from tstd.no_page import say_no_page
-from tstd.protocol import AssistantDelta, TaskListItem, UserTurn
+from tstd.protocol import AssistantDelta, AssistantReasoning, TaskListItem, TurnCard, UserTurn
 from tstd.todo_loop import TurnTodoLoop
 from tstd.todo_notes import NOTE_PREFIX, PUNCH_LIST_ASK
+from tstd.turn_card import NO_REPLY
 from tstd.undo_store import close_all
 
 __all__ = ["data", "project", "root", "told"]
@@ -34,6 +36,7 @@ pytestmark = pytest.mark.goal_gate
 STEP = "Fix the total"
 MET = say("The total is right now.\n\nGoal: met")
 DONE = listed((STEP, "done"))
+BARE = say("Goal: met")
 
 
 @pytest.fixture
@@ -82,6 +85,26 @@ async def test_the_closing_words_are_the_report(chat: Chat, before: list[Script]
     assert shown.strip() == "The total is right now, and the tests pass."
     asks = [note for note in chat.said().split(NOTE_PREFIX) if "Before you end, compare" in note]
     assert ["The user has had no reply yet." in note for note in asks] == [not before]
+
+
+REPORT = "The total is right now: 119 euros."
+STEP_TALK = "Step 1 of 1 is done and the goal is reached, so nothing is missing."
+
+
+@posix
+@pytest.mark.parametrize("beside", [True, False], ids=["beside the tick", "in the last reply"])
+async def test_no_talk_of_steps_and_goal_stands_in_the_chat(chat: Chat, beside: bool) -> None:
+    """The person has read the report beside the tick, or reads it with the answer to the app's
+    question. How far the work is, is for the app either way (TD-5612)."""
+    said = [replace(DONE, narration=REPORT), say(f"{STEP_TALK}\n\nGoal: met")]
+    if not beside:
+        said = [DONE, say(f"{REPORT}\n\n{STEP_TALK}\n\nGoal: met")]
+    ended = await chat.send("Fix the total.", _begin(), write(), shell(TEST), *said)
+    assert (ended.outcome, chat.kinds()) == ("checked", ["goal_set", "compared"])
+    log = chat.session.event_log.all_events
+    assert "".join(e.delta for e in log if isinstance(e, AssistantDelta)).strip() == REPORT
+    thought = "".join(e.delta for e in log if isinstance(e, AssistantReasoning) and e.for_app)
+    assert STEP_TALK in thought
 
 
 @posix
@@ -369,6 +392,40 @@ def test_what_one_check_proves_is_one_step() -> None:
 
     for text in (PUNCH_LIST_ASK, PUNCH_NO_GOAL, *PUNCH_LIST_DESCRIPTIONS.values()):
         assert "What one check proves is one step." in text
+
+
+def test_the_list_tool_promises_a_job_of_one_step_no_rounds() -> None:
+    from tstd.tools.task_list import task_list_description
+
+    told = task_list_description("enforce", "punch_list")
+    assert "reviews follow until one finds nothing; a lone item whose check passed has none" in told
+
+
+@posix
+@pytest.mark.parametrize("before", [[], ["I will look at the plan first."]], ids=["", "a start"])
+@pytest.mark.parametrize("answers", [True, False], ids=["it answers", "it never does"])
+async def test_a_job_does_not_end_without_an_answer(
+    chat: Chat, before: list[str], answers: bool
+) -> None:
+    """The app asks for the answer alone, once. The card says it when none comes (TD-5612)."""
+    begin = replace(_begin(), narration="".join(before))
+    said = [say(REPORT)] if answers else []
+    ended = await chat.send("Fix the total.", begin, write(), shell(TEST), DONE, BARE, *said)
+    assert (ended.outcome, chat.said().count(ANSWER_ASK)) == ("checked", 1)
+    assert ended.card == TurnCard(state="done", line=None if answers else NO_REPLY)
+    log = chat.session.event_log.all_events
+    shown = "".join(e.delta for e in log if isinstance(e, AssistantDelta))
+    assert shown.replace("".join(before), "").strip() == (REPORT if answers else "")
+
+
+@posix
+@pytest.mark.parametrize("reply", ["", "Goal: met", "All steps are done.", "I will write it now."])
+async def test_an_answer_that_never_comes_ends_the_job_all_the_same(chat: Chat, reply: str) -> None:
+    script = [_begin(), write(), shell(TEST), DONE, BARE, *[say(reply) for _ in range(3)]]
+    ended = await chat.send("Fix the total.", *script)
+    assert (ended.outcome, ended.failed) == ("checked", False)
+    assert ended.card == TurnCard(state="done", line=NO_REPLY)
+    assert chat.said().count(ANSWER_ASK) <= 1
 
 
 @posix

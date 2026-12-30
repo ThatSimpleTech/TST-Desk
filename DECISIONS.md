@@ -25620,8 +25620,8 @@ Room:
   "Go on now", as on a wait that runs, sounded as if the work went on by itself later. "Write to me when it is
   finished." is left for an agent that named nothing. If the person stops the command that would have woken the chat,
   the button is there too.
-- The button sends "Continue", as before. That is true in the chat, and the engine reads it as a go-ahead for the
-  steps that wait. It doesn't know "It's finished, go on" as one.
+- The button sends "It's finished. Continue.", so that the chat shows what the person said and the agent hears it. The
+  engine reads it as a go-ahead for the steps that wait, as it does the "Continue" of an older phone.
 - A turn that ends "Waiting" and that a command will wake rings nowhere: not in the window, not on the phone, not by
   Slack, ntfy, Discord, Telegram or mail. Nobody has to act. The woken turn rings when it ends.
 - A chat that a command will wake reads "Waiting" in the list, without a mark. It is at work for the question before a
@@ -25641,6 +25641,20 @@ Room:
   of a refusal. A rule for `wait_for` holds besides, and the stricter one counts. A yes holds for the whole wait, also
   after a restart.
 - `why` is no longer required, since the name of a file says enough. The tool's text asks for it in the other waits.
+- A test or a build that ends in the background is settled by its exit code, whoever hears of it first: `wait_for`,
+  `shell_job_output`, or the engine alone when the agent read nothing. The card doesn't say "still running" of a command
+  whose end the engine knows. A server and other commands that check nothing are settled only by a read, as before.
+- Such an end counts as if it had come before the files that were written while the command ran, since the command may
+  have read them half done or not at all. So it settles the command, and it is no check of the work written after it
+  began. A later run of the same command stands, whatever the earlier one says when it ends.
+- A quit gives the turns one second to end by themselves before it cancels them. A helper that was stopped by the quit
+  can then write down what it had found, and the turn that goes on after the restart has it. Without it the report was
+  lost now and then. Of 281 ends on a busy computer the longest took 0.52 seconds.
+- A connection to a model or an MCP server is opened in a task of its own that no Stop cancels. A Stop that fell into the
+  moment of the connection was swallowed by the network library, so that the request went out after it, or it left the
+  connection open. Requests that are short and have a time limit of their own stay as they are.
+- An MCP client asks for the tools once more when its server begins to tell it of changes. A tool that came before that
+  was announced to nobody and was missing until the next start of the server.
 
 ## 2026-12-29 — TD-5602: a network for the test, an end for the container, and a change to a job (Class B)
 
@@ -26052,6 +26066,66 @@ Left as it was:
   imported or deployed. Before, one sentence asked to rerun the experiment and never to repeat a step.
 - The goal the app writes itself says "Open the result, or run it if that does nothing twice". A chat from an older
   version keeps the old words and is still read.
+
+## 2026-12-29 — TD-5611: what a person set on a card stays theirs (Class B)
+
+- What is set and not sent is kept in the window's `localStorage`, by chat and card, with a mark of what the card
+  showed. Another text under the same id begins anew. It can be private, so it leaves the storage as it is sent; this
+  window alone remembers it until the engine has taken or refused it. It goes too when the card is answered elsewhere,
+  and when the engine's list has no such chat or says that its turn is over. For a chat of another engine, and of a
+  paired computer that is off, the list says nothing, and it stays. Other option: in the engine, so that a phone and the computer share it. Half-made choices would then travel, and one
+  person's No could change under another's finger.
+- The first list a person sees is preset on "Allow", as before. An entry that comes later is preset on nothing. The
+  button counts what it sends: "Refuse 1 and go on". A question of the first list that is left open goes to the agent,
+  one that came later only by "Leave it to the agent". Both are sent as the protocol says, under `deny`. The window sent an
+  empty answer before, which the engine refuses together with every Allow and No beside it.
+- An entry counts as seen when its line with "Allow" and "No" was wholly in view, in one of the windows of this
+  computer. An entry not seen yet is not sent. Other option: count the list as seen when it opens. On a phone the
+  lower half of a long list would then be allowed unread.
+- After a change of the list that the person didn't make, a button that does something else now, or stands elsewhere,
+  takes no press for 500 ms, by key neither. That is the time of a double press here already. The buttons elsewhere that
+  turn into another one hold only presses of the pointer: a key's button loses the focus when it goes. Cancel and Close
+  of a dialog take every press: they do the same whatever it says.
+- Send and Stop are different: a press for the next message would be lost without a word. One that began after the
+  change counts when the 500 ms are over, if the button and the text are the same by then. It counts for what the button
+  said, so a press that was meant for Stop and began just after the turn's end sends what stands in the box. One that
+  began before the change, and the rest of a double press, never do. Other option: such a press does nothing, as on the
+  list. The held list, Restore files and the queue keep that: what they would do then can't be taken back.
+- The second press of a double press is held on a card that came up under it also when the first was for Send or a chat.
+  A single press on a card that has just come still counts at once, as before.
+- With the list of chats over a narrow window the chat's cards are hidden, not closed. Other option: make them lower.
+  At 600 px no room is left for three rows.
+- A silent engine counts as one at work, for Quit and for an update. An update asks then with its dialog and doesn't
+  wait for the step: such an engine doesn't say either when the step is done.
+- The first answer about starting with the computer is written before the entry. Later the entry decides, so switching
+  it off works on a full disk too.
+- A failure that nothing has words for says "That didn't work" and the engine's sentence. The code stands behind it in
+  small letters and in the report for support. Other option: the code only in the report. Who asks for help by phone
+  could not read it out.
+- A tap anywhere on a notice puts it away, except at the end of a drag that marked its words. Its cross stays, for keys
+  and screen readers.
+- Linux reads a process's parent from `/proc`. macOS keeps `ps` and Windows its own way.
+- A notice goes above the card that asks, on every width. Where the room is too low for it, it lies over the header or
+  the message box, never over the answers.
+
+## 2026-12-29 — TD-5612: what the card, the alerts and the reply say (Class B)
+
+- A text is cleaned of secrets and cut by one function (`core/tstd/clip_text.py`), in that order. The log cleans each
+  event anyway, but of a key that was cut before, only pieces are left that no pattern knows.
+- With something held for the end, the card counts the questions of that list and nothing else. Most blocked steps wait
+  for that same yes, and nothing tells for certain which don't. A step that needs something else stands in the Plan
+  pane, and is on the next card. Other option: count each step with an `ask`. In nine paid runs that gave up to three
+  things more than there were to press.
+- What stands above a goal line that isn't "met" is shown. Two replies in a row may then both say what is missing. Other
+  option: hide what the reply before it has too. That takes a judgement about sense, and a wrong one hides what the
+  person needs.
+- A line is progress talk only when all of it is. "The club's goal is met: 500 euros" stays.
+- The app asks for a missing answer before the done-check runs, so the check of the person runs once. Words beside a
+  call that doesn't tick off the last step are no answer. In 87 recorded jobs that ended as done, none would be asked.
+- A turn that a second message joined keeps the open steps of its own job for the card. A question in a turn of its
+  own, asked later over the same open steps, has none, as before.
+- A call of the browser, the computer or a service with arguments has "Open" and not "Approve" on an alert, since the
+  plain words no longer show what it would do.
 
 ## 2026-12-29 — TD-5604: whose request a turn works on (Class B)
 

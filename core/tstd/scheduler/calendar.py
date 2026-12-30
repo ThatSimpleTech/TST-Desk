@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from ..clip_text import keep_start
 from ..data_writes import write_off_loop
 from ..logging import get_logger
 from .history import append_run
@@ -167,7 +168,7 @@ def note_unreadable(summary: str) -> str:
     suffix = f" \u2014 {UNREADABLE_NOTE}"
     room = MAX_SUMMARY_CHARS - len(suffix)
     if len(text) > room:
-        text = text[:room].rstrip()
+        text = keep_start(text, room, "").rstrip()
     if not text:
         return UNREADABLE_NOTE
     return f"{text}{suffix}"

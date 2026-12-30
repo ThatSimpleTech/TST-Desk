@@ -284,7 +284,7 @@ export function buildDiagnostics(conn: ConnectionSnapshot): string {
 		`cost: turn $${session.cost.turn.toFixed(4)}, session $${session.cost.session.toFixed(4)}, total $${session.cost.total.toFixed(4)}`,
 	];
 	for (const n of [...banners, ...toasts]) {
-		lines.push(`notification [${n.severity}] ${n.title}: ${redact(n.body)}`);
+		lines.push(`notification [${n.severity}] ${n.title}${n.code === undefined ? "" : ` (${redact(n.code)})`}: ${redact(n.body)}`);
 	}
 	if (recentEvents.length > 0) {
 		lines.push(`recent events (${recentEvents.length}): ${recentEvents.map((e) => (e.seq !== null ? `${e.type}#${e.seq}` : e.type)).join(", ")}`);

@@ -16,6 +16,7 @@
 	// daemon has it, begins it by itself, and still gives it back: Remove.
 	import { droppedNote, FOLLOWS, type HeldMessage } from "../../chat-held";
 	import { showQueue, waitingLabel, type QueuedMessage } from "../../chat-queue";
+	import { FreshPress } from "../../fresh-press";
 	import Icon from "../Icon.svelte";
 
 	let {
@@ -39,10 +40,19 @@
 		/** Remove for a row of `following`. */
 		ontakeout?: (id: string) => void;
 	} = $props();
+
+	// The next row can move to where the first one was: a press for that one's
+	// buttons is no press for these (TD-5611).
+	const press = new FreshPress();
+	const first = $derived(`${following[0]?.id} ${queued[0]?.id}`);
+	$effect.pre(() => {
+		void first;
+		press.changed();
+	});
 </script>
 
 {#if showQueue(queued, following)}
-	<div class="queue" data-part="queue" role="list" aria-label="Queued messages">
+	<div class="queue" data-part="queue" role="list" aria-label="Queued messages" {@attach press.watch}>
 		{#each following as row (row.id)}
 			{@const note = droppedNote(row.imagesDropped)}
 			<div class="row waiting" data-part="queue-row row" data-state="waiting" role="listitem" aria-label="Sent message">

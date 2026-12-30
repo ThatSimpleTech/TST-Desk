@@ -30,9 +30,10 @@ from .boundary_config import (
     boundary_source,
     configured_spend_from_mapping,
 )
+from .clip_text import keep_start
 from .config import ConfigError
 from .data_writes import write_off_loop
-from .logging import get_logger, redact_secrets, secret_spans
+from .logging import get_logger, secret_spans
 from .policy import PolicyConfig, UnknownPolicyKey, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
 from .protocol import (
@@ -257,7 +258,7 @@ def _card_file(
         # log redactor's version. This computer's window gets the file as it
         # is, in memory only (folder_trust_local), and only there can it be
         # trusted (audit of 0.5.12: masking the card hid readable text).
-        text=redact_secrets(text[:_CARD_TEXT_CAP]),
+        text=keep_start(text, _CARD_TEXT_CAP, ""),
         truncated=not whole,
         changed=item.path in view.changed,
         sha256=hashlib.sha256(data).hexdigest() if whole and data is not None else "",
@@ -287,10 +288,13 @@ def folder_trust_local(session_id: str, workspace: str) -> FolderTrustLocal | No
             data = (root / item.path).read_bytes()
         except OSError:
             continue
-        text = data.decode("utf-8", errors="replace")[:_CARD_TEXT_CAP]
+        whole = data.decode("utf-8", errors="replace")
+        text = whole[:_CARD_TEXT_CAP]
         # In UTF-16 code units, as the window's strings count (review of
         # TD-5414: an emoji before a mark shifted it).
-        marks = [[_utf16(text, a), _utf16(text, b)] for a, b in secret_spans(text)]
+        marks = [
+            [_utf16(text, a), _utf16(text, b)] for a, b in secret_spans(whole) if a < len(text)
+        ]
         files.append(
             FolderTrustLocalFile(
                 path=item.path,

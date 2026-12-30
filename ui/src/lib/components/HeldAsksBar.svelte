@@ -11,14 +11,12 @@
 	import { isFolded } from '../proposal-fold.svelte.js';
 	import HeldAsksCard from './HeldAsksCard.svelte';
 
-	// Another list is another card: what was set for the last one is not kept.
-	const list = $derived(`${held.sessionId}:${held.asks.map((ask) => ask.id).join(' ')}`);
 	const folded = $derived(isFolded('held'));
 </script>
 
 {#if held.asks.length > 0 && chatInView(projects.surface)}
-	<footer class="held-bar" data-part={folded ? 'asks-bar question-bar bar-folded' : 'asks-bar question-bar bar'} aria-label={cardTitle(held.asks)}>
-		{#key list}
+	<footer class="held-bar" data-part={folded ? 'asks-bar question-bar bar-folded' : 'asks-bar question-bar bar'} aria-label={cardTitle(held.asks)} data-toasts-above>
+		{#key held.sessionId}
 			<HeldAsksCard />
 		{/key}
 	</footer>

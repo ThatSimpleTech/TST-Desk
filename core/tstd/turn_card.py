@@ -17,7 +17,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePath
 from typing import Any
 
-from .goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY, is_form
+from .call_words import call_words
+from .card_words import one_sentence
+from .clip_text import one_line
+from .goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY
 from .late import late_re as re
 from .protocol import (
     CardState,
@@ -33,7 +36,6 @@ from .protocol import (
     TurnRetried,
     UserTurn,
 )
-from .quiet_reply import sentences
 from .reveal import reveal
 from .unmerged import UNMERGED
 
@@ -68,6 +70,7 @@ CHANGED_MORE = "Files were changed after the last test."
 NO_RESULT = "The last test did not say whether it is right."
 NO_WORD = "Something may be missing, so please look it over."
 NO_TEST = "No test shows yet that it is right."
+NO_REPLY = "The agent wrote no answer."
 DROPPED = "One part was left out."
 DROPPED_MORE = "Some parts were left out."
 
@@ -78,36 +81,22 @@ FAILED = "exited with"
 # ── The sentence ─────────────────────────────────────────────────────────
 
 
-def one_sentence(words: str | None) -> str:
-    """The one sentence of the card from what the agent wrote, "" for a form sent back.
-
-    Of several it is the first that asks, else the first. It is whole, however long: the
-    card wraps. What explains it behind a dash stands in the panel.
-    """
-    text = " ".join((words or "").replace("`", "").replace("**", "").split())
-    if not text or is_form(text):
-        return ""
-    found = sentences(text, for_card=True)
-    line = next((said for said in found if said.rstrip("\"')\u201d").endswith("?")), found[0])
-    before, dash, after = line.partition(" \u2014 ")
-    if dash and "?" not in after and len(before.split()) >= 3:
-        line = before
-    # A file name, "3a" and "iPhone" stay as they are.
-    if not re.match(r"\S*(?:[./\\_]\w|\d|\w[A-Z])", line):
-        line = line[:1].upper() + line[1:]
-    return line if line.rstrip("\"')\u201d\u201c")[-1:] in (*".!?\u2026", "") else f"{line}."
-
-
 def held_question(ask: HeldAsk) -> str:
     """What was held for the end, asked of the person: the agent's own question, or the first
     words of the call, which the list shows whole."""
+    return _held_questions(ask)[0]
+
+
+def _held_questions(ask: HeldAsk) -> list[str]:
+    """The same, with each of several questions: the person has to answer them all."""
     if ask.kind == "plan":
-        return PLAN_READY
-    if ask.kind == "question" and (said := one_sentence(ask.questions[0].question)):
-        return said
-    do = " ".join(ask.summary.replace("`", "").split())
-    do = do if len(do) <= _MAY_IT_CHARS else f"{do[: _MAY_IT_CHARS - 1].rstrip()}\u2026"
-    return MAY_IT.format(do=do[:1].lower() + do[1:])
+        return [PLAN_READY]
+    if ask.kind == "question" and (
+        asked := [said for one in ask.questions if (said := one_sentence(one.question))]
+    ):
+        return asked
+    do = one_line(call_words(ask.summary).replace("`", ""), _MAY_IT_CHARS)
+    return [MAY_IT.format(do=do[:1].lower() + do[1:])]
 
 
 # ── The rule ─────────────────────────────────────────────────────────────
@@ -120,40 +109,49 @@ def make_card(
     goal: GoalCheck | None = None,
     items: Iterable[TaskListItem] = (),
     held: Sequence[HeldAsk] = (),
+    *,
     wakes: bool = False,
+    answered: bool = True,
 ) -> TurnCard | None:
     """The card of an ending; None for a turn that was no job and leaves nothing to say.
 
     *goal* is the turn's last answer to how the goal stands. *items* is the task list, whose
     blocked steps have the agent's sentence to the person. *held* is what the chat asks of
-    them at the end: it goes first, and a step that waits for it needs no words of its own.
+    them at the end: the card then counts what they can press on that list and nothing else.
+    Most blocked steps wait for that same yes, and nothing tells for certain which don't
+    (W2C-3). They stand in the Plan pane, and what is still asked then is on the next card.
     *wakes*: a turn begins by itself once what the chat waits for is over (TD-5602). Without
     it the card has a button for the person to say that it is.
+    *answered*: the person has read a reply of the agent's in this turn.
     """
+    if held:
+        first, *more = [said for ask in held for said in _held_questions(ask)]
+        return TurnCard(state="needs_you", line=first, more=len(more))
 
     def of(*kinds: str) -> list[TurnNeed]:
         return [need for need in needs if need.kind in kinds]
 
     steps = {item.content: item for item in items if item.status == "blocked"}
     blocked = [steps.get(need.text) for need in of("blocked")]
-    asks = [said for step in blocked if step and (said := one_sentence(step.ask))]
+    # Several steps that need the same thing ask for one.
+    asks = [*dict.fromkeys(s for step in blocked if step and (s := one_sentence(step.ask)))]
+    worded = [step for step in blocked if step and one_sentence(step.ask or step.waits_for)]
     waits = [
         said
         for step in blocked
         if step and not one_sentence(step.ask) and (said := one_sentence(step.waits_for))
     ]
-    wordless = not held and len(blocked) > len(asks) + len(waits)
+    wordless = len(blocked) > len(worded)
     answer, words = (goal.answer, one_sentence(goal.reason)) if goal is not None else ("", "")
     if answer == "needs_user":
         # The goal line's words stand for the steps that have none of their own; "" is a wait
         # for something that nobody named.
         if goal is not None and goal.waits:
             waits, wordless = waits or [words], wordless and bool(waits)
-        elif words and not (asks or held):
+        elif words and not asks:
             asks, wordless = [words], False
     if of("goal"):
         asks.append(NO_GOAL)
-    asks = [*map(held_question, held), *asks]
 
     why = _why_not_finished(needs, before, words if answer == "not_closer" else "")
     if wordless:
@@ -171,7 +169,10 @@ def make_card(
     if not outcome:
         return None
     if outcome != "checked":
-        return TurnCard(state="unchecked", line=_why_not_checked(needs))
+        line = _why_not_checked(needs) if answered else NO_REPLY
+        return TurnCard(state="unchecked", line=line)
+    if not answered:
+        return TurnCard(state="done", line=NO_REPLY)
     if any(map(_failed, before)):
         return TurnCard(state="done", line=OLDER_CHECK_FAILED)
     dropped = of("dropped")

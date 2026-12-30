@@ -31,6 +31,20 @@ def _blocked(**says: str) -> Answer:
     return call("task_list", tasks=steps)
 
 
+async def _finished(j: Job, window: Window, says: str, *more: tuple[str, str, str]) -> None:
+    """The button "It's finished, go on" *says* it: the step that waited is the job's again."""
+    page, online = (PAGE, "done", "check.sh passed"), (ONLINE, "done", "it is there")
+    j.model.will(
+        todo(page, online, *more, asked=says),
+        say("Yes, check.sh passed.\n\nThe page is online.", asked="You marked"),
+        call("shell", command=CHECK, asked="Review round 1"),
+        say("Goal: met", asked="exit code: 0"),
+    )
+    end = await window.say(says, approving=True)
+    equal(end["card"]["state"], "done", "the card once it is finished")
+    equal(window.all("user_turn")[-1]["content"], says, "what the chat shows of the person")
+
+
 async def _row(window: Window) -> dict[str, Any]:
     listed = await window.ask("list_sessions", "session_list")
     return next(row for row in listed["sessions"] if row["session_id"] == window.chat)
@@ -70,15 +84,7 @@ async def card_waits(j: Job) -> None:
     window = await j.open_chat()
     end = await window.say(PLEASE, approving=True)
     await _shown(window, end, {"state": "waiting", "line": comes, "more": 0, "wakes": False})
-    # "It's finished, go on" sends this word, and the step that waited is the job's again.
-    j.model.will(
-        todo((PAGE, "done", "check.sh passed"), (ONLINE, "done", "it is there"), asked="Continue"),
-        say("Yes, check.sh passed.\n\nThe page is online.", asked="You marked"),
-        call("shell", command=CHECK, asked="Review round 1"),
-        say("Goal: met", asked="exit code: 0"),
-    )
-    end = await window.say("Continue", approving=True)
-    equal(end["card"]["state"], "done", "the card once it is finished")
+    await _finished(j, window, "It's finished. Continue.")
 
 
 @job("An agent that waits and does not say for what asks to be written to.")
@@ -91,6 +97,8 @@ async def card_waits_for_nothing_named(j: Job) -> None:
     end = await window.say(PLEASE, approving=True)
     line = "Write to me when it is finished."
     await _shown(window, end, {"state": "waiting", "line": line, "more": 0, "wakes": False})
+    # As a window from before sends it. The app had put what it waits for on the list.
+    await _finished(j, window, "Continue", ("Something that comes by itself", "done", "it came"))
 
 
 @job("A check that fails to the end makes it not finished, whatever the model says.")

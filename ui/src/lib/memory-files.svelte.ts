@@ -4,6 +4,8 @@
 // walk in the UI). Save is a human-path client message, never a tool.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { projectInView } from "./projects.svelte.js";
+import { claimInline } from "./inline-errors";
 import type { DaemonEventUnion, MemoryFileEntry } from "./protocol";
 
 export const memoryFiles = $state({
@@ -65,6 +67,8 @@ function reduce(event: DaemonEventUnion): void {
 	) {
 		memoryFiles.error = event.message;
 		memoryFiles.saving = false;
+		// The column has a line for it under the file that is being edited.
+		if (memoryFiles.editing && projectInView(memoryFiles.workspacePath)) claimInline(event);
 	}
 }
 

@@ -160,7 +160,8 @@ Closing the window is not quitting the app (TD-2902).
 - **Quit** (menu / palette **Quit TST Desk**, or Cmd+Q) sends `shutdown`,
   reaps the process group, and leaves no listener. While agents work it asks
   first (TD-5603): **Keep working** closes the windows and quits when they are done,
-  **Stop everything and quit** ends them. An engine that another copy of the app
+  **Stop everything and quit** ends them. It asks too when the engine doesn't answer
+  within three seconds (TD-5611). An engine that another copy of the app
   started is left alone (TD-5583). One that is only starting finishes that first, out of
   sight, and is stopped then: Windows has no request that it would hear earlier. That is the TD-1002
   v0.1 contract, kept for Quit. Dock, AppleScript, logout, and restart

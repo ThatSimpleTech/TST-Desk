@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	// Memory proposal card (TD-2402 / TD-2403): unified diff per file,
 	// editable markdown, Accept writes via the store, Reject writes nothing.
+	import { cardAnswer } from '../card-answers';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, reject } from '../memory-proposal-store.svelte.js';
 	import type { PendingMemoryProposal } from '../memory-proposal';
@@ -27,7 +28,18 @@
 	// proposal supplies the rest, so a card handed a different proposal
 	// shows that one's text instead of a snapshot taken at mount. Tagged
 	// with the proposal it belongs to; null means nothing typed yet.
-	let edits = $state<{ id: string; text: Record<string, string> } | null>(null);
+	// It is kept: the card goes with its chat, and Accept would write the text as
+	// it was proposed (TD-5611).
+	const kept = untrack(() =>
+		cardAnswer<{ id: string; text: Record<string, string> }>(
+			proposal.sessionId,
+			`memory:${proposal.proposalId}`,
+			proposal.files,
+			{ id: '', text: {} },
+		),
+	);
+	let edits = $state(kept.was);
+	$effect(() => kept.keep(edits));
 
 	function typedText(): Record<string, string> {
 		return edits !== null && edits.id === proposal.proposalId ? edits.text : {};

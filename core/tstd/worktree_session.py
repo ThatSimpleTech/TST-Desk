@@ -33,6 +33,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from .boundary_config import WorktreeSection
+from .clip_text import one_line
 from .config import ConfigError, WorktreeConfig
 from .data_writes import write_off_loop
 from .git_raw import GitRawError
@@ -485,7 +486,7 @@ async def settle_child(wt: SessionWorktree, task: str) -> str:
             await remove(wt, env, delete_branch=True)
             return f"The worker changed nothing in its worktree, so it was removed.{aside}"
         aside = await _put_aside(wt, found, env)
-        line = task.strip().splitlines()[0][:72] if task.strip() else "delegated task"
+        line = one_line(task.strip().partition("\n")[0], 72, "") or "delegated task"
         message = f"{line}\n\nTST Desk delegate on {wt.branch}."
         done = await park(Path(wt.repo_top), Path(wt.path), wt.branch, found, message, env)
         if not done.only_here:

@@ -82,8 +82,6 @@ describe("the loop's notes on a reply", () => {
   it("keep what the person must know where it happened", () => {
     const parts = [
       text("Working."),
-      todo("goal_changed"),
-      todo("goal_set", { byApp: true }),
       goal("", "the test broke", { scope: "step", answer: "not_closer", undone: ["menu.js"] }),
       todo("paused", { openItems: 1 }),
       text("Done."),
@@ -91,6 +89,13 @@ describe("the loop's notes on a reply", () => {
     const { rows, notes } = replyRows(parts, true);
     expect(notes).toHaveLength(0);
     expect(rows).toHaveLength(parts.length);
+  });
+
+  it("say nothing of the goal in the reply, also when it changed or the app wrote it", () => {
+    const parts = [text("Working."), todo("goal_changed"), todo("goal_set", { byApp: true }), text("Done.")];
+    const { rows, notes } = replyRows(parts, true);
+    expect(notes).toEqual(parts.slice(1, 3));
+    expect(rows.map((row) => row.kind === "part" && row.part.kind)).toEqual(["text", "text"]);
   });
 
   it("never take away the last thing a reply says, or words the note does not repeat", () => {
