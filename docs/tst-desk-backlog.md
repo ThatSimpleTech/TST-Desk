@@ -18862,6 +18862,26 @@ until somebody pressed Resume. Who left a chat alone found it waiting at the fir
       nowhere, before the answer and after it
 - [x] The list holds over a restart, and so does a yes that the agent has not read yet
 - [x] A scheduled job with this choice does not stand on a card through the night. Its run ends in "Needs you"
+- [x] The agent is told that only this call waits, and which parts of a command line ask: it runs the others without
+      them. It goes on with later steps as far as they can be prepared, says what is provisional, and sends, publishes
+      or deletes nothing that rests on what is missing. A line that can't be cut safely waits as a whole
+- [x] The list has one entry for each line the agent sent, with only the parts that ask, one below the other. One answer
+      is for all that it shows. After a yes each part may be made once, so the checks of the same line don't run again
+      because of it. The same line sent again, or one of its parts alone, adds nothing
+- [x] The agent asks for a later step along with the one that waits now (`ask_ahead`), so that one answer does for both.
+      Such a call never runs. The list says "Runs later, when the steps before it are done.", and after the yes the
+      agent is told that it has to wait for those
+- [x] A line whose parts would each run without a question runs without one, in every chat, where two calls would do the
+      same. The person's "ask" and "never" rules on the whole line hold
+- [x] A `cd` to the folder in which the command starts anyway counts for nothing at the front of a line, except for the
+      person's "ask" and "never" rules on the line as written
+- [x] While anything is held for the end, the to-do loop does not push on open or blocked steps; one waiting note comes
+      once instead, numbering what waits so the agent can drop unneeded entries (`Needed:`, never shown to the user),
+      finish unblocked or provisional work, and ask ahead for later commands (scheduled runs with `at_end` too)
+- [x] What waits for a yes stays held under another name: a line that visibly starts the held script file or PATH program
+      (`git push`, not every `git`) out of another program (`python3 -c`, `bash -c`, `sh x.sh`, `env`, `xargs`, etc.)
+      joins that held entry even when a rule allows the outer program; reading the file stays free, and after Allow or
+      No nothing of it remains
 - [x] A limit the person typed for money, time or calls holds in a chat that works freely: for its own calls, its
       helpers, the advice of a stronger model and the pages that are read for it
 - [x] On the phone the list is the same, and who may press Approve may answer it

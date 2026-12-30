@@ -112,6 +112,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from .asks_note import parse_needed, split_needed, waiting_note, without_needed
 from .before_files import changed_text
 from .branch_log import branch_events
 from .clip_text import keep_start
@@ -168,6 +169,7 @@ from .goal_end import (
     waiting_words,
     without_goal_line,
 )
+from .held_asks import HELD_CODE
 from .job_checks import JobChecks, LeftCheck
 from .kept_rules import rules_text
 from .last_ending import Asked, LastEnding
@@ -181,6 +183,7 @@ from .protocol import (
     DaemonEvent,
     GoalAnswer,
     GoalCheck,
+    HeldAsk,
     PlanReviewed,
     TaskList,
     TaskListItem,
@@ -303,6 +306,7 @@ _PLACE = (
     *("line_asked", "line_read", "reply_before", "promise_asked", "names_dropped"),
     *("_same_list", "_short_named", "short_told", "older_told", "older_twice", "by_number"),
     *("looks", "change_began", "looked"),
+    *("_asks_before", "_asks_noted", "_asks_noted_at", "_awaiting_needed", "_held_in_turn"),
 )
 #: The same, for what it knows of single steps.
 _PLACE_MAPS = ("from_before", "reasons", "opened_at", "first_run")
@@ -318,6 +322,7 @@ _ASKED = (
     *("goal_answer", "goal_left", "reason_named", "reply_before", "_ended_before"),
     *("not_done_told", "never_made_told", "short_told", "go_ahead_told", "_short_named"),
     *("_asked_about", "_offered", "looks", "looked"),
+    *("_asks_noted", "_asks_noted_at", "_awaiting_needed"),
 )
 
 
@@ -777,6 +782,14 @@ class TurnTodoLoop:
         self.points = JobPoints(session)
         # The steps of its own that this job has had on its list.
         self._had_steps: set[str] = set()
+        # What waited for the user's yes before this turn, the numbered list last sent in the
+        # waiting note, where in the conversation that note stood, whether the next reply may
+        # begin with ``Needed:``, and whether a call was held in this turn (TD-5593).
+        self._asks_before: list[str] = [a.id for a in session.asks.waiting]
+        self._asks_noted: list[str] | None = None
+        self._asks_noted_at = 0
+        self._awaiting_needed = False
+        self._held_in_turn = False
         # What the last turn's round left is not this turn's.
         session.quiet_round_open = False
         if retry:
@@ -927,6 +940,8 @@ class TurnTodoLoop:
         for call, back in calls_of_last_turn(session.event_log.all_events):
             if call.tool_call_id in self._at_work:
                 continue
+            if back.error_code == HELD_CODE:
+                self._held_in_turn = True
             self.work.track([(call.name, call.arguments, _result(call, back))], root)
             if _sends_list(call.name, call.arguments) and back.status == "success":
                 self.work.works_on(self._taken_up())
@@ -1058,6 +1073,10 @@ class TurnTodoLoop:
             self._offered -= named
         self.in_pause = False
         self._question = None  # they are what the next reply answers
+        if not self.session.asks.waiting:
+            self._asks_noted = None
+            self._asks_noted_at = 0
+            self._awaiting_needed = False
         if self.session.goal_steps is not None:
             self.session.goal_steps.asked_at_end = False
 
@@ -1328,6 +1347,8 @@ class TurnTodoLoop:
         results: Sequence[ToolResult],
     ) -> None:
         """Count a batch the dispatcher ran; ask for a list when work began without one."""
+        if any(result.error_code == HELD_CODE for result in results):
+            self._held_in_turn = True
         root = self._root()
         ran = [(name, args, result) for (name, args), result in zip(calls, results, strict=True)]
         changes = [is_change(name, arguments, root) for name, arguments in calls]
@@ -1513,6 +1534,109 @@ class TurnTodoLoop:
             return REMIND_STALE
         return None
 
+    @property
+    def awaits_needed(self) -> bool:
+        """Whether the next reply may begin with a ``Needed:`` line for the waiting list."""
+        return self._awaiting_needed
+
+    def _waiting_for_person(self) -> list[HeldAsk]:
+        """Non-plan entries waiting for the user's answer in this turn (TD-5593)."""
+        session = self.session
+        if session.autonomy or session.delegate_depth >= 1:
+            return []
+        router = session.router
+        if router is not None and router.plan_mode:
+            return []
+        waiting = [a for a in session.asks.waiting if a.kind != "plan"]
+        if not waiting:
+            return []
+        if not (
+            self._held_in_turn
+            or self._asks_noted is not None
+            or any(a.id not in self._asks_before for a in waiting)
+        ):
+            return []
+        return waiting
+
+    def _needed_source(self, messages: Sequence[ChatMessage], raw_reply: str) -> str | None:
+        """The reply carrying a ``Needed:`` line since the waiting note, if any."""
+        if split_needed(raw_reply) is not None:
+            return raw_reply
+        for message in reversed(messages[self._asks_noted_at : -1]):
+            if message.role == "assistant":
+                text = content_as_text(message.content)
+                if split_needed(text) is not None:
+                    return text
+        return None
+
+    async def at_held_end(
+        self, messages: list[ChatMessage], response_id: str | None = None
+    ) -> TodoEnd:
+        """End of a turn with no goal (TD-5524): still send the waiting note when calls wait."""
+        last = messages[-1] if messages else None
+        raw_reply = content_as_text(last.content) if last and last.role == "assistant" else ""
+        end, _, _ = await self._at_held_end(messages, response_id, raw_reply)
+        return end or "end"
+
+    async def _at_held_end(
+        self, messages: list[ChatMessage], response_id: str | None, raw_reply: str
+    ) -> tuple[TodoEnd | None, str, bool]:
+        """While something waits for the person at the turn's end, send one waiting note instead
+        of pushing on open steps, and prune the list from the agent's ``Needed:`` line (TD-5593).
+
+        Returns ``(end, reply, withdrawn)``: *end* is None to continue into normal turn-end work.
+        """
+        waiting = self._waiting_for_person()
+        if not waiting:
+            return None, raw_reply, False
+        visible = without_needed(raw_reply) if self._asks_noted is not None else raw_reply
+        added = self._asks_noted is not None and any(a.id not in self._asks_noted for a in waiting)
+        if self._asks_noted is None or added:
+            if self._asks_noted is not None and not visible.strip() and self.reply_before:
+                await self._withdraw(response_id, "nothing_new")
+            elif visible.strip():
+                self.reply_before = visible
+            if self._quiet:
+                return "end", self.reply_before or visible, False
+            before = {name: copy(getattr(self, name)) for name in _ASKED}
+            self._question = _Question(self.reply_before or visible, None, None, before)
+            self._asks_noted = [a.id for a in waiting]
+            self._asks_noted_at = len(messages)
+            self._awaiting_needed = True
+            await add_note(self.session, messages, waiting_note(waiting))
+            return "retry", visible, False
+        source = self._needed_source(messages, raw_reply)
+        needed = parse_needed(source, len(self._asks_noted)) if source is not None else None
+        if needed is not None:
+            keep_ids = {self._asks_noted[n - 1] for n in needed}
+            await self.session.asks.keep(keep_ids)
+        remaining = [a for a in self.session.asks.waiting if a.kind != "plan"]
+        if not remaining:
+            self._asks_noted = None
+            self._asks_noted_at = 0
+            self._awaiting_needed = False
+            self._held_in_turn = False
+            self._asks_before = []
+            self._question = None
+            if self.reply_before and not visible.strip():
+                await self._withdraw(response_id, "nothing_new")
+                await self._drop_question(messages)
+                return None, self.reply_before, True
+            return None, visible, False
+        if self.reply_before and (
+            not visible.strip()
+            or says_nothing_new(visible, self.reply_before, _notes(messages[:-1]))
+        ):
+            await self._withdraw(response_id, "nothing_new")
+            await self._drop_question(messages)
+        elif visible.strip():
+            self.reply_before = visible
+        self._asks_noted = [a.id for a in remaining]
+        self._awaiting_needed = False
+        self._question = None
+        self._note_quiet_round()
+        return "end", self.reply_before or visible, False
+
     async def at_turn_end(
         self, messages: list[ChatMessage], response_id: str | None = None
     ) -> TodoEnd:
@@ -1523,15 +1647,20 @@ class TurnTodoLoop:
         self.take_ends()
         self.work.set_gone_aside()
         self.session.quiet_round_open = False
+        last = messages[-1] if messages else None
+        reply = content_as_text(last.content) if last and last.role == "assistant" else ""
+        held_end, reply, withdrawn = await self._at_held_end(messages, response_id, reply)
+        if held_end is not None:
+            return held_end
+        if withdrawn:
+            response_id = None
         if not self.active() or self.mode == "remind":
             return "end"
         if self._over_at == self.tool_calls:
             self._note_quiet_round()
             return "end"  # a done-check sent the turn back, and nothing was done since
-        last = messages[-1] if messages else None
-        reply = content_as_text(last.content) if last and last.role == "assistant" else ""
         asked = self.line_asked
-        alone = self._only_for_app(messages, reply)
+        alone = None if withdrawn else self._only_for_app(messages, reply)
         if self.older_asked and not_asked_for(reply):
             await self._not_wanted(messages, response_id)
             reply, asked = self.reply_before, self.line_read
@@ -1567,6 +1696,9 @@ class TurnTodoLoop:
         return met_without(reply, gone) if gone else said
 
     async def _decide(self, messages: list[ChatMessage], ended: _Question) -> TodoEnd:
+        if self._quiet and self._waiting_for_person():
+            self._note_quiet_round()
+            return "end"
         if self.mode == "end_check":
             end = await self._end_check(messages)
         elif self.compares or (self.touched and self.session.task_list):
@@ -1600,7 +1732,7 @@ class TurnTodoLoop:
         asked, self._question = self._question, None
         # The work was done before the app asked for the answer (:meth:`ask_for_answer`).
         done = self.answer_asked and self._over_at == self.tool_calls
-        if not self.active() or (asked is None and not done):
+        if not (self.active() or self._asks_noted is not None) or (asked is None and not done):
             return None
         await self._withdraw(response_id, "nothing_new")
         if messages and messages[-1].check:

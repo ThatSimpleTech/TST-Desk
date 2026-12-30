@@ -2645,6 +2645,10 @@ async def agent_loop(
             tool_dispatcher.approval_handler = session.request_approval
         if tool_dispatcher.answers is None:
             tool_dispatcher.answers = session.asks
+        if tool_dispatcher.asks_at_end_fn is None:
+            tool_dispatcher.asks_at_end_fn = lambda: session.asks_at_end
+        if tool_dispatcher.held_asks_fn is None:
+            tool_dispatcher.held_asks_fn = lambda: session.asks
         # TD-5118: the turn's ``tst run`` rules join the policy gate.
         if tool_dispatcher.run_permissions_fn is None:
             tool_dispatcher.run_permissions_fn = lambda: session.run_permissions
@@ -2975,7 +2979,11 @@ async def agent_loop(
         # one loop.review_rounds allows, ends it, once the reply says how
         # the work compares with the goal.
         no_goal = steps.gave_up_on_goal
-        todo_end = "end" if no_goal else await todo.at_turn_end(messages, response_id)
+        todo_end = (
+            await todo.at_held_end(messages, response_id)
+            if no_goal
+            else await todo.at_turn_end(messages, response_id)
+        )
         return "goes_on"
 
     def spending() -> dict[str, Any]:

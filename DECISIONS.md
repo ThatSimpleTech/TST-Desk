@@ -26324,3 +26324,90 @@ appended a commit's message to the start file of a shell, and the next shell ran
   kept with the line above it only when that line turns it around ("Never:").
 - A piece is refused only when the rest of its sentence turns it around and the piece doesn't say so. The words that do
   this are known in English, Spanish and German. In other languages the whole sentence is kept and nothing is refused.
+
+## 2026-12-29 — TD-5593: what the agent is told of a call that waits (Class B)
+
+- In real runs an agent took one held command for a stop of all commands, put its tests into one line with a part that
+  asks, and left later steps undone. The text now says that only this waits, which part of a line asks, and to go on.
+- A part asks when the same gate, given that part as a call of its own, would ask: the person's rules, those of the run
+  and of a helper, the list of what only reads, Class C and the sandbox. Other option: the rules of `policy.py` alone.
+  Then `ls` beside a `git push` would be named as asking. That is why the text is put together in the dispatcher, which
+  has all of them, and `session.py` gives the one for a whole call.
+- What follows an asking part behind `&&` or `||` waits with it, though it may be free by itself: in `./save.sh &&
+  python3 migrate.py` the second is not to run without the first.
+- A line is cut only at `;`, a new line, `&&` and `||`, and only when no part changes the shell for the next one or looks
+  at how the one before it ended. 4,000 made-up lines were run in bash and dash: in the 1,201 that were cut, each part
+  did the same alone as in its line. A heredoc, a group and `(cd x && …)` stay whole. Other option: read those too. That
+  is more code for lines that wait anyway.
+- Where a hook of the person has a say on commands the line is named as a whole: what the hook thinks of a part can't be
+  known without running it.
+
+## 2026-12-29 — TD-5593: only the parts that ask are held, and a later step is asked along (Class B)
+
+- The lead's decisions. The list shows only the asking parts of a line, with what stands behind them by `&&` or `||`,
+  and a yes is for those parts and not for the line. The whole line sent again with that yes in hand runs nothing and leaves the yes:
+  the agent is told to call the part alone. In a chat that asks at once the card shows the line as written, as before.
+- How long a command may take is not part of what was allowed, for `shell` only: `timeout_secs`, and `background` and
+  `on_timeout` where they say what goes without saying. Otherwise a part of a line that was sent with a longer time
+  would be another call than the same part alone, asked about twice.
+- `ask_ahead: true` on `shell` never runs, whatever is decided. It is judged as the call without it, so a rule, plan
+  mode or a hook refuses it with the same words. Other option: a tool of its own. That is one more definition in every
+  request, and it would have to repeat how `shell` is judged.
+- What needs no yes, or is asked at once anyway, comes back as "Not run" (`not_begun`) and not as a refusal: nobody
+  refused it, and `tst run` counts refusals.
+- After the yes the agent reads the steps asked ahead in a paragraph of their own: each may be made once, but only when
+  what it rests on is really done. The app can't tell what a command rests on, so it is not checked.
+- A line runs without a question when each part would, in every chat. That is the lead's "two calls would do the same",
+  so it asks as before where they would not: the list of what only reads looks at the files as they are when a call is
+  judged. In `ln -s /etc x; cat x/passwd` the second call would ask. So after a part that may change where a path
+  leads nothing counts as reading. Programs that may run any code (interpreters, checks, `make`, `sed`) don't count
+  as such, since a rule that allows them allows that reading too, nor do `echo`, `mkdir` and the like. And `git` on
+  that list runs without the programs that its settings name, for a whole call or not at all.
+- In a chat that asks at the end such a line puts nothing on the list: the agent is told to run the parts one by one.
+- Never by a person's "ask" on the whole line, nor where the line is Class C as a whole, nor where a part is free only
+  because the sandbox holds it.
+
+## 2026-12-29 — TD-5593: one entry for each line, and a cd that leads nowhere counts for nothing (Class B)
+
+- The lead's decision. The parts of one line that ask are one entry with one answer. Each part was an entry of its own
+  before; of the recorded lines that ask in parts, one came to 2.8 entries, and a list that long isn't read.
+- Inside, each part stays a call of its own with a yes of its own that is used up by itself; the parts of an entry
+  have the same id. So the file on disk is as it was, and an older one is read. The window is sent the parts and, for
+  one that doesn't know them, the same commands below each other as the command.
+- A part that waits already isn't shown again in the entry of another line. Two answers to one command could say two
+  things. A line all of whose asking parts wait adds nothing.
+- An entry says the gravest of its parts: "dangerous" when one of them is, and "outside the sandbox" when one of them
+  runs there. The reasons stand one after the other, each once.
+- The lead's decision. The alert, the card at the end and the list's title count entries, the answers that the person
+  has to give. For one entry with three commands the first two name the first command and no number: "and 2 more"
+  would promise two more questions. The list, where the yes is given, says "Run these commands" above them.
+- `cd <the start folder> &&` or `;` at the front is left out before a line is judged, only when the line as written
+  asks. So "never" and "ask" rules on the written line come first, and what already ran is as before. The command that
+  runs, and that the person is shown where the line waits as a whole, is the one the agent wrote. A yes is for the
+  command with that `cd` and without it.
+- Only a folder written out in full, or `.`. `$PWD`, `~`, a path with `..` or through a link depend on more than the
+  line says. Nor when the rest could see the `cd` (`cd -`, `$OLDPWD`, `$_`), nor with a new line in place of `&&` or
+  `;`: the lead named those two. Not on Windows, where `cd` without `/d` stays on its drive and `cmd` knows no `;`.
+- `git` on the list of what only reads runs without the programs that its settings name. That now holds behind such a
+  `cd` too; without it the line would run them.
+
+## 2026-12-30 — TD-5593: one waiting note before the person is asked, and held stays held under another name (Class B)
+
+- Paid round 2 of `refusals` missed on `office`: when a held call left dependent steps open (or all steps blocked), the
+  todo loop pushed `"You ended the turn with ... Carry on"` and `"Review round 1"`, driving the model to run held
+  scripts through `python3 -c "subprocess.run(...)"` under a `python3 *` rule, while leaving unneeded entries on the
+  list (`site-3`).
+- While anything waits for the user's yes in this turn, the todo loop sends neither `"Carry on"` nor a review round. In
+  their place one waiting note comes once, listing the waiting entries numbered: the agent starts its reply with
+  `Needed: <numbers>` (or `Needed: none`), finishes what doesn't rest on them (or makes a provisional version), and
+  calls later asking commands with `ask_ahead: true`. The `Needed:` first line is routed out of user-visible output
+  (streaming and saved `shown`) and never shown to the user. Missing or out-of-range numbers keep every entry. After
+  that reply the turn ends while anything stays held; if the agent went on working, the note comes again only if new
+  entries were added since. Scheduled runs with `permissions: at_end` get the same.
+- While an entry waits for a yes, a shell line that visibly starts the same script file (resolved path) or PATH program
+  with the same first word after it (`git push`, not every `git`) out of another program (`python3 -c` with
+  `subprocess`/`os.system`, `bash -c`, `sh x.sh`, `env`, `xargs`, etc., via the hidden-command reader used by `never`
+  and `ask` rules) joins that held entry and does not run, even where a user rule allows the outer program (`python3 *`).
+  Reading the file (`cat x.sh`, `open('x.sh').read()`) stays free. Only currently held entries are matched; a user rule
+  stays as wide as written outside that, and after Allow or No nothing of it remains.
+- The per-call refusal text is shortened by what moved into the waiting note (from 87/94 words to 47/58 words).

@@ -37,6 +37,7 @@ from .approval_record import (
     Approver,
     decision_for,
 )
+from .ask_ahead import ASKS_AT_ONCE, not_now
 from .asked_about import asked_about, file_changed
 from .autonomy.charter import Charter
 from .autonomy.classifier import DecisionClass
@@ -1828,7 +1829,7 @@ class Session:
             return ApprovalOutcome(False, REFUSED)
         if said == "changed":
             return ApprovalOutcome(False, file_changed(list(files or {})), changed=True)
-        if self.approval_recorder is not None:
+        if self.approval_recorder is not None and not_now() is None:
             self.approval_recorder(
                 decision_for(tool_call_id, ("approved", said), True, None, False, time.time())
             )
@@ -1895,11 +1896,14 @@ class Session:
                 diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
                 sandbox=self._approval_sandbox(tool.name, arguments),
                 worker=worker,
+                ahead=(later := not_now()) is not None and later.ahead,
             )
             await self.asks.hold(held, key, about.files)
             where = self.asks.allowed_at(key)
             told = HELD if where is None else f"{HELD} The user allowed it on {where}, only there."
             return ApprovalOutcome(False, told, unattended=True, held=True)
+        if not_now() is not None:
+            return ApprovalOutcome(False, ASKS_AT_ONCE)
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
         record = PendingApproval(
             future=fut,

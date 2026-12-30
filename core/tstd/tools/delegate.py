@@ -1104,6 +1104,8 @@ def _child_dispatcher(
     child_dispatcher.ask_everything_fn = parent_dispatcher.ask_everything_fn
     child_dispatcher.autonomy_fn = parent_dispatcher.autonomy_fn
     child_dispatcher.run_permissions_fn = parent_dispatcher.run_permissions_fn
+    child_dispatcher.asks_at_end_fn = parent_dispatcher.asks_at_end_fn
+    child_dispatcher.held_asks_fn = parent_dispatcher.held_asks_fn
     child_dispatcher.on_refused = parent_dispatcher.on_refused
     child_dispatcher.browser_page = parent_dispatcher.browser_page
     child_dispatcher.lands_on = parent_dispatcher.lands_on

@@ -5271,6 +5271,19 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
 - An `auto` rule applies only when every command matches an `auto` rule. With `npm test*`
   allowed, `npm test; curl x`, `npm test && rm -rf y`, `npm test | sh` and `npm test $(curl x)`
   all ask, because `curl x`, `rm -rf y`, `sh` and the substitution have no rule.
+- A line also runs when each part of it, cut at `;`, `&&`, `||` and newlines, would run without
+  a question in a call of its own, one by a rule and another because it only reads (TD-5593):
+  with `npm test*` allowed, `npm test && cat log.txt` doesn't ask. It asks as before when an
+  `ask` rule means the whole line, when the line can't be taken apart safely (see "Ask me once,
+  at the end" below), and where a call of its own would not be the same: something is read
+  after a command that may have moved it (`ln -s …; cat …`), or `git` reads in one line with a
+  command that does more than read (by itself it runs without the programs its settings name).
+- A `cd` to the folder in which the command starts anyway counts for nothing at the front of a
+  line (TD-5593): `cd /home/me/app && npm test` is judged as `npm test`. The folder is that one
+  only when it is written out in full, or as `.`, and has no link and no `..` in it. Not a folder
+  inside it, not where another `cd` follows, not for a worker that starts in a copy of its own,
+  and not on Windows. `never` and `ask` rules also see the line as it is written, so
+  `cd *` with `ask` still asks.
 - A `never` or `ask` rule refuses or asks when it matches any one of the commands, or the whole
   line. The refusal names the command: ``policy rule `shell: curl *` → never (on `curl x`)``.
 - `timeout`, `nice`, `nohup`, `time` and `stdbuf` are taken off the front before an `auto` rule
@@ -5334,9 +5347,10 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
 
 These rules match text, so they are a guard rail, not a wall. A command spelled through a
 variable (`$C x`), brought in by a script file or the network, or written in another language
-than the shell's and Python's is not seen as the command it runs. An
-`auto` rule with a trailing `*` also covers redirects on that command (`git status > out.txt`),
-so prefer exact commands for `auto`, and use `never` for what must not run.
+than the shell's and Python's is not seen as the command it runs. An `auto` rule with a trailing `*` also covers redirects on that command (`git status > out.txt`),
+so prefer exact commands for `auto`, and use `never` for what must not run. A broad rule such as
+`python3 *` allows everything Python can start (except commands currently waiting for your yes in
+an "Ask me once, at the end" chat).
 
 **Dangerously skip permissions** (skip-all) is not a key in this file. Settings → Policy
 has a machine-wide toggle that lives in the user data dir as `approvals.yaml`, so a clone
@@ -5383,13 +5397,40 @@ or change, with Allow or No, and each question and plan. One button answers all 
 lets the agent go on.
 
 - A yes is for that call only: the same tool with the same arguments, once, and until the end
-  of the turn that reads the answer. Any other call asks again.
+  of the turn that reads the answer. Any other call asks again. Only the time a command may take
+  can be another one.
 - A yes for a click, a key or typing is for the site, or on the desktop the window, that was
   open when the agent asked; the list names it. On another one it asks again. In the same way
   a yes is for the chat's folder, and for a tool of an MCP server for that server.
 - A yes for a write is for the file as it was then. When the file has changed since, nothing
   is written: the agent is told, and asks again with the change to the file as it is now. The
   same goes for a card while it is open. A command shows no such picture of a file.
+- Only the call that asks waits. When a command line has several parts, the agent runs those
+  that don't ask without the others. What stands behind an asking part with `&&` or `||` waits
+  with it.
+- The list has one entry for each line the agent sent. It shows only the parts that ask, one
+  below the other, and Allow or No is for all that it shows. After a yes each of them may be
+  made once, by itself, so the rest of the line doesn't run again because of it. What waits
+  already in one entry isn't shown in a second one. The alert, the card at the end and the list
+  count its entries: that many answers there are to give. Of a line with several commands the
+  alert and the card name the first. The alert has no Approve: you answer on the list, which
+  shows them all.
+- The agent goes on with later steps as far as it can and says in its reply what is provisional.
+  Before the turn ends and you are asked, the app sends one waiting note listing what waits
+  (numbered) instead of pushing the agent on open steps; the agent can drop entries the job no
+  longer needs (`Needed:`, never shown in the chat), finish unblocked or provisional work, and ask
+  ahead for later commands.
+- While an entry is waiting for your yes, a line that visibly starts the same script file or
+  program out of another program (`python3 -c` with `subprocess`/`os.system`, `bash -c`, `sh x.sh`,
+  `env`, `xargs`, etc.) joins that held entry and does not run, even where a rule allows the outer
+  program; reading the file stays free, and after Allow or No nothing of that block remains.
+- A line that can't be taken apart safely waits as a whole: one with a `cd` to another folder, a
+  variable set before, a group, a loop or a program left running, and each line where a hook has
+  a say on commands. A pipe or a `$( … )` stays in one piece.
+- A later step that will need a yes too can be asked along: the agent calls `shell` with
+  `ask_ahead: true`. Such a call never runs. It puts the command on the list, which says "Runs
+  later, when the steps before it are done.", so that one answer is enough for both. Where the
+  command needs no yes, or the chat asks at once, the agent is told so, and nothing is asked.
 - After a No the agent is told to leave the step, and the same call is refused for the rest of
   that turn without being asked about again, also when nothing else would ask: when the chat
   works freely by then, or the switch for all chats is on.

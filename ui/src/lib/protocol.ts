@@ -3484,7 +3484,10 @@ export interface ChatPermissionsChanged extends DaemonEvent {
  *  `plan` a finished `plan`. `arguments`, `diff`, `sandbox` and `worker` are as on
  *  `approval_request`. `id` is the app's own and new each time, so that no answer is ever
  *  one to something else; `tool_call_id` names the call. `place`: the site or the window
- *  that a click or a key was meant for, and a yes counts for. */
+ *  that a click or a key was meant for, and a yes counts for. `ahead`: the agent asks for a
+ *  later step, which runs after a yes only when the steps before it are done. `parts`: the
+ *  commands of a `shell` line that ask, when there are several; the answer is for all of
+ *  them, `arguments` has them below each other, and `summary` names the first. */
 export interface HeldAsk {
   id: string;
   tool_call_id?: string;
@@ -3500,6 +3503,8 @@ export interface HeldAsk {
   worker?: ApprovalWorker | null;
   questions: Question[];
   plan: string;
+  ahead?: boolean;
+  parts?: string[];
 }
 
 /** What the person is asked at the end, once (TD-5593). */

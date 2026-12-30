@@ -5,6 +5,9 @@ for now, the agent does what it can without it, and the end of the turn lists wh
 held: each command or file with the reason, each question, a plan. The person allows or
 refuses each and says "Go on" once; that starts a turn, or joins the running one.
 
+Of a shell line the parts that ask are one thing, answered together (``HeldAsk.parts``).
+Here each is a call of its own: an entry is all calls with the same id.
+
 A yes is for one call: the same tool with the same arguments, in the same folder and on
 the same site or window (:mod:`tstd.asked_about`), once, and only until the turn that
 reads the answer has ended. Any other call asks again. A write is done only on the file
@@ -26,18 +29,21 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from pydantic import ValidationError
 
 from .approval_record import APPROVER_KINDS, Approver, decision_for
+from .ask_ahead import ASK_AHEAD, named, not_now
 from .call_words import call_words
 from .clip_text import keep_start
 from .logging import get_logger
+from .policy_shell_parts import past_start
 from .protocol import (
     AnswerHeldAsks,
+    ApprovalSandbox,
     AsksWaiting,
     ConversationReset,
     HeldAsk,
@@ -58,10 +64,26 @@ VERSION = 2
 #: The ``error_code`` of a call that waits for the end, and of a question and a plan.
 HELD_CODE = "ask_held"
 
-HELD = (
-    "Refused for now: the user is asked at the end of this turn. Do what you can without it, "
-    "but not the same step under another name. Mark a step of your list that needs it as blocked."
-)
+
+def held(parts: Sequence[str] = (), others: bool = True) -> str:
+    """What the agent reads of a call that waits, a helper as well. *parts*: those of a shell
+    line that ask. *others*: the line has some that don't."""
+    first = "Nothing ran: this call waits for the user's yes, asked at the end of this turn."
+    if parts:
+        wait, them = ("wait", "them") if parts[1:] else ("waits", "it")
+        first = (
+            f"Nothing ran: {named(parts)} {wait} for the user's yes, asked at the end of this turn."
+        )
+        if others:
+            first += f" Run the others now without {them}."
+    return (
+        f"{first} Only this waits: other commands and tools still run. Don't try it again in this "
+        "turn, nor under another name. Go on with what doesn't rest on it; send, publish or "
+        "delete nothing that does."
+    )
+
+
+HELD = held()
 QUESTION_HELD = (
     "The user answers this at the end of this turn, not now. Go on with the answer you think "
     "likeliest, and name it in your reply."
@@ -131,6 +153,8 @@ def call_key(
     folder: str = "",
     in_copy: bool = False,
 ) -> CallKey:
+    if tool == "shell":
+        arguments = _what_runs(arguments, "" if in_copy else folder)
     said = json.dumps([tool, arguments, server], sort_keys=True, ensure_ascii=False, default=str)
     call = hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
     return CallKey(call, place, folder, in_copy)
@@ -161,6 +185,17 @@ class _Yes:
     files: Mapping[str, str]
 
 
+def _what_runs(arguments: Mapping[str, Any], start: str) -> dict[str, Any]:
+    """The arguments of a shell call that say what it does. How long it may take isn't one, nor
+    is a ``cd`` to *start*, where the shell starts: a part of a line is the same command when the
+    agent calls it by itself."""
+    usual = {"background": False, "on_timeout": "kill"}
+    said = {k: v for k, v in arguments.items() if k not in ("timeout_secs", ASK_AHEAD)}
+    if isinstance(command := said.get("command"), str):
+        said["command"] = (past_start(command, start) if start else command).strip()
+    return {k: v for k, v in said.items() if k not in usual or v != usual[k]}
+
+
 @dataclass
 class _Answered:
     """What the person said, for the turn that reads it."""
@@ -177,7 +212,7 @@ class HeldAsks:
     def __init__(self, session: Session) -> None:
         self._session = session
         self.save: Save | None = None
-        #: By fingerprint, in the order they came.
+        #: By fingerprint, in the order they came. The parts of one line have the same id.
         self._waiting: dict[CallKey, _Held] = {}
         #: What waits in versions of the chat that aren't the one on screen. Two of them may
         #: wait for the same call: each has an entry of its own.
@@ -186,24 +221,32 @@ class HeldAsks:
 
     @property
     def waiting(self) -> list[HeldAsk]:
-        """What the person has yet to answer."""
-        return [held.ask for held in self._waiting.values()]
+        """What the person has yet to answer, one entry for each line the agent sent."""
+        entries: dict[str, list[HeldAsk]] = {}
+        for held in self._waiting.values():
+            entries.setdefault(held.ask.id, []).append(held.ask)
+        return [_entry(asks) for asks in entries.values()]
 
     # ── While the turn runs ──────────────────────────────────────────────
 
     async def hold(
         self, ask: HeldAsk, key: CallKey, files: Mapping[str, str] | None = None
     ) -> None:
-        """Keep *ask* for the end. One that waits already is not listed twice and keeps its
-        id, under which the window has what the person chose. One whose *files* changed since
-        is another question: it shows another change, and a yes to the first is none to it."""
+        """Keep *ask* for the end. One that waits already is not listed twice (also when it is a
+        part of another line: two answers to it could say two things) and keeps its id, under
+        which the window has what the person chose. One whose *files* changed since is another
+        question: it shows another change, and a yes to the first is none to it."""
         files = dict(files or {})
         before = self._waiting.get(key)
         if before is not None and before.files == files:
             return
         if ask.kind == "plan":  # the newest plan is the one to review
             self._waiting = {k: h for k, h in self._waiting.items() if h.ask.kind != "plan"}
-        ask = ask.model_copy(update={"id": str(uuid.uuid4())})
+        line = not_now()
+        ident = line.entry if line is not None and line.entry else str(uuid.uuid4())
+        ask = ask.model_copy(update={"id": ident})
+        if line is not None:
+            line.entry = ask.id
         turns = (e for e in reversed(self._session.event_log.all_events) if isinstance(e, UserTurn))
         self._waiting[key] = _Held(ask, files, next((e.turn_id for e in turns), None))
         await self._write()
@@ -212,11 +255,17 @@ class HeldAsks:
         self, key: CallKey, files: Mapping[str, str] | None = None
     ) -> Approver | Literal["no", "changed"] | None:
         """Who allowed the call with *key*, None when nobody said anything. A yes is used up
-        by this, also when its *files* are others by now."""
+        by this, also when its *files* are others by now, but not by a call that would not run
+        now."""
         if self._answered is None:
             return None
         if self.refuses(key):
             return "no"
+        if not_now() is not None:
+            yes = self._answered.allowed.get(key)
+            if yes is None:
+                return None
+            return yes.by if yes.files == (files or {}) else "changed"
         yes = self._answered.allowed.pop(key, None)
         if yes is None:
             return None
@@ -284,12 +333,37 @@ class HeldAsks:
                 AsksWaiting(session_id=self._session.id, asks=self.waiting, seq=1)
             )
 
+    def waiting_calls(self) -> list[HeldAsk]:
+        """Each waiting call as held (each asking part of a line on its own)."""
+        return [held.ask for held in self._waiting.values()]
+
+    def has_waiting_key(self, key: CallKey) -> bool:
+        """Whether a call with fingerprint *key* already waits."""
+        return key in self._waiting
+
+    def is_answered(self, key: CallKey) -> bool:
+        """Whether the person already answered a call with fingerprint *key* for this turn."""
+        if self._answered is None:
+            return False
+        return key in self._answered.allowed or self.refuses(key)
+
+    async def keep(self, ids: Collection[str]) -> bool:
+        """Keep waiting entries with id in *ids* (and any plan); drop the rest (TD-5593)."""
+        kept = {k: h for k, h in self._waiting.items() if h.ask.kind == "plan" or h.ask.id in ids}
+        if len(kept) == len(self._waiting):
+            return False
+        self._waiting = kept
+        await self._write()
+        return True
+
     # ── The answer ───────────────────────────────────────────────────────
 
     def answer(self, msg: AnswerHeldAsks, by: Approver) -> str | tuple[HeldAsks, Told]:
         """An error frame, or the list as it is after *msg* and what the chat and the agent
         are told. Nothing changes until :meth:`take`."""
-        by_id = {held.ask.id: key for key, held in self._waiting.items()}
+        by_id: dict[str, list[CallKey]] = {}
+        for key, held in self._waiting.items():
+            by_id.setdefault(held.ask.id, []).append(key)
         named = [*msg.allow, *msg.deny, *msg.answers]
         unknown = next((i for i in named if i not in by_id), None)
         if unknown is not None:
@@ -308,10 +382,10 @@ class HeldAsks:
             set(earlier.refused) if earlier is not None else set(),
         )
         after._answered = answered
-        for ident in named:
-            key = by_id[ident]
+        for key in (key for each in named for key in by_id[each]):
             held = self._waiting[key]
             ask = held.ask
+            ident = ask.id
             yes = ident in msg.allow
             if ask.kind == "question":
                 if yes:
@@ -437,6 +511,30 @@ def _held(rows: list[dict[str, Any]]) -> list[tuple[CallKey, _Held]]:
     ]
 
 
+def _entry(asks: Sequence[HeldAsk]) -> HeldAsk:
+    """What one answer is for: a call, or the parts of a line below each other, and of what is
+    said about each the gravest. It has the name of the first: a number of parts would read as
+    so many more questions."""
+    first, *more = asks
+    if not more:
+        return first
+    parts = [str(ask.arguments["command"]) for ask in asks]
+    boxes = [ask.sandbox for ask in asks if ask.sandbox is not None]
+    return first.model_copy(
+        update={
+            "reason": "; ".join(dict.fromkeys(ask.reason for ask in asks if ask.reason)),
+            "decision_class": max(ask.decision_class for ask in asks),
+            "arguments": {**first.arguments, "command": "\n".join(parts)},
+            "parts": parts,
+            "sandbox": min(boxes, key=_how_closed, default=None),
+        }
+    )
+
+
+def _how_closed(box: ApprovalSandbox) -> tuple[bool, int]:
+    return not box.outside, ("none", "partial", "full").index(box.level)
+
+
 class Told:
     """The message that an answer sends: its lines in the chat, and what the agent reads."""
 
@@ -487,11 +585,17 @@ class Told:
 
     def _note(self) -> str:
         parts = [ANSWER_NOTE_PREFIX]
-        if self._allowed:
+        if now := [ask for ask in self._allowed if not ask.ahead]:
             parts.append(
-                "Each of these calls may be made once now, exactly as it was made before. "
+                "Each of these calls may be made once now, exactly as it stands here. "
                 "With other arguments it asks again.\n"
-                + "\n".join(f"- {_as_called(ask)}" for ask in self._allowed)
+                + "\n".join(f"- {_as_called(ask)}" for ask in now)
+            )
+        if later := [ask for ask in self._allowed if ask.ahead]:
+            parts.append(
+                "The user allowed these ahead. Each may be made once in this turn, exactly as it "
+                "stands here, but only when what it rests on is really done, not before.\n"
+                + "\n".join(f"- {_as_called(ask)}" for ask in later)
             )
         if self.refused:
             parts.append(
