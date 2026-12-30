@@ -630,3 +630,80 @@ async def test_a_script_is_told_that_a_call_was_refused() -> None:
     }
     outcome = await cli_turn.stream_turn(_Ws([held, _TURN_DONE]), _SESSION, output="json")  # type: ignore[arg-type]
     assert outcome.exit_code == cli_turn.EXIT_REFUSED
+
+
+async def test_default_shell_flags_dedup_and_no_holds_in_work_freely(
+    tmp_path: Path, folder: Path
+) -> None:
+    """W3A-4: default shell flags dedup held entries; No holds across variants in Work freely."""
+    from tstd.approval_record import Approver
+    from tstd.autonomy.classifier import Boundary, DecisionClassifier
+    from tstd.policy import PolicyConfig
+    from tstd.protocol import AnswerHeldAsks
+    from tstd.tools.boundary import PathGuard
+    from tstd.tools.dispatch import ToolDispatcher
+    from tstd.tools.registry import create_registry
+    from tstd.tools.shell import run_shell
+
+    class _AsyncClassifier:
+        def __init__(self, inner: DecisionClassifier) -> None:
+            self._inner = inner
+
+        async def classify(self, req: Any) -> Any:
+            return self._inner.classify(req)
+
+        def plan_mode_refuses(self, req: Any) -> bool:
+            return False
+
+    reg = create_registry()
+    sess = Session(str(folder))
+    sess.permissions = "at_end"
+    disp = ToolDispatcher(
+        reg,
+        classifier=_AsyncClassifier(DecisionClassifier(Boundary(workspace_root=folder))),  # type: ignore[arg-type]
+        path_guard=PathGuard(Boundary(workspace_root=folder)),
+        policy=PolicyConfig(),
+        approval_handler=sess.request_approval,
+        workspace=folder,
+    )
+    disp.register_handler("shell", run_shell)
+    disp.asks_at_end_fn = lambda: sess.asks_at_end
+    disp.held_asks_fn = lambda: sess.asks
+    disp.answers = sess.asks
+    disp.works_freely_fn = lambda: sess.permissions == "free"
+
+    # Explicit default shell arguments must collapse to the same CallKey (1 entry, not 3).
+    await disp.dispatch("c1", "shell", {"command": "touch x1.txt"}, sess)
+    await disp.dispatch(
+        "c2", "shell", {"command": "touch x1.txt", "on_timeout": "background"}, sess
+    )
+    await disp.dispatch("c3", "shell", {"command": "touch x1.txt", "outside": False}, sess)
+    assert len(sess.asks.waiting) == 1
+
+    # Deny it, then switch to Work freely: none of these variants may run touch x1.txt.
+    ans = sess.asks.answer(
+        AnswerHeldAsks(session_id=sess.id, deny=[sess.asks.waiting[0].id]),
+        Approver("user", "local"),
+    )
+    assert not isinstance(ans, str)
+    await sess.asks.take(ans[0])
+    sess.permissions = "free"
+
+    for i, args in enumerate(
+        [
+            {"command": "touch x1.txt"},
+            {"command": "touch x1.txt", "on_timeout": "background"},
+            {"command": "touch x1.txt", "outside": False},
+            {"command": "touch x1.txt", "outside": True},
+            {"command": "touch x1.txt", "on_timeout": "kill"},
+            {"command": "touch x1.txt", "background": True},
+            {"command": "true && touch x1.txt"},
+            {"command": ":; touch x1.txt"},
+            {"command": "FOO=1; touch x1.txt"},
+        ],
+        start=10,
+    ):
+        (folder / "x1.txt").unlink(missing_ok=True)
+        res = await disp.dispatch(f"f{i}", "shell", args, sess)
+        assert res.status == "error" and res.error_code == "approval_denied", (args, res)
+        assert not (folder / "x1.txt").exists(), args

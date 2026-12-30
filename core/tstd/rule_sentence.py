@@ -38,12 +38,14 @@ _HEADING = re.compile(r"\s*#{1,6}\s+")
 #: From this length on a line may have been broken for its width only.
 _WIDE = 60
 
-#: In English, Spanish and German: what turns a sentence around.
+#: In English, Spanish and German: what turns a sentence around (negation or restriction).
 _TURNS = re.compile(
     r"\b(?:never|not|no|nor|neither|none|nobody|nothing|without|avoid|stop|unless|except|cannot"
+    r"|only|forbid(?:s|den|ding)?|prohibit(?:s|ed|ing)?|skip(?:s|ped|ping)?|refrain(?:s|ed|ing)?"
+    r"|ban(?:s|ned|ning)?"
     r"|\w+n't|(?:do|does|did|is|are|was|wo|ca|must|should|would|could)nt"
-    r"|nunca|jam\u00e1s|jamas|ni|sin|tampoco|nada|ninguna?|evitar?"
-    r"|nie|niemals|nicht|nichts|kein\w*|ohne)\b"
+    r"|nunca|jam\u00e1s|jamas|ni|sin|tampoco|nada|ninguna?|evitar?|prohib\w*|s\u00f3lo|solo|omit\w*"
+    r"|nie|niemals|nicht|nichts|kein\w*|ohne|verbiet\w*|verboten|nur)\b"
 )
 
 

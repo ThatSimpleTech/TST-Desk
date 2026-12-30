@@ -51,6 +51,24 @@ def python_call(args: Sequence[str]) -> tuple[str | None, str | None]:
     return None, left[0] if left else None
 
 
+def python_module(args: Sequence[str]) -> str | None:
+    """The module name that ``-m`` gives Python, or None."""
+    left = list(args)
+    while left and left[0][:1] == "-" and left[0] != "-":
+        option = left.pop(0)
+        for at, letter in enumerate(option[1:], start=2):
+            if letter == "c" or option == "--":
+                return None
+            if letter == "m":
+                return option[at:] or (left[0] if left else None)
+            if letter in "WXQ":
+                del left[: not option[at:]]
+                break
+            if letter == "-":
+                break
+    return None
+
+
 def started_by(source: str) -> list[str]:
     """The command lines that *source* names, each as a shell would write it."""
     if len(source) > _MAX_SOURCE:

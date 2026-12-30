@@ -54,8 +54,8 @@ class YesSeal:
     def judged(self, session_id: str, row: dict[str, Any]) -> dict[str, Any] | None:
         """*row* as far as it may be believed.
 
-        None when the app didn't write it: its list could show one thing and mean another. The
-        list alone when that can't be told, with the key store locked or gone since.
+        None whenever the signature cannot be verified (missing, invalid, or key unavailable): an
+        unverified list could show one thing and mean another (W3A-12).
         """
         row = dict(row)
         mac = row.pop(FIELD, None)
@@ -63,12 +63,10 @@ class YesSeal:
         if key is not None and mac_matches(key, self._message(session_id, row), mac):
             return row
         log.warning(
-            "what waits for the end isn't signed by the app, so no yes in it counts",
+            "what waits for the end isn't signed by the app, so nothing in it counts",
             extra={"extra_fields": {"session_id": session_id}},
         )
-        if key is not None and key.source == "keychain":
-            return None
-        return {name: value for name, value in row.items() if name != "answered"}
+        return None
 
 
 __all__ = ["YesSeal"]
