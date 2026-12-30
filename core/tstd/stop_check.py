@@ -173,7 +173,7 @@ class TurnStopCheck:
     def items(self) -> list[tuple[str, Source]]:
         """The workspace's checks, then the session's goal."""
         session = self.session
-        if not owns_request(session):
+        if not owns_request(session) or session.delegate_depth >= 1:
             return []
         # TD-5123: a planning turn is read-only research that ends in a plan
         # to review, not a claim the work is done. Checking it would send

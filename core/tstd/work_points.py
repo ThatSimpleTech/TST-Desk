@@ -134,10 +134,11 @@ class WorkPoints:
         if self._slow or undo is None or not session.workspace_path:
             return None
         events = session.event_log.all_events
-        seq = events[-1].seq if events else 0
+        chat = session.parent_id or session.id
+        seq = undo.seq if session.parent_id else (events[-1].seq if events else 0)
 
         def point(store: UndoStore) -> tuple[int | None, str]:
-            return store.point(session.id, seq, MARK, ""), store.why_off() or ""
+            return store.point(chat, seq, MARK, ""), store.why_off() or ""
 
         async def now() -> tuple[str, tuple[int | None, str]]:
             # What the calls did is booked to them by their own points, taken beside the turn.

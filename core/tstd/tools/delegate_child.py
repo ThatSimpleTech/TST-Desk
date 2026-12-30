@@ -42,6 +42,8 @@ WORKER_CHILD_TOOLS: tuple[str, ...] = (
     "fs_write",
     "fs_edit",
     "shell",
+    # TD-5604: a helper that changes files keeps its own goal and todo list.
+    "task_list",
     # TD-5591: a page of its own in the agent's Chrome, closed when it ends.
     "browser_check",
 )

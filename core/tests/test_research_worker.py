@@ -121,6 +121,7 @@ async def test_research_child_runs_on_worker_tier_with_read_only_tools(tmp_path:
                     kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "notes.md"}'
                 ),
                 Script(kind="text", content="notes.md says hello from notes."),
+                Script(kind="text", content="Goal: met"),
             ]
         }
     )
@@ -175,7 +176,14 @@ async def test_summary_is_capped_in_tokens_of_the_worker_tier(tmp_path: Path) ->
     parent = Session(str(ws))
     dispatcher = _parent_dispatcher(ws)
     long_reply = "finding " * (SUMMARY_TOKEN_CAP * 2)
-    mock = MockProvider(sequences={"test-worker": [Script(kind="text", content=long_reply)]})
+    mock = MockProvider(
+        sequences={
+            "test-worker": [
+                Script(kind="text", content=long_reply),
+                Script(kind="text", content="Goal: met"),
+            ]
+        }
+    )
     _bind_runtime(parent, dispatcher, mock)
 
     summary = await run_worker_child(parent=parent, task="Explore", kind="research")
@@ -272,6 +280,7 @@ async def test_research_child_reads_a_page_through_the_extract_pass(
                 ),
                 Script(kind="text", content="It ships in version 4.2."),
                 Script(kind="text", content="Version 4.2."),
+                Script(kind="text", content="Goal: met"),
             ]
         }
     )
@@ -283,7 +292,7 @@ async def test_research_child_reads_a_page_through_the_extract_pass(
     )
 
     worker_calls = [c for c in mock.calls if c.model == "test-worker"]
-    assert len(worker_calls) == 3
+    assert len(worker_calls) == 4
     assert worker_calls[1].tools is None  # the extract pass, not the child loop
     results = [s for s in steps if s.kind == "tool_result"]
     assert [s.status for s in results] == ["success"]
@@ -310,6 +319,7 @@ async def test_handler_returns_summary_text_and_transcript(tmp_path: Path) -> No
                     kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "animals.md"}'
                 ),
                 Script(kind="text", content="animals.md names one animal pair."),
+                Script(kind="text", content="Goal: met"),
             ]
         }
     )
@@ -348,6 +358,7 @@ async def test_parent_loop_keeps_transcript_out_of_context_and_on_the_event(
                     kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "animals.md"}'
                 ),
                 Script(kind="text", content="animals.md names one animal pair."),
+                Script(kind="text", content="Goal: met"),
             ],
         }
     )
@@ -409,13 +420,20 @@ async def test_plan_mode_defaults_delegate_to_research(tmp_path: Path) -> None:
     parent.router = TierRouter()
     parent.router.set_plan(True)
     dispatcher = _parent_dispatcher(ws)
-    mock = MockProvider(sequences={"test-worker": [Script(kind="text", content="explored")]})
+    mock = MockProvider(
+        sequences={
+            "test-worker": [
+                Script(kind="text", content="explored"),
+                Script(kind="text", content="Goal: met"),
+            ]
+        }
+    )
     _bind_runtime(parent, dispatcher, mock)
 
     out = await handle_delegate(parent, task="Map the repo")
 
     assert out.text == "explored"
-    assert _offered(mock, "test-worker") == [OFFERED]
+    assert _offered(mock, "test-worker") == [OFFERED, OFFERED]
 
 
 async def test_plan_mode_still_runs_an_explicit_worker(tmp_path: Path) -> None:

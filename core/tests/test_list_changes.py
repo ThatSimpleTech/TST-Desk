@@ -467,6 +467,7 @@ async def test_without_a_pinned_list_the_answer_has_it(project: Path, mode: Any)
 async def test_a_helper_gets_the_whole_list(chat: Chat) -> None:
     await chat.send("Write a page.", _start(), *[say("Later.")] * 3)
     chat.session.delegate_depth = 1
+    chat.session.helper_kind = "reads"
     assert render_tasks(chat.session.task_list) in fold_summary(chat.session)
     ask = [ChatMessage(role="user", content="go")]
     assert request_messages(chat.session, ask) == ask

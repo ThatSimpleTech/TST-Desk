@@ -623,11 +623,20 @@ async def test_plan_mode_is_left_alone(tmp_path: Path) -> None:
 
 
 def test_delegate_children_and_unattended_runs_are_left_alone() -> None:
-    child = Session("/tmp/ws")
-    child.delegate_depth = 1
-    child.task_list = [TaskListItem(content="x", status="pending")]
-    assert not TurnTodoLoop(child).active()
-    assert request_messages(child, [ChatMessage(role="user", content="go")])[0].content == "go"
+    # TD-5604: workflow checkers and unattended runs (until 5a) are left alone;
+    # writing helpers own their list, while research helpers get no list.
+    checker = Session("/tmp/ws")
+    checker.delegate_depth = 1
+    checker.helper_kind = "check"
+    checker.task_list = [TaskListItem(content="x", status="pending")]
+    assert not TurnTodoLoop(checker).active()
+    assert request_messages(checker, [ChatMessage(role="user", content="go")])[0].content == "go"
+
+    reader = Session("/tmp/ws")
+    reader.delegate_depth = 1
+    reader.helper_kind = "reads"
+    reader.task_list = [TaskListItem(content="x", status="pending")]
+    assert request_messages(reader, [ChatMessage(role="user", content="go")])[0].content == "go"
 
     run = Session("/tmp/ws")
     run.autonomy = True  # type: ignore[assignment]

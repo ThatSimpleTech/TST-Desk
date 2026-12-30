@@ -18,7 +18,7 @@ import pytest
 
 from tests.test_delegate import _parent_dispatcher, _workspace
 from tests.test_hooks import _hooked_session, _script
-from tests.test_workflow import _answered, _parent, _Provider, _runtime, _tasks, _text
+from tests.test_workflow import _parent, _Provider, _runtime, _tasks, _text
 from tests.test_worktree import make_repo
 from tstd.after_write import run_after_write
 from tstd.autonomy import DecisionClass
@@ -94,8 +94,8 @@ def _assert_clean(run: dict[str, Any]) -> None:
 
 def _shell_then_done(command: str) -> Any:
     def answer(request: ChatCompletionRequest) -> Script:
-        if _answered(request):
-            return _text("Ran it.")
+        if any(m.role == "tool" for m in request.messages):
+            return _text("Goal: met") if request.messages[-1].role == "user" else _text("Ran it.")
         return Script(
             kind="tool_call", tool_name="shell", tool_arguments=json.dumps({"command": command})
         )
