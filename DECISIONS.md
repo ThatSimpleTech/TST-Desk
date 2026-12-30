@@ -25861,6 +25861,11 @@ Left as it was:
 - What waited behind a cut turn follows it by itself, as it would have without the restart. This replaces TD-5155's
   "every message waits for Send after a restart". It waits where nothing goes on: after a Stop, a pause, a second crash
   and behind a turn that can't be taken up. What was held before stays held.
+- What waited between two turns when TST Desk ended, or in a new chat, begins by itself at the next start too. It would
+  have been next. The other option was to let it wait for Send, as nothing went on that it could follow. Nobody could
+  tell the two apart. In the chat of a scheduled job whose run has no receipt yet it waits: the job could take the
+  person's turn for its own. A message to Grok that had pictures waits, and what came after it: Grok would get it
+  without them.
 - The pictures of a queued message are in a file of their own, written once. Other option: in the list. Each change of
   the list would write them again.
 - A message that was sent into the running turn joins it again.

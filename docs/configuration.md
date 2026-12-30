@@ -2266,8 +2266,9 @@ is back (TD-5587). The chat says "TST Desk restarted. The agent goes on." with
 - Helpers and background commands do not outlive the restart. The agent reads
   that.
 - What waited in the queue follows when the turn is over, pictures too. Until
-  then it is shown over the composer, and **Remove from queue** takes it out. After
-  a Stop, a pause or a second crash it waits for **Send** or **Resume**.
+  then it is shown over the composer, and **Remove from queue** takes it out. A
+  message that waited between two turns, or in a new chat, begins by itself too.
+  After a Stop, a pause or a second crash the queue waits for **Send** or **Resume**.
 - An unattended run goes on, with its calls and turns as they were. The hours its
   charter allows are hours at work: those in which TST Desk was off do not count. Its
   container is looked for again: without one the run ends and says so.
@@ -2275,8 +2276,10 @@ is back (TD-5587). The chat says "TST Desk restarted. The agent goes on." with
   worked. One that waits for your approval waits on, with its card. After a second
   crash the job waits for you, as with an open card.
 
-These end instead, as they did before: a chat on the Grok engine, `tst run`, and
-a chat whose folder is gone. **Continue** in the chat goes on.
+These end instead, as they did before: a turn on the Grok engine, `tst run`, and
+a chat whose folder is gone. **Continue** in the chat goes on, and what waited
+behind them waits for **Send**. So does a message to Grok that had pictures: they
+do not outlive the restart.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|

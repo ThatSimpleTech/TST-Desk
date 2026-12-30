@@ -264,10 +264,8 @@ async def test_killed_at_every_write_the_work_is_done_once(
         async with _daemon(copy / "d", _job) as (daemon, _):
             await daemon._ensure_restored(sid)
             chat = _chat(daemon, sid)
-            if chat.held_messages:  # the turn had not begun: the message waits for Send
-                assert not _turns(chat)
-                await chat.send_held(chat.held_messages[0].id)
-            elif not chat.turn_in_flight and not _turns(chat):
+            assert not chat.held_messages, "nobody has to send it, also if no turn had begun"
+            if not chat.turn_in_flight and not _turns(chat):
                 await chat.add_user_message("Do the four steps.")  # it was never accepted
             end = await _ended(chat, 1)
             await _place_gone(copy / "d", sid)

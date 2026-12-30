@@ -649,16 +649,14 @@ class SessionPersist:
                     row["parts"] = json.loads(file.read_text(encoding="utf-8"))
         return rows
 
-    def queue_begins(self, session_id: str) -> bool:
-        """Whether a queued message begins by itself after a restart (TD-5603). Only a look:
-        what is damaged is found, kept and told by :meth:`load_queue`."""
+    def queued_rows(self, session_id: str) -> list[dict[str, Any]]:
+        """The queued messages, without their pictures. Only a look: what is damaged is
+        found, kept and told by :meth:`load_queue`."""
         try:
             raw = valid_json((self.dir_for(session_id) / _QUEUED).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return False
-        return isinstance(raw, list) and any(
-            isinstance(row, dict) and row.get("came_in_hold") is True for row in raw
-        )
+            return []
+        return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
 
     def save_turn(self, session_id: str, row: dict[str, Any] | None) -> None:
         """Replace the file that says where the open turn stands; None removes it (TD-5587).

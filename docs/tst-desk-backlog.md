@@ -18645,11 +18645,12 @@ was the end of the work. Only a turn that was waiting for its model server went 
       Send. A message sent into a running turn counts too
 - [x] What one helper found isn't lost because another one was still at work. A helper's open card goes when its run is
       gone, and a crash in what the person approved for a helper counts as one
-- [x] What waited in the queue behind a cut turn follows it by itself, in its order and with its pictures. After a
-      Stop, a pause or a second crash it waits
+- [x] What waited in the queue behind a cut turn follows it by itself, in its order and with its pictures. So does what
+      waited between two turns or in a new chat. After a Stop, a pause or a second crash it waits
 - [x] Until its turn begins the window shows it over the composer as sent, once, and the person can take it out
-- [x] An unattended run goes on with its charter, its start, its turns and its drift checks. Both checks before a run
-      are made again; without a container the run ends with a message that says so
+- [x] An unattended run goes on with its charter, the hours it worked, its turns and its drift checks. The time that TST
+      Desk was off is not among those hours. Both checks before a run are made again; without a container the run ends
+      with a message that says so
 - [x] A scheduled run goes on in its chat, by itself at start, and has one receipt. One that waits for a yes waits on
       with its card. After a second crash the job waits for its person
 - [x] Whole jobs: three messages behind a killed turn, also after a Stop, a pause and a second crash; an unattended run

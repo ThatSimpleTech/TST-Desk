@@ -4154,10 +4154,10 @@ class QueuedMessageEntry(BaseModel):
 #: `queued_id`, `content` (what the `user_turn` will show) and `images_dropped`
 #: (attached images that are not there any more). Nothing in it is sent until the person
 #: picks Send. `following` names in the same way those that wait for a turn that goes on
-#: after the restart, or that came while TST Desk was about to restart: each begins by
-#: itself, and is no longer waiting once a `user_turn` has its id (TD-5587).
-#: `remove_queued` takes one out before that. Logged after a restart that left any
-#: and on every `send_queued` or `remove_queued`, and logged again when the log window
+#: after the restart, that were next when no turn was cut, or that came while TST Desk was
+#: about to restart: each begins by itself, and is no longer waiting once a `user_turn`
+#: has its id (TD-5587). `remove_queued` takes one out before that. Logged after a restart
+#: that left any and on every `send_queued` or `remove_queued`, and logged again when the log window
 #: trimmed the last one away, so the latest in a replay is the list.
 class QueuedMessages(DaemonEvent):
     """The session's held messages, in order, whole each time (TD-5155).

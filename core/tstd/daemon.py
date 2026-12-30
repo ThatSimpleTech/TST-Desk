@@ -719,6 +719,7 @@ from .queued_messages import (
     not_in_the_log,
     queue_rows,
     restore_queue,
+    waited_between_turns,
 )
 from .read_aloud import ReadAloud
 from .refused_store import REFUSED_FILE
@@ -4572,6 +4573,7 @@ class Daemon:
         store = self._session_persist
         rows = await asyncio.to_thread(store.load_queue, sid)
         came = any(row.pop("came_in_hold", False) for row in rows)
+        came = came or (bool(rows) and await self._begins_from_queue(record, rows))
         stands = await asyncio.to_thread(store.load_turn, sid) is not None
         run = await self._kept_run(record) is not None
         if not (came or stands or run or record.server_wait is not None):
@@ -4580,6 +4582,7 @@ class Daemon:
             await write_off_loop(store.save_turn, sid, None)
             await write_off_loop(store.save_run, sid, None)
             if came:
+                rows = [{**row, "held": True} for row in rows]
                 await write_off_loop(store.save_queue, sid, rows)
             await self._session_store.set_server_wait(sid, None)
         except OSError as e:
@@ -5007,12 +5010,41 @@ class Daemon:
             # At its start the log may not have the message yet (``not_in_the_log``).
             goes_on = "works" if cut_off or stood.step["at"] == "start" else None
         if goes_on is None and has_conversation:
-            begins = self._session_persist.queue_begins
+            rows = await asyncio.to_thread(self._session_persist.queued_rows, record.session_id)
             if await self._kept_run(record) is not None:
                 goes_on = "works"  # an unattended run between two of its turns
-            elif await asyncio.to_thread(begins, record.session_id):
+            elif any(row.get("came_in_hold") is True for row in rows):
                 goes_on = "works"  # its message came before the restart, and begins (TD-5603)
+            elif not cut_off and rows and await self._begins_from_queue(record, rows):
+                goes_on = "works"
         return state, tail.last_seq if tail is not None else 0, cut_off and not goes_on, goes_on
+
+    async def _begins_from_queue(
+        self,
+        record: SessionRecord,
+        rows: list[dict[str, Any]],
+        events: list[DaemonEvent] | None = None,
+    ) -> bool:
+        """Whether a message that waited between two turns of this chat begins by itself
+        (TD-5587). *events* are those before the restart: without them they are read."""
+        if read_only() is not None:
+            return False
+        try:
+            job = await asyncio.to_thread(job_of_chat, self.data_dir, record.session_id)
+        except OSError:
+            log.exception("the scheduled jobs could not be read")
+            return False
+        if job is not None:
+            return False  # the scheduler settles that run, whose message this may be
+        folder, _ = record_root(record.workspace_path, record.worktree)
+        if not await asyncio.to_thread(Path(folder).is_dir):
+            return False
+        if events is None:
+            loaded = await asyncio.to_thread(self._session_persist.load, record.session_id)
+            if loaded is None or not (loaded.events and loaded.conversation is not None):
+                return False
+            events = loaded.events
+        return waited_between_turns(rows, events, engine=record.engine)
 
     async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
         """Whether the chat's log holds text the search index has not seen.
@@ -7979,6 +8011,7 @@ class Daemon:
         job = await self._job_of(record)
         # TD-5587: what the agent had read when TST Desk stopped, and the chat does not show.
         late: list[UserTurn] = []
+        unlogged: list[QueuedUserMessage] = []
         if loaded.conversation is not None:
             conversation = loaded.conversation
             unlogged = not_in_the_log(rows, events, conversation) if rebuilt is None else []
@@ -8030,6 +8063,12 @@ class Daemon:
         no_log = not events and bool(window_user_turns(sess.conversation))
         if no_log:
             sess.event_log.begins_later()
+        #: Nothing was cut and nothing is lost: what was next in the queue begins.
+        next_one = (
+            record is not None
+            and not (cut or unlogged or no_log or rebuilt or kept)
+            and await self._begins_from_queue(record, rows, events)
+        )
         # TD-5586: chosen for this chat, so it holds over a restart.
         sess.permissions = read_permissions(record.permissions if record is not None else None)
         # TD-5123: plan mode is read-only, so a restart keeps it. Set before
@@ -8133,7 +8172,8 @@ class Daemon:
             sess,
             rows,
             events,
-            goes_on=(goes_on or between or begins) and not waits and nobody_paused(events),
+            goes_on=next_one
+            or ((goes_on or between or begins) and not waits and nobody_paused(events)),
         )
         if goes_on:
             sess.run_last_turn(resumed=True)
