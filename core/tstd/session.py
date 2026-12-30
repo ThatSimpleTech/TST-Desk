@@ -1673,7 +1673,7 @@ class Session:
         if self.stop_turn_requested or self.cancel_requested:
             return ApprovalOutcome(False, "Denied by user: stopped")
         in_copy = worker is not None and worker.worktree_branch is not None
-        key = call_key(tool.name, arguments, in_copy=in_copy)
+        key = call_key(tool.name, arguments, folder=self.workspace_path, in_copy=in_copy)
         answered = await self._answered_at_end(key, tool_call_id)
         if answered is not None:
             return answered

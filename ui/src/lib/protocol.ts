@@ -3326,7 +3326,9 @@ export interface ChatPermissionsChanged extends DaemonEvent {
  *  project that its instructions name, `question` an `ask_user` call with its `questions`,
  *  `plan` a finished `plan`. `arguments`, `diff`, `sandbox` and `worker` are as on
  *  `approval_request`. `ahead`: the agent asks for a later step, which runs after a yes
- *  only when the steps before it are done. */
+ *  only when the steps before it are done. `parts`: the commands of a `shell` line that
+ *  ask, when there are several; the answer is for all of them, and `arguments` has them
+ *  below each other. */
 export interface HeldAsk {
   id: string;
   kind: "call" | "import" | "question" | "plan";
@@ -3341,6 +3343,7 @@ export interface HeldAsk {
   questions: Question[];
   plan: string;
   ahead?: boolean;
+  parts?: string[];
 }
 
 /** What the person is asked at the end, once (TD-5593). */

@@ -77,6 +77,7 @@ from ..autonomy.sandbox import WORKSPACE_DEST as _AUTONOMY_WORKSPACE
 from ..full_output import FullOutput
 from ..host_shell import host_shell
 from ..in_time import in_time
+from ..policy_shell_parts import past_start
 from ..proc_lifecycle import (
     kill_left_leader_running,
     reap_subprocess,
@@ -571,7 +572,8 @@ def _open_shell_process(
         ro_entries = (
             session.config.shell.read_only.entries() if session.config is not None else None
         )
-        env.update(run_env(command, env, Path(session.workspace_path), entries=ro_entries))
+        reads = past_start(command, session.workspace_path)
+        env.update(run_env(reads, env, Path(session.workspace_path), entries=ro_entries))
         if watch is not None:
             env["BASH_ENV"] = str(watch.path)
         text = command

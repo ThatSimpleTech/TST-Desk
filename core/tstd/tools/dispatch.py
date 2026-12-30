@@ -63,10 +63,12 @@ from ..policy import (
     PolicyRule,
     format_summary,
     judge_line,
+    judge_rest,
     resolve_explained,
     with_run_rules,
     with_worker_rules,
 )
+from ..policy_shell_parts import past_start
 from ..protocol import AfterWriteRun, RunPermissions, WorkerStep
 from ..protocol import DecisionLogged as DecisionLoggedEvent
 from ..sandbox import current_status
@@ -1287,7 +1289,8 @@ class ToolDispatcher:
         session: Any,
     ) -> LineJudged | None:
         """A shell line that asks, each part of it judged as a call of its own (TD-5593). None:
-        only the line as a whole counts."""
+        only the line as a whole counts. A ``cd`` at its front to where the shell starts counts
+        for nothing, except with the rules that mean the line as it is written."""
         command, hooks = arguments.get("command"), hook_runner(session)
         if (
             tool.name != "shell"
@@ -1328,7 +1331,12 @@ class ToolDispatcher:
             return PartJudged(part_class, said, only_reads, reads, sandboxed(part), promised)
 
         whole = PartJudged(gate_class, decision, sandboxed=sandboxed(command))
-        return await judge_line(command, whole, judge)
+        rest = command
+        if isinstance(session, Session) and not session.contained:
+            rest = past_start(command, session.workspace_path)
+        if rest == command:
+            return await judge_line(command, whole, judge)
+        return await judge_rest(rest, whole, judge)
 
     async def _ask_not_now(
         self,
@@ -1343,7 +1351,7 @@ class ToolDispatcher:
         decision_class: DecisionClass | None,
     ) -> ToolResult:
         """Ask about a call that doesn't run now, whatever the answer was: a shell line of which
-        only some parts ask, each asked about for itself, or one called to ask *ahead*."""
+        only some parts ask, all of them as one entry, or one called to ask *ahead*."""
 
         def unrun(text: str, code: str = NOT_BEGUN_CODE) -> ToolResult:
             return ToolResult(
@@ -1368,9 +1376,9 @@ class ToolDispatcher:
         asks = line.asks if line is not None and line.asks else {arguments["command"]: whole}
         waits: list[str] = []
         allowed: list[str] = []
-        for part, judged in asks.items():
-            alone = {**arguments, "command": part}
-            with asking_not_now(ahead):
+        with asking_not_now(ahead):
+            for part, judged in asks.items():
+                alone = {**arguments, "command": part}
                 said = await self.approval_handler(
                     tool_call_id,
                     tool,
@@ -1379,12 +1387,12 @@ class ToolDispatcher:
                     format_summary(tool, alone, self.workspace),
                     judged.decision.reason,
                 )
-            if said.message == ASKS_AT_ONCE:
-                return unrun(ASKS_AT_ONCE)
-            if not (said.held or said.approved):
-                text = refused_part(part) if by_part and said.message == REFUSED else said.message
-                return unrun(text, "approval_denied")
-            (waits if said.held else allowed).append(part)
+                if said.message == ASKS_AT_ONCE:
+                    return unrun(ASKS_AT_ONCE)
+                if not (said.held or said.approved):
+                    no = by_part and said.message == REFUSED
+                    return unrun(refused_part(part) if no else said.message, "approval_denied")
+                (waits if said.held else allowed).append(part)
         if not waits:
             return unrun(ALLOWED_ALREADY if ahead else allowed_alone(allowed))
         log.info(

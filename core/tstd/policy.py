@@ -26,7 +26,7 @@ import os
 import tempfile
 import threading
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -1099,6 +1099,26 @@ async def judge_line(
         alike = all(s.sandboxed == whole.sandboxed and not s.promised for _, s in runs)
         free = "together" if alike and _nothing_moves(runs) else "apart"
     return LineJudged(asks, refused, tuple(said for _, said in runs), free)
+
+
+async def judge_rest(
+    rest: str, written: PartJudged, judge: Callable[[str], Awaitable[PartJudged]]
+) -> LineJudged | None:
+    """As :func:`judge_line` for the *rest* of a line behind a ``cd`` that leads nowhere else.
+    *written* is what the gate says of the line with it: its rules hold beside those for the
+    rest, and it is the line that runs."""
+    alone = await judge(rest)
+    if alone.decision.effect == "never":
+        return LineJudged({}, alone.decision, (), "")
+    if written.decision.rule is not None or written.decision_class is DecisionClass.C:
+        return await judge_line(rest, written, judge)
+    if (
+        alone.decision.effect == "auto"
+        and alone.sandboxed == written.sandboxed
+        and not alone.promised
+    ):
+        return LineJudged({}, None, (alone,), "together")
+    return await judge_line(rest, replace(alone, sandboxed=written.sandboxed), judge)
 
 
 #: They change where no path leads.

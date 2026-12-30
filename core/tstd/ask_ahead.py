@@ -37,12 +37,14 @@ ONE_BY_ONE = (
 )
 
 
-@dataclass(frozen=True)
+@dataclass
 class NotNow:
-    """The call that is asked about does not run now, whatever the person said of it.
-    ``ahead``: the agent called it only to have it asked about."""
+    """The call that is asked about does not run now, whatever the person said of it."""
 
+    #: The agent called it only to have it asked about.
     ahead: bool = False
+    #: The id of its entry on the list, once a part of it is there. The others join that one.
+    entry: str = ""
 
 
 _not_now: ContextVar[NotNow | None] = ContextVar("not_now", default=None)
@@ -55,7 +57,7 @@ def not_now() -> NotNow | None:
 
 @contextlib.contextmanager
 def asking_not_now(ahead: bool) -> Iterator[None]:
-    """Around the question."""
+    """Around the question, or the questions about the parts of one line."""
     token = _not_now.set(NotNow(ahead))
     try:
         yield

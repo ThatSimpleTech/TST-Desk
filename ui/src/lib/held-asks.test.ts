@@ -96,6 +96,17 @@ describe("the list at the end", () => {
 		expect(rows().map((row) => words(row).split(later).length - 1)).toEqual([0, 1]);
 	});
 
+	it("shows the commands of one line below each other, for one answer", () => {
+		const parts = ["npm publish", "git push \\\n  origin main", "rm -rf dist"];
+		waits({ ...PUBLISH, summary: "Run `npm publish` and 2 more", arguments: { command: parts.join("\n") }, parts }, WRITE);
+		expect(rows()).toHaveLength(2);
+		expect([...rows()[0].querySelectorAll("pre")].map((box) => box.textContent)).toEqual(parts);
+		expect(words(target.querySelector('[data-part~="card-title"]')!)).toBe("2 things wait for your answer");
+		press("No", rows()[0]);
+		press("Allow 1, refuse 1, go on");
+		expect(connection.sent).toMatchObject([{ allow: ["tc-2"], deny: ["tc-1"] }]);
+	});
+
 	it("says on the button what a No changes", () => {
 		waits(PUBLISH, WRITE);
 		press("No", rows()[0]);

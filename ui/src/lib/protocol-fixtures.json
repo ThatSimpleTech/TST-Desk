@@ -1945,7 +1945,8 @@
         "worker": null,
         "questions": [],
         "plan": "",
-        "ahead": false
+        "ahead": false,
+        "parts": []
       },
       {
         "id": "tc-q",
@@ -1976,7 +1977,8 @@
           }
         ],
         "plan": "",
-        "ahead": false
+        "ahead": false,
+        "parts": []
       }
     ]
   },

@@ -3,6 +3,7 @@ told which, and a line none of whose parts asks runs."""
 
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,6 +18,7 @@ from tests.test_asks_at_end import (
     at_end,
     call,
     codes,
+    endings,
     listed,
     results,
     run,
@@ -27,7 +29,7 @@ from tstd.ask_ahead import ONE_BY_ONE, allowed_alone, refused_part
 from tstd.autonomy import AmbiguousClassifier, DecisionClassifier
 from tstd.autonomy.classifier import Boundary
 from tstd.boundary_config import BoundaryConfig
-from tstd.held_asks import HELD, held
+from tstd.held_asks import HELD, REFUSED, HeldAsks, held
 from tstd.hooks import HooksConfig
 from tstd.policy import ApprovalOutcome, PolicyConfig, PolicyRule
 from tstd.policy_shell_parts import cut_line
@@ -392,34 +394,122 @@ async def test_the_agent_and_its_helper_run_the_rest_after_it(tmp_path: Path, re
         assert [a.arguments["command"] for a in listed(chat)] == ["touch no.txt"]
 
 
-async def test_the_yes_is_for_the_part_alone(tmp_path: Path, repo: Path) -> None:
-    """The person sees and allows the part, and the rest never runs again because of it."""
-    line = "ls docs; touch one.txt; cat README.md; touch two.txt && ls"
-    parts = ["touch one.txt", "touch two.txt && ls"]
+async def test_a_line_is_one_entry_and_each_part_runs_once(tmp_path: Path, repo: Path) -> None:
+    """The person sees and allows the parts that ask, and the rest never runs again for it."""
+    line = "ls docs; touch one.txt; cat README.md; touch two.txt && ls; touch three.txt"
+    parts = ["touch one.txt", "touch two.txt && ls", "touch three.txt"]
     model = Scripted(
         call("shell", command=line, timeout_secs=300),
         run(line),
-        run("touch one.txt"),
+        run(parts[2]),
         say("They wait."),
         run(line),
-        run("touch one.txt"),
+        run(parts[1]),
+        run(parts[0]),
         run(line),
         say("Done."),
     )
     async with at_end(tmp_path / "data", repo, model) as (d, chat):
-        await chat.add_user_message("Make both files.")
+        await chat.add_user_message("Make the files.")
         await ended(chat)
-        one, two = listed(chat)
-        assert [a.arguments["command"] for a in (one, two)] == parts, "each once, however often"
-        assert [a.summary for a in (one, two)] == [f"Run `{part}`" for part in parts]
-        await answer(d, chat, allow=[one.id, two.id])
+        assert [r.output for r in results(chat)] == [held(parts), held(parts), HELD]
+        [entry] = listed(chat)
+        assert entry.parts == parts, "each once, however often"
+        assert entry.summary == "Run `touch one.txt` and 2 more"
+        assert entry.arguments["command"] == "\n".join(parts), "for a window that has no parts"
+        assert endings(chat)[-1].asks_waiting == 1
+        assert [n.text for n in endings(chat)[-1].needs] == ["Run `touch one.txt` and 2 more"]
+        await answer(d, chat, allow=[entry.id])
         await ended(chat, 2)
+        note = model.read[-1]
+        for part in parts:
+            assert note.count(f'"command": "{part}"') == 1, "each is named for itself"
         told = [r.output for r in results(chat)][3:]
         assert told[0] == allowed_alone(parts)
-        assert "exit code: 0" in told[1] and (repo / "one.txt").exists()
-        assert told[2] == held(["touch one.txt"]), "that yes is used up, the other is not"
-        assert not (repo / "two.txt").exists()
-        assert "exactly as it stands here" in model.read[-1]
+        assert "exit code: 0" in told[1] and (repo / "two.txt").exists()
+        assert "exit code: 0" in told[2] and (repo / "one.txt").exists()
+        assert told[3] == held(parts[:2]), "those are used up, the third is not"
+        assert not (repo / "three.txt").exists()
+        assert [e.parts for e in listed(chat)] == [parts[:2]]
+
+
+async def test_what_waits_already_is_not_shown_twice(tmp_path: Path, repo: Path) -> None:
+    """Else one of two answers would be the wrong one."""
+    lines = "touch a; ls; touch b", "touch b; touch c", "touch c; ls; touch a", "touch d"
+    model = Scripted(*map(run, lines), say("They wait."))
+    async with at_end(tmp_path / "data", repo, model) as (_, chat):
+        await chat.add_user_message("Make the files.")
+        await ended(chat)
+        assert [r.output for r in results(chat)][:3] == [
+            held(["touch a", "touch b"]),
+            held(["touch b", "touch c"], others=False),
+            held(["touch c", "touch a"]),
+        ]
+        shown = [e.parts or [e.arguments["command"]] for e in listed(chat)]
+        assert shown == [["touch a", "touch b"], ["touch c"], ["touch d"]]
+        assert len({e.id for e in listed(chat)}) == 3
+        assert [n.text for n in endings(chat)[-1].needs] == ["Run `touch a` and 3 more"]
+
+
+async def test_an_entry_says_the_most_serious_of_its_parts(tmp_path: Path, repo: Path) -> None:
+    line = "touch a; ls; rm -rf /srv/data; git push origin main"
+    model = Scripted(run(line), say("They wait."))
+    async with at_end(tmp_path / "data", repo, model) as (_, chat):
+        chat.policy.rules.append(rule("git push*", "ask"))
+        await chat.add_user_message("Tidy up.")
+        await ended(chat)
+        [entry] = listed(chat)
+        assert entry.decision_class == "C"
+        assert entry.reason == (
+            "decision class B requires approval; decision class C requires approval; "
+            "policy rule `shell: git push*` → ask"
+        )
+
+
+@pytest.mark.usefixtures("sandboxed")
+async def test_an_entry_says_that_one_of_its_parts_runs_outside(tmp_path: Path, repo: Path) -> None:
+    model = Scripted(run("touch a; ls; git push"), say("They wait."))
+    async with at_end(tmp_path / "data", repo, model) as (_, chat):
+        section = SandboxSection(enabled=True, auto_allow=False, exclude=["git push*"])
+        chat.boundary_config = BoundaryConfig(sandbox=section)
+        await chat.add_user_message("Send it.")
+        await ended(chat)
+        [entry] = listed(chat)
+        assert entry.parts == ["touch a", "git push"]
+        assert entry.sandbox is not None and entry.sandbox.outside
+
+
+async def test_a_no_is_for_all_that_the_entry_shows_and_outlives_a_restart(
+    tmp_path: Path, repo: Path
+) -> None:
+    model = Scripted(
+        run("ls docs; touch no.txt; touch neither.txt"),
+        say("They wait."),
+        run("touch neither.txt"),
+        run("touch no.txt"),
+        say("Left."),
+    )
+    async with at_end(tmp_path / "data", repo, model) as (d, chat):
+        rows: list[Any] = []
+        save = chat.asks.save
+        assert save is not None
+
+        async def kept(row: Any) -> None:
+            rows.append(json.loads(json.dumps(row)))
+            await save(row)
+
+        chat.asks.save = kept
+        await chat.add_user_message("Make them.")
+        await ended(chat)
+        after = HeldAsks(chat)
+        after.restore(rows[-1])
+        [entry] = listed(chat)
+        assert after.waiting == [entry]
+        await answer(d, chat, deny=[entry.id])
+        await ended(chat, 2)
+        assert [r.output for r in results(chat)][1:] == [REFUSED, REFUSED]
+        assert listed(chat) == [] and not (repo / "no.txt").exists()
+        assert not (repo / "neither.txt").exists()
 
 
 async def test_a_no_is_for_the_part_alone_too(tmp_path: Path, repo: Path) -> None:

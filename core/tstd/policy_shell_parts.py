@@ -6,11 +6,13 @@ alone as it does in the line, so the line is cut only at ``;``, new lines, ``&&`
 with a pipe or a ``$( … )`` stays in one piece. A line is not cut at all where one part changes the
 shell that the next one runs in (``cd x &&``, a variable, ``set -e``), or looks at how the one
 before it ended (``$?``), nor with a group, a loop, a heredoc or a program left running in it.
+Only a ``cd`` to the folder where the shell is anyway changes nothing (:func:`past_start`).
 Nothing here allows or refuses a command.
 """
 
 from __future__ import annotations
 
+import os.path
 import re
 from dataclasses import dataclass, field
 
@@ -37,6 +39,14 @@ _LOOKS_BACK = re.compile(
 _DRIVE = re.compile(r"[A-Za-z]:")
 #: A program whose name only the shell knows: ``$(echo cd) x``.
 _UNREAD = re.compile(r"[$`{]")
+#: ``cd FOLDER &&`` or ``;`` at the front of a line. The folder stands there as it is, in quotes
+#: or without: nothing in it is for the shell to fill in.
+_CD = re.compile(
+    r"""\s*cd[ \t]+(?:'([^'\n]+)'|"([^"$`\\!\n]+)"|((?:[\w./+,:=@%-]|\\ )+))[ \t]*(?:&&|;)"""
+)
+#: What could tell whether the ``cd`` before it was there: its last word, where the shell was
+#: before it, and another one, for ``cd -`` goes back.
+_LOOKS_BACK_AT_CD = re.compile(r"\$\{?_(?!\w)|OLDPWD|~-|\b(?:cd|pushd|popd)\b")
 #: A comment, and a line that goes on in the next one.
 _NO_SIGN = re.compile(r"#[^\n]*|\\\n|[ \t\r]")
 
@@ -51,6 +61,25 @@ class LinePart:
     onward: str
     #: What it starts, in a pipe and in a ``$( … )`` as well; "" for what can't be told.
     programs: frozenset[str] = field(default_factory=frozenset, compare=False)
+
+
+def past_start(command: str, start: str) -> str:
+    """*command* without the ``cd`` at its front that leads to *start*, the folder in which its
+    shell starts: the rest runs there with it and without it. As it is when the folder is another
+    one or has a link or ``..`` in its name, and on Windows."""
+    found = _CD.match(command)
+    if found is None or host_dialects() != ("posix",):
+        return command
+    quoted, double, bare = found.groups()
+    folder = quoted or double or bare.replace("\\ ", " ")
+    if folder != ".":
+        real = os.path.realpath(start)
+        if folder.rstrip("/") != real or os.path.realpath(folder) != real:
+            return command
+    rest = command[found.end() :].lstrip()
+    if not rest or rest[0] in ";&|)" or _LOOKS_BACK_AT_CD.search(rest):
+        return command
+    return rest
 
 
 def cut_line(command: str, dialects: tuple[Dialect, ...] | None = None) -> list[list[LinePart]]:

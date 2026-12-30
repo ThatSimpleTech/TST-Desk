@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The card of HeldAsksBar: one row for each thing that waits. A command or a
-	// file is shown as it will run, as on the approval card, with its reason.
+	// file is shown as it will run, as on the approval card, with its reason. The
+	// commands of one line that ask are one row, each in a box of its own.
 	// One press answers every row, so the card says how much of the list was not
 	// in view yet, as the approval card does for a long command.
 	import { onMount, untrack } from 'svelte';
@@ -62,7 +63,9 @@
 		<p class="hint" data-part="approval-diff-head hint">{diffHeadline(parts.diff)}</p>
 		<pre class="code" data-part="approval-code code" aria-label="Proposed change">{#each diffLines(parts.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="approval-diff-line" data-state={classifyDiffLine(line)}>{reveal(line)}</span>{'\n'}{/each}</pre>
 	{/if}
-	{#if parts.lead !== null}<pre class="code" data-part="approval-code code">{reveal(parts.lead.value)}</pre>{/if}
+	{#each ask.parts?.length ? ask.parts : parts.lead === null ? [] : [parts.lead.value] as command}
+		<pre class="code" data-part="approval-code code">{reveal(command)}</pre>
+	{/each}
 	{#if parts.rest !== null}
 		<details class="rest" data-part="approval-rest fold">
 			<summary data-part="fold-summary">{parts.lead === null && parts.diff === null ? 'Arguments' : 'All arguments'}</summary>

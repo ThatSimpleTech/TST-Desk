@@ -5184,6 +5184,12 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
   at the end" below), and where a call of its own would not be the same: something is read
   after a command that may have moved it (`ln -s …; cat …`), or `git` reads in one line with a
   command that does more than read (by itself it runs without the programs its settings name).
+- A `cd` to the folder in which the command starts anyway counts for nothing at the front of a
+  line (TD-5593): `cd /home/me/app && npm test` is judged as `npm test`. The folder is that one
+  only when it is written out in full, or as `.`, and has no link and no `..` in it. Not a folder
+  inside it, not where another `cd` follows, not for a worker that starts in a copy of its own,
+  and not on Windows. `never` and `ask` rules also see the line as it is written, so
+  `cd *` with `ask` still asks.
 - A `never` or `ask` rule refuses or asks when it matches any one of the commands, or the whole
   line. The refusal names the command: ``policy rule `shell: curl *` → never (on `curl x`)``.
 - `timeout`, `nice`, `nohup`, `time` and `stdbuf` are taken off the front before an `auto` rule
@@ -5295,14 +5301,18 @@ lets the agent go on.
 - A yes is for that call only: the same tool with the same arguments, once, and until the end
   of the turn that reads the answer. Any other call asks again. Only the time a command may take
   can be another one.
-- Only the call that asks waits. When a command line has several parts, the list shows those
-  that ask, each for itself, and the agent runs the others without them. What stands behind an
-  asking part with `&&` or `||` waits with it. A yes is for the part, so the others don't run
-  again because of it. The agent goes on with later steps as far as it can and says in its
-  reply what is provisional.
-- A line that can't be taken apart safely waits as a whole: one with `cd x &&`, a variable set
-  before, a group, a loop or a program left running, and each line where a hook has a say on
-  commands. A pipe or a `$( … )` stays in one piece.
+- Only the call that asks waits. When a command line has several parts, the agent runs those
+  that don't ask without the others. What stands behind an asking part with `&&` or `||` waits
+  with it.
+- The list has one entry for each line the agent sent. It shows only the parts that ask, one
+  below the other, and Allow or No is for all that it shows. After a yes each of them may be
+  made once, by itself, so the rest of the line doesn't run again because of it. What waits
+  already in one entry isn't shown in a second one. The alert and the card at the end name the
+  first command and how many more there are.
+- The agent goes on with later steps as far as it can and says in its reply what is provisional.
+- A line that can't be taken apart safely waits as a whole: one with a `cd` to another folder, a
+  variable set before, a group, a loop or a program left running, and each line where a hook has
+  a say on commands. A pipe or a `$( … )` stays in one piece.
 - A later step that will need a yes too can be asked along: the agent calls `shell` with
   `ask_ahead: true`. Such a call never runs. It puts the command on the list, which says "Runs
   later, when the steps before it are done.", so that one answer is enough for both. Where the

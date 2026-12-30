@@ -25875,8 +25875,8 @@ Left as it was:
 
 ## 2026-12-29 — TD-5593: only the parts that ask are held, and a later step is asked along (Class B)
 
-- The lead's decisions. The list shows the asking parts of a line, each for itself with what stands behind it by `&&` or
-  `||`, and a yes is for that part. The whole line sent again with that yes in hand runs nothing and leaves the yes:
+- The lead's decisions. The list shows only the asking parts of a line, with what stands behind them by `&&` or `||`,
+  and a yes is for those parts and not for the line. The whole line sent again with that yes in hand runs nothing and leaves the yes:
   the agent is told to call the part alone. In a chat that asks at once the card shows the line as written, as before.
 - How long a command may take is not part of what was allowed, for `shell` only: `timeout_secs`, and `background` and
   `on_timeout` where they say what goes without saying. Otherwise a part of a line that was sent with a longer time
@@ -25897,3 +25897,25 @@ Left as it was:
 - In a chat that asks at the end such a line puts nothing on the list: the agent is told to run the parts one by one.
 - Never by a person's "ask" on the whole line, nor where the line is Class C as a whole, nor where a part is free only
   because the sandbox holds it.
+
+## 2026-12-29 — TD-5593: one entry for each line, and a cd that leads nowhere counts for nothing (Class B)
+
+- The lead's decision. The parts of one line that ask are one entry with one answer. Each part was an entry of its own
+  before; of the recorded lines that ask in parts, one came to 2.8 entries, and a list that long isn't read.
+- Inside, each part stays a call of its own with a yes of its own that is used up by itself; the parts of an entry
+  have the same id. So the file on disk is as it was, and an older one is read. The window is sent the parts and, for
+  one that doesn't know them, the same commands below each other as the command.
+- A part that waits already isn't shown again in the entry of another line. Two answers to one command could say two
+  things. A line all of whose asking parts wait adds nothing.
+- An entry says the gravest of its parts: "dangerous" when one of them is, and "outside the sandbox" when one of them
+  runs there. The reasons stand one after the other, each once.
+- The alert and the card at the end count commands ("and 2 more"), the list's own title counts answers.
+- `cd <the start folder> &&` or `;` at the front is left out before a line is judged, only when the line as written
+  asks. So "never" and "ask" rules on the written line come first, and what already ran is as before. The command that
+  runs, and that the person is shown where the line waits as a whole, is the one the agent wrote. A yes is for the
+  command with that `cd` and without it.
+- Only a folder written out in full, or `.`. `$PWD`, `~`, a path with `..` or through a link depend on more than the
+  line says. Nor when the rest could see the `cd` (`cd -`, `$OLDPWD`, `$_`), nor with a new line in place of `&&` or
+  `;`: the lead named those two. Not on Windows, where `cd` without `/d` stays on its drive and `cmd` knows no `;`.
+- `git` on the list of what only reads runs without the programs that its settings name. That now holds behind such a
+  `cd` too; without it the line would run them.
