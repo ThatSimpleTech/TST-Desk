@@ -20,7 +20,7 @@ import stat
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import NamedTuple, TypeGuard
 
 from .autonomy.classifier import INSTALLABLE_SUFFIXES
 from .late import late_re as re
@@ -94,23 +94,22 @@ def result_files(
 
 def said_in(events: Iterable[DaemonEvent]) -> str:
     """The reply that a person has on the screen of the turn in *events*, without what the agent
-    told only the app, and with a corrected reply in the place of the wrong one."""
+    told only the app, and with a corrected reply in the place of the wrong one. What was said
+    before the app woke the agent for the same job stands above it."""
     from .turn_report import TurnReport  # its imports lead to the loop, which imports this
 
-    report = TurnReport()
+    report, before = TurnReport(), []
     for event in events:
+        if isinstance(event, UserTurn) and event.from_app:
+            before.append(report.text())
         report.take(event)
-    return report.text()
+    return "\n\n".join(filter(None, [*before, report.text()]))
 
 
-def by_person(event: DaemonEvent) -> bool:
+def by_person(event: DaemonEvent) -> TypeGuard[UserTurn]:
     """Whether *event* is a message with which a person began a turn. The app begins one when a
     command in the background has ended (``from_app``, TD-5602): that goes on with the job."""
-    return (
-        isinstance(event, UserTurn)
-        and event.steer is None
-        and not getattr(event, "from_app", False)
-    )
+    return isinstance(event, UserTurn) and event.steer is None and not event.from_app
 
 
 def place_in(file: Path, folder: Path) -> str:

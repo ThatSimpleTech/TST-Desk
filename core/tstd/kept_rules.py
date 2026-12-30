@@ -120,7 +120,7 @@ def _in_events(events: Sequence[DaemonEvent]) -> Iterator[str]:
     one that the chat held for the end (TD-5593), and what they said to a plan."""
     for event in reversed(events):
         if isinstance(event, UserTurn):
-            if getattr(event, "from_app", False):  # the app began that turn (TD-5602)
+            if event.from_app:  # the app began that turn (TD-5602)
                 continue
             answers = answers_in(event.content)
             yield from words_of([event]) if answers is None else answers

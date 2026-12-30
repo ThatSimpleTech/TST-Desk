@@ -131,6 +131,83 @@ async def test_what_git_ignores_is_not_counted(chat: Chat) -> None:
     assert _left(ended) == (["out/cards.html"], changed, 2)
 
 
+@posix
+async def test_the_card_shows_the_file_that_the_reply_names(chat: Chat) -> None:
+    build = [write(PAGE, "cards.html"), write("My notes", "notes.md")]
+    goal = {**CARDS, "request": "Make cards of my recipes."}
+    build += [listed(*STEPS, goal=goal), *met("The cards are in cards.html.", 6)]
+    ended = await chat.send("Make cards.", *build)
+    assert ended.result == ["cards.html"]  # and not notes.md, which changed last
+
+
+# ── A turn that the app began goes on with the job (TD-5602) ─────────────
+
+ENDED = "npm run build has ended."
+BUILD = ("Look at the build", "blocked", "It is not built yet")
+
+
+async def _waits(chat: Chat) -> TurnComplete:
+    """The end of a job that made a page and waits for a command."""
+    goal = {**CARDS, "request": "Make cards of my recipes."}
+    build = [
+        write(PAGE, "cards.html"),
+        write("My notes", "notes.md"),
+        listed(*STEPS, BUILD, goal=goal),
+    ]
+    return await chat.send("Make cards.", *build, *met("The cards are in cards.html.", 6))
+
+
+async def _list(chat: Chat, ended: TurnComplete) -> list[str]:
+    """The files behind the number of that ending."""
+    assert ended.turn_id is not None
+    msg = ShowTurnChanges(session_id=chat.session.id, turn_id=ended.turn_id)
+    shown = json.loads(await show_changes(chat.session, msg))
+    assert shown["type"] == "turn_changes", shown
+    return [file["path"] for file in shown["files"]]
+
+
+@posix
+async def test_the_end_after_the_app_woke_the_agent_shows_the_whole_job(chat: Chat) -> None:
+    first = await _waits(chat)
+    made = [("cards.html", "added"), ("notes.md", "added")]
+    assert _left(first) == (["cards.html"], made, 2)
+
+    done = call("task_list", tasks=[{"n": 3, "status": "done"}])
+    build = [write("h1 {}", "style.css"), done, *met("It is built.", 6)]
+    ended = await chat.send(ENDED, *build, from_app=True)
+    assert _left(ended) == (["cards.html"], [*made, ("style.css", "added")], 3)
+    # Each ending has the files of its own number behind it.
+    assert await _list(chat, first) == ["cards.html", "notes.md"]
+    assert await _list(chat, ended) == ["cards.html", "notes.md", "style.css"]
+
+
+@posix
+async def test_it_shows_them_also_when_the_agent_only_answers(chat: Chat) -> None:
+    await _waits(chat)
+    ended = await chat.send(ENDED, *met("It is built.", 6), from_app=True)
+    assert (ended.result, ended.changed_count) == (["cards.html"], 2)
+    # What the person writes is a message of its own.
+    ended = await chat.send("Thanks! What is two and two?", *met("Four.", 6))
+    assert _left(ended) == ([], [], None)
+
+
+@posix
+async def test_a_first_version_after_the_app_woke_the_agent_counts_from_the_persons_message(
+    chat: Chat,
+) -> None:
+    """The first round begins in the app's turn, and names what the person's turn made. No
+    later turn of the app's names it again."""
+    await _waits(chat)
+    done = call("task_list", tasks=[{"n": 3, "status": "done"}])
+    await chat.send(ENDED, shell("true"), done, *met("It is built.", 6), from_app=True)
+    events = chat.session.event_log.all_events
+    assert [e.result for e in events if _is_first_version(e)] == [["cards.html"]]
+    more = [write(MORE, "cards.html"), shell("true")]
+    await chat.send("npm test has ended.", *more, *met("The tests pass.", 6), from_app=True)
+    events = chat.session.event_log.all_events
+    assert [e.result for e in events if _is_first_version(e)] == [["cards.html"]]
+
+
 def _is_first_version(event: DaemonEvent) -> bool:
     return isinstance(event, TodoLoop) and bool(event.result)
 

@@ -51,7 +51,7 @@ from .protocol import (
 )
 from .protocol import ToolResult as ToolResultEvent
 from .restore_diff import DiffText, diff_of, is_name_only
-from .result_files import place_in, result_files
+from .result_files import by_person, place_in, result_files, said_in
 from .sent_files import SendError, SentFiles, safe_file_name
 from .turn_card import file_name
 from .undo_store import Change, PointGone, UndoStore
@@ -111,12 +111,11 @@ async def left_behind(session: Session) -> Left:
 
 async def _left_behind(session: Session) -> Left:
     events = session.event_log.all_events
-    asked = next(
-        (e for e in reversed(branch_events(events)) if isinstance(e, UserTurn) and e.steer is None),
-        None,
-    )
-    if asked is None or not session.workspace_path:
+    branch = branch_events(events)
+    began = next((e for e in reversed(branch) if isinstance(e, UserTurn) and e.steer is None), None)
+    if began is None or not session.workspace_path:
         return Left()
+    asked = _asked(branch, began)
     since = [event for event in events if event.seq > asked.seq]
     if not any(isinstance(event, ToolCall) for event in since):
         return Left()  # it only answered
@@ -130,7 +129,8 @@ async def _left_behind(session: Session) -> Left:
         named = {place_in(Path(file), root) for file in _said(since, root)}
         there = [change.path for change in own if change.kind == "file" and change.how != "removed"]
         ignored = partial(ignored_by_git, folder=str(root))
-        result = result_files([*there, *sorted(named | known)], root, goal, steps, ignored=ignored)
+        made, reply = [*there, *sorted(named | known)], said_in(since)
+        result = result_files(made, root, goal, steps, ignored=ignored, reply=reply)
         apart = ignored([change.path for change in own]) - named - set(result) if own else set()
         return result, [change for change in own if change.path not in apart]
 
@@ -141,9 +141,15 @@ async def _left_behind(session: Session) -> Left:
         result=result,
         changed=[ChangedFile(path=c.path, change=c.how) for c in counted[:NAMED]],
         changed_count=len(counted) if seen else None,
-        turn_id=asked.turn_id,
+        turn_id=began.turn_id,
         undo_point=seen.now if seen else None,
     )
+
+
+def _asked(branch: Sequence[DaemonEvent], began: UserTurn) -> UserTurn:
+    """The person's message that the job of the turn *began* goes back to: that one, unless the
+    app began it because a command had ended (TD-5602). *branch* ends with that turn."""
+    return next(filter(by_person, reversed(branch)), began)
 
 
 def _named_before(
@@ -267,13 +273,12 @@ async def show_changes(session: Session, msg: ShowTurnChanges) -> str:
         (e for e in reversed(events) if isinstance(e, TurnComplete) and e.turn_id == msg.turn_id),
         None,
     )
-    seq = next(
-        (e.seq for e in events if isinstance(e, UserTurn) and e.turn_id == msg.turn_id), None
-    )
-    if end is None or seq is None:
+    began = next((e for e in events if isinstance(e, UserTurn) and e.turn_id == msg.turn_id), None)
+    if end is None or began is None:
         return refused("turn_not_found", "That job isn't in this chat's history any more.")
     try:
-        answer = await _before_and_after(session, end, seq, msg.turn_id)
+        until = branch_events([event for event in events if event.seq <= began.seq])
+        answer = await _before_and_after(session, end, _asked(until, began).seq, msg.turn_id)
     except PointGone:
         answer = None
     except Exception:

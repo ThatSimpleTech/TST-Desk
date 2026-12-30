@@ -224,16 +224,9 @@ async def test_a_file_that_a_command_made_can_be_named(chat: Chat) -> None:
 # ── A turn that the app began ────────────────────────────────────────────
 
 
-class _FromApp(UserTurn):
-    """A command in the background has ended, and the app wakes the agent (TD-5602)."""
-
-    from_app: bool = True
-
-
 def _turn(seq: int, content: str = "Go", *, app: bool = False) -> UserTurn:
-    return (_FromApp if app else UserTurn)(
-        session_id="s", turn_id=f"t{seq}", content=content, seq=seq
-    )
+    """*app*: a command in the background has ended, and the app wakes the agent (TD-5602)."""
+    return UserTurn(session_id="s", turn_id=f"t{seq}", content=content, from_app=app, seq=seq)
 
 
 def _first(seq: int) -> TodoLoop:
@@ -258,6 +251,18 @@ async def test_its_words_are_not_the_persons() -> None:
     assert said_by_user(session) == ["Make a page"]
     await session.event_log.add(_turn(4, "In Spanish, please"))
     assert wrote_since_goal(session)
+
+
+def test_what_was_said_before_the_app_woke_the_agent_is_on_the_screen_too() -> None:
+    events = [
+        _turn(1),
+        AssistantDelta(session_id="s", delta="It is cards.html.", response_id="a", seq=2),
+        _turn(3, "npm test has ended.", app=True),
+        AssistantDelta(session_id="s", delta="The tests pass.", response_id="b", seq=4),
+    ]
+    assert said_in(events) == "It is cards.html.\n\nThe tests pass."
+    theirs = [*events[:2], _turn(3, "Do the tests pass?"), events[3]]
+    assert said_in(theirs) == "The tests pass."
 
 
 def test_only_the_reply_on_the_screen_is_read() -> None:
