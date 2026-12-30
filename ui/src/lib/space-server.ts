@@ -3,6 +3,7 @@
 // the window opens an address of this computer for a chat, it asks which one that is.
 
 import { sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 import { isTauri } from "./open-file";
 import type { DaemonEventUnion } from "./protocol";
 
@@ -18,6 +19,7 @@ export function reduceSpaceServers(event: DaemonEventUnion): void {
 		waiting = waiting.filter((w) => !mine.includes(w));
 		for (const w of mine) w.answer(event.at ?? null);
 	} else if (event.type === "error" && event.in_reply_to === "reach_server") {
+		claimInline(event);
 		const all = waiting;
 		waiting = [];
 		for (const w of all) w.answer(null);

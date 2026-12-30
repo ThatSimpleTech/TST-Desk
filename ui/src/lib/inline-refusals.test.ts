@@ -4,7 +4,10 @@
 // second time by a notice with the engine's code for it. When the place isn't on
 // the screen any more, the notice is the only one to say it, and stays.
 
+import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import GrokOnPicker from "./components/GrokOnPicker.svelte";
+import ModelCatalog from "./components/ModelCatalog.svelte";
 import { audit, loadAudit, startAudit } from "./audit.svelte.js";
 import { artifacts, startArtifacts } from "./artifacts.svelte.js";
 import { browserLogins } from "./browser-logins.svelte.js";
@@ -19,6 +22,7 @@ import { instructions, loadInstructions, startInstructions } from "./instruction
 import { mcpImport, startMcpImport } from "./mcp-import.svelte.js";
 import type { LeftBehind } from "./job-result";
 import { askForResult, changes, closeChanges, openingKey, openings, showChanges, startJobResults } from "./job-result-store.svelte.js";
+import { keyTests, resetKeyTests, testKey } from "./key-tests.svelte.js";
 import { loadMemoryFiles, memoryFiles, startMemoryFiles } from "./memory-files.svelte.js";
 import { toasts } from "./notifications.svelte.js";
 import { pairDialog } from "./pair-device.svelte.js";
@@ -29,7 +33,7 @@ import { bindQuestions, decline, pending as questions } from "./question-store.s
 import { bindReviewComments, review } from "./review-comments.svelte.js";
 import { setRightPaneOpen, showRightPane } from "./right-pane.svelte.js";
 import { bindScheduleProposal, pending as schedules, save } from "./schedule-proposal-store.svelte.js";
-import { closeSettings, openSettings, setSection, startSettings } from "./settings.svelte.js";
+import { closeSettings, openSettings, resetSettings, setSection, settings, startSettings } from "./settings.svelte.js";
 import { accept, bindSteeringProposal, pending as rules } from "./steering-proposal-store.svelte.js";
 import { supportBundle } from "./support-bundle.svelte.js";
 import { undoSpace, watchUndoSpace } from "./undo-space.svelte.js";
@@ -78,6 +82,8 @@ afterEach(() => {
 	for (const stop of stops) stop();
 	for (const bind of [bindHeldAsks, bindQuestions, bindPlanReviews, bindSteeringProposal, bindScheduleProposal, bindReviewComments]) bind(null);
 	closeSettings();
+	resetSettings();
+	resetKeyTests();
 	closeChanges();
 	chat.sessionId = null;
 	for (const key of Object.keys(openings)) delete openings[key];
@@ -313,4 +319,75 @@ it.each(["no_pending_approval", "no_pending_question", "no_pending_plan"])("%s i
 	refuse("approve", code, { message: "No pending approval 'toolu_01' in session 'aaaa'" });
 	expect(toasts).toHaveLength(1);
 	expect(`${toasts[0].title} ${toasts[0].body}`).not.toMatch(/toolu|Daemon|_/);
+});
+
+it("reach_server refusal falls back silently without a global toast", () => {
+	refuse("reach_server", "loopback_only");
+	expect(toasts).toEqual([]);
+});
+
+it("validate_api_key refusal shows inline on the key row without a duplicate toast", () => {
+	serve({
+		type: "setup_state",
+		api_key_stored: true,
+		active_preset: "p1",
+		presets: ["p1"],
+		credentials: [{ id: "cred_1", name: "OpenAI", stored: true }],
+	});
+	testKey("cred_1");
+	toasts.splice(0);
+	refuse("validate_api_key", "rate_limited");
+	expect(keyTests.cred_1).toEqual({ state: "failed", detail: "Said by the engine." });
+	expect(toasts).toEqual([]);
+});
+
+it("ModelCatalog refusal shows inline without a duplicate toast, and leaves errors alone once unmounted", () => {
+	settings.presets = ["p1"];
+	settings.presetLabels = { p1: "My Model" };
+	const target = document.createElement("div");
+	document.body.appendChild(target);
+	const mounted = mount(ModelCatalog, { target });
+	try {
+		flushSync();
+		const dup = [...target.querySelectorAll("button")].find((b) => b.textContent?.includes("Duplicate"))!;
+		dup.click();
+		flushSync();
+		toasts.splice(0);
+		refuse("duplicate_preset", "config_write_failed");
+		flushSync();
+		expect(target.querySelector('[role="alert"]')?.textContent).toContain("Said by the engine.");
+		expect(toasts).toEqual([]);
+	} finally {
+		unmount(mounted);
+		target.remove();
+	}
+	toasts.splice(0);
+	refuse("duplicate_preset", "config_write_failed");
+	expect(toasts).toHaveLength(1);
+});
+
+it("GrokOnPicker refusal shows inline without a duplicate toast, and leaves errors alone once unmounted", () => {
+	settings.presets = ["p1"];
+	settings.presetEngines = { p1: "native" };
+	settings.grokAvailable = true;
+	const target = document.createElement("div");
+	document.body.appendChild(target);
+	const mounted = mount(GrokOnPicker, { target });
+	try {
+		flushSync();
+		const add = [...target.querySelectorAll("button")].find((b) => b.textContent?.includes("Add Grok"))!;
+		add.click();
+		flushSync();
+		toasts.splice(0);
+		refuse("add_grok_preset", "grok_unavailable");
+		flushSync();
+		expect(target.querySelector('[role="alert"]')?.textContent).toContain("Said by the engine.");
+		expect(toasts).toEqual([]);
+	} finally {
+		unmount(mounted);
+		target.remove();
+	}
+	toasts.splice(0);
+	refuse("add_grok_preset", "grok_unavailable");
+	expect(toasts).toHaveLength(1);
 });

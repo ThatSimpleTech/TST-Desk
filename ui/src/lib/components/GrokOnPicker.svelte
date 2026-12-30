@@ -7,6 +7,7 @@
 	import { onMount } from "svelte";
 	import { onEvent, sendToDaemon } from "../connection-status.svelte.js";
 	import { modelLabel } from "../effort";
+	import { claimInline } from "../inline-errors";
 	import { settings } from "../settings.svelte.js";
 
 	let busy = $state(false);
@@ -23,6 +24,7 @@
 				busy = false;
 				problem = null;
 			} else if (event.type === "error" && (event.session_id ?? null) === null) {
+				claimInline(event);
 				busy = false;
 				problem = event.message;
 			}
