@@ -463,6 +463,28 @@ def test_what_answers_somebody_else_is_no_answer_to_the_app(
     assert _chat_text(reply_sides.sort_log(log)) == (f"{REPORT}\n\n{TOTAL}" if shown else REPORT)
 
 
+@pytest.mark.parametrize("asked", [False, True], ids=["nobody asked", "they asked"])
+def test_how_far_the_work_is_stands_there_only_as_an_answer_to_them(asked: bool) -> None:
+    """The app asks about each step as well, and that answer is no more for the chat than the
+    one at the end. A message of the person's may ask the same."""
+
+    def reply(name: str, text: str) -> list[DaemonEvent]:
+        author = AssistantModel(session_id="s", response_id=name, tier="brain", model="m", seq=1)
+        said = AssistantDelta(session_id="s", response_id=name, delta=text, seq=1)
+        closer = GoalCheck(session_id="s", item="The page", answer="closer", scope="item", seq=1)
+        return [author, said, closer]
+
+    question = UserTurn(session_id="s", turn_id="u", content="How far?", steer=_POINT, seq=1)
+    log = [
+        UserTurn(session_id="s", turn_id="t", content="Make the page.", seq=1),
+        *([question] if asked else []),
+        *reply("a", "Yes, it opens.\n\nStep 1 of 2 is done.\n\nThe page is page.html."),
+        *reply("b", "Yes, it shows.\n\nStep 2 of 2 is done."),
+    ]
+    far = "Step 1 of 2 is done.\n\n" if asked else ""
+    assert _chat_text(reply_sides.sort_log(log)) == f"{far}The page is page.html."
+
+
 def test_a_new_report_after_a_held_call_loses_its_label() -> None:
     """The app holds a call for the person during its last question (TD-5593). What the agent
     says then is for them, and still it may write the report anew (TD-5612)."""

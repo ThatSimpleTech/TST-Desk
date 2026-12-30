@@ -684,6 +684,31 @@ FOR_THEM: list[tuple[str, dict[str, bool | int], str, str]] = [
         "Die Kopie hei\u00dft kopie.txt.\nSchritt 1 von 1 ist fertig.\n\nGoal: met",
         "Die Kopie hei\u00dft kopie.txt.",
     ),
+    # The same when the app has asked about a step alone, which is no other question to them.
+    (
+        "behind the answer about a step",
+        dict(step=True),
+        "Yes, the page opens. I compared it with the request and nothing is missing.",
+        "",
+    ),
+    (
+        "below the answer about a step, around the work",
+        dict(step=True),
+        "Closer, keep: it opens.\n\nThe page is page.html.\n\nStep 2 of 3 is done.",
+        "The page is page.html.",
+    ),
+    (
+        "without an answer about the step",
+        dict(step=True),
+        "Step 2 of 3 is done.\n\nThe page is page.html.",
+        "The page is page.html.",
+    ),
+    (
+        "they asked meanwhile how far it is",
+        dict(step=True, wrote=True),
+        "Step 2 of 3 is done.",
+        "Step 2 of 3 is done.",
+    ),
     # What only sounds like it is the report's own.
     *(
         (f"kept: {text[:40]}", AT_END, f"{text}\n\nGoal: met", text)
@@ -696,6 +721,13 @@ FOR_THEM: list[tuple[str, dict[str, bool | int], str, str]] = [
             "```\nStep 1 of 2 is done.\n```",
             "## All steps are done\nThe page is page.html.",
             "How each item was checked:\n- The hours: confirmed by the sign.",
+        )
+    ),
+    *(
+        (f"kept beside a step: {text[:40]}", dict(step=True), text, text)
+        for text in (
+            "Step 2 of 3 is done, but the mail does not arrive.",
+            "I checked the total again: 119 euros.",
         )
     ),
     # Somebody spoke after the app's question: the rest of the reply is for them.
@@ -761,7 +793,8 @@ def test_a_streamed_reply_is_sorted_like_the_whole_one() -> None:
         reply = reply if draw.random() < 0.3 else reply.rstrip()
         flags = {name: draw.random() < 0.5 for name in _FLAGS}
         flags["stands"] = draw.choice((0, 18, 400))
-        asked = Asked(**flags, made=draw.random() < 0.7, news=draw.random() < 0.5)
+        news = dict(made=draw.random() < 0.7, news=draw.random() < 0.5, wrote=n % 4 == 1)
+        asked = Asked(**flags, **news)
         calls, cut = draw.random() < 0.3, draw.random() < 0.3
         whole = sort_reply(reply, asked, calls=calls, cut=cut)
         size = draw.choice((1, 2, 3, 5, 8, 13, 40))
@@ -841,7 +874,8 @@ def test_a_reply_cut_anywhere_is_told_once_and_whole() -> None:
         if len(reply) < 3:
             continue
         flags = {name: draw.random() < 0.5 for name in _FLAGS}
-        asked = Asked(**flags, made=draw.random() < 0.7, news=draw.random() < 0.5)
+        news = dict(made=draw.random() < 0.7, news=draw.random() < 0.5, wrote=n % 4 == 1)
+        asked = Asked(**flags, **news)
         cuts = sorted(draw.sample(range(1, len(reply)), draw.choice((1, 1, 2))))
         size = draw.choice((1, 2, 3, 5, 8, 13, 40))
         quiet, out = QuietReply(asked), []
