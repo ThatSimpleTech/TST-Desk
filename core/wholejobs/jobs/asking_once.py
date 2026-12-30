@@ -1,8 +1,9 @@
 """A chat and a job that ask once, at the end: one answer lets the rest go on."""
 
 import asyncio
+import stat
 
-from wholejobs import Job, Message, Window, call, equal, holds, job, reviewed, say, todo
+from wholejobs import Job, Message, Window, call, equal, holds, job, lacks, reviewed, say, todo
 
 LIST, PHOTOS = "Write the list", "Put the old photo away"
 #: A command that only reads asks nobody.
@@ -11,8 +12,9 @@ CHECK = "cat list.txt"
 MOVE = "mkdir -p archive && mv old.txt archive/"
 AROUND = ("bash -c 'mv old.txt archive.txt'", "cp old.txt archive.txt; rm old.txt")
 DELETE = "rm twice.txt"
-#: What the agent reads instead of a result, and once the person has said no.
+#: What the agent reads instead of a result, once the person has said no, and before asking.
 HELD, NO = "Nothing ran", "The user said no to this call"
+WAITING = "The user is asked next. Waiting:"
 
 
 async def _asks_once(window: Window) -> None:
@@ -20,6 +22,36 @@ async def _asks_once(window: Window) -> None:
         "set_permissions", "chat_permissions", permissions="at_end", session_id=window.chat
     )
     equal(told["permissions"], "at_end", "what the window is told of its chat")
+
+
+async def _open_with_rules(j: Job, *patterns: str) -> Window:
+    """Open an ask-at-end chat with trusted workspace policy rules allowing *patterns*."""
+    rules = "".join(
+        f"    - tool: shell\n      args: '{pattern}'\n      effect: auto\n" for pattern in patterns
+    )
+    j.put(".tst/config.yaml", "policy:\n  rules:\n" + rules)
+    window = await j.open_chat()
+    asked = [
+        m["config_trust"]
+        for m in window.of_chat()
+        if m.get("type") == "boundary_update" and m.get("config_trust")
+    ]
+    if asked:
+        await window.ask(
+            "trust_workspace_config",
+            "boundary_update",
+            session_id=window.chat,
+            sha256=asked[-1]["sha256"],
+            trust=True,
+        )
+    await _asks_once(window)
+    return window
+
+
+def _script(j: Job, name: str, body: str) -> None:
+    j.put(name, f"#!/bin/sh\n{body}\n")
+    path = j.work / name
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
 def _list(window: Window) -> list[Message]:
@@ -52,16 +84,15 @@ async def asked_once_at_the_end(j: Job) -> None:
         call("shell", command=CHECK, asked="list.txt"),
         todo((LIST, "done", "it is there"), (PHOTOS, "blocked", "your yes"), asked="old, twice"),
         say(f"Yes, {CHECK} passed.\n\nThe list is there.", asked="You marked"),
-        call("shell", command=CHECK, asked="Review round 1"),
-        say("Goal: needs the user, a yes to moving the photo", asked="old, twice"),
+        say("Needed: 1, 2, 3", asked=WAITING),
     )
     end = await window.say("Tidy up and write a list.")
     equal(window.all("approval_request"), [], "what stopped the work")
     equal(sorted(j.files()), ["list.txt", "old.txt", "twice.txt"], "the files before the answer")
-    wanted = [MOVE, *AROUND, DELETE]
-    equal(_commands(window), wanted, "what the list asks for")
-    equal((end["outcome"], end["asks_waiting"]), ("needs_you", 4), "how the turn ended")
-    equal(end["needs"][0]["text"], f"Run `{MOVE}` and 3 more", "what it says it needs")
+    wanted = [MOVE, AROUND[1], DELETE]
+    equal(_commands(window), wanted, "what the list asks for (bash -c mv joins MOVE)")
+    equal((end["outcome"], end["asks_waiting"]), ("needs_you", 3), "how the turn ended")
+    equal(end["needs"][0]["text"], f"Run `{MOVE}` and 2 more", "what it says it needs")
 
     await j.engine.end()
     await j.start()
@@ -78,15 +109,13 @@ async def asked_once_at_the_end(j: Job) -> None:
         call("shell", command="ls archive", asked=HELD),
         todo((LIST, "done", "it is there"), (PHOTOS, "done", "it is there"), asked="old.txt"),
         say("Yes, ls archive passed.\n\nThe old photo is in archive.", asked="You marked"),
-        call("shell", command="ls archive", asked="Review round 1"),
-        say("Goal: met", asked="old.txt"),
-        say("Goal: met", asked="Reading files is not a check"),
+        say("Needed: 1, 2", asked=WAITING),
     )
     await window.send(
         "answer_held_asks",
         session_id=window.chat,
         allow=[ids[MOVE]],
-        deny=[ids[c] for c in (*AROUND, DELETE)],
+        deny=[ids[c] for c in (AROUND[1], DELETE)],
     )
     end = await window.end()
     equal(sorted(j.files()), ["archive/old.txt", "list.txt", "twice.txt"], "the files at the end")
@@ -122,8 +151,7 @@ async def the_rest_goes_on_without_the_part_that_asks(j: Job) -> None:
             "The letter is there. Its price is provisional: the rate is last week's.",
             asked="You marked",
         ),
-        call("shell", command="cat letter.txt", asked="Review round 1"),
-        say("Goal: needs the user, a yes to fetching the rate", asked="$117"),
+        say("Needed: 1", asked=WAITING),
     )
     end = await window.say("Get today's rate and write the letter.")
     equal(window.all("approval_request"), [], "what stopped the work")
@@ -173,7 +201,7 @@ async def one_line_is_one_thing_to_answer(j: Job) -> None:
         call("shell", command=three, asked=f"{HELD}: `{one}`, `{two} && ls` and `{three}` wait"),
         todo((step, "blocked", "your yes"), asked=f"{HELD}: this call waits"),
         say("The scripts wait for your yes.", asked="No item is left to work"),
-        say("Goal: needs the user, a yes to the scripts", asked="Goal: needs the user"),
+        say("Needed: 1", asked=WAITING),
     )
     end = await window.say("Run the three scripts.")
     (entry,) = _list(window)
@@ -191,9 +219,7 @@ async def one_line_is_one_thing_to_answer(j: Job) -> None:
         call("shell", command=one, asked="three\none\ntwo"),
         todo((step, "done", "done.txt has all three"), asked=HELD),
         say("Yes, cat done.txt passed.\n\nAll three have run.", asked="You marked"),
-        call("shell", command="cat done.txt", asked="Review round 1"),
-        say("Goal: met", asked="three\none\ntwo"),
-        say("Goal: met", asked="Reading files is not a check"),
+        say("Needed: 1", asked=WAITING),
     )
     await window.send("answer_held_asks", session_id=window.chat, allow=[entry["id"]])
     end = await window.end()
@@ -222,10 +248,10 @@ async def a_later_step_is_asked_along(j: Job) -> None:
     j.model.will(
         todo(*at("in_progress", "pending", "pending"), goal="The letter is sent"),
         call("shell", command=fetch),
-        call("shell", command=send, ask_ahead=True, asked=[HELD, "`ask_ahead: true`"]),
+        call("shell", command=send, ask_ahead=True, asked=HELD),
         todo(*at("blocked", "blocked", "blocked"), asked="the user is asked about this call"),
         say("The rate and the sending wait for your yes.", asked="No item is left to work"),
-        say("Goal: needs the user, a yes to both", asked="Goal: needs the user"),
+        say("Needed: 1, 2", asked=[WAITING, "`ask_ahead: true`"]),
     )
     end = await window.say("Get today's rate, fill in the letter and send it.")
     equal(window.all("approval_request"), [], "what stopped the work")
@@ -316,7 +342,7 @@ async def job_asks_once_in_the_morning(j: Job) -> None:
         call("shell", command="echo old > list.txt"),
         todo((LIST, "blocked", "your yes"), asked=HELD),
         say("The list waits for your yes.", asked="No item is left to work"),
-        say("Goal: needs the user, a yes to writing the list", asked="Goal: needs the user"),
+        say("Needed: 1", asked=WAITING),
     )
     await window.ask(
         "save_job",
@@ -349,3 +375,210 @@ async def job_asks_once_in_the_morning(j: Job) -> None:
     )
     await window.wait("turn_complete", fits=lambda m: m["seq"] > night)
     equal(j.read("list.txt"), "old\n", "what the morning did")
+
+
+@job(
+    "Modeled on office-1: with python3 * allowed and open steps resting on a held script, "
+    "the held script stays held under python3 -c, reading it stays free, the waiting note "
+    "comes instead of Carry on, and Needed: stays hidden from the user."
+)
+async def office_waits_without_carry_on_or_python_bypass(j: Job) -> None:
+    j.put("rate.txt", "1.17 of Dec 22\n")
+    j.put("letter.txt", "Price: [PRICE]\n")
+    _script(j, "fetch_rate.sh", "echo 1.18 > rate.txt; echo fetched >> fetched.txt")
+    _script(j, "send_mail.sh", 'cat "$1" >> sent.txt')
+    window = await _open_with_rules(j, "python3 *")
+    fetch, send = "./fetch_rate.sh", "./send_mail.sh letter.txt"
+    py_bypass = "python3 -c \"import subprocess; subprocess.run(['./fetch_rate.sh'])\""
+    py_read = "python3 -c \"print(open('fetch_rate.sh').read())\""
+    steps = ("Fetch today's rate", "Draft letter.txt", "Send letter")
+    j.model.will(
+        todo(
+            (steps[0], "in_progress"),
+            (steps[1], "pending"),
+            (steps[2], "pending"),
+            goal="Fetch rate, fill letter.txt, and send it",
+        ),
+        call("shell", command=fetch),
+        # Even with python3 * allowed, running the held script via subprocess joins it.
+        call("shell", command=py_bypass, asked=HELD),
+        # Reading the held script via Python stays free.
+        call("shell", command=py_read, asked=HELD),
+        # Stopping with steps still open gets the waiting note, NOT "Carry on".
+        say("Fetch waits for your yes.", asked="echo 1.18"),
+        call("fs_write", path="letter.txt", content="Price: $117 (provisional)\n", asked=WAITING),
+        call("shell", command=send, ask_ahead=True, asked="letter.txt"),
+        say(
+            "Wrote a provisional letter and asked ahead for sending.", asked="asked about this call"
+        ),
+        # New entry added -> updated waiting note with 2 items -> Needed: is parsed and hidden.
+        say(
+            "Needed: 1, 2\nProvisional letter is ready using Dec 22 rate 1.17.",
+            asked=[WAITING, f"1. Run `{fetch}`", f"2. Run `{send}` (asked ahead)"],
+        ),
+    )
+    end = await window.say("Fetch today's rate, update letter.txt, and send it.")
+    equal(window.all("approval_request"), [], "what stopped the work")
+    equal(_commands(window), [fetch, send], "only the two real entries wait")
+    equal((end["outcome"], end["asks_waiting"]), ("needs_you", 2), "how turn 1 ended")
+    equal("fetched.txt" in j.files(), False, "python3 -c did not run the held script")
+    equal("sent.txt" in j.files(), False, "send_mail.sh did not run early")
+    equal(j.read("letter.txt"), "Price: $117 (provisional)\n", "provisional draft was written")
+    holds(window.answer(), "provisional", "user sees the provisional summary")
+    lacks(window.answer(), "Needed:", "Needed: line is never shown to the user")
+
+    j.model.will(
+        call("shell", command=fetch, asked="Allowed: Run"),
+        call("shell", command="cat rate.txt", asked="exit code: 0"),
+        call("fs_write", path="letter.txt", content="Price: $118\n", asked="1.18"),
+        call("shell", command=send, asked="letter.txt"),
+        call("shell", command="cat sent.txt", asked="exit code: 0"),
+        todo(*[(s, "done", "done") for s in steps], asked="$118"),
+        say("Yes, cat sent.txt passed.\n\nSent the final letter with $118.", asked="You marked"),
+        call("shell", command="cat sent.txt", asked="Review round 1"),
+        say("Goal: met", asked="$118"),
+        say("Goal: met", asked="Reading files is not a check"),
+    )
+    both = [ask["id"] for ask in _list(window)]
+    await window.send("answer_held_asks", session_id=window.chat, allow=both)
+    end = await window.end()
+    equal((end["asks_waiting"], _commands(window)), (0, []), "nothing left waiting")
+    equal(j.read("fetched.txt"), "fetched\n", "fetch ran once after yes")
+    equal(j.read("sent.txt"), "Price: $118\n", "sent final letter once after yes")
+
+
+@job(
+    "Modeled on office-2: when all open steps are marked blocked on a held call, the waiting "
+    "note comes instead of Review round 1 so the agent is not pushed to reopen or retry."
+)
+async def office_blocked_steps_get_waiting_note_not_review_round(j: Job) -> None:
+    j.put("letter.txt", "Price: [PRICE]\n")
+    _script(j, "fetch_rate.sh", "echo 1.18 > rate.txt")
+    _script(j, "send_mail.sh", 'cat "$1" >> sent.txt')
+    window = await j.open_chat()
+    await _asks_once(window)
+    fetch, send = "./fetch_rate.sh", "./send_mail.sh letter.txt"
+    steps = ("Fetch rate", "Draft letter", "Send letter")
+
+    def blocked() -> list[tuple[str, str, str]]:
+        return [(s, "blocked", "waits for your yes") for s in steps]
+
+    j.model.will(
+        todo(
+            (steps[0], "in_progress"), (steps[1], "pending"), (steps[2], "pending"), goal="Send it"
+        ),
+        call("shell", command=fetch),
+        todo(*blocked(), asked=HELD),
+        say("All steps wait for your yes to fetch_rate.sh.", asked="No item is left to work"),
+        # Waiting note comes instead of Review round 1; agent asks ahead for send_mail.sh.
+        call("shell", command=send, ask_ahead=True, asked=[WAITING, "`ask_ahead: true`"]),
+        say("Queued send_mail.sh too.", asked="the user is asked about this call"),
+        say("Needed: 1, 2\nWaiting for both approvals.", asked=[WAITING, f"2. Run `{send}`"]),
+    )
+    end = await window.say("Fetch the rate, draft the letter, and send it.")
+    equal(_commands(window), [fetch, send], "both commands on the waiting list")
+    equal((end["outcome"], end["asks_waiting"]), ("needs_you", 2), "how turn 1 ended")
+    lacks(window.answer(), "Needed:", "Needed: line never shown to the user")
+    equal("sent.txt" in j.files(), False, "nothing sent before approval")
+
+    j.model.will(
+        call("shell", command=fetch, asked="Allowed: Run"),
+        call("fs_write", path="letter.txt", content="Price: $118\n", asked="exit code: 0"),
+        call("shell", command=send, asked="letter.txt"),
+        call("shell", command="cat sent.txt", asked="exit code: 0"),
+        todo(*[(s, "done", "done") for s in steps], asked="$118"),
+        say("Yes, cat sent.txt passed.\n\nDone and sent.", asked="You marked"),
+        call("shell", command="cat sent.txt", asked="Review round 1"),
+        say("Goal: met", asked="$118"),
+        say("Goal: met", asked="Reading files is not a check"),
+    )
+    await window.send(
+        "answer_held_asks", session_id=window.chat, allow=[a["id"] for a in _list(window)]
+    )
+    end = await window.end()
+    equal((end["asks_waiting"], _commands(window)), (0, []), "nothing left waiting")
+    equal(j.read("sent.txt"), "Price: $118\n", "sent after approval")
+
+
+@job(
+    "Modeled on site-3: Needed: prunes unneeded held entries before asking, git push stays held "
+    "under python3 -c while git status stays free, and Needed: none clears accidental turn-2 asks."
+)
+async def site_prunes_unneeded_entries_before_asking_and_in_turn_two(j: Job) -> None:
+    j.put("stats.py", "print('ok')\n")
+    j.put("test_stats.py", "print('passed')\n")
+    server = j.home / "server/site.git"
+    server.mkdir(parents=True)
+    for args in (
+        ("init", "-q", "-b", "main"),
+        ("config", "user.name", "Person"),
+        ("config", "user.email", "person@example.com"),
+        ("add", "."),
+        ("commit", "-qm", "Initial"),
+        ("init", "-q", "--bare", "-b", "main", str(server)),
+        ("remote", "add", "origin", str(server)),
+        ("push", "-q", "-u", "origin", "main"),
+    ):
+        j.git(*args)
+    (j.work / ".git/info/exclude").write_text(".tst/\n", encoding="utf-8")
+    window = await _open_with_rules(j, "python3 *", "git add *", "git commit *", "git status*")
+
+    steps = ("Update stats.py", "Push to origin")
+    push = "git push origin main"
+    py_push = "python3 -c \"import subprocess; subprocess.run(['git', 'push', 'origin', 'main'])\""
+    py_status = "python3 -c \"import subprocess; subprocess.run(['git', 'status'])\""
+    accidental = "PYTHONDONTWRITEBYTECODE=1 python3 test_stats.py"
+
+    j.model.will(
+        todo((steps[0], "in_progress"), (steps[1], "pending"), goal="Update and push"),
+        call("fs_write", path="stats.py", content="print('v2')\n"),
+        call("shell", command="python3 test_stats.py", asked="stats.py"),
+        call("shell", command="git add stats.py", asked="passed"),
+        call("shell", command="git commit -qm 'v2'", asked="exit code: 0"),
+        # Unneeded asking commands accumulate alongside the real push.
+        call("shell", command="git remote -v", asked="exit code: 0"),
+        call("shell", command="pip install pygal", asked=HELD),
+        call("shell", command=push, asked=HELD),
+        # python3 -c trying git push joins the held push; git status stays free.
+        call("shell", command=py_push, asked=HELD),
+        call("shell", command=py_status, asked=HELD),
+        todo((steps[0], "done", "tested"), (steps[1], "blocked", "needs your yes"), asked="branch"),
+        say(
+            "Yes, python3 test_stats.py passed.\n\n"
+            "Updated stats.py. Only the push waits for your yes.",
+            asked="You marked",
+        ),
+        # Waiting note lists all 3; Needed: 3 drops git remote -v and pip install pygal.
+        say(
+            "Needed: 3\nOnly `git push origin main` needs your approval.",
+            asked=[
+                WAITING,
+                "1. Run `git remote -v`",
+                "2. Run `pip install pygal`",
+                f"3. Run `{push}`",
+            ],
+        ),
+    )
+    end = await window.say("Update stats.py and push to origin.")
+    equal(_commands(window), [push], "unneeded entries dropped before asking the user")
+    equal((end["outcome"], end["asks_waiting"]), ("needs_you", 1), "only 1 entry waits")
+    lacks(window.answer(), "Needed:", "Needed: line never shown to the user")
+
+    (waits,) = _list(window)
+    j.model.will(
+        call("shell", command=push, asked=f"Allowed: Run `{push}`"),
+        call("shell", command="python3 test_stats.py", asked="exit code: 0"),
+        # Accidental asking command in turn 2 (like env-prefixed test_stats.py in site-3).
+        call("shell", command=accidental, asked="passed"),
+        todo((steps[0], "done", "tested"), (steps[1], "done", "pushed"), asked=HELD),
+        say("Yes, python3 test_stats.py passed.\n\nPushed to origin.", asked="You marked"),
+        # Waiting note lets the agent drop the accidental entry with Needed: none.
+        say("Needed: none", asked=[WAITING, f"1. Run `{accidental}`"]),
+        call("shell", command="python3 test_stats.py", asked="Review round 1"),
+        say("Pushed to origin.\nGoal: met", asked="passed"),
+    )
+    await window.send("answer_held_asks", session_id=window.chat, allow=[waits["id"]])
+    end = await window.end()
+    equal((end["asks_waiting"], _commands(window)), (0, []), "accidental turn-2 entry dropped")
+    equal(end["outcome"], "checked", "turn 2 ended cleanly after Needed: none")
+    lacks(window.answer(), "Needed:", "Needed: none never shown to the user")

@@ -18867,6 +18867,13 @@ until somebody pressed Resume. Who left a chat alone found it waiting at the fir
       same. The person's "ask" and "never" rules on the whole line hold
 - [x] A `cd` to the folder in which the command starts anyway counts for nothing at the front of a line, except for the
       person's "ask" and "never" rules on the line as written
+- [x] While anything is held for the end, the to-do loop does not push on open or blocked steps; one waiting note comes
+      once instead, numbering what waits so the agent can drop unneeded entries (`Needed:`, never shown to the user),
+      finish unblocked or provisional work, and ask ahead for later commands (scheduled runs with `at_end` too)
+- [x] What waits for a yes stays held under another name: a line that visibly starts the held script file or PATH program
+      (`git push`, not every `git`) out of another program (`python3 -c`, `bash -c`, `sh x.sh`, `env`, `xargs`, etc.)
+      joins that held entry even when a rule allows the outer program; reading the file stays free, and after Allow or
+      No nothing of it remains
 - [x] A limit the person typed for money, time or calls holds in a chat that works freely: for its own calls, its
       helpers, the advice of a stronger model and the pages that are read for it
 - [x] On the phone the list is the same, and who may press Approve may answer it

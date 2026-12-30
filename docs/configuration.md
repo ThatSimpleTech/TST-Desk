@@ -5251,9 +5251,10 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
 
 These rules match text, so they are a guard rail, not a sandbox. A command spelled through a
 variable (`$C x`), brought in by a script file or the network, or written in another language
-than the shell's and Python's is not seen as the command it runs. An
-`auto` rule with a trailing `*` also covers redirects on that command (`git status > out.txt`),
-so prefer exact commands for `auto`, and use `never` for what must not run.
+than the shell's and Python's is not seen as the command it runs. An `auto` rule with a trailing `*` also covers redirects on that command (`git status > out.txt`),
+so prefer exact commands for `auto`, and use `never` for what must not run. A broad rule such as
+`python3 *` allows everything Python can start (except commands currently waiting for your yes in
+an "Ask me once, at the end" chat).
 
 **Dangerously skip permissions** (skip-all) is not a key in this file. Settings → Policy
 has a machine-wide toggle that lives in the user data dir as `approvals.yaml`, so a clone
@@ -5312,6 +5313,14 @@ lets the agent go on.
   alert and the card name the first. The alert has no Approve: you answer on the list, which
   shows them all.
 - The agent goes on with later steps as far as it can and says in its reply what is provisional.
+  Before the turn ends and you are asked, the app sends one waiting note listing what waits
+  (numbered) instead of pushing the agent on open steps; the agent can drop entries the job no
+  longer needs (`Needed:`, never shown in the chat), finish unblocked or provisional work, and ask
+  ahead for later commands.
+- While an entry is waiting for your yes, a line that visibly starts the same script file or
+  program out of another program (`python3 -c` with `subprocess`/`os.system`, `bash -c`, `sh x.sh`,
+  `env`, `xargs`, etc.) joins that held entry and does not run, even where a rule allows the outer
+  program; reading the file stays free, and after Allow or No nothing of that block remains.
 - A line that can't be taken apart safely waits as a whole: one with a `cd` to another folder, a
   variable set before, a group, a loop or a program left running, and each line where a hook has
   a say on commands. A pipe or a `$( … )` stays in one piece.

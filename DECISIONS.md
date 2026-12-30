@@ -25921,3 +25921,24 @@ Left as it was:
   `;`: the lead named those two. Not on Windows, where `cd` without `/d` stays on its drive and `cmd` knows no `;`.
 - `git` on the list of what only reads runs without the programs that its settings name. That now holds behind such a
   `cd` too; without it the line would run them.
+
+## 2026-12-30 — TD-5593: one waiting note before the person is asked, and held stays held under another name (Class B)
+
+- Paid round 2 of `refusals` missed on `office`: when a held call left dependent steps open (or all steps blocked), the
+  todo loop pushed `"You ended the turn with ... Carry on"` and `"Review round 1"`, driving the model to run held
+  scripts through `python3 -c "subprocess.run(...)"` under a `python3 *` rule, while leaving unneeded entries on the
+  list (`site-3`).
+- While anything waits for the user's yes in this turn, the todo loop sends neither `"Carry on"` nor a review round. In
+  their place one waiting note comes once, listing the waiting entries numbered: the agent starts its reply with
+  `Needed: <numbers>` (or `Needed: none`), finishes what doesn't rest on them (or makes a provisional version), and
+  calls later asking commands with `ask_ahead: true`. The `Needed:` first line is routed out of user-visible output
+  (streaming and saved `shown`) and never shown to the user. Missing or out-of-range numbers keep every entry. After
+  that reply the turn ends while anything stays held; if the agent went on working, the note comes again only if new
+  entries were added since. Scheduled runs with `permissions: at_end` get the same.
+- While an entry waits for a yes, a shell line that visibly starts the same script file (resolved path) or PATH program
+  with the same first word after it (`git push`, not every `git`) out of another program (`python3 -c` with
+  `subprocess`/`os.system`, `bash -c`, `sh x.sh`, `env`, `xargs`, etc., via the hidden-command reader used by `never`
+  and `ask` rules) joins that held entry and does not run, even where a user rule allows the outer program (`python3 *`).
+  Reading the file (`cat x.sh`, `open('x.sh').read()`) stays free. Only currently held entries are matched; a user rule
+  stays as wide as written outside that, and after Allow or No nothing of it remains.
+- The per-call refusal text is shortened by what moved into the waiting note (from 87/94 words to 47/58 words).

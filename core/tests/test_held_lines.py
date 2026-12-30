@@ -351,10 +351,8 @@ def test_a_line_is_cut_alike_for_every_shell_or_not_at_all(dialects: Any) -> Non
 def test_the_text() -> None:
     rest = (
         " Only this waits: other commands and tools still run. Don't try it again in this turn, "
-        "nor under another name. Go on with the later steps; mark one as blocked only if it can't "
-        "go on. A later command that needs a yes too, call now with `ask_ahead: true`: it won't "
-        "run. Send, publish or delete nothing that rests on what is missing, and say in your reply "
-        "what is provisional."
+        "nor under another name. Go on with what doesn't rest on it; send, publish or delete "
+        "nothing that does."
     )
     asked = "the user's yes, asked at the end of this turn."
     assert held() == HELD == f"Nothing ran: this call waits for {asked}{rest}"
@@ -362,7 +360,7 @@ def test_the_text() -> None:
     assert one == (
         f"Nothing ran: `git remote -v` waits for {asked} Run the others now without it.{rest}"
     )
-    assert len(one.split()) <= 94
+    assert len(one.split()) <= 58
     assert held(["./a.sh", "./b.sh", "c | d"]) == (
         f"Nothing ran: `./a.sh`, `./b.sh` and `c | d` wait for {asked} Run the others now without "
         f"them.{rest}"

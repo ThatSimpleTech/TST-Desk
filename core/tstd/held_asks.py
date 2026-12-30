@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -68,10 +68,8 @@ def held(parts: Sequence[str] = (), others: bool = True) -> str:
             first += f" Run the others now without {them}."
     return (
         f"{first} Only this waits: other commands and tools still run. Don't try it again in this "
-        "turn, nor under another name. Go on with the later steps; mark one as blocked only if it "
-        f"can't go on. A later command that needs a yes too, call now with `{ASK_AHEAD}: true`: it "
-        "won't run. Send, publish or delete nothing that rests on what is missing, and say in your "
-        "reply what is provisional."
+        "turn, nor under another name. Go on with what doesn't rest on it; send, publish or "
+        "delete nothing that does."
     )
 
 
@@ -237,6 +235,29 @@ class HeldAsks:
             await self._session.event_log.add(
                 AsksWaiting(session_id=self._session.id, asks=self.waiting, seq=1)
             )
+
+    def waiting_calls(self) -> list[HeldAsk]:
+        """Each waiting call as held (each asking part of a line on its own)."""
+        return list(self._waiting.values())
+
+    def has_waiting_key(self, key: str) -> bool:
+        """Whether a call with fingerprint *key* already waits."""
+        return key in self._waiting
+
+    def is_answered(self, key: str) -> bool:
+        """Whether the person already answered a call with fingerprint *key* for this turn."""
+        if self._answered is None:
+            return False
+        return key in self._answered.allowed or key in self._answered.refused
+
+    async def keep(self, ids: Collection[str]) -> bool:
+        """Keep waiting entries with id in *ids* (and any plan); drop the rest (TD-5593)."""
+        kept = {k: a for k, a in self._waiting.items() if a.kind == "plan" or a.id in ids}
+        if len(kept) == len(self._waiting):
+            return False
+        self._waiting = kept
+        await self._write()
+        return True
 
     # ── The answer ───────────────────────────────────────────────────────
 

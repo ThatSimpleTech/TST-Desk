@@ -45,7 +45,8 @@ from ..autonomy.classifier import NETWORK_OFF
 from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
-from ..held_asks import HELD_CODE, REFUSED, held
+from ..held_asks import HELD_CODE, REFUSED, HeldAsks, call_key, held
+from ..held_under import ScriptTarget, matches_held, started_in
 from ..hooks import after_tool, before_tool, hook_runner
 from ..late import jsonschema
 from ..logging import get_logger, redact_secrets
@@ -68,7 +69,7 @@ from ..policy import (
     with_run_rules,
     with_worker_rules,
 )
-from ..policy_shell_parts import past_start
+from ..policy_shell_parts import cut_line, past_start
 from ..protocol import AfterWriteRun, RunPermissions, WorkerStep
 from ..protocol import DecisionLogged as DecisionLoggedEvent
 from ..sandbox import current_status
@@ -380,6 +381,7 @@ class ToolDispatcher:
         self.autonomy_fn: Callable[[], bool] | None = None
         # TD-5593: whether what asks waits for the end of the turn.
         self.asks_at_end_fn: Callable[[], bool] | None = None
+        self.held_asks_fn: Callable[[], HeldAsks | None] | None = None
         self.on_refused: Callable[[str], None] | None = None
         # TD-5118: live read of the ``tst run`` rules of the turn in
         # flight, judged beside the workspace policy. A delegate child
@@ -817,6 +819,24 @@ class ToolDispatcher:
                 f"tool '{name}' requires approval but no approval handler is attached"
             )
         at_end = self.asks_at_end_fn is not None and self.asks_at_end_fn()
+        if (
+            at_end
+            and name == "shell"
+            and tool.provenance is None
+            and not effective_skip_all
+            and not autonomy
+            and not (line is not None and line.refused is not None)
+        ):
+            already = await self._joins_held(
+                tool_call_id,
+                tool,
+                arguments,
+                session,
+                self._rules(run_permissions),
+                decision_class=decision_class,
+            )
+            if already is not None:
+                return already
         by_part = line is not None and bool(line.asks or line.free or line.refused)
         if ahead or (effect == "ask" and at_end and by_part):
             whole = PartJudged(gate_class, PolicyDecision(effect, effect_reason, decision.rule))
@@ -1337,6 +1357,110 @@ class ToolDispatcher:
         if rest == command:
             return await judge_line(command, whole, judge)
         return await judge_rest(rest, whole, judge)
+
+    async def _joins_held(
+        self,
+        tool_call_id: str,
+        tool: Tool,
+        arguments: dict[str, Any],
+        session: Any,
+        rules: PolicyConfig,
+        *,
+        decision_class: DecisionClass | None,
+    ) -> ToolResult | None:
+        """Whether a shell line visibly starts a currently held script or program out of another
+        program: it joins that held entry and does not run, even where a rule allows the outer
+        program (TD-5593)."""
+        asks = (
+            self.held_asks_fn()
+            if self.held_asks_fn is not None
+            else (session.asks if isinstance(session, Session) else None)
+        )
+        if asks is None:
+            return None
+        waiting = [
+            ask
+            for ask in asks.waiting_calls()
+            if ask.kind == "call"
+            and ask.tool_name == "shell"
+            and isinstance(ask.arguments.get("command"), str)
+        ]
+        if not waiting:
+            return None
+        command = arguments.get("command")
+        if not isinstance(command, str):
+            return None
+        folder = (
+            str(self.workspace)
+            if self.workspace is not None
+            else (session.workspace_path if isinstance(session, Session) else "")
+        )
+        parent_folder = asks._session.workspace_path or folder
+        in_copy = bool(folder and parent_folder and folder != parent_folder)
+        key = call_key("shell", arguments, folder=folder, in_copy=in_copy)
+        if asks.is_answered(key) or asks.has_waiting_key(key):
+            return None
+        candidate = started_in(command, folder)
+        if not candidate:
+            return None
+
+        free_cache: dict[str, bool] = {}
+
+        async def is_free(text: str) -> bool:
+            if text not in free_cache:
+                assert self.classifier is not None
+                alone = {**arguments, "command": text}
+                found = await self.classifier.classify(build_decision_request(tool, alone))
+                part_class = found.decision_class or DecisionClass.B
+                said = resolve_explained(rules, tool, alone, part_class, self.workspace)
+                said = self._sandbox_promotion("", tool.name, alone, part_class, said, session)
+                if isinstance(session, Session):
+                    session.bwrap_promised.discard("")
+                free_cache[text] = not found.refused and said.effect == "auto"
+            return free_cache[text]
+
+        cand_targets = {c.target for c in candidate}
+        held_entries: list[tuple[str, list[Any]]] = []
+        for ask in waiting:
+            ask_copy = bool(ask.worker is not None and ask.worker.worktree_branch)
+            ask_cwd = folder if ask_copy == in_copy else parent_folder
+            ask_cmd = str(ask.arguments["command"])
+            for started in started_in(ask_cmd, ask_cwd):
+                if started.target not in cand_targets:
+                    continue
+                if ask_copy != in_copy and isinstance(started.target, ScriptTarget):
+                    continue
+                if not matches_held(candidate, [(started.text, [started])]):
+                    continue
+                if await is_free(started.text):
+                    continue
+                held_entries.append((started.text, [started]))
+        if not held_entries:
+            return None
+        matched = matches_held(candidate, held_entries)
+        if not matched:
+            return None
+        if isinstance(session, Session):
+            session.bwrap_promised.discard(tool_call_id)
+        rest = past_start(command, folder) if folder and not in_copy else command
+        chains = cut_line(rest)
+        others = sum(map(len, chains)) >= 2 and any(
+            not matches_held(started_in(part.text, folder), held_entries)
+            for chain in chains
+            for part in chain
+        )
+        log.info(
+            "approval held under another name",
+            extra={"extra_fields": {"tool_call_id": tool_call_id, "matched": matched}},
+        )
+        return ToolResult(
+            tool_call_id=tool_call_id,
+            name=tool.name,
+            status="error",
+            output=held(matched, others=others),
+            error_code=HELD_CODE,
+            decision_class=decision_class,
+        )
 
     async def _ask_not_now(
         self,
