@@ -363,6 +363,7 @@ from .phone_permissions import (
     LABELS as PHONE_LABELS,
 )
 from .phone_store import PhoneStore, server_saved_summary, value_summary
+from .phone_verbs import is_pure_pause
 from .plan_review import answer as answer_plan
 from .plan_review import keep_pinned_plan_visible, restore_pinned_plan, restored_plan_mode
 from .policy import (
@@ -10894,7 +10895,7 @@ class Daemon:
         lost = lost_leave(before, job)
         if proposer is not None and msg.proposal_id is not None:
             await settle_schedule(proposer, msg.proposal_id, "saved", job.id)
-        if lost or not (msg.id is not None and msg.paused is True):
+        if lost or not is_pure_pause(msg):
             how = lost or (", to work freely" if msg.permissions == "free" else "")
             await self._note_phone_change(
                 UNATTENDED_RUNS, f"saved the scheduled job {job.id}{how}."
@@ -11696,6 +11697,9 @@ class Daemon:
     async def _handle_save_charter(self, msg: SaveCharter) -> str:
         """Write CHARTER.md as the human (TD-4002). Does not commit."""
         root = Path(msg.workspace_path)
+        outside = await managed_guard.folder_refusal(self.config.managed, root)
+        if outside is not None:
+            return build_error("managed_by_policy", outside)
         if not await asyncio.to_thread(root.is_dir):
             return build_error(
                 "workspace_not_found",
@@ -11705,6 +11709,7 @@ class Daemon:
             await asyncio.to_thread(write_charter_document, root, msg.charter, msg.notes)
         except CharterError as e:
             return build_error("invalid_charter", str(e))
+        await self._note_phone_change(UNATTENDED_RUNS, f"saved the charter for {root.name}.")
         return await self._handle_get_charter(
             GetCharter(workspace_path=str(root)),
         )

@@ -140,3 +140,16 @@ def test_forged_waiting_summary_vs_command_is_rejected_for_every_key_source(
         yes_seal.FIELD: "INVALID_SIGNATURE",
     }
     assert YesSeal(tmp_path).judged("chat", forged) is None
+
+
+def test_asks_seal_does_not_verify_as_run_seal(
+    tmp_path: Path, key: dict[str, IntegrityKey | None]
+) -> None:
+    """W3A-14: domain separation keeps asks.json and run.json signatures distinct."""
+    ours = YesSeal(tmp_path)
+    sealed_asks = ours.seal("chat", ROW, kind="asks")
+    assert ours.judged("chat", sealed_asks, kind="asks") == ROW
+    assert ours.judged("chat", sealed_asks, kind="run") is None
+    sealed_run = ours.seal("chat", ROW, kind="run")
+    assert ours.judged("chat", sealed_run, kind="run") == ROW
+    assert ours.judged("chat", sealed_run, kind="asks") is None

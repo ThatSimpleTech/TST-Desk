@@ -732,3 +732,25 @@ async def test_a_change_to_a_job_that_was_deleted_says_so(tmp_path: Path) -> Non
         assert list_jobs(daemon.data_dir) == []
     finally:
         await _stop(task, ws)
+
+
+@pytest.mark.parametrize("permissions", ["ask", "free"])
+async def test_agent_job_loses_allow_skip_all_on_new_work_even_at_computer(
+    tmp_path: Path, permissions: str
+) -> None:
+    """W3A-10: changing an agent job's instruction clears allow_skip_all & sets asks_again."""
+    from tests.test_add_model import _ask, _stop
+
+    ticked = {"origin": "agent", "allow_skip_all": True, "permissions": permissions}
+    change = {"instruction": "Delete old branches and force push"}
+    daemon, task, ws, sess, proposal_id, _ = await _changing(tmp_path, ticked, change)
+    try:
+        cards = [e for e in sess.event_log.all_events if isinstance(e, ScheduleProposal)]
+        assert cards[-1].asks_again is True
+        shown = {"instruction": cards[-1].instruction, "cadence": cards[-1].cadence}
+        await _ask(ws, _save(sess, proposal_id, **shown), "job_list")
+        [after] = list_jobs(daemon.data_dir)
+        assert after.permissions == "ask"
+        assert after.allow_skip_all is False
+    finally:
+        await _stop(task, ws)

@@ -336,7 +336,7 @@ describe("scheduled store", () => {
 	it("pauses and deletes through the store verbs", () => {
 		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1" })] });
 		expect(pauseJob("j1")).toBe(true);
-		expect(mocks.sent.at(-1)).toMatchObject({ type: "save_job", id: "j1", paused: true });
+		expect(mocks.sent.at(-1)).toEqual({ type: "save_job", id: "j1", paused: true });
 		expect(deleteScheduledJob("j1")).toBe(true);
 		expect(mocks.sent.at(-1)).toEqual({ type: "delete_job", job_id: "j1" });
 	});

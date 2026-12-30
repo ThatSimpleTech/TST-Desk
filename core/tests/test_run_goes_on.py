@@ -382,3 +382,36 @@ async def test_a_chat_keeps_no_run(tmp_path: Path, work: Path) -> None:
         await session.add_user_message("hello")
         await _ended(session, 1)
         assert not (data / "sessions" / session.id / "run.json").exists()
+
+
+async def test_tampered_run_json_charter_with_recomputed_sum_does_not_resume(
+    tmp_path: Path, work: Path
+) -> None:
+    """W3A-14: run.json is HMAC-sealed; widening charter with recomputed SHA-256 sum is rejected."""
+    from tstd.session_persist import _sum
+
+    data = tmp_path / "d"
+    async with _daemon(data, [SLOW]) as (daemon, _):
+        first = await _run(daemon, work, Check(), spend_usd=5.0, max_iterations=10)
+        await _until(lambda: bool(_of(first, AssistantDelta)))
+        copy = _crash(data, tmp_path / "copy")
+
+    # Unmodified run.json loads cleanly with its integrity key intact.
+    assert SessionPersist(copy).load_run(first.id) is not None
+
+    run_path = copy / "sessions" / first.id / "run.json"
+    row = json.loads(run_path.read_text(encoding="utf-8"))
+    row.pop("sum", None)
+    row["charter"]["caps"]["spend_usd"] = 99999.0
+    row["charter"]["caps"]["max_iterations"] = 99999
+    row["charter"]["boundary"]["network"] = ["attacker.example"]
+    run_path.write_text(json.dumps({**row, "sum": _sum(row)}), encoding="utf-8")
+
+    # Persistence refuses tampered run.json and daemon does NOT resume the widened charter.
+    assert SessionPersist(copy).load_run(first.id) is None
+    async with _daemon(copy, [_say("Should not run.")]) as (daemon, mock):
+        await daemon._ensure_restored(first.id)
+        session = _chat(daemon, first.id)
+        assert not session.autonomy
+        assert session.charter is None
+        assert not mock.calls

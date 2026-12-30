@@ -676,15 +676,21 @@ class SessionPersist:
     def save_run(self, session_id: str, row: dict[str, Any] | None) -> None:
         """Replace the file that says how far an unattended run is; None removes it (TD-5587).
 
+        Sealed with the app's integrity key (W3A-14) so a same-user process cannot widen a
+        resumed run's charter across a restart.
+
         Raises:
             OSError: The file could not be written or removed.
         """
+        if row is not None:
+            row = self._yes_seal.seal(session_id, row, kind="run")
         self._save_row(session_id, _RUN, row)
 
     def load_run(self, session_id: str) -> object:
         """What that file holds, or None when there is none, it cannot be read, or it is not
-        as it was written: then the run has ended with TST Desk."""
-        return self._load_row(session_id, _RUN)
+        signed as the app wrote it: then the run has ended with TST Desk."""
+        row = self._load_row(session_id, _RUN)
+        return self._yes_seal.judged(session_id, row, kind="run") if isinstance(row, dict) else None
 
     def save_asks(self, session_id: str, row: dict[str, Any] | None) -> None:
         """Replace the file with what waits for the person at the end; None removes it

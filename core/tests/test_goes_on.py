@@ -197,6 +197,16 @@ def _job(messages: list[ChatMessage]) -> Script:
     return _say("All of it is done.")
 
 
+def _crash_ignore(_directory: str, names: list[str]) -> list[str]:
+    """Skip live SQLite / temp files in a crash snapshot, keeping ``audit.key`` intact."""
+    return [
+        name
+        for name in names
+        if name != "audit.key"
+        and (name.endswith(".tmp") or name.startswith("audit") or ".db" in name)
+    ]
+
+
 class Moments:
     """A copy of both folders before each write into the data folder: the work is where it
     is then, and the write is lost."""
@@ -215,8 +225,7 @@ class Moments:
             return
         with self._one:
             copy = self._into / str(len(self.taken))
-            skip = shutil.ignore_patterns("*.tmp", "audit*", "*.db*")
-            shutil.copytree(self._data, copy / "d", ignore=skip)
+            shutil.copytree(self._data, copy / "d", ignore=_crash_ignore)
             shutil.copytree(self._work, copy / "ws")
             self.taken.append((what, copy))
 
@@ -293,8 +302,7 @@ async def test_killed_at_every_write_the_work_is_done_once(
 
 def _crash(data: Path, copy: Path) -> Path:
     """The data folder as it is on the disk now."""
-    skip = shutil.ignore_patterns("*.tmp", "audit*", "*.db*")
-    shutil.copytree(data, copy, ignore=skip)
+    shutil.copytree(data, copy, ignore=_crash_ignore)
     return copy
 
 

@@ -41,30 +41,32 @@ class YesSeal:
             return self._key
 
     @staticmethod
-    def _message(session_id: str, row: dict[str, Any]) -> str:
-        return f"asks\n{session_id}\n{json.dumps(row, sort_keys=True)}"
+    def _message(session_id: str, row: dict[str, Any], kind: str = "asks") -> str:
+        return f"{kind}\n{session_id}\n{json.dumps(row, sort_keys=True)}"
 
-    def seal(self, session_id: str, row: dict[str, Any]) -> dict[str, Any]:
+    def seal(self, session_id: str, row: dict[str, Any], *, kind: str = "asks") -> dict[str, Any]:
         """*row* with the signature in it, or as it is without a key."""
         key = self._the_key()
         if key is None:
             return row
-        return {**row, FIELD: sign(key, self._message(session_id, row))}
+        return {**row, FIELD: sign(key, self._message(session_id, row, kind))}
 
-    def judged(self, session_id: str, row: dict[str, Any]) -> dict[str, Any] | None:
+    def judged(
+        self, session_id: str, row: dict[str, Any], *, kind: str = "asks"
+    ) -> dict[str, Any] | None:
         """*row* as far as it may be believed.
 
         None whenever the signature cannot be verified (missing, invalid, or key unavailable): an
-        unverified list could show one thing and mean another (W3A-12).
+        unverified file could show one thing and mean another (W3A-12, W3A-14).
         """
         row = dict(row)
         mac = row.pop(FIELD, None)
         key = self._the_key()
-        if key is not None and mac_matches(key, self._message(session_id, row), mac):
+        if key is not None and mac_matches(key, self._message(session_id, row, kind), mac):
             return row
         log.warning(
-            "what waits for the end isn't signed by the app, so nothing in it counts",
-            extra={"extra_fields": {"session_id": session_id}},
+            "saved session state isn't signed by the app, so nothing in it counts",
+            extra={"extra_fields": {"session_id": session_id, "kind": kind}},
         )
         return None
 
