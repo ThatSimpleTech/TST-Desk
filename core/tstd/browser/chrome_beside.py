@@ -197,7 +197,7 @@ def _hidden_name(name: str, leads_to: str) -> str:
         plain = path if path.isprintable() else quote(path)
         if len(plain) > NAME_CAP:
             half = NAME_CAP // 2
-            plain = f"{keep_start(plain, half)}{keep_end(plain, half)}"
+            plain = f"{keep_start(plain, half + 1)}{keep_end(plain, half)}"
         shown.append(json.dumps(plain, ensure_ascii=False))
     return shown[0] + (f" (which is {shown[1]})" if leads_to else "")
 
@@ -205,6 +205,6 @@ def _hidden_name(name: str, leads_to: str) -> str:
 def _cut(text: object) -> str:
     """What a page wrote, as much of it as a note holds."""
     whole = str(text)
-    return (
-        whole if len(whole) <= TEXT_CAP else f"{keep_start(whole, TEXT_CAP)} ({len(whole)} letters)"
-    )
+    if len(whole) <= TEXT_CAP:
+        return whole
+    return f"{keep_start(whole, TEXT_CAP + 1)} ({len(whole)} letters)"
