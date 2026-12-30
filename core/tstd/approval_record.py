@@ -18,6 +18,7 @@ client that says ``bridge`` is not thereby a paired computer.
 - ``phone``: a paired phone, named by its device record;
 - ``paired_computer``: another computer's hub, named by its device record;
 - ``remote_token``: the legacy remote token, which is no device;
+- ``telegram``: a button under an alert in the person's Telegram chat (TD-5599);
 - ``tst_desk``: no person: the approval timed out, a Stop came with no
   connection to name, or the worker asking was stopped by ``delegate_stop``
   or its turn's end (TD-5423).
@@ -37,7 +38,14 @@ if TYPE_CHECKING:
     from .remote_devices import DeviceKind
 
 ApproverKind = Literal[
-    "window", "os_notification", "cli", "phone", "paired_computer", "remote_token", "tst_desk"
+    "window",
+    "os_notification",
+    "cli",
+    "phone",
+    "paired_computer",
+    "remote_token",
+    "tst_desk",
+    "telegram",
 ]
 APPROVER_KINDS: tuple[ApproverKind, ...] = (
     "window",
@@ -47,6 +55,7 @@ APPROVER_KINDS: tuple[ApproverKind, ...] = (
     "paired_computer",
     "remote_token",
     "tst_desk",
+    "telegram",
 )
 
 #: approved / denied: Approve or Deny. always_allowed: Always allow saved a

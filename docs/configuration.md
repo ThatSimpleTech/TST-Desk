@@ -2850,7 +2850,8 @@ it or the background worker asking was stopped at it, `timed_out` after `approva
 (`window`, `os_notification` for the OS notification's Approve or Deny, `cli`
 for `tst run`, `tst attach` or any other client on this computer, `phone`,
 `paired_computer` (each as its paired-device record says, never as the client
-claims), `remote_token` for the legacy remote token, `tst_desk` when no person
+claims), `remote_token` for the legacy remote token, `telegram` for a button
+under an alert in your Telegram chat (TD-5599), `tst_desk` when no person
 decided, as on a timeout or a worker stopped by `delegate_stop` or its turn's
 end; the window's Stop on a worker is that window), the device's name (a phone's or another
 computer's as it was paired; its id if the pairing is gone), a deny reason, and

@@ -311,6 +311,36 @@ CREATE TABLE approvals (
 CREATE INDEX idx_approvals_tool_call ON approvals(tool_call);
 """
 
+# SQLite cannot change a CHECK, so the table is made anew and each row goes over as it is:
+# its id and its place in the chain are what the row's hash covers.
+_SCHEMA_V13 = """
+CREATE TABLE approvals_v13 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id),
+    tool_call_id TEXT NOT NULL,
+    tool_call INTEGER REFERENCES tool_calls(id),
+    outcome TEXT NOT NULL CHECK(outcome IN
+        ('approved', 'denied', 'always_allowed', 'skip_all', 'stopped', 'timed_out')),
+    approver_kind TEXT NOT NULL CHECK(approver_kind IN
+        ('window', 'os_notification', 'cli', 'phone', 'paired_computer', 'remote_token',
+         'tst_desk', 'telegram')),
+    approver TEXT,
+    reason TEXT,
+    ts REAL NOT NULL,
+    prev_hash TEXT,
+    row_hash TEXT,
+    mac TEXT,
+    key_id TEXT
+);
+INSERT INTO approvals_v13
+    SELECT id, session_id, tool_call_id, tool_call, outcome, approver_kind, approver, reason, ts,
+           prev_hash, row_hash, mac, key_id
+    FROM approvals ORDER BY id;
+DROP TABLE approvals;
+ALTER TABLE approvals_v13 RENAME TO approvals;
+CREATE INDEX idx_approvals_tool_call ON approvals(tool_call);
+"""
+
 # Ordered migration steps; index + 1 is the schema version that step
 # produces. Every release that changes the schema appends one entry.
 MIGRATIONS: tuple[str, ...] = (
@@ -337,6 +367,8 @@ MIGRATIONS: tuple[str, ...] = (
     # v12 adds turn_key to turns and model_calls (TD-5525): a call is written
     # when it finishes, before its turn has a row to name.
     SCHEMA_V12,
+    # v13 lets approvals name Telegram as where an answer was given (TD-5599).
+    _SCHEMA_V13,
 )
 
 

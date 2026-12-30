@@ -31,6 +31,7 @@ export const APPROVER_KIND_LABEL: Record<string, string> = {
 	paired_computer: "Paired computer",
 	remote_token: "Remote token",
 	tst_desk: "TST Desk",
+	telegram: "Telegram",
 };
 
 /** Each recorded approval outcome, as the view names it. */

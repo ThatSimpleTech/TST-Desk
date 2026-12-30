@@ -73,13 +73,13 @@ was not checked when this run's log is in memory. It detects an edit, insertion,
 renumbering of any row but the newest; it cannot see the newest rows removed, and anyone with
 the database and the key can rewrite it.
 
-**Approvals (TD-5421, schema v10).** Every pending approval (a tool call's card, an external
+**Approvals (TD-5421, schema v10 and v13).** Every pending approval (a tool call's card, an external
 import, a Grok permission request) is decided in one place,
 `Session._await_approval_resolution`, and each decision is one row of the chained, insert-only
 `approvals` table: `session_id` (references `sessions`), `tool_call_id`, `tool_call` (the
 `tool_calls` row it decided, or NULL), `outcome` (`approved`,
 `denied`, `always_allowed`, `skip_all`, `stopped`, `timed_out`), `approver_kind` (`window`,
-`os_notification`, `cli`, `phone`, `paired_computer`, `remote_token`, `tst_desk`), `approver`
+`os_notification`, `cli`, `phone`, `paired_computer`, `remote_token`, `tst_desk`, `telegram`), `approver`
 (the device's display name, or its public id when its record is gone; NULL when the kind says it
 all), `reason` (a deny reason, scrubbed), `ts`, and the chain columns. Whoever resolves the
 approval says who (`core/tstd/approval_record.py`): a connection that authenticated with a
@@ -88,7 +88,7 @@ registry held at the handshake, `WSServer.device_kind_of`), never a hello featur
 no one a paired computer); without a device, a remote connection is the legacy `remote_token`,
 the window is told by its `local_card` feature and any other loopback client is `cli`; and the
 window adds `via: "os_notification"` to an Approve or Deny from the OS notification's buttons,
-believed only from the window. A timeout is `tst_desk`. A background worker stopped at its
+believed only from the window. A button under an alert in Telegram is `telegram` (TD-5599). A timeout is `tst_desk`. A background worker stopped at its
 card (TD-5423) records it `stopped`: by `tst_desk` for `delegate_stop` or its turn's end, by the
 connection for the window's Stop on that worker; a session cancel records none, as before. No token, key, pairing secret or address
 is ever stored. The audit writer holds the decision of a tool call still waiting on its result
