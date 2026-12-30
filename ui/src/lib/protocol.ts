@@ -1004,7 +1004,7 @@ export interface SaveCharter extends ClientMessage {
 /** Sign the charter and start an autonomous run (TD-4003). Human path.
  *
  *  Optional `charter` is the same loose mapping `save_charter` takes: write, then commit,
- *  then refuse unless the charter gate and the sandbox are both live. Does not open an
+ *  then refuse unless the charter gate and the container are both live. Does not open an
  *  interactive session. */
 export interface StartAutonomy extends ClientMessage {
   type: "start_autonomy";
@@ -3025,9 +3025,10 @@ export interface ApprovalWorker {
 
 /** What a shell command on an approval card would run in (TD-5294).
  *
- *  `level` `none` with `outside` true: the sandbox is off for this workspace or the command
- *  is excluded, so it runs on the computer. `level` `none` without it: the sandbox applies
- *  but cannot run here, so the command is refused. `line` is the card's own sentence. */
+ *  `level` `none` with `outside` true: the closed-off space is off for this workspace or
+ *  the command is excluded, so it runs on the computer. `level` `none` without it: the
+ *  closed-off space applies but cannot run here, so the command is refused. `line` is the
+ *  card's own sentence. */
 export interface ApprovalSandbox {
   level: "full" | "partial" | "none";
   backend: string;
@@ -4578,7 +4579,7 @@ export interface CharterDocument extends DaemonEvent {
 
 /** Reply to `start_autonomy` (TD-4003). Connection-scoped.
  *
- *  `ready` is true only when the charter is signed and the sandbox is live. When ready,
+ *  `ready` is true only when the charter is signed and the container is live. When ready,
  *  `session_id` is the daemon-owned unattended run (TD-4101). Interactive sessions are not
  *  this event. Seq stays connection-scoped (fixed at 1); `session_id` is the run to attach. */
 export interface AutonomyStart extends DaemonEvent {

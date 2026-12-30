@@ -1724,7 +1724,7 @@ class SaveCharter(ClientMessage):
     notes: str = ""
 
 
-#: @guide Sign the charter (commit), refuse unless the sandbox is live, then launch the
+#: @guide Sign the charter (commit), refuse unless the container is live, then launch the
 #: unattended run. Human path. Does not open an interactive chat session (TD-4003,
 #: TD-4101). From a paired phone this is the phone permission `unattended_runs`
 #: (TD-5298).
@@ -1733,7 +1733,7 @@ class StartAutonomy(ClientMessage):
 
     Optional ``charter`` is the same loose mapping ``save_charter``
     takes: write, then commit, then refuse unless the charter gate and
-    the sandbox are both live. Does not open an interactive session.
+    the container are both live. Does not open an interactive session.
     """
 
     type: Literal["start_autonomy"] = "start_autonomy"
@@ -4563,9 +4563,9 @@ class ApprovalWorker(BaseModel):
 class ApprovalSandbox(BaseModel):
     """What a shell command on an approval card would run in (TD-5294).
 
-    ``level`` ``none`` with ``outside`` true: the sandbox is off for this
+    ``level`` ``none`` with ``outside`` true: the closed-off space is off for this
     workspace or the command is excluded, so it runs on the computer.
-    ``level`` ``none`` without it: the sandbox applies but cannot run here,
+    ``level`` ``none`` without it: the closed-off space applies but cannot run here,
     so the command is refused. ``line`` is the card's own sentence.
     """
 
@@ -6692,7 +6692,7 @@ class CharterDocument(DaemonEvent):
 class AutonomyStart(DaemonEvent):
     """Reply to ``start_autonomy`` (TD-4003). Connection-scoped.
 
-    ``ready`` is true only when the charter is signed and the sandbox
+    ``ready`` is true only when the charter is signed and the container
     is live. When ready, ``session_id`` is the daemon-owned unattended
     run (TD-4101). Interactive sessions are not this event. Seq stays
     connection-scoped (fixed at 1); ``session_id`` is the run to attach.
@@ -8229,8 +8229,8 @@ class DiagnosticCheck(BaseModel):
 
 #: @always checks
 #: @guide Doctor results: one row per check, with a fix when it failed. The `skills` row
-#: names each skill's ignored frontmatter keys (TD-5107). The `sandbox` row is the shell
-#: sandbox's backend and level, probed afresh: `ok` full, `warn` partial with its gaps,
+#: names each skill's ignored frontmatter keys (TD-5107). The `closed_space` row is the
+#: closed-off space's backend and level, probed afresh: `ok` full, `warn` partial with its gaps,
 #: `skip` when it cannot run here (TD-5294). The `audit` row is the audit log's chain
 #: check (TD-5420): `ok` intact with the key in the OS keychain, `warn` when the key is
 #: the data folder's `audit.key` ("integrity key not in the OS keychain") or writes are
