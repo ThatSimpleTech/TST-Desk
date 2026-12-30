@@ -258,8 +258,9 @@ async def alone_cut_in_round_two(j: Job) -> None:
         say("Goal: met"),
     )
     window = await _signed(j, "Write a.txt and verify it", "a.txt is verified")
-    await window.sees("Checking round two ")
-    await _killed(j, window, "Checking round two ")
+    await window.wait("todo_loop", kind="review_started", round=2)
+    await j.model.waits("never")
+    await _killed(j, window)
     card = await _summary(j, window)
     equal((card["reason"], card["changed"]), (MET, ["a.txt"]), "its end")
     equal(_lines(window), 1, "resumed once")
