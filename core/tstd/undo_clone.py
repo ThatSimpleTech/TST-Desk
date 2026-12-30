@@ -103,18 +103,26 @@ def same_state(a: os.stat_result, b: os.stat_result) -> bool:
     return (a.st_size, a.st_mtime_ns) == (b.st_size, b.st_mtime_ns)
 
 
+def _new_owner_only(path: str | os.PathLike[str], flags: int) -> int:
+    """Create a brand-new owner-only file, never following an existing link."""
+    return owner_only(path, flags | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0))
+
+
 def full_copy(
     source: bytes, target: Path, st: os.stat_result, stopped: Callable[[], bool]
 ) -> bytes | None:
     """Copy *source* byte for byte and return the hash; None when it isn't *st* any more.
 
-    Nothing is left of a copy that failed or was stopped.
+    Nothing is left of a copy that failed or was stopped. Never follows an existing link at
+    *target*.
     """
     hashed = hashlib.blake2b(digest_size=20)
     fd = open_file(source)
+    created = False
     try:
         push_out(fd)
-        with open(target, "wb", buffering=0, opener=owner_only) as out:
+        with open(target, "wb", buffering=0, opener=_new_owner_only) as out:
+            created = True
             while chunk := os.read(fd, _CHUNK):
                 if stopped():
                     break
@@ -124,17 +132,25 @@ def full_copy(
                     view = view[out.write(view) :]
             else:
                 if same_state(os.fstat(fd), st):
-                    os.chmod(target, 0o600)
-                    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+                    if hasattr(os, "fchmod"):
+                        os.fchmod(out.fileno(), 0o600)
+                    else:
+                        os.chmod(target, 0o600)
+                    if os.utime in os.supports_fd:
+                        os.utime(out.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
+                    else:
+                        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
                     return hashed.digest()
     except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(target)
+        if created:
+            with contextlib.suppress(OSError):
+                os.unlink(target)
         raise
     finally:
         os.close(fd)
-    with contextlib.suppress(OSError):
-        os.unlink(target)
+    if created:
+        with contextlib.suppress(OSError):
+            os.unlink(target)
     return None
 
 

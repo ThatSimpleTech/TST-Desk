@@ -251,3 +251,43 @@ async def test_older_files_for_a_review_are_not_written_through_a_swapped_folder
         assert (outside / before_files.FOLDER / "keep.txt").read_text(encoding="utf-8") == "keep\n"
     finally:
         close_all(data)
+
+
+async def test_a_big_older_file_is_not_written_through_a_leaf_link(
+    repo: Path, outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between ``clone`` and ``full_copy``, a leaf link at the target must not be followed."""
+    from tests.undo_chat import attach_undo
+    from tstd import before_files, undo_big
+    from tstd.session import Session
+    from tstd.undo_store import close_all
+    from tstd.work_points import JobPoints
+
+    data = tmp_path / "data"
+    monkeypatch.setattr(undo_big, "BIG_BYTES", 1000)
+    monkeypatch.setattr(undo_big, "room_for", lambda *_a: True)
+    (repo / "src" / "a.txt").write_text("one-" * 1500, encoding="utf-8")
+    session = Session(str(repo))
+    attach_undo(session, data)
+    points = JobPoints(session)
+    try:
+        point = await points.take()
+        assert point is not None
+        (repo / "src" / "a.txt").unlink()
+        (repo / "src" / "a.txt").write_text("two-" * 1500, encoding="utf-8")
+        folder = before_files._made_anew(session.scratch_path)
+        assert folder is not None
+        before = seen(outside)
+        called: list[Path] = []
+
+        def planted(_source: bytes, target: bytes) -> bool:
+            called.append(Path(os.fsdecode(target)))
+            Path(os.fsdecode(target)).symlink_to(outside / "a.txt")
+            return False
+
+        monkeypatch.setattr(undo_big, "clone", planted)
+        assert not await points.lay_out(point, ["src/a.txt"], folder)
+        assert called
+        assert seen(outside) == before
+    finally:
+        close_all(data)
