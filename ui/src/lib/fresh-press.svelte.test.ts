@@ -121,61 +121,67 @@ describe("Send and Stop, in one place", () => {
 		await vi.waitFor(() => expect(files).toBe(1));
 	});
 
-	it("a press for Send just after the turn ended counts when the time is over, once", () => {
+	it("a press just after the turn ended sends nothing, and what is half written stays", () => {
 		open(true);
+		type("And then I want");
 		turn(false);
 		pass(100);
-		paste({ text: "And then" });
-		pass(50);
 		tap(button("Send message"));
-		pass(100);
-		tap(button("Send message"));
-		expect(sent).toEqual([]);
-		pass(249);
-		expect(sent).toEqual([]);
-		pass(1);
-		expect(sent).toEqual(["And then"]);
 		pass(5000);
-		expect(sent).toEqual(["And then"]);
+		expect(sent).toEqual([]);
+		expect(box().value).toBe("And then I want");
+		tap(button("Send message"));
+		expect(sent).toEqual(["And then I want"]);
 	});
 
-	it("the file that is pasted with it goes along", async () => {
+	it("that lasts for half a second", () => {
+		open(true);
+		type("And then");
+		turn(false);
+		pass(499);
+		tap(button("Send message"));
+		expect(sent).toEqual([]);
+		pass(501);
+		tap(button("Send message"));
+		expect(sent).toEqual(["And then"]);
+		pass(10);
+		turn(true);
+		pass(10);
+		type("One more");
+		turn(false);
+		pass(500);
+		tap(button("Send message"));
+		expect(sent).toEqual(["And then", "One more"]);
+	});
+
+	it("what is typed, pasted or attached meanwhile neither ends that nor begins it anew", async () => {
 		open(true);
 		turn(false);
-		pass(100);
+		pass(300);
+		paste({ text: "And then" });
 		paste({ file: new File(["one"], "notes.txt", { type: "text/plain" }) });
-		pass(50);
-		tap(button("Send message"));
 		await vi.waitFor(() => {
 			flushSync();
 			expect(document.body.textContent).toContain("notes.txt");
 		});
-		expect(files).toBe(0);
-		pass(350);
-		await vi.waitFor(() => expect(files).toBe(1));
+		tap(button("Send message"));
+		pass(150);
+		expect([sent, files]).toEqual([[], 0]);
+		type("And then this");
+		pass(400);
+		tap(button("Send message"));
+		await vi.waitFor(() => expect(sent).toEqual(["And then this"]));
+		expect(files).toBe(1);
 	});
 
-	it("it does nothing when a turn runs by then, or the message is another one", () => {
+	it("Enter in the box sends at once, also just after the turn ended", () => {
 		open(true);
 		type("And then");
 		turn(false);
-		pass(150);
-		tap(button("Send message"));
-		pass(100);
-		turn(true);
-		pass(5000);
-		expect(sent).toEqual([]);
-		expect(stopped).not.toHaveBeenCalled();
-		expect(box().value).toBe("And then");
-
-		turn(false);
 		pass(10);
-		tap(button("Send message"));
-		type("And then I w");
-		pass(5000);
-		expect(sent).toEqual([]);
-		tap(button("Send message"));
-		expect(sent).toEqual(["And then I w"]);
+		box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+		flushSync();
+		expect(sent).toEqual(["And then"]);
 	});
 
 	it("a finger that came down on Stop doesn't send what is half written", () => {
@@ -217,28 +223,14 @@ describe("Send and Stop, in one place", () => {
 		expect(stopped).toHaveBeenCalledOnce();
 	});
 
-	it("nor does one after a press for Send that had to wait", () => {
-		open(true);
-		type("Go on");
-		turn(false);
-		pass(10);
-		tap(button("Send message"));
-		pass(490);
-		expect(sent).toEqual(["Go on"]);
-		turn(true);
-		pass(100);
-		tap(button("Stop this turn"));
-		pass(5000);
-		expect(stopped).not.toHaveBeenCalled();
-	});
-
-	it("a press for Stop just after the turn began counts when the time is over", () => {
+	it("a press just after a turn began doesn't stop it, and a later one does", () => {
 		open(false);
 		turn(true);
 		pass(150);
 		tap(button("Stop this turn"));
+		pass(5000);
 		expect(stopped).not.toHaveBeenCalled();
-		pass(350);
+		tap(button("Stop this turn"));
 		expect(stopped).toHaveBeenCalledOnce();
 	});
 });

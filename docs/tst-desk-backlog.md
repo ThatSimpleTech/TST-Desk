@@ -19316,8 +19316,9 @@ of chats that could not be tapped behind a card, and a Quit that asked nothing b
       something else now. One that the change left as it was takes it. The same for what Restore files offers once it
       has looked, for the buttons of a queued message, and for the second press of a double press on a card that came
       up under it
-- [x] A press on Send or Stop within half a second of the turn's end or beginning waits until that time is over, and
-      counts then if it still means the same. Typing, pasting and attaching hold nothing back
+- [x] A press on Send or Stop that begins within half a second of the turn's end or beginning does nothing: it may have
+      been meant for the other one. A half-written text stays in the box. Typing, pasting and attaching hold nothing
+      back, and Enter in the box sends at once
 - [x] The strip and the update's banner name the call whose card is shown. With several: "2 things need your OK"
 - [x] The list of chats has a narrow window to itself, in the three looks, at 390 px and from 600 px of height. A
       request for a yes leaves one line there, whose Review leads to it
