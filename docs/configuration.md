@@ -1154,7 +1154,8 @@ message; `/compact` and "Summarize from here" do the same on request
   three lines each one said (TD-5597).
 - **What holds for the whole chat.** What you say once and mean for good,
   such as "never touch the css folder", the agent files with `task_list` as
-  a rule. The app takes only words that you wrote. Each request ends with
+  a rule. The app takes only words that you wrote, with the whole sentence
+  they stand in; "touch the css folder" alone is refused. Each request ends with
   these rules, whole, so no summary can lose or reword them (TD-5597). They
   block nothing by themselves. The Plan pane shows them under "You asked
   for", with Edit and Remove. The agent takes one back when you say so in the
@@ -5191,7 +5192,9 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
   `FOO=1 npm test*` if you want that form allowed.
 - `never` and `ask` rules see through more: wrappers, `env`, assignments, `sudo`, `doas`,
   `xargs`, `exec`, `command`, leading redirects, shell keywords such as `then`, and quoting, so
-  `rm *` also refuses `sudo rm -rf x`, `then rm -rf x` and `"rm" -rf x`. They also see the
+  `rm *` also refuses `sudo rm -rf x`, `then rm -rf x` and `"rm" -rf x`. Behind `xargs` and
+  `parallel` the names count as there: `ls | xargs rm` is `rm {}`, where `{}` stands for names
+  that aren't known, so a rule like `rm *.log` doesn't see which they are. They also see the
   program without its folder (TD-5156): `curl *` refuses `/usr/bin/curl x`, and on Windows
   `C:\Tools\curl.exe x` (an `.exe`, `.com`, `.bat` or `.cmd` extension comes off too). `auto`
   rules still match the path as written. They read bash's brace expansion (`{curl,x}` and
@@ -5291,8 +5294,17 @@ lets the agent go on.
 
 - A yes is for that call only: the same tool with the same arguments, once, and until the end
   of the turn that reads the answer. Any other call asks again.
+- A yes for a click, a key or typing is for the site, or on the desktop the window, that was
+  open when the agent asked; the list names it. On another one it asks again. In the same way
+  a yes is for the chat's folder, and for a tool of an MCP server for that server.
+- A yes for a write is for the file as it was then. When the file has changed since, nothing
+  is written: the agent is told, and asks again with the change to the file as it is now. The
+  same goes for a card while it is open. A command shows no such picture of a file.
 - After a No the agent is told to leave the step, and the same call is refused for the rest of
-  that turn without being asked about again.
+  that turn without being asked about again, also when nothing else would ask: when the chat
+  works freely by then, or the switch for all chats is on.
+- When you edit a message, what waited from the old one is off the list. It is back when you go
+  back to that version.
 - A question the agent asks meanwhile gets its own likeliest answer first; yours, on the list,
   corrects it. A plan is reviewed on the list, and plan mode stays on until then.
 - What you do not answer goes on waiting, over a restart too (`sessions/<id>/asks.json` in the
