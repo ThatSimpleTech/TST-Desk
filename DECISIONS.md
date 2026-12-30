@@ -25753,6 +25753,109 @@ Left as it was:
 - With no time left, `in_time` still begins the work and gives what is there at once: a frame that already came in, a
   program that has ended. `wait_for` gave it up without a look.
 
+## 2026-12-29 — TD-5608: "never" and "ask" rules read a script that stands in the line (Class B)
+
+- Only these two kinds of the person's rules read it. "Always allow" rules, the list of dangerous commands, the
+  read-only list and the sandbox's `exclude` read a line as they did. Other option: every reader. Then lines that no
+  rule means would begin to ask.
+- `ssh host curl x` is read like `ssh host 'curl x'`: the other computer's shell gets the same words. A rule for
+  `git push*` so holds for `ssh host git push` too, which TD-5605 had left out.
+- A command that a program runs without a shell stays unread: `docker exec web curl x`, `uv run curl x`. Other option:
+  read them as well. It wasn't decided, and a rule `python *` would begin to hold for every `uv run python`.
+- What can't be told from the line's own words counts as nothing: a variable, a function's output, `sed` or
+  `base64 -d` in between, `node -e`, `perl -e`. A question whenever one of these stands before a shell would be a rule
+  that nobody wrote.
+- In Python only calls that start a program are read (`os.system`, `subprocess`, `os.exec…`, `asyncio`), with names
+  that were given a text or a list before. A part nobody can read is `?`, so `curl *` holds for `f"curl {url}"`.
+- Text that goes to a file counts as kept, not run, also when a later command starts that file (`tee run.sh; bash
+  run.sh`): the file is what brings it in.
+- To hold the engine's time: at most 16 scripts among one command's words, Python up to 200,000 letters. Beyond that
+  a line is read as it was before.
+
+## 2026-12-29 — TD-5586: other work for a job that works freely, from a phone (Class B)
+
+- Whoever may not send "Work freely" for a chat can't give a job that works freely other work: with a new text or
+  folder the job goes back to "Ask me". That is a phone without "Skip approvals". The computer, a phone with that
+  permission and a device with full trust leave the choice as it is. Another computer can't change jobs at all.
+- Text and folder only. A job has no goal beside its text. A new time, model, limit or channel leaves the choice, and
+  so do a start by hand and a save that changes nothing. Other option: every change. Then a pause from a phone would
+  end the choice too.
+- Also in a save that pauses the job: that needs no permission, and the job would run with the new text once somebody
+  resumes it.
+- A job that the agent proposed stops following the switch for all chats as well, as "Ask me" has it for such a job.
+- The computer is told: "saved the scheduled job …, which no longer works freely."
+
+## 2026-12-29 — TD-5585: a slow look takes commands out of the undo for one turn (Class B)
+
+- "A turn" is one of a person's messages in any chat of the folder: the store belongs to the folder. When a message
+  comes, the look for it is the next try. So a very large folder costs two slow looks, beside the model's first
+  answer, and then none until the engine starts anew.
+- A quick turn in between ends the row. Two chats in one folder count as they come; a turn never counts twice.
+- What commands did in the slow turn is found by the next look and stands under "Not certain who changed these".
+- The one line in the chat has to hold for both cases, so it says both: until the next message, and what follows if
+  that is too slow as well. It isn't said again, not even when the second turn makes it last.
+
+## 2026-12-29 — TD-5585: the agent is told which files the person put back (Class B)
+
+- A note at the end of the person's next message, as the line with the time it was sent. It is for the agent alone:
+  the chat doesn't show it, and neither the search, nor the summary, nor the rules take it for the person's words.
+- Up to 20 files by name, those that were put back and those that were deleted, then "and N more". A repository whose
+  branch went back is named too: the agent's commits are gone then.
+- What counts is what came of it. A restore that was undone before the message says nothing; undone after the agent
+  was told, it is news again.
+- Not with "Try again", which is no new message, nor after a Grok command such as `/compact`, which would read the
+  note as its argument. The message after it has the note. The same when a hook kept the message from the agent.
+
+## 2026-12-29 — TD-5597: the agent takes a rule back only with the person's newer words (Class B)
+
+- A rule that `task_list` lifts comes with `said`, a piece of what the person wrote to take it back. It is looked for
+  as the words of a new rule are: whole words, whatever case and quotes, in their messages, their answers and what they
+  said to a plan. Whether the piece really takes the rule back is not judged, as with a rule that is filed.
+- "Newer than the rule" is newer than the message that the rule was taken from. Words that stand in the same message
+  don't count. When they said the rule once more after the words, the rule is as new as that. One they worded in the
+  Plan pane is as new as their edit there.
+- Without `said`, or when it stands nowhere, the call still saves its list. Only the rule stays, and the answer says
+  what is missing. Other option: refuse the call. The list in it would be lost with it.
+- An option picked in a question counts as typed words, for a new rule as well. In a question that was held for the
+  end it did so already.
+
+## 2026-12-29 — TD-5608: the program that a container starts without a shell (Class B)
+
+- The lead's answer to what the entry above left out: `docker exec` and `run`, `docker compose exec` and `run` (also as
+  `docker-compose`), `podman exec` and `run` and `kubectl exec` are read with or without a shell. `uv run`, `nerdctl`
+  and `oc` stay as they are: there a shell's `-c` is read and nothing else. So does podman's `--entrypoint` as a list.
+- `docker container exec` and `docker container run` are the same two commands under their longer names, so they count.
+- The engine knows the options that take no value and takes every other long one to have one. Docker has 14 of the
+  first kind for `run` and 85 of the second, and a new one is more often of the second. An option it mistakes shifts
+  the reading by one word: a rule then misses that line, or sees the image's name.
+- `docker run --entrypoint curl image x` is `curl x`. Without a program in the line nothing is said: what an image
+  starts by itself isn't in it. Words that begin with `-` are for that program and name none.
+
+## 2026-12-29 — TD-5586: the tick of a job the agent proposed, from a phone (Class B)
+
+- The lead's decision, by the principle of the job that works freely: what a phone may not switch on, it can't reach by
+  a detour. `allow_skip_all: true` in a `save_job` needs "Skip approvals", as `permissions: free` does, also in a save
+  that pauses the job. Taking the tick off needs no more than it did.
+- It is read off the message, so a `true` that would change nothing is refused too, and so is one for a job of the
+  person's own, where it means nothing. The app's own window sends neither.
+- A proposal saved from such a phone is stored without the tick. A new job has it by default, so that Save would have
+  given it without a word. Other option: refuse the save. Then a phone with "Unattended runs" could no longer answer
+  the agent's proposal at all.
+- The other ways of a phone: "Run now" carries no changes. There is no copy or import of jobs. A template and a draft
+  from a chat hold neither field. Undo of a delete brings the job back as it was. A new job of the phone's own is the
+  person's: it has no tick and follows the switch for all chats as their chats do.
+- A new text or folder from such a phone takes the tick off, as it ends "Work freely": whoever set it did so for the
+  text and folder the job had then. The form says so before the save, also while the switch for all chats is off, and
+  the computer is told.
+
+## 2026-12-29 — TD-5607: a job's mail says nothing of the done-check (Class B)
+
+- "The done-check sent this text back (…):" and "Written after that:" are gone from the mail, from the job's row and from
+  what it sends to Slack, as "The done-check still fails: …" went before. A message holds the reply and the card; the
+  reason stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat
+  shows it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then
+  stand alone, without the report it belongs to.
+
 ## 2026-12-29 — TD-5587: the queue, unattended runs and scheduled runs go on (Class B)
 
 - What waited behind a cut turn follows it by itself, as it would have without the restart. This replaces TD-5155's
@@ -25793,6 +25896,8 @@ Left as it was:
   Another time or a pause leaves that alone. Who proposed the job in the first place stays as it was.
 - An older window shows no card for a proposed pause: the text of the job is empty there. It would have shown a card
   for a new job.
+- Other work that a phone without "Skip approvals" saves from the agent's card takes a leave off as an edit in the
+  Scheduled pane does (TD-5586): "Work freely", and an agent's job no longer follows the switch for all chats.
 
 ## 2026-12-29 — TD-5603: agents go on when the window is gone, the engine (Class B)
 

@@ -758,7 +758,7 @@ from .scheduler.cut import (
     take_cut_runs,
     works_in,
 )
-from .scheduler.edit import apply_job_edit
+from .scheduler.edit import apply_job_edit, back_to_asking, lost_leave
 from .scheduler.history import JobRun, list_runs
 from .scheduler.models import (
     DeliverTo,
@@ -4976,6 +4976,11 @@ class Daemon:
                     "waiting chat survey failed", extra={"extra_fields": {"session_id": sid}}
                 )
             self._start_step(f"checked {done}/{len(order)} chats")
+        # The scheduler opens the chats of its runs at the same time. The start is over once
+        # those are back, too: until then nothing seems to be at work (TD-5587).
+        for opened in list(self._restore_locks.values()):
+            async with opened:
+                pass
         return caught
 
     async def _waited_for_a_command(self, session_id: str) -> bool:
@@ -10720,19 +10725,28 @@ class Daemon:
                     in_reply_to=msg.type,
                 )
         parked = proposer.schedule_proposals[msg.proposal_id or ""] if proposer else None
+        change = parked.change if parked is not None else None
+        may_free = self._sender_may_free()
+        before: Job | None = None
+        edited = msg.id if change is None else change.job.id
+        if edited is not None and not may_free:
+            before = await asyncio.to_thread(get_job, self.data_dir, edited)
         try:
-            if parked is not None and parked.change is not None:
-                job = await asyncio.to_thread(self._save_job_change, parked.change, msg)
+            if change is not None:
+                job = await asyncio.to_thread(self._save_job_change, change, msg, may_free=may_free)
             else:
-                job = await asyncio.to_thread(self._save_job_record, msg, proposer)
+                job = await asyncio.to_thread(
+                    self._save_job_record, msg, proposer, may_free=may_free
+                )
         except JobValidationError as exc:
             return build_error("job_invalid", str(exc), fields=exc.fields)
+        lost = lost_leave(before, job)
         if proposer is not None and msg.proposal_id is not None:
             await settle_schedule(proposer, msg.proposal_id, "saved", job.id)
-        if not (msg.id is not None and msg.paused is True):
-            free = ", to work freely" if msg.permissions == "free" else ""
+        if lost or not (msg.id is not None and msg.paused is True):
+            how = lost or (", to work freely" if msg.permissions == "free" else "")
             await self._note_phone_change(
-                UNATTENDED_RUNS, f"saved the scheduled job {job.id}{free}."
+                UNATTENDED_RUNS, f"saved the scheduled job {job.id}{how}."
             )
         return await self._job_list_event(saved=job.id)
 
@@ -11282,12 +11296,27 @@ class Daemon:
             saved=saved,
         ).model_dump_json()
 
-    def _save_job_record(self, msg: SaveJob, proposer: Session | None = None) -> Job:
+    def _sender_may_free(self) -> bool:
+        """Whether the message being answered comes from where work may be let go unasked.
+
+        This computer may. A phone needs "Skip approvals", as for one chat (TD-5586).
+        """
+        connection = _ANSWERING.get()
+        asked = SetPermissions(session_id="", permissions="free")
+        return connection is None or self.hub.may_send(asked, connection)
+
+    def _save_job_record(
+        self, msg: SaveJob, proposer: Session | None = None, *, may_free: bool = True
+    ) -> Job:
         """Persist a draft or an update. Does not run the job.
 
         *proposer* is the session whose open proposal this save answers
         (TD-5263). The job is then for that session's own project whatever
         the message says, and is marked as agent-proposed.
+
+        Without *may_free* (TD-5586) an edit that gives a job other work ends its "Work
+        freely" and takes the tick off an agent's job that lets it follow the switch for all
+        chats, and a job from a proposal is stored without that tick.
         """
         if proposer is not None:
             msg = msg.model_copy(update={"workspace": proposer.project_path})
@@ -11325,6 +11354,8 @@ class Daemon:
                 require_chain(list_jobs(self.data_dir), job)
             if msg.allow_skip_all is not None:
                 job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
+            if not may_free:
+                job = back_to_asking(existing, job)
             return save_job(self.data_dir, self._job_permissions(job, msg))
         job = validate_draft(
             JobDraft(
@@ -11361,17 +11392,24 @@ class Daemon:
                 raise JobValidationError.about("skip_calendar", str(exc)) from None
         require_chain(list_jobs(self.data_dir), job)
         if proposer is not None:
-            job = job.model_copy(update={"origin": "agent", "origin_session_id": proposer.id})
+            # A new job of the agent's follows the switch for all chats. That is the
+            # person's tick, so a save by somebody who may not give it leaves it off.
+            told = {"origin": "agent", "origin_session_id": proposer.id}
+            job = job.model_copy(update={**told, "allow_skip_all": may_free})
         if msg.allow_skip_all is not None:
             job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
         return save_job(self.data_dir, self._job_permissions(job, msg))
 
-    def _save_job_change(self, change: JobChange, msg: SaveJob) -> Job:
-        """Save what the agent proposed to change, on the job as it is by now (TD-5602)."""
+    def _save_job_change(self, change: JobChange, msg: SaveJob, *, may_free: bool = True) -> Job:
+        """Save what the agent proposed to change, on the job as it is by now (TD-5602).
+
+        *may_free* as for :meth:`_save_job_record`: other work takes the job's leave off.
+        """
         job = get_job(self.data_dir, change.job.id)
         if job is None:
             raise JobValidationError("That job was deleted. Nothing was changed.")
-        return save_job(self.data_dir, change.saved_as(msg.instruction, msg.cadence).on(job))
+        after = change.saved_as(msg.instruction, msg.cadence).on(job)
+        return save_job(self.data_dir, after if may_free else back_to_asking(job, after))
 
     def _job_permissions(self, job: Job, msg: SaveJob) -> Job:
         """*job* with the choice of *msg*, which must fit the engine it names (TD-5593)."""

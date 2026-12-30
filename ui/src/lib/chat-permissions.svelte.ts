@@ -3,7 +3,7 @@
 
 import { whyNotFree, type Above } from "./chat-permissions";
 import { isTauri } from "./open-file";
-import { isGranted } from "./phone-permissions";
+import { isGranted, permissionCopy } from "./phone-permissions";
 import type { ChatPermissions } from "./protocol";
 import { session, sendPermissions } from "./session-status.svelte.js";
 import { settings } from "./settings.svelte.js";
@@ -36,6 +36,11 @@ export function above(): Above {
 
 export function freeClosed(): string {
 	return whyNotFree(above());
+}
+
+/** Why a job the agent proposed can't be let follow the switch for all chats here, or "". */
+export function tickClosed(): string {
+	return above().mayFree ? "" : (permissionCopy("approval_switches")?.offOnPhone ?? "");
 }
 
 /** Set the chat on screen. The control follows the engine's answer, not the click. */

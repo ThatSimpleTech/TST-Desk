@@ -43,7 +43,7 @@ _SEQUENCE = re.compile(
     r"|([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?[0-9]{1,18}))?"
 )
 #: Shells that only ``ask`` and ``never`` rules look into, by name or by a variable.
-_OTHER_SHELL = re.compile(r"rbash|fish|t?csh|\$\{?(?:SHELL|BASH)\}?")
+OTHER_SHELL = re.compile(r"rbash|fish|t?csh|\$\{?(?:SHELL|BASH)\}?")
 #: What bash makes of a ``\\`` in ``$'…'``.
 _ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|u([0-9A-Fa-f]{1,4})|(.))", re.S)
 _ESCAPED = dict(zip("abeEfnrtv", "\a\b\033\033\f\n\r\t\v", strict=True))
@@ -147,7 +147,7 @@ def _without_redirects(args: Sequence[str]) -> list[str]:
 
 
 @dataclass(frozen=True)
-class _Opts:
+class Opts:
     """A wrapper's options: which take a value, and how many operands
     (``timeout``'s duration) come before the wrapped command."""
 
@@ -161,62 +161,62 @@ class _Opts:
 
 # Wrappers taken off before an ``auto`` rule is matched: they change how long
 # or how nicely a command runs, never what it runs. Unknown options stop it.
-_ALLOW_WRAPPERS: dict[str, _Opts] = {
-    "timeout": _Opts(
+_ALLOW_WRAPPERS: dict[str, Opts] = {
+    "timeout": Opts(
         short_value="sk",
         short_flag="v",
         long_value=frozenset({"signal", "kill-after"}),
         long_flag=frozenset({"preserve-status", "foreground", "verbose"}),
         operands=1,
     ),
-    "nice": _Opts(short_value="n", long_value=frozenset({"adjustment"}), numeric=True),
-    "nohup": _Opts(),
-    "time": _Opts(short_flag="p"),
-    "stdbuf": _Opts(short_value="ioe", long_value=frozenset({"input", "output", "error"})),
+    "nice": Opts(short_value="n", long_value=frozenset({"adjustment"}), numeric=True),
+    "nohup": Opts(),
+    "time": Opts(short_flag="p"),
+    "stdbuf": Opts(short_value="ioe", long_value=frozenset({"input", "output", "error"})),
 }
 
 # Wrappers peeled before ``ask`` and ``never`` rules are checked, leniently:
 # here reading too much only makes a refusal more likely.
-_DENY_WRAPPERS: dict[str, _Opts] = {
+_DENY_WRAPPERS: dict[str, Opts] = {
     **_ALLOW_WRAPPERS,
-    "time": _Opts(short_value="fo", long_value=frozenset({"format", "output"})),
-    "env": _Opts(short_value="uCS", long_value=frozenset({"unset", "chdir", "split-string"})),
-    "sudo": _Opts(
+    "time": Opts(short_value="fo", long_value=frozenset({"format", "output"})),
+    "env": Opts(short_value="uCS", long_value=frozenset({"unset", "chdir", "split-string"})),
+    "sudo": Opts(
         short_value="CDghpRrTtUu",
         long_value=frozenset(
             {"chdir", "chroot", "close-from", "command-timeout", "group", "host"}
             | {"other-user", "prompt", "role", "type", "user"}
         ),
     ),
-    "doas": _Opts(short_value="Cu"),
-    "xargs": _Opts(
+    "doas": Opts(short_value="Cu"),
+    "xargs": Opts(
         short_value="aEdILnPs",
         long_value=frozenset(
             {"arg-file", "delimiter", "eof", "max-args", "max-chars", "max-lines"}
             | {"max-procs", "process-slot-var", "replace"}
         ),
     ),
-    "exec": _Opts(short_value="a"),
-    "command": _Opts(),
-    "builtin": _Opts(),
+    "exec": Opts(short_value="a"),
+    "command": Opts(),
+    "builtin": Opts(),
     # They run what follows as it is, too (TD-5605).
     "gtimeout": _ALLOW_WRAPPERS["timeout"],
-    "setsid": _Opts(),
-    "ionice": _Opts(short_value="cnpPu", long_value=frozenset({"class", "classdata"})),
-    "chrt": _Opts(short_value="DPT", operands=1),
-    "taskset": _Opts(operands=1),
-    "flock": _Opts(short_value="Ew", long_value=frozenset({"timeout", "wait"}), operands=1),
-    "strace": _Opts(short_value="abeEIoOpPsSuUX"),
-    "ltrace": _Opts(short_value="aAdDeFlnopsuwx"),
-    "unbuffer": _Opts(),
-    "caffeinate": _Opts(short_value="tw"),
-    "busybox": _Opts(),
-    "toybox": _Opts(),
+    "setsid": Opts(),
+    "ionice": Opts(short_value="cnpPu", long_value=frozenset({"class", "classdata"})),
+    "chrt": Opts(short_value="DPT", operands=1),
+    "taskset": Opts(operands=1),
+    "flock": Opts(short_value="Ew", long_value=frozenset({"timeout", "wait"}), operands=1),
+    "strace": Opts(short_value="abeEIoOpPsSuUX"),
+    "ltrace": Opts(short_value="aAdDeFlnopsuwx"),
+    "unbuffer": Opts(),
+    "caffeinate": Opts(short_value="tw"),
+    "busybox": Opts(),
+    "toybox": Opts(),
 }
 #: They run the words that follow as one line, and no program of theirs is named by them.
-_LINE_RUNNERS: dict[str, _Opts] = {
-    "watch": _Opts(short_value="nq", long_value=frozenset({"interval", "equexit"})),
-    "parallel": _Opts(
+_LINE_RUNNERS: dict[str, Opts] = {
+    "watch": Opts(short_value="nq", long_value=frozenset({"interval", "equexit"})),
+    "parallel": Opts(
         short_value="aCdEIjLnNPsS",
         long_value=frozenset(
             {"arg-file", "arg-sep", "colsep", "delay", "delimiter", "joblog", "jobs", "load"}
@@ -231,7 +231,7 @@ _LOOKED_UP = re.compile(
 )
 
 
-def _skip_options(words: list[str], k: int, opts: _Opts, *, strict: bool) -> int | None:
+def _skip_options(words: list[str], k: int, opts: Opts, *, strict: bool) -> int | None:
     """Index of the wrapped command after the wrapper at *k*.
 
     Strict: None on any option it does not know, or when no command follows.
@@ -266,6 +266,11 @@ def _skip_options(words: list[str], k: int, opts: _Opts, *, strict: bool) -> int
     if j >= len(words):
         return None if strict else len(words)
     return j
+
+
+def behind_options(words: Sequence[str], k: int, opts: Opts) -> int:
+    """Index of the first word behind the options of the program at *k*."""
+    return _skip_options(list(words), k, opts, strict=False) or len(words)
 
 
 def _peel_once(words: list[str], k: int) -> int | None:
@@ -329,7 +334,7 @@ def given_commands(words: list[str], *, found: Sequence[str] = ()) -> list[str]:
     if (line := _own_line(words[k:])) is not None:
         return [line]
     name, rest = program_name(words[k]), words[k + 1 :]
-    if _OTHER_SHELL.fullmatch(name) or (name in SHELLS and name != basename(words[k])):
+    if OTHER_SHELL.fullmatch(name) or (name in SHELLS and name != basename(words[k])):
         script = shell_call(name, _without_redirects(rest)).script
         return [script] if script is not None else []
     if name in _LINE_RUNNERS:

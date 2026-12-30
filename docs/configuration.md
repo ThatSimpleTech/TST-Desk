@@ -1160,7 +1160,8 @@ message; `/compact` and "Summarize from here" do the same on request
   these rules, whole, so no summary can lose or reword them (TD-5597). They
   block nothing by themselves. The Plan pane shows them under "You asked
   for", with Edit and Remove. The agent takes one back when you say so in the
-  chat, and the pane says that it did.
+  chat, and the pane says that it did. For that it needs words of yours that are
+  newer than the rule, an answer to a question among them; else the rule stays.
 - **What you still see.** The chat stays readable: one line marks where the
   agent went on from a summary. A very long chat opens with its newest part;
   "Show older messages" brings the rest, part by part, and "Show the whole
@@ -2297,7 +2298,7 @@ Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `
 
 The time a run is for is written down before the run begins (TD-5579). When that cannot be saved, as on a full disk, the job does not run and says why once; it runs when there is room again. When TST Desk is killed or cannot save before a run ends, the job goes on to its next time instead of running again, and its card says `cut off`. Quitting TST Desk during a run leaves the job due at the next start.
 
-What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. A text that the done-check sent back says so (TD-5579), but not when the done-check still fails at the end: then the card says how the job ended, and the Plan pane why. Above the report stands the sentence of the card that the run ended with, and its title beside or above that (§2 `loop`, TD-5607). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
+What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. What the done-check thought of the report isn't in it: the card says how the job ended, and the Plan pane why. Above the report stands the sentence of the card that the run ended with, and its title beside or above that (§2 `loop`, TD-5607). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
 
 `tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. When it runs out the command fails with `timeout` and the turn goes on in its chat, unless its model server is failing just then: such a turn is stopped, so that nothing is done after the command gave up. The command does not wait for a model server that is down ("When the model server stays away"). The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 
@@ -4682,14 +4683,17 @@ change it is, and the diff it takes away:
 A restore can be undone, from the dialog, from its line in the chat and from the activity, and so
 can that undo. It is refused while a turn runs, and for an unattended run until the run is over.
 Edit and resend has a "Restore files to here too" box: the same dialog, then the edited message is
-sent once the files are back. There is no setting.
+sent once the files are back. The agent learns with your next message, once, which files you put
+back, up to 20 by name; the chat doesn't show that. There is no setting.
 
 What it doesn't know, and says so in the dialog:
 
 - Folders that a tool makes again (`node_modules`, `.venv`, a folder marked with `CACHEDIR.TAG`).
 - TST Desk's own files in `.tst` (memory and the project's config).
-- What a command did in a folder so large that one look through it takes over 3 seconds. The
-  agent's own file edits come back there too. The chat says so once.
+- What a command did after a look through the folder that took over 3 seconds: a very large
+  folder, or a computer that was busy just then. That holds until your next message, which tries
+  again. After two such turns in a row it holds until TST Desk starts again. The agent's own file
+  edits come back there too. The chat says so once.
 - What was changed in place in a file of 16 MB or more before its copy was done.
 - Anything in other folders or online. For a chat in its own worktree, that includes the commits:
   they lie in the project's repository.
@@ -5222,8 +5226,26 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
   rules still match the path as written. They read bash's brace expansion (`{curl,x}` and
   `c{url,} x` are `curl`) and the command of `coproc NAME { …; }`. They also read the command
   another program is given to run (TD-5605): `find … -exec`, `git submodule foreach`, `watch`,
-  `parallel`, `flock`, `env -S` and a shell fed with a here-document. They don't read what runs
-  on another computer (`ssh host …`), nor a program or word kept in a variable (`$DIR`).
+  `parallel`, `flock`, `env -S` and a shell fed with a here-document.
+- `never` and `ask` rules also read a script that stands in the line itself (TD-5608):
+  `echo '…' | bash`, also from `printf`, `cat <<EOF` or a group; `bash <(echo '…')`, `source` of
+  the same, and `bash -c "$(cat <<EOF …)"`; `ssh host '…'`, `su -c`, `script -c`, `npx -c`,
+  `npm exec -c`, `tmux new '…'`, `at` and `make -f -`; a shell with `-c` that another program
+  runs, such as `nerdctl exec web sh -c '…'`, `uv run` or `chroot`; the program that
+  `docker exec`, `docker run`, `docker compose exec`, `docker compose run` (also as
+  `docker-compose`), `podman exec`, `podman run` or `kubectl exec` starts in a container, with a
+  shell or without (`docker exec -it web curl x` is `curl x`); and in a
+  `python -c` or `python <<EOF` the programs it starts by name (`os.system('…')`,
+  `subprocess.run(['curl', …])`). Only these rules read them: no `auto` rule, no other question
+  and no sandbox setting goes by it.
+- What a file or the network brings in stays unread: `bash run.sh`, `curl … | bash` (a rule sees
+  the `curl`), `python run.py`. So does what isn't written out in the line: a script or a program
+  name kept in a variable (`$DIR`) or a shell function, text that another program changes first
+  (`sed`, `base64 -d`), a script in another language (`node -e`, `perl -e`), a command that
+  another program than those above starts without a shell (`uv run curl x`,
+  `nerdctl exec web curl x`, `oc exec web -- curl x`), podman's `--entrypoint` when it is a list
+  (`'["curl","x"]'`), the program an image starts by itself, and what is typed into a program
+  (`tmux send-keys`).
 - A heredoc's body belongs to the command that opens it, so an `auto` rule must match the body
   too. A trailing `*` matches any body.
 - A line that can't be split with confidence never auto-runs, whatever the rules say. That is
@@ -5248,8 +5270,8 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
   as `sh -c` does, for autonomy runs, and a rule must hold under both.
 
 These rules match text, so they are a guard rail, not a sandbox. A command spelled through a
-variable (`$C x`), brace expansion, a script file or another program's arguments
-(`find -exec`, `ssh host …`) is not seen as the command it runs. An
+variable (`$C x`), brought in by a script file or the network, or written in another language
+than the shell's and Python's is not seen as the command it runs. An
 `auto` rule with a trailing `*` also covers redirects on that command (`git status > out.txt`),
 so prefer exact commands for `auto`, and use `never` for what must not run.
 
@@ -5278,10 +5300,17 @@ start at "Ask me". The last choices are in `approvals.yaml` beside the machine-w
 that switch is on, both places say "Work freely (all chats)". A policy file that pins
 `policy.skip_all` to `false` (`docs/managed-policy.md`) keeps every chat and job asking.
 A phone needs the same permission as for the switch ("Skip approvals") to choose "Work freely";
-the other two it may always choose. A job that already works freely it may change and start with
-"Unattended runs" alone, and that run then asks nothing. In a Grok chat the choice answers each question Grok asks, so
-going back to "Ask me" counts at once. A Grok that was started while all chats worked freely
-asks nothing until it is started again.
+the other two it may always choose. A job that already works freely it may start with "Unattended
+runs" alone, and that run then asks nothing. When a phone without "Skip approvals" changes the
+text or the folder of such a job, the job goes back to "Ask me"; the form says so before the save,
+and the computer is told. A job's goal is its text. An edit at the computer, or by a phone with
+that permission, leaves the choice as it is. A job the agent proposed follows the switch for all
+chats by a tick of yours, "Work freely (all chats)" on its card ("Run without approval prompts" in
+older versions). A phone without "Skip approvals" can take that tick off and can't set it. A
+proposal saved there starts without it, and a job loses it when its text or folder is changed there;
+the form says so before the save. In a Grok chat the choice answers each question Grok asks, so
+going back to "Ask me" counts at once. A Grok that was started while all chats worked freely asks
+nothing until it is started again.
 
 **Ask me once, at the end** (TD-5593) is the third choice in both places. No card stops the
 work: a call that would ask is refused for now, the agent does what it can without it, and
@@ -5783,7 +5812,7 @@ sandbox is off for this workspace or the command is excluded.
 |---|---|---|---|
 | `enabled` | bool | `false` | Run interactive shell commands in the sandbox. On a host without `bwrap`, or off Linux, a command that would be sandboxed is refused, never run on the host. |
 | `auto_allow` | bool | `false` | Inside the sandbox, a command that would otherwise ask runs without asking. Only the default ask of a Class A or B call: an `ask` rule of your own still asks, Class C still asks, a `never` rule still refuses, a hook can still ask, and a line policy cannot split with confidence (§4.4) still asks. A repo-shipped file that sets it waits for your trust (§4.8). |
-| `exclude` | list of globs | `[]` | Commands matching one run outside the sandbox, on the host, through the normal gate (so they ask as usual). Matched against each command of the line the way `ask` and `never` rules are, so `docker *` also catches `cd x && sudo docker build .`. |
+| `exclude` | list of globs | `[]` | Commands matching one run outside the sandbox, on the host, through the normal gate (so they ask as usual). Matched against each command of the line the way `ask` and `never` rules are, so `docker *` also catches `cd x && sudo docker build .`. A script that only stands in the line (`ssh host '…'`, `echo '…' \| bash`) isn't read for it. |
 | `network` | `deny` \| `allowlist` | `deny` | What a sandboxed command may reach (TD-5306). `deny`: nothing; every namespace is unshared. `allowlist`: only the hosts on the workspace's `boundary.network`, through the sandbox's egress proxy. A bare host allows ports 80 and 443; `host:port` allows that port; an IP address only when listed. The command gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lower case) pointing at `127.0.0.1:3128` inside its own namespace, with a token for that command only; a tool that ignores them has no route at all. The proxy refuses a name that resolves to this computer, a link-local address or one of its own addresses. Every connection, allowed or refused, is a row in the audit database's `network_egress` table with the tool call. A refused host answers 403 naming `boundary.network`. Needs Python 3 on the computer (the packaged app looks for `python3`); without it the network stays off. SSH (`git@…`) and tools that ignore proxy variables cannot connect. Unset follows the user-level `sandbox.network`. A repo-shipped `allowlist` waits for your trust (§4.8). |
 | `hidden_paths` | list of paths | `[]` | More files or folders to make unreadable inside, on top of the list above. `~` is expanded. |
 

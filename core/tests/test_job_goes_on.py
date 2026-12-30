@@ -419,6 +419,33 @@ async def test_a_run_that_waits_for_a_yes_waits_on_with_its_card(
         await _until(lambda: _job(data).parked_session_id is None)  # after the history
 
 
+async def test_the_start_is_not_over_before_the_chat_of_a_run_is_back(
+    tmp_path: Path, data: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scheduler opens it, and the look through the chats comes by meanwhile. An engine
+    without its app would find nothing at work then, and end (TD-5603)."""
+    _save(data, work)
+    async with _daemon(data, [_call("shell", command=_LONG)]) as (daemon, _):
+        first = await _at_work(daemon, data)
+        await _has(work / "log.txt", "begun\n")
+        data = _crash(data, tmp_path / "copy")
+    revive, survey = Daemon._revive_session, Daemon._survey_waiting
+
+    async def slowly(self: Daemon, *given: Any, **named: Any) -> None:
+        await asyncio.sleep(0.5)
+        await revive(self, *given, **named)
+
+    async def behind_the_scheduler(self: Daemon) -> int:
+        await _until(lambda: not self._restore_pending)
+        return await survey(self)
+
+    monkeypatch.setattr(Daemon, "_revive_session", slowly)
+    monkeypatch.setattr(Daemon, "_survey_waiting", behind_the_scheduler)
+    async with _daemon(data, [_say("The inbox is read.")]) as (daemon, _):
+        assert _chat(daemon, first.id).at_work and await daemon._is_needed()
+        assert (await _settled(data)).status == "ok"
+
+
 async def test_a_card_whose_turn_cannot_come_back_was_never_answered(
     tmp_path: Path, data: Path, work: Path
 ) -> None:

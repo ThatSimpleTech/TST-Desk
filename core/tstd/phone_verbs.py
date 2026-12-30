@@ -289,9 +289,13 @@ def required_capabilities(msg: ClientMessage) -> tuple[str, ...]:
 
     A job saved to work freely is an approval switch too (TD-5586), also in a
     save that pauses it: the job would run that way once someone resumed it.
+    So is the tick of a job the agent proposed (``allow_skip_all``), which lets
+    the switch for all chats hold for it.
     """
     own = required_capability(msg)
     needs = [own] if own is not None else []
-    if msg.type == "save_job" and getattr(msg, "permissions", None) == "free":
+    if msg.type == "save_job" and (
+        getattr(msg, "permissions", None) == "free" or getattr(msg, "allow_skip_all", None) is True
+    ):
         needs.append(APPROVAL_SWITCHES)
     return tuple(needs)
