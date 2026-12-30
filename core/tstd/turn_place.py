@@ -737,7 +737,9 @@ async def close_cut_calls(session: Session) -> None:
         for call in open_calls:
             begun = place is None or place.began(call.id) is not None
             text, code = (CUT_BY_RESTART, CUT_CODE) if begun else (NOT_BEGUN, NOT_BEGUN_CODE)
-            session.conversation.append(ChatMessage(role="tool", content=text, tool_call_id=call.id))
+            session.conversation.append(
+                ChatMessage(role="tool", content=text, tool_call_id=call.id)
+            )
             await _close(session, call.id, text, code)
         await session.conversation_changed()
     await close_unasked_approvals(session)
