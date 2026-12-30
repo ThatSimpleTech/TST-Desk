@@ -371,6 +371,32 @@ def _redact_event(event: DaemonEvent) -> DaemonEvent:
     return type(event).model_validate(scrubbed)
 
 
+def _card_shown(card: ApprovalRequestEvent) -> dict[str, Any]:
+    """What an approval card shows of a call, after the log's own redaction (TD-5593, W5A-4)."""
+    scrubbed = cast(ApprovalRequestEvent, _redact_event(card))
+    shown = scrubbed.model_dump(
+        include={
+            "tool_name",
+            "summary",
+            "arguments",
+            "diff",
+            "reason",
+            "decision_class",
+            "proposed_always_allow",
+            "proposed_allow_tool",
+            "always_allow_label",
+            "sandbox",
+            "worker",
+            "worker_id",
+            "parent_call_id",
+        }
+    )
+    shown["diff"] = shown["diff"] or None
+    label = shown["always_allow_label"]
+    shown["always_allow_label"] = label.strip() or None if isinstance(label, str) else None
+    return shown
+
+
 # ── Event log ──────────────────────────────────────────────────────────
 
 
@@ -1987,7 +2013,6 @@ class Session:
         worker: ApprovalWorker | None,
     ) -> None:
         """Log the card and park the session on it."""
-        from .logging import redact_secrets
         from .tools.diff_preview import preview_write_diff
 
         # The rule "always allow" would write (TD-803), surfaced on the
@@ -2039,8 +2064,7 @@ class Session:
         before = self.said_before(ApprovalRequestEvent, tool_call_id)
         if before is not None and (record := self._pending_approvals.get(tool_call_id)):
             # The log hides what looks like a key.
-            shows = [redact_secrets(text) for text in (card.diff or "", card.reason)]
-            record.shows_anew = shows != [before.diff or "", before.reason]
+            record.shows_anew = _card_shown(card) != _card_shown(before)
         await self.note_card(tool_call_id)
         await self.event_log.add(card)
         if self._state != "awaiting_approval":
@@ -2180,20 +2204,22 @@ class Session:
         self._pending_approvals[tool_call_id] = record
         before_seq = self.event_log.last_seq
         try:
-            await self.note_card(tool_call_id)
-            await self.event_log.add(
-                ApprovalRequestEvent(
-                    session_id=self.id,
-                    tool_call_id=tool_call_id,
-                    tool_name=tool_name,
-                    arguments=arguments,
-                    decision_class=cast(Any, decision_class.value),
-                    summary=summary,
-                    reason=reason,
-                    proposed_always_allow=None,
-                    seq=1,
-                )
+            card = ApprovalRequestEvent(
+                session_id=self.id,
+                tool_call_id=tool_call_id,
+                tool_name=tool_name,
+                arguments=arguments,
+                decision_class=cast(Any, decision_class.value),
+                summary=summary,
+                reason=reason,
+                proposed_always_allow=None,
+                seq=1,
             )
+            before = self.said_before(ApprovalRequestEvent, tool_call_id)
+            if before is not None:
+                record.shows_anew = _card_shown(card) != _card_shown(before)
+            await self.note_card(tool_call_id)
+            await self.event_log.add(card)
             if self._state != "awaiting_approval":
                 await self.set_state("awaiting_approval", reason=reason)
         except asyncio.CancelledError:
