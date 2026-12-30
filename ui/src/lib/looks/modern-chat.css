@@ -1651,10 +1651,6 @@
 }
 
 @container composer (max-width: 475px) {
-	:root[data-look="modern"] [data-part~="model-controls"] {
-		flex-wrap: nowrap;
-	}
-
 	:root[data-look="modern"] [data-part~="model-mode"] {
 		flex: none;
 	}

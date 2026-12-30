@@ -147,6 +147,10 @@ describe("the choice under the message box", () => {
 		await tick();
 		expect(text(chip())).toBe("Ask me once, at the end");
 		expect(chip()!.dataset.state).toBeUndefined();
+		const spans = chip()!.querySelectorAll("span");
+		expect(spans).toHaveLength(2);
+		expect(text(spans[0])).toBe("Ask me once, at the end");
+		expect(spans[1]?.getAttribute("data-part")).toBe("model-caret");
 	});
 
 	it("says why a Grok chat cannot ask at the end", async () => {
