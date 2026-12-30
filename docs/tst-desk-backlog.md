@@ -19322,7 +19322,7 @@ start. The space of the first part is a third way: commands run without asking b
       agent's browser and in the page check. Where the number is taken, at another one, and the agent is told
 - [x] The app's data folder can't be read or written from in there. In every chat, a saved "yes" that the app didn't
       write itself counts for nothing at the next start
-- [x] 64 ways out, tried one by one from outside: two get out, and both are written down below
+- [x] 72 ways out, tried one by one from outside: three get out, and all three are written down below
 - [x] A whole job (`core/wholejobs/jobs/closed_space.py`): install, server, page check, commit, push, with one card
 - [x] An ordinary job (npm, a virtual environment, tests, a server, two commits, a push): 9 cards before, 1 after
 - [x] An unattended run with the network off can look at a page of the project, in a browser that reaches nothing else
