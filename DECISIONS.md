@@ -25876,10 +25876,13 @@ Left as it was:
   goal wrong or out of reach has a way: it says so and asks ("Goal: needs the user, ...").
 - The first version is named when the first look at the whole begins, not at the end: that is when a person can already
   open it. That is round 1, or round 2 when round 1 went after what the agent itself called missing. Up to three files,
-  the first of these that there is: what the goal or the list names; a page, document, picture or program that the reply
-  names; the page or document that changed last; source code that the reply names.
-- A program is a file that installs or runs software when it is opened (the table that asks before one is sent), or one
-  without an ending that the system may run. A script counts as source code, and so does every other kind of file.
+  the first of these that there is: what the goal or the list names; what the reply names, but for source code; the page
+  or document that changed last; source code that the reply names.
+- The app fits any kind of work, so the endings of source code are listed (scripts, sources, their settings and lock
+  files), and every other file that the reply names is a result, also one with an ending that the app doesn't know.
+  `.json`, `.yaml` and `.xml` count as settings. Other option: list what a person can open. A part to print or a bundle
+  would then stand behind any note that changed.
+- Of several files that are named, a README, a changelog and a licence come last: they only tell about the work.
 - A name in the reply counts only when it means exactly one file that the job made or changed. A name in a code block, in
   a longer command or in a longer name doesn't count. Other option: take the likeliest of several. A wrong file under
   "Open" is worse than the last one changed.
