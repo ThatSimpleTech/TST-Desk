@@ -769,6 +769,8 @@ class Session:
         # came before it took up a message on its way (TD-5574).
         self._at_turn = False
         self._stop_next_turn = False
+        # The Stop that is set takes the first version as it is (TD-5601).
+        self.good_enough = False
         # A turn has just ended and the message behind it is not taken up yet.
         self._between_turns = False
         self._user_message_queue: asyncio.Queue[QueuedUserMessage] = asyncio.Queue()
@@ -1445,7 +1447,7 @@ class Session:
     async def _log_worker_result(self, result: WorkerResult) -> None:
         await self.event_log.add(result.model_copy(update={"session_id": self.id}))
 
-    async def stop_turn(self, by: Approver = TST_DESK) -> None:
+    async def stop_turn(self, by: Approver = TST_DESK, *, good_enough: bool = False) -> None:
         """Abort the in-flight turn. The session and its transcript stay.
 
         ``cancel`` ends the session. This does not. An idle session ignores
@@ -1469,6 +1471,7 @@ class Session:
         waiting = self.turn_in_flight and not self._at_turn and not self.review_in_flight
         if waiting and not self._between_turns:
             self._stop_next_turn = True
+        self.good_enough = good_enough
         self._stop_turn_event.set()
         for pending in self._pending_approvals.values():
             if not pending.future.done():
@@ -1553,7 +1556,7 @@ class Session:
 
     def acknowledge_stop_turn(self) -> None:
         """Drop the stop flag once the loop has finished that turn."""
-        self._stop_next_turn = False
+        self._stop_next_turn = self.good_enough = False
         self._stop_turn_event.clear()
 
     def take_up_turn(self) -> None:

@@ -75,6 +75,7 @@ from tstd.protocol import (
     BrowserLoginsList,
     Cancel,
     CancelPairing,
+    ChangedFile,
     CharterDocument,
     ChatPermissionsChanged,
     ChatRecovered,
@@ -234,6 +235,7 @@ from tstd.protocol import (
     MoveSession,
     OpenArtifact,
     OpenInTerminal,
+    OpenResult,
     OpenWorkspace,
     Pair,
     PairingCode,
@@ -282,6 +284,7 @@ from tstd.protocol import (
     RestoreGitState,
     RestoreJob,
     RestoreLeftOut,
+    ResultFile,
     Resume,
     RetryTurn,
     ReviewPlan,
@@ -348,6 +351,7 @@ from tstd.protocol import (
     ShellJobInfo,
     ShellJobs,
     ShellOutput,
+    ShowTurnChanges,
     Shutdown,
     SkillStackEntry,
     StartAutonomy,
@@ -364,6 +368,7 @@ from tstd.protocol import (
     StopCheckItem,
     StopJob,
     StopReadAloud,
+    StopTurn,
     StoreRecovered,
     SubmitLineComments,
     SwitchPreset,
@@ -382,6 +387,7 @@ from tstd.protocol import (
     Transcript,
     TrustWorkspaceConfig,
     TurnCard,
+    TurnChanges,
     TurnComplete,
     TurnFailure,
     TurnNeed,
@@ -495,6 +501,11 @@ FIXTURES = {
     "preview_restore_files_undo": PreviewRestoreFiles(
         session_id="sess-1", turn_id="turn-1", undoes=9
     ),
+    # TD-5601: the end of a job shows its result.
+    "open_result": OpenResult(session_id="sess-1", path="out/cards.pdf"),
+    "open_result_send": OpenResult(session_id="sess-1", path="out/cards.pdf", send=True),
+    "show_turn_changes": ShowTurnChanges(session_id="sess-1", turn_id="turn-1"),
+    "stop_turn_good_enough": StopTurn(session_id="sess-1", good_enough=True),
     "get_undo_size": GetUndoSize(),
     "free_up_undo": FreeUpUndo(),
     # TD-1709: additive field on an existing message, so the plain fixture
@@ -869,6 +880,39 @@ FIXTURES = {
             "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +1 @@\n-old\n+new\n"
         ),
         diff_truncated=False,
+    ),
+    "result_file": ResultFile(
+        session_id="sess-1", path="out/cards.pdf", full_path="/home/dev/recipes/out/cards.pdf"
+    ),
+    "result_file_copy": ResultFile(
+        session_id="sess-1",
+        path="site/index.html",
+        file=ArtifactEntry(
+            artifact_id="0123456789abcdef0123456789abcdef",
+            title="index.html",
+            mime="text/html",
+            path="artifacts/0123456789abcdef0123456789abcdef",
+            kind="sent_file",
+            name="index.html",
+            size=2048,
+            sha256="a" * 64,
+            tool_call_id="",
+        ),
+        whole=False,
+    ),
+    "turn_changes": TurnChanges(
+        session_id="sess-1",
+        turn_id="turn-1",
+        files=[
+            ChangedFile(path="cards.html", change="added"),
+            ChangedFile(path="notes.md", change="changed", also=True),
+            ChangedFile(path="out/cards.pdf", change="added", unseen="text"),
+            ChangedFile(path=".env", change="changed", by="hand", unseen="keys"),
+        ],
+        diff=(
+            "diff --git a/cards.html b/cards.html\n"
+            "--- /dev/null\n+++ b/cards.html\n@@ -0,0 +1 @@\n+<h1>Pancakes</h1>\n"
+        ),
     ),
     "files_restore_preview_empty": FilesRestorePreview(
         session_id="sess-1", turn_id="turn-2", plan_id="none"
@@ -1465,6 +1509,24 @@ FIXTURES = {
         tier="brain",
         duration=2.5,
         not_run="Not run: npm run deploy",
+        seq=14,
+    ),
+    "turn_complete_result": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="checked",
+        card=TurnCard(state="done"),
+        result=["out/cards.pdf"],
+        changed=[
+            ChangedFile(path="cards.html", change="added"),
+            ChangedFile(path="out/cards.pdf", change="added"),
+        ],
+        changed_count=2,
+        turn_id="turn-1",
+        undo_point=7,
         seq=14,
     ),
     "turn_retried": TurnRetried(session_id="sess-1", turn_id="turn-1", seq=14),

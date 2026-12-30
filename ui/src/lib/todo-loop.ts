@@ -6,6 +6,7 @@
 // or the whole work against that goal: it is for the app (TD-5607).
 
 import type { ChatMessage, GoalNote, TodoNote } from "./chat-message";
+import { resultName } from "./job-result";
 import type { GoalCheck, TodoLoop } from "./protocol";
 
 export function todoFromEvent(event: TodoLoop): TodoNote {
@@ -20,6 +21,7 @@ export function todoFromEvent(event: TodoLoop): TodoNote {
     ...(event.check ? { check: event.check } : {}),
     ...(event.model ? { model: event.model } : {}),
     ...(event.advice ? { advice: event.advice } : {}),
+    ...(event.result?.length ? { result: event.result[0] } : {}),
   };
 }
 
@@ -63,6 +65,13 @@ export function comparedWith(messages: readonly Pick<ChatMessage, "parts">[]): s
   return null;
 }
 
+/** What the row, a notice and a screen reader say once, when the first round starts (TD-5601). */
+export const FIRST_VERSION = "A first version is ready";
+
+export function firstVersionLine(result: string): string {
+  return `${resultName(result)}. It is still being checked.`;
+}
+
 function items(n: number): string {
   return `${n} ${n === 1 ? "item" : "items"}`;
 }
@@ -97,6 +106,7 @@ export function todoLabel(note: TodoNote): string {
         ? `Sent back to work: ${items(note.openItems)} still open, next “${note.nextItem}”`
         : `Sent back to work: ${items(note.openItems)} still open`;
     case "review_started":
+      if (note.result) return `A first version was ready: ${resultName(note.result)}`;
       return `Review round ${note.round}: checking each item again`;
     case "review_clean":
       return `Review round ${note.round} found nothing to fix${blocked(note)}`;

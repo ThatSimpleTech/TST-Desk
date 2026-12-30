@@ -28,12 +28,13 @@ from .protocol import (
     PlanReview,
     ProviderRetry,
     QuestionRequest,
+    TodoLoop,
     TurnComplete,
 )
 from .protocol import SessionState as SessionStateEvent
 from .questions import question_text
 from .reveal import has_hidden
-from .turn_card import below_title, title_of
+from .turn_card import FIRST_VERSION, below_title, first_version, title_of
 
 #: What a banner shows without being opened: about two lines, as in the window.
 WHOLE_CHARS = 100
@@ -74,6 +75,9 @@ def alert_for(event: DaemonEvent) -> AlertText | None:
     if isinstance(event, ProviderRetry) and event.waiting is not None and event.waiting.tries == 1:
         # Once per outage: the turn goes on by itself, so nobody has to act.
         return AlertText("failed", "Waiting for the model server", GOES_ON)
+    if isinstance(event, TodoLoop):
+        ready = first_version(event)
+        return AlertText("first_version", FIRST_VERSION, ready) if ready else None
     if isinstance(event, TurnComplete | AutonomySummary):
         kind = _ending_kind(event)
         if kind is not None:

@@ -14,6 +14,7 @@ missing; the rest are the app's. The first ending that fits wins, in the order o
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from pathlib import PurePath
 from typing import Any
 
 from .goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY, is_form
@@ -25,6 +26,7 @@ from .protocol import (
     HeldAsk,
     TaskList,
     TaskListItem,
+    TodoLoop,
     TurnCard,
     TurnComplete,
     TurnNeed,
@@ -32,6 +34,7 @@ from .protocol import (
     UserTurn,
 )
 from .quiet_reply import sentences
+from .reveal import reveal
 from .unmerged import UNMERGED
 
 TITLES: dict[CardState, str] = {
@@ -321,3 +324,22 @@ def card_line_of(event: TurnComplete) -> str | None:
 def below_title(event: TurnComplete) -> str:
     """What stands below the title, for a place that has the title already."""
     return _below(_as_json(event))
+
+
+# ── "A first version is ready" ───────────────────────────────────────────
+
+FIRST_VERSION = "A first version is ready"
+
+
+def file_name(path: str) -> str:
+    """The name of a result on one line, with every sign that hides or turns text visible."""
+    return " ".join(reveal(PurePath(path).name).split())
+
+
+def first_version(event: TodoLoop) -> str | None:
+    """What an alert says below that title: "index.html. It is still being checked." None for
+    any other step of the loop. It comes once a job, so whoever sends it has nothing to
+    remember."""
+    if event.kind != "review_started" or not event.result:
+        return None
+    return f"{file_name(event.result[0])}. It is still being checked."

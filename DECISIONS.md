@@ -25539,6 +25539,36 @@ Room:
   names no first version again, and its words are not the person's.
 - `review: basic` stays as it was, so that the two can be compared.
 
+## 2026-12-29 — TD-5601: the result in the card, and a first version that can be enough (Class B)
+
+- The card has one file, the first one of the event's `result`, and the number of the changed files. What reached
+  outside, what is left, the time, the cost and "Save" were planned beside them and are left out: the approved picture
+  has a title, a file and a number. "Open" leads to the file, and a phone saves it from there.
+- The number counts from the message that this ending answers, so after "continue" it counts anew. The result is that of
+  the whole job, so a job that was only checked in its second turn still shows its file.
+- `changed_count` is null, and no number stands there, when the undo of this chat can't say what changed. Without it the
+  file tools' own calls still name the result.
+- The window asks for a result by its path (`open_result`) and the engine opens only what an ending or a first version
+  in the chat's log has named. Other option: let the window open any path of the project, as it does for a path in a
+  reply. A paired phone could then fetch every file.
+- A phone gets a copy in the chat's files, as with a file the agent sends, with the same limits. Pressed again, "Open"
+  finds the copy it has as long as the file is the same.
+- The list behind the number is made when it is opened, from what the undo has kept, and is not in the chat's log. When
+  the undo's copies are gone, it says so.
+- "Good enough, stop here" is `stop_turn` with `good_enough`. The turn ends as with Stop, and its card says "Done, not
+  checked". The files stay as they are at that moment; a write that is under way is waited for, a command is stopped.
+  No alert follows, because the person is there.
+- The person opened the first version, and the check may have changed it since. Then the card's sentence says so:
+  "cards.html was changed after the first version.", or "was added", or "was deleted", or "3 files were changed after
+  the first version." Nothing is put back unasked. Named is what this chat's calls changed for certain since the first
+  call after the first version; a file that was changed and changed back is not. A program that the chat left running and
+  that writes on its own, with no call after the first version, is not seen.
+- The list behind "4 files changed" doesn't offer the first version back. The undo has a button for a message and one for
+  a restore. The first version is neither, so it would be a button of a new kind, in a list that has none. "Restore
+  files to here" on the message still puts all of the job back.
+- The alert of a first version is its own kind, `first_version`. It comes from the event in the log, which is written
+  once a job, so an engine that starts again doesn't ring twice.
+
 ## 2026-12-29 — TD-5602: long commands go on, and the agent waits for them (Class B)
 
 - The default of `on_timeout` is `background`. Other option: a longer time limit. Any limit is wrong for some build, and

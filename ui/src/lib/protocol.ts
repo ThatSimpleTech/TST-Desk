@@ -383,6 +383,25 @@ export interface RestoreFiles extends ClientMessage {
   undoes?: number | null;
 }
 
+/** Open a file that is the result of a job of this chat (TD-5601).
+ *
+ *  `path` stands in the `result` of a `turn_complete` or a `todo_loop` of the chat's log;
+ *  no other is accepted. `send` is for a window that is not on this computer: the file is
+ *  copied like one the agent sends, and its bytes come by `read_artifact_chunk`. */
+export interface OpenResult extends ClientMessage {
+  type: "open_result";
+  session_id: string;
+  path: string;
+  send?: boolean;
+}
+
+/** Ask for the files a turn changed, before and after it (TD-5601). */
+export interface ShowTurnChanges extends ClientMessage {
+  type: "show_turn_changes";
+  session_id: string;
+  turn_id: string;
+}
+
 /** Where a window's Approve or Deny came from (TD-5421): the card, or the OS notification's
  *  button. Recorded in the audit log; absent means the card. */
 export type ApprovalVia = "card" | "os_notification";
@@ -769,10 +788,12 @@ export interface Cancel extends ClientMessage {
 /** Stop the in-flight turn and leave the session open (TD-5003).
  *
  *  The composer stop control sends this. `cancel` still ends the session. A session with
- *  nothing in flight ignores it. */
+ *  nothing in flight ignores it. With `good_enough` the person takes the first version as
+ *  it is (TD-5601): the same stop, whose end shows the result. */
 export interface StopTurn extends ClientMessage {
   type: "stop_turn";
   session_id: string;
+  good_enough?: boolean;
 }
 
 /** Confirm a pending interactive verify (TD-4204 ask mode). */
@@ -2295,6 +2316,8 @@ export type ClientMessageUnion =
   | CompactContext
   | SetBranch
   | PreviewRestoreFiles
+  | OpenResult
+  | ShowTurnChanges
   | RestoreFiles
   | ExtractAttachment
   | SetSkipAllApprovals
@@ -2628,6 +2651,66 @@ export interface FilesRestorePreview extends DaemonEvent {
   not_covered?: RestoreLeftOut[];
   git_state?: RestoreGitState[];
   undoes?: number | null;
+}
+
+/** One artifact on `artifact_list` (TD-3201). Path, not bytes.
+ *
+ *  `kind == "sent_file"` (TD-5143) is a copy the agent sent with `send_file`: it always
+ *  carries `name`, `size`, `sha256` and `tool_call_id`, and its `path` is the folder
+ *  `artifacts/<id>`, which clients never open. The bytes come from `read_artifact_chunk`.
+ *
+ *  A daemon from before TD-5143 omits `kind`. */
+export interface ArtifactEntry {
+  artifact_id: string;
+  title: string;
+  mime: string;
+  path: string;
+  kind?: "artifact" | "sent_file";
+  name?: string | null;
+  size?: number | null;
+  sha256?: string | null;
+  caption?: string | null;
+  tool_call_id?: string | null;
+}
+
+/** Answer to `open_result` (TD-5601). This connection only.
+ *
+ *  `full_path` is for a window on this computer, which opens it with `open_path`. `file` is
+ *  the copy for any other. `whole` is false when the copy is a page with pictures, styles
+ *  or scripts of its own beside it: they stay on the computer. */
+export interface ResultFile extends DaemonEvent {
+  type: "result_file";
+  session_id: string;
+  path: string;
+  full_path: string | null;
+  file: ArtifactEntry | null;
+  whole: boolean;
+}
+
+/** One file that a turn changed (TD-5601).
+ *
+ *  `by`: `this` chat, or one of its background programs that is `running`. In
+ *  `turn_changes` also a file that this chat did not change for certain: an `other_chat`,
+ *  somebody by `hand`, or `unsure`. `also`: somebody else changed the file meanwhile as
+ *  well. `unseen` says why `diff` does not have it: it holds `keys`, is no `text`, is too
+ *  `big`, or how it was is `gone`. */
+export interface ChangedFile {
+  /** Relative to the project's folder. */
+  path: string;
+  change: "added" | "changed" | "removed";
+  by?: "this" | "running" | "other_chat" | "hand" | "unsure";
+  also?: boolean;
+  unseen?: "keys" | "text" | "big" | "gone" | null;
+}
+
+/** The files that a turn changed, before and after it (TD-5601). This connection only. */
+export interface TurnChanges extends DaemonEvent {
+  type: "turn_changes";
+  session_id: string;
+  turn_id: string;
+  files: ChangedFile[];
+  diff: string;
+  diff_truncated: boolean;
 }
 
 /** Answer to `extract_attachment` (TD-5131). This connection only.
@@ -3673,7 +3756,14 @@ export type TurnOutcome = "checked" | "unchecked" | "needs_you";
  *  npm run deploy". `null` when nothing was left so.
  *
  *  `failure` says more about a call to a model that failed (TD-5530). Before it existed the
- *  same sentence was logged as an `assistant_delta` starting "I encountered an error: ". */
+ *  same sentence was logged as an `assistant_delta` starting "I encountered an error: ".
+ *
+ *  `result` is what a person opens to see what the job made (TD-5601): paths as on
+ *  `todo_loop`, the first one first. `changed` names the files this chat's calls changed
+ *  since the message, commands included, the first fifty; `changed_count` counts them all,
+ *  and is `null` when nobody can tell: the undo is off, or a look at the folder takes too
+ *  long. `turn_id` is the message's, for `show_turn_changes`. All four come only with a
+ *  card. */
 export interface TurnComplete extends DaemonEvent {
   type: "turn_complete";
   session_id: string;
@@ -3704,6 +3794,16 @@ export interface TurnComplete extends DaemonEvent {
   /** How many things the chat held for the end and the person has yet to answer (TD-5593);
    *  the newest `asks_waiting` has them. 0 from a daemon before it. */
   asks_waiting?: number;
+  /** The files that hold the job's result, the one to open first at the front (TD-5601). */
+  result?: string[];
+  /** The files the turn changed, by path: the first fifty of `changed_count`. */
+  changed?: ChangedFile[];
+  /** Null when nobody can tell how many, and from an older daemon. */
+  changed_count?: number | null;
+  /** The message that this ends, on a turn with a `result` or a `changed_count`. */
+  turn_id?: string | null;
+  /** The undo's point at the end of the turn; for the daemon alone. */
+  undo_point?: number | null;
 }
 
 /** The failed last turn runs again (TD-5530, `retry_turn`).
@@ -6190,26 +6290,6 @@ export interface HistoryPart extends DaemonEvent {
   older?: string | null;
 }
 
-/** One artifact on `artifact_list` (TD-3201). Path, not bytes.
- *
- *  `kind == "sent_file"` (TD-5143) is a copy the agent sent with `send_file`: it always
- *  carries `name`, `size`, `sha256` and `tool_call_id`, and its `path` is the folder
- *  `artifacts/<id>`, which clients never open. The bytes come from `read_artifact_chunk`.
- *
- *  A daemon from before TD-5143 omits `kind`. */
-export interface ArtifactEntry {
-  artifact_id: string;
-  title: string;
-  mime: string;
-  path: string;
-  kind?: "artifact" | "sent_file";
-  name?: string | null;
-  size?: number | null;
-  sha256?: string | null;
-  caption?: string | null;
-  tool_call_id?: string | null;
-}
-
 /** An artifact was recorded for this session (TD-3201).
  *
  *  Session-scoped: it rides the event log so attach can replay the notice. `list_artifacts`
@@ -6330,7 +6410,8 @@ export interface Error extends DaemonEvent {
    *  older daemons. */
   fields?: Record<string, string> | null;
   /** TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge
-   *  back would commit. Absent from older daemons. */
+   *  back would commit. TD-5601: on a refused `open_result`, the result it asked for.
+   *  Absent from older daemons. */
   files?: string[] | null;
   /** TD-5608: with `worktree_failed`, whether the repository's own check refused the merge
    *  and seems to need something the worktree's copy does not have. The window then offers
@@ -6871,6 +6952,8 @@ export type DaemonEventUnion =
   | SessionState
   | ConversationReset
   | FilesRestorePreview
+  | ResultFile
+  | TurnChanges
   | FilesRestored
   | AttachmentExtracted
   | UserTurn

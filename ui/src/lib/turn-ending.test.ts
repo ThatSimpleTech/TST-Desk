@@ -303,6 +303,8 @@ describe("what a screen reader is told", () => {
     expect(endedLine(null)).toBe("Reply ready");
     expect(endedLine(null, card("done"))).toBe("Reply ready. Done");
     expect(endedLine(null, card("needs_you", DAY, 2))).toBe(`Reply ready. Needs you: ${DAY} 2 more things.`);
+    // The person took the first version as it is (TD-5601).
+    expect(endedLine("stopped", card("unchecked"))).toBe("Done, not checked");
     const say = createAnnouncer();
     const now = { sessionId: "s1", live: true, stalled: false, error: null, caughtUp: true };
     say(now);

@@ -860,6 +860,54 @@
     "plan_id"
    ]
   },
+  "OpenResult": {
+   "description": "Open a file that is the result of a job of this chat (TD-5601).\n\n`path` stands in the `result` of a `turn_complete` or a `todo_loop` of the chat's log; no other is accepted. `send` is for a window that is not on this computer: the file is copied like one the agent sends, and its bytes come by `read_artifact_chunk`.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "open_result"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "path": {
+     "maxLength": 4096,
+     "minLength": 1,
+     "type": "string"
+    },
+    "send": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "path"
+   ]
+  },
+  "ShowTurnChanges": {
+   "description": "Ask for the files a turn changed, before and after it (TD-5601).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "show_turn_changes"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "turn_id": {
+     "maxLength": 200,
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "turn_id"
+   ]
+  },
   "Approve": {
    "description": "Approve a pending tool call.\n\n`via` (TD-5421): the window says `os_notification` for the OS notification's Approve button, so the audit log can tell it from a click on the card. Believed only from this computer's window; absent means the card. An older daemon ignores it.",
    "type": "object",
@@ -1707,7 +1755,7 @@
    ]
   },
   "StopTurn": {
-   "description": "Stop the in-flight turn and leave the session open (TD-5003).\n\nThe composer stop control sends this. `cancel` still ends the session. A session with nothing in flight ignores it.",
+   "description": "Stop the in-flight turn and leave the session open (TD-5003).\n\nThe composer stop control sends this. `cancel` still ends the session. A session with nothing in flight ignores it. With `good_enough` the person takes the first version as it is (TD-5601): the same stop, whose end shows the result.",
    "type": "object",
    "properties": {
     "type": {
@@ -1715,6 +1763,10 @@
     },
     "session_id": {
      "type": "string"
+    },
+    "good_enough": {
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -6021,6 +6073,280 @@
     "diff_truncated"
    ]
   },
+  "ArtifactEntry": {
+   "description": "One artifact on `artifact_list` (TD-3201). Path, not bytes.\n\n`kind == \"sent_file\"` (TD-5143) is a copy the agent sent with `send_file`: it always carries `name`, `size`, `sha256` and `tool_call_id`, and its `path` is the folder `artifacts/<id>`, which clients never open. The bytes come from `read_artifact_chunk`.\n\nA daemon from before TD-5143 omits `kind`.",
+   "type": "object",
+   "properties": {
+    "artifact_id": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "mime": {
+     "type": "string"
+    },
+    "path": {
+     "type": "string"
+    },
+    "kind": {
+     "default": "artifact",
+     "enum": [
+      "artifact",
+      "sent_file"
+     ],
+     "type": "string"
+    },
+    "name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "size": {
+     "anyOf": [
+      {
+       "minimum": 0,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "sha256": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "caption": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "tool_call_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "artifact_id",
+    "title",
+    "mime",
+    "path"
+   ]
+  },
+  "ResultFile": {
+   "description": "Answer to `open_result` (TD-5601). This connection only.\n\n`full_path` is for a window on this computer, which opens it with `open_path`. `file` is the copy for any other. `whole` is false when the copy is a page with pictures, styles or scripts of its own beside it: they stay on the computer.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "result_file"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "path": {
+     "type": "string"
+    },
+    "full_path": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "file": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ArtifactEntry"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "whole": {
+     "default": true,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "path"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq",
+    "full_path",
+    "file",
+    "whole"
+   ]
+  },
+  "ChangedFile": {
+   "description": "One file that a turn changed (TD-5601).\n\n`by`: `this` chat, or one of its background programs that is `running`. In `turn_changes` also a file that this chat did not change for certain: an `other_chat`, somebody by `hand`, or `unsure`. `also`: somebody else changed the file meanwhile as well. `unseen` says why `diff` does not have it: it holds `keys`, is no `text`, is too `big`, or how it was is `gone`.",
+   "type": "object",
+   "properties": {
+    "path": {
+     "description": "Relative to the project's folder.",
+     "type": "string"
+    },
+    "change": {
+     "enum": [
+      "added",
+      "changed",
+      "removed"
+     ],
+     "type": "string"
+    },
+    "by": {
+     "default": "this",
+     "enum": [
+      "this",
+      "running",
+      "other_chat",
+      "hand",
+      "unsure"
+     ],
+     "type": "string"
+    },
+    "also": {
+     "default": false,
+     "type": "boolean"
+    },
+    "unseen": {
+     "anyOf": [
+      {
+       "enum": [
+        "keys",
+        "text",
+        "big",
+        "gone"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "path",
+    "change"
+   ]
+  },
+  "TurnChanges": {
+   "description": "The files that a turn changed, before and after it (TD-5601). This connection only.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "turn_changes"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "turn_id": {
+     "type": "string"
+    },
+    "files": {
+     "items": {
+      "$ref": "#/$defs/ChangedFile"
+     },
+     "type": "array",
+     "default": []
+    },
+    "diff": {
+     "default": "",
+     "type": "string"
+    },
+    "diff_truncated": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "turn_id"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq",
+    "files",
+    "diff",
+    "diff_truncated"
+   ]
+  },
   "AttachmentExtracted": {
    "description": "Answer to `extract_attachment` (TD-5131). This connection only.\n\nOn success: `kind` (`pdf` | `docx` | `xlsx`), `units` (pages or sheets; 0 for DOCX), `text_bytes` (what the caps measure) and `tokens` (an estimate at the daemon's chars-per-token). On a refusal `error_code` and `message` say why, in the copy the same file would earn on send, and the counts stay 0. A file that is not a document is `attachment_not_document`.",
    "type": "object",
@@ -9318,7 +9644,7 @@
    ]
   },
   "TurnComplete": {
-   "description": "Summary of a completed turn.\n\n`tokens`, `cost` and `duration` cover the whole turn — every provider call it made, tool round-trips included — not just the call that produced the final response (TD-1806).\n\n`failed` marks a turn that ended on a provider/keychain error rather than a model response; `error_code` carries the typed cause (e.g. `auth_failed`, `rate_limited`, `missing_api_key`) so clients can show tailored copy (TD-1008). A reply with no answer fails the turn too: `output_cap_thinking` when it spent the whole output cap thinking, after one retry with a larger cap where there was room (TD-5233), and `empty_completion` when it ended without writing anything and did not stop at the cap.\n\n`outcome` says how a job ended (TD-5521), and `needs` what it leaves for the person: what `needs_you` waits for, or the failed checks that make it `unchecked`. `before` is what an earlier job left and what says nothing of this one: checks, steps, an approved plan, an end that was not clear. A check and a step are named there once. None of it changes the outcome, and it may come with a turn that has none. `outcome` is `null` for a turn that was no job (a question answered), one that failed on an error or was stopped, plan mode, unattended steps, the grok engine and older daemons.\n\n`card` is the title and the sentence the person is shown for all of that (TD-5607), `null` when there is nothing to say.\n\n`not_loaded` names the project files the turn started without, because the folder's trust card was unanswered or declined (TD-5529): \"AGENTS.md and 2 more\". `null` when it had them all.\n\n`not_run` says what the turn left unrun because no goal was written (TD-5524): \"Not run: npm run deploy\". `null` when nothing was left so.\n\n`failure` says more about a call to a model that failed (TD-5530). Before it existed the same sentence was logged as an `assistant_delta` starting \"I encountered an error: \".",
+   "description": "Summary of a completed turn.\n\n`tokens`, `cost` and `duration` cover the whole turn — every provider call it made, tool round-trips included — not just the call that produced the final response (TD-1806).\n\n`failed` marks a turn that ended on a provider/keychain error rather than a model response; `error_code` carries the typed cause (e.g. `auth_failed`, `rate_limited`, `missing_api_key`) so clients can show tailored copy (TD-1008). A reply with no answer fails the turn too: `output_cap_thinking` when it spent the whole output cap thinking, after one retry with a larger cap where there was room (TD-5233), and `empty_completion` when it ended without writing anything and did not stop at the cap.\n\n`outcome` says how a job ended (TD-5521), and `needs` what it leaves for the person: what `needs_you` waits for, or the failed checks that make it `unchecked`. `before` is what an earlier job left and what says nothing of this one: checks, steps, an approved plan, an end that was not clear. A check and a step are named there once. None of it changes the outcome, and it may come with a turn that has none. `outcome` is `null` for a turn that was no job (a question answered), one that failed on an error or was stopped, plan mode, unattended steps, the grok engine and older daemons.\n\n`card` is the title and the sentence the person is shown for all of that (TD-5607), `null` when there is nothing to say.\n\n`not_loaded` names the project files the turn started without, because the folder's trust card was unanswered or declined (TD-5529): \"AGENTS.md and 2 more\". `null` when it had them all.\n\n`not_run` says what the turn left unrun because no goal was written (TD-5524): \"Not run: npm run deploy\". `null` when nothing was left so.\n\n`failure` says more about a call to a model that failed (TD-5530). Before it existed the same sentence was logged as an `assistant_delta` starting \"I encountered an error: \".\n\n`result` is what a person opens to see what the job made (TD-5601): paths as on `todo_loop`, the first one first. `changed` names the files this chat's calls changed since the message, commands included, the first fifty; `changed_count` counts them all, and is `null` when nobody can tell: the undo is off, or a look at the folder takes too long. `turn_id` is the message's, for `show_turn_changes`. All four come only with a card.",
    "type": "object",
    "properties": {
     "type": {
@@ -9459,6 +9785,60 @@
      "description": "How many things the chat held for the end and the person has yet to answer (TD-5593); the newest `asks_waiting` has them. 0 from a daemon before it.",
      "default": 0,
      "type": "integer"
+    },
+    "result": {
+     "description": "The files that hold the job's result, the one to open first at the front (TD-5601).",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 3,
+     "type": "array",
+     "default": []
+    },
+    "changed": {
+     "description": "The files the turn changed, by path: the first fifty of `changed_count`.",
+     "items": {
+      "$ref": "#/$defs/ChangedFile"
+     },
+     "maxItems": 50,
+     "type": "array",
+     "default": []
+    },
+    "changed_count": {
+     "description": "Null when nobody can tell how many, and from an older daemon.",
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "turn_id": {
+     "description": "The message that this ends, on a turn with a `result` or a `changed_count`.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "undo_point": {
+     "description": "The undo's point at the end of the turn; for the daemon alone.",
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -18808,95 +19188,6 @@
     "messages"
    ]
   },
-  "ArtifactEntry": {
-   "description": "One artifact on `artifact_list` (TD-3201). Path, not bytes.\n\n`kind == \"sent_file\"` (TD-5143) is a copy the agent sent with `send_file`: it always carries `name`, `size`, `sha256` and `tool_call_id`, and its `path` is the folder `artifacts/<id>`, which clients never open. The bytes come from `read_artifact_chunk`.\n\nA daemon from before TD-5143 omits `kind`.",
-   "type": "object",
-   "properties": {
-    "artifact_id": {
-     "minLength": 1,
-     "type": "string"
-    },
-    "title": {
-     "type": "string"
-    },
-    "mime": {
-     "type": "string"
-    },
-    "path": {
-     "type": "string"
-    },
-    "kind": {
-     "default": "artifact",
-     "enum": [
-      "artifact",
-      "sent_file"
-     ],
-     "type": "string"
-    },
-    "name": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "size": {
-     "anyOf": [
-      {
-       "minimum": 0,
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "sha256": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "caption": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "tool_call_id": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    }
-   },
-   "required": [
-    "artifact_id",
-    "title",
-    "mime",
-    "path"
-   ]
-  },
   "ArtifactReady": {
    "description": "An artifact was recorded for this session (TD-3201).\n\nSession-scoped: it rides the event log so attach can replay the notice. `list_artifacts` is the source of truth after a trim. The optional fields are the `sent_file` ones on `ArtifactEntry`.",
    "type": "object",
@@ -19404,7 +19695,7 @@
      "default": null
     },
     "files": {
-     "description": "TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge back would commit. Absent from older daemons.",
+     "description": "TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge back would commit. TD-5601: on a refused `open_result`, the result it asked for. Absent from older daemons.",
      "anyOf": [
       {
        "items": {
@@ -21826,6 +22117,12 @@
      "$ref": "#/$defs/PreviewRestoreFiles"
     },
     {
+     "$ref": "#/$defs/OpenResult"
+    },
+    {
+     "$ref": "#/$defs/ShowTurnChanges"
+    },
+    {
      "$ref": "#/$defs/RestoreFiles"
     },
     {
@@ -22335,6 +22632,8 @@
      "compact_context": "#/$defs/CompactContext",
      "set_branch": "#/$defs/SetBranch",
      "preview_restore_files": "#/$defs/PreviewRestoreFiles",
+     "open_result": "#/$defs/OpenResult",
+     "show_turn_changes": "#/$defs/ShowTurnChanges",
      "restore_files": "#/$defs/RestoreFiles",
      "extract_attachment": "#/$defs/ExtractAttachment",
      "set_skip_all_approvals": "#/$defs/SetSkipAllApprovals",
@@ -22514,6 +22813,12 @@
     },
     {
      "$ref": "#/$defs/FilesRestorePreview"
+    },
+    {
+     "$ref": "#/$defs/ResultFile"
+    },
+    {
+     "$ref": "#/$defs/TurnChanges"
     },
     {
      "$ref": "#/$defs/FilesRestored"
@@ -22941,6 +23246,8 @@
      "session_state": "#/$defs/SessionState",
      "conversation_reset": "#/$defs/ConversationReset",
      "files_restore_preview": "#/$defs/FilesRestorePreview",
+     "result_file": "#/$defs/ResultFile",
+     "turn_changes": "#/$defs/TurnChanges",
      "files_restored": "#/$defs/FilesRestored",
      "attachment_extracted": "#/$defs/AttachmentExtracted",
      "user_turn": "#/$defs/UserTurn",

@@ -730,6 +730,37 @@ class RestoreFiles(ClientMessage):
     undoes: int | None = Field(default=None, ge=1)
 
 
+#: @guide Open a file that the end of a job or its first version named (TD-5601): `path` is
+#: one that a `result` of this chat holds, and anything else is refused (`not_a_result`).
+#: Answered on this connection with `result_file`, or an error that names `in_reply_to` and
+#: says why it can't be opened. `send` asks for a copy as a sent file, for a window on
+#: another device. Forwarded for bridged ids.
+class OpenResult(ClientMessage):
+    """Open a file that is the result of a job of this chat (TD-5601).
+
+    ``path`` stands in the ``result`` of a ``turn_complete`` or a ``todo_loop`` of the chat's
+    log; no other is accepted. ``send`` is for a window that is not on this computer: the
+    file is copied like one the agent sends, and its bytes come by ``read_artifact_chunk``.
+    """
+
+    type: Literal["open_result"] = "open_result"
+    session_id: str
+    path: str = Field(min_length=1, max_length=4096)
+    send: bool = False
+
+
+#: @guide Which files a turn changed, each before and after it (TD-5601). `turn_id` is the
+#: one on its `turn_complete`. Answered on this connection with `turn_changes`; writes
+#: nothing. Refused when the turn isn't in the log (`turn_not_found`) and when what was kept
+#: is gone (`restore_gone`). Forwarded for bridged ids.
+class ShowTurnChanges(ClientMessage):
+    """Ask for the files a turn changed, before and after it (TD-5601)."""
+
+    type: Literal["show_turn_changes"] = "show_turn_changes"
+    session_id: str
+    turn_id: str = Field(min_length=1, max_length=200)
+
+
 #: @guide Approve a parked tool call. `via` (`card` or `os_notification`, optional) says
 #: where a window's answer came from, for the audit log's `approvals` row (TD-5421);
 #: believed only from this computer's window.
@@ -1344,16 +1375,20 @@ class Cancel(ClientMessage):
 #: @guide Stop the in-flight turn and leave the session open. Idle sessions ignore it. A
 #: running after-write review is not idle: Stop ends it and it reports `Verify stopped.`
 #: (TD-5151). The composer stop control sends this; `cancel` still ends the session
-#: (TD-5003).
+#: (TD-5003). `good_enough` (TD-5601) is "Good enough, stop here" at a first version: the
+#: job ends there, and its `turn_complete` has a card with the result.
 class StopTurn(ClientMessage):
     """Stop the in-flight turn and leave the session open (TD-5003).
 
     The composer stop control sends this. ``cancel`` still ends the
-    session. A session with nothing in flight ignores it.
+    session. A session with nothing in flight ignores it. With
+    ``good_enough`` the person takes the first version as it is (TD-5601):
+    the same stop, whose end shows the result.
     """
 
     type: Literal["stop_turn"] = "stop_turn"
     session_id: str
+    good_enough: bool = False
 
 
 #: @guide Confirm a pending interactive verify after a write (TD-4204 ask mode).
@@ -3977,6 +4012,64 @@ class FilesRestorePreview(DaemonEvent):
     undoes: int | None = None
 
 
+#: @always full_path, file, whole
+#: @guide Answer to `open_result` (TD-5601): `full_path` where the file lies on the daemon's
+#: computer, or, when `send` was asked for, `file`: the copy as `list_artifacts` has it, whose
+#: bytes `read_artifact_chunk` gives. `whole` is false for a page that needs other files
+#: beside it, which a copy does not have.
+class ResultFile(DaemonEvent):
+    """Answer to ``open_result`` (TD-5601). This connection only.
+
+    ``full_path`` is for a window on this computer, which opens it with ``open_path``.
+    ``file`` is the copy for any other. ``whole`` is false when the copy is a page with
+    pictures, styles or scripts of its own beside it: they stay on the computer.
+    """
+
+    type: Literal["result_file"] = "result_file"
+    seq: int = 1
+    session_id: str
+    path: str
+    full_path: str | None = None
+    file: ArtifactEntry | None = None
+    whole: bool = True
+
+
+class ChangedFile(BaseModel):
+    """One file that a turn changed (TD-5601).
+
+    ``by``: ``this`` chat, or one of its background programs that is ``running``. In
+    ``turn_changes`` also a file that this chat did not change for certain: an ``other_chat``,
+    somebody by ``hand``, or ``unsure``. ``also``: somebody else changed the file meanwhile as
+    well. ``unseen`` says why ``diff`` does not have it: it holds ``keys``, is no ``text``, is
+    too ``big``, or how it was is ``gone``.
+    """
+
+    #: Relative to the project's folder.
+    path: str
+    change: Literal["added", "changed", "removed"]
+    by: Literal["this", "running", "other_chat", "hand", "unsure"] = "this"
+    also: bool = False
+    unseen: Literal["keys", "text", "big", "gone"] | None = None
+
+
+#: @always files, diff, diff_truncated
+#: @guide Answer to `show_turn_changes` (TD-5601): `files` (`path`, `change` `added` |
+#: `changed` | `removed`, `by`, `also`, `unseen`), the ones this chat changed first, and
+#: `diff`, each file from how it was before the turn to how it was at its end, cut at 200,000
+#: characters when `diff_truncated`. Scrubbed for secrets like a logged event, and without
+#: files that hold keys (`.env`, ...).
+class TurnChanges(DaemonEvent):
+    """The files that a turn changed, before and after it (TD-5601). This connection only."""
+
+    type: Literal["turn_changes"] = "turn_changes"
+    seq: int = 1
+    session_id: str
+    turn_id: str
+    files: list[ChangedFile] = Field(default_factory=list)
+    diff: str = ""
+    diff_truncated: bool = False
+
+
 #: @always kind, units, text_bytes, tokens, error_code, message
 #: @guide Answer to `extract_attachment` (TD-5131): `request_id`, `name`, `kind` (`pdf`
 #: | `docx` | `xlsx`), `units` (pages or sheets; 0 for DOCX), `text_bytes` (what the
@@ -5463,7 +5556,12 @@ class TurnFailure(BaseModel):
 #: on the Grok engine that could not start or was cut off has a `failure` too (TD-5536).
 #: None of it is assistant text and the model is never sent it; before TD-5530 the
 #: sentence was an `assistant_delta` starting "I encountered an error: " and part of the
-#: conversation. A machine peer gets `host` and `credential` empty.
+#: conversation. A machine peer gets `host` and `credential` empty. With a `card` come
+#: (TD-5601) `result`, up to three files that hold what the job made, the one to open
+#: first at the front; `changed_count`, how many files the turn changed, commands
+#: included, null when nobody can tell; `changed`, the first fifty of them (`path`,
+#: `change`); and `turn_id`, the message this ends, for `show_turn_changes`. A turn that
+#: "Good enough, stop here" ended has them too, beside `error_code` `stopped`.
 class TurnComplete(DaemonEvent):
     """Summary of a completed turn.
 
@@ -5503,6 +5601,13 @@ class TurnComplete(DaemonEvent):
     ``failure`` says more about a call to a model that failed (TD-5530).
     Before it existed the same sentence was logged as an
     ``assistant_delta`` starting "I encountered an error: ".
+
+    ``result`` is what a person opens to see what the job made (TD-5601): paths as on
+    ``todo_loop``, the first one first. ``changed`` names the files this chat's calls
+    changed since the message, commands included, the first fifty; ``changed_count`` counts
+    them all, and is ``None`` when nobody can tell: the undo is off, or a look at the folder
+    takes too long. ``turn_id`` is the message's, for ``show_turn_changes``. All four come
+    only with a card.
     """
 
     type: Literal["turn_complete"] = "turn_complete"
@@ -5534,6 +5639,16 @@ class TurnComplete(DaemonEvent):
     #: How many things the chat held for the end and the person has yet to answer
     #: (TD-5593); the newest ``asks_waiting`` has them. 0 from a daemon before it.
     asks_waiting: int = 0
+    #: The files that hold the job's result, the one to open first at the front (TD-5601).
+    result: list[str] = Field(default_factory=list, max_length=3)
+    #: The files the turn changed, by path: the first fifty of ``changed_count``.
+    changed: list[ChangedFile] = Field(default_factory=list, max_length=50)
+    #: Null when nobody can tell how many, and from an older daemon.
+    changed_count: int | None = None
+    #: The message that this ends, on a turn with a ``result`` or a ``changed_count``.
+    turn_id: str | None = None
+    #: The undo's point at the end of the turn; for the daemon alone.
+    undo_point: int | None = None
 
 
 #: @guide The failed last turn runs again (TD-5530, `retry_turn`). It starts a turn as
@@ -8898,7 +9013,8 @@ class Error(DaemonEvent):
     #: field is to blame, and from older daemons.
     fields: dict[str, str] | None = None
     #: TD-5581: with ``worktree_has_changes``, the files that are in no commit,
-    #: which Merge back would commit. Absent from older daemons.
+    #: which Merge back would commit. TD-5601: on a refused ``open_result``, the
+    #: result it asked for. Absent from older daemons.
     files: list[str] | None = None
     #: TD-5608: with ``worktree_failed``, whether the repository's own check
     #: refused the merge and seems to need something the worktree's copy does not
@@ -9649,6 +9765,8 @@ ClientMessageT = Annotated[
     | CompactContext
     | SetBranch
     | PreviewRestoreFiles
+    | OpenResult
+    | ShowTurnChanges
     | RestoreFiles
     | ExtractAttachment
     | SetSkipAllApprovals
@@ -9817,6 +9935,8 @@ DaemonEventT = Annotated[
     | SessionState
     | ConversationReset
     | FilesRestorePreview
+    | ResultFile
+    | TurnChanges
     | FilesRestored
     | AttachmentExtracted
     | UserTurn
@@ -10045,6 +10165,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "compact_context",
         "set_branch",
         "preview_restore_files",
+        "open_result",
+        "show_turn_changes",
         "extract_attachment",
         "restore_files",
         "set_skip_all_approvals",
@@ -10214,6 +10336,8 @@ _KNOWN_EVENT_TYPES = frozenset(
         "session_state",
         "conversation_reset",
         "files_restore_preview",
+        "result_file",
+        "turn_changes",
         "attachment_extracted",
         "files_restored",
         "user_turn",
@@ -10630,7 +10754,8 @@ def build_error(
     ``proposal_id`` (TD-5158) the steering proposal it was about, and
     ``comment_ids`` (TD-5132) the line comments a refused send carried.
     ``fields`` (TD-5537) gives the reason for each field of a refused form,
-    and ``files`` (TD-5581) the uncommitted files of a worktree.
+    and ``files`` (TD-5581) the uncommitted files of a worktree, or the result
+    that a refused ``open_result`` asked for (TD-5601).
     ``check_lacks`` (TD-5608) says that a merge may go without the check.
     """
     payload: dict[str, str | bool | list[str] | dict[str, str]] = {

@@ -67,6 +67,8 @@ export const BRIDGED_VERBS: ReadonlySet<string> = new Set([
   "preview_restore_files", // TD-5125: "Restore files to here" on another computer
   "extract_attachment", // TD-5131: a staged document's chip, measured where it will be sent
   "restore_files",
+  "open_result", // TD-5601: a job's result on another computer, copied like a sent file
+  "show_turn_changes",
   "set_tier",
   "set_effort",
   "set_fast",

@@ -550,6 +550,7 @@ from .protocol import (
     NewSession,
     OpenArtifact,
     OpenInTerminal,
+    OpenResult,
     OpenWorkspace,
     PairingCompleted,
     ParseJob,
@@ -644,6 +645,7 @@ from .protocol import (
     SetupState,
     SetVoice,
     SetWorkspacePin,
+    ShowTurnChanges,
     Shutdown,
     SplitSharedRole,
     StartAutonomy,
@@ -856,6 +858,7 @@ from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
 from .turn_attachments import turn_attachments
 from .turn_place import TurnFile, asks_again, count_cut, cut_reply, fits, take_up
+from .turn_result import open_result, show_changes
 from .turn_retry import last_turn
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
@@ -1594,7 +1597,8 @@ def _turn_mark(event: TurnComplete) -> Literal["failed", "cut_off", "needs_you"]
 
 def _turn_ending(event: TurnComplete) -> SessionEnding | None:
     """How the turn ended, for the row's word; None when it ended well (TD-5522)."""
-    if event.error_code == "stopped":  # never ``failed``: the person ended it (TD-5574)
+    # Never ``failed``: the person ended it (TD-5574). With a card it was good enough (TD-5601).
+    if event.error_code == "stopped" and event.card is None:
         return "stopped"
     return _turn_mark(event)
 
@@ -5782,6 +5786,19 @@ class Daemon:
                 await self._scrub_reply(self.hub.finish(reply, connection), connection)
             )
 
+    async def _answer_result(
+        self, session: Session, msg: OpenResult | ShowTurnChanges, connection: Any
+    ) -> None:
+        """Send what the card at a job's end asked for (TD-5601)."""
+        if isinstance(msg, OpenResult):
+            reply = await open_result(session, msg, self._artifacts, self.config.session)
+        else:
+            reply = await show_changes(session, msg)
+        with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+            await connection.send(
+                await self._scrub_reply(self.hub.finish(reply, connection), connection)
+            )
+
     async def _answer_restore(
         self, session: Session, msg: PreviewRestoreFiles | RestoreFiles, connection: Any
     ) -> None:
@@ -6291,6 +6308,24 @@ class Daemon:
             self._extractions.start(msg, found.boundary_config.attachments, send)
             return None
 
+        if isinstance(msg, OpenResult | ShowTurnChanges):
+            found = self.session_registry.get(msg.session_id)
+            if found is None:
+                return build_error(
+                    "session_not_found",
+                    f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
+                    in_reply_to=msg.type,
+                )
+            # A big file takes a while, as a restore does: see there.
+            self._tasks.append(
+                asyncio.create_task(
+                    self._answer_result(found, msg, _connection),
+                    name=f"result:{msg.session_id[:8]}",
+                )
+            )
+            return None
+
         if isinstance(msg, PreviewRestoreFiles | RestoreFiles):
             found = self.session_registry.get(msg.session_id)
             if found is None:
@@ -6383,7 +6418,8 @@ class Daemon:
                     session_id=msg.session_id,
                 )
             # Stop answers its open approval cards: recorded as this connection's.
-            await found.stop_turn(by=self._approver(_connection))
+            by = self._approver(_connection)
+            await found.stop_turn(by=by, good_enough=msg.good_enough)
             return None
 
         if isinstance(msg, (RunVerify, DenyVerify)):

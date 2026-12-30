@@ -165,11 +165,12 @@ export function workStatus(input: WorkInput): WorkStatus | null {
 	if (input.reviewRunning) return status("checking", "Reading the changes once more", true);
 	if (turnState === "failed") return status("failed", "", false);
 	if (turnState === "interrupted") return status("cut_off", "", false);
+	const card = input.lastTurnCard?.state ?? null;
 	if (input.lastTurnError === "stopped" || turnState === "cancelled") {
-		return status("stopped", "", false);
+		// "Good enough, stop here" (TD-5601) ends the job, and its card says how.
+		return card === null || turnState === "cancelled" ? status("stopped", "", false) : atEnd(card);
 	}
 	if (input.lastTurnError === "interrupted_by_restart") return status("cut_off", "", false);
-	const card = input.lastTurnCard?.state ?? null;
 	const done = card === null || card === "done" || card === "unchecked";
 	// A job that leaves something says so also when its last check failed.
 	if (card !== null && !done) return atEnd(card);

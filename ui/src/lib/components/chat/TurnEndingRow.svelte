@@ -2,20 +2,25 @@
 	// How the job on this reply ended (TD-5607): the card the engine made, a
 	// title and at most one plain sentence. The title opens the Plan pane, which
 	// has the rest: the tasks, a check that failed, what an earlier job left.
+	// Below it stand the file with the result and how many changed (TD-5601).
 	// Where nothing wakes the agent for what it waits for, there is a button. It
 	// sends "Continue", which the engine reads as a go-ahead for the steps that wait.
 	import type { TurnEnding } from '../../chat-message';
 	import { canSend } from '../../chat-store';
 	import { chat, continueTurn } from '../../chat-store.svelte.js';
 	import { ws } from '../../connection-status.svelte.js';
+	import { filesChanged } from '../../job-result';
+	import { showChanges } from '../../job-result-store.svelte.js';
 	import { sessionMachineUp } from '../../machines.svelte.js';
 	import { showRightPane } from '../../right-pane.svelte.js';
 	import { shellJobsFor } from '../../shell-jobs-store.svelte.js';
 	import { cardTitle, goesOnByItself, hasMore, moreThings } from '../../turn-ending';
 	import Icon from '../Icon.svelte';
+	import ResultFile from './ResultFile.svelte';
 
 	let { ending, messageId }: { ending: TurnEnding; messageId: string } = $props();
 	const card = $derived(ending.card);
+	const left = $derived(ending.left);
 	// Once something came after it, the chat has gone on already.
 	const newest = $derived(chat.messages[chat.messages.length - 1]?.id === messageId);
 	const sendable = $derived(canSend(chat.sessionId, ws.state, sessionMachineUp(chat.sessionId)));
@@ -26,7 +31,7 @@
 </script>
 
 {#if card !== null}
-	<div class="ending" data-part="turn-ending" data-state={card.state} role="note" aria-label="How the job ended">
+	<div class="ending" data-part="turn-ending" data-state={card.state} data-has={left?.result ? 'result' : undefined} role="note" aria-label="How the job ended">
 		{#if hasMore(ending)}
 			<button type="button" class="open" data-part="turn-ending-open" aria-label={`${cardTitle(card.state)}. Open the tasks`} onclick={openPlan}>
 				<span class="title" data-part="turn-ending-title title">{cardTitle(card.state)}</span>
@@ -38,6 +43,10 @@
 		{#if card.line !== null}<p class="line" data-part="turn-ending-line">{card.line}</p>{/if}
 		{#if card.more > 0}
 			<button type="button" class="more" data-part="turn-ending-more" onclick={openPlan}>{moreThings(card.more)}</button>
+		{/if}
+		{#if left?.result}<ResultFile path={left.result} />{/if}
+		{#if left && left.changed > 0}
+			<button type="button" class="more" data-part="turn-ending-more" onclick={() => showChanges(left)}>{filesChanged(left.changed)}</button>
 		{/if}
 		{#if card.state === 'waiting' && newest && !goesOnByItself(card, shellJobsFor(chat.sessionId))}
 			<button type="button" class="go" data-part="turn-ending-go button" disabled={!sendable} onclick={continueTurn}>It's finished, go on</button>
@@ -51,6 +60,12 @@
 		font-size: var(--text-sm);
 		color: var(--color-ink-secondary);
 	}
+	.ending[data-has='result'] {
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--color-hairline);
+		border-radius: var(--radius-sm);
+		background: var(--color-lifted);
+	}
 	.ending:is([data-state='needs_you'], [data-state='waiting'], [data-state='not_finished']) {
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-hairline);
@@ -58,7 +73,7 @@
 		border-radius: var(--radius-sm);
 		background: var(--color-lifted);
 	}
-	.ending:is([data-state='needs_you'], [data-state='not_finished']) {
+	.ending:is([data-state='needs_you'], [data-state='not_finished'], [data-has='result']) {
 		color: var(--color-ink);
 	}
 	.ending[data-state='needs_you'] {
