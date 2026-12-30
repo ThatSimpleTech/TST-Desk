@@ -463,7 +463,7 @@ def guard_snapshot(workspace: str) -> dict[str, _Seen]:
     return {name: _seen(root / name) for name in GUARDED_NAMES}
 
 
-def _aside(path: Path) -> Path:
+def aside(path: Path) -> Path:
     stamp = time.strftime("%Y%m%d%H%M%S")
     n = 0
     while True:
@@ -490,7 +490,7 @@ def guard_restore(workspace: str, before: dict[str, _Seen]) -> list[str]:
             continue
         moved = ""
         if now.kind != "missing":
-            dest = _aside(path)
+            dest = aside(path)
             try:
                 os.rename(path, dest)
             except OSError as e:

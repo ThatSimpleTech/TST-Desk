@@ -20,7 +20,7 @@ from tests.test_chat_box import ENV, _run
 from tests.test_shell_sandbox import needs_bwrap
 from tstd.sandbox.box_names import Names
 from tstd.sandbox.chat_box import ChatBox
-from tstd.sandbox.git_walls import git_walls, links_in
+from tstd.sandbox.git_walls import git_walls
 from tstd.shell_sandbox import SandboxPlan, SandboxSection, SpaceFolders, build_plan
 
 pytestmark = needs_bwrap
@@ -298,11 +298,11 @@ class TestCopy:
 
 
 def test_a_link_that_was_there_before_stays(project: Path, tmp_path: Path) -> None:
-    (project / ".git" / "logs" / "mine").symlink_to(tmp_path)
+    mine = project / ".git" / "logs" / "mine"
+    mine.symlink_to(tmp_path)
     names = Names(str(project))
     try:
         assert names.look(ran=True) == []
-        walls = git_walls(project)
-        assert walls is not None and links_in(walls) == {str(project / ".git" / "logs" / "mine")}
+        assert mine.is_symlink() and os.readlink(mine) == str(tmp_path)
     finally:
         names.let_go()

@@ -16,7 +16,7 @@ settings include.
 A steering file can't be held so, since an empty one would show up in the
 project. It is looked at instead: after a command, before the next one, and
 once more when nothing in the space is alive any longer. So are links in an
-open ``.git``.
+open ``.git`` (:mod:`.git_links`).
 """
 
 from __future__ import annotations
@@ -28,7 +28,8 @@ import tempfile
 from pathlib import Path
 
 from ..shell_sandbox import guard_restore, guard_snapshot
-from .git_walls import HELD_FILES, HELD_TEXT, git_walls, links_in, taken_in
+from .git_links import GitLinks
+from .git_walls import HELD_FILES, HELD_TEXT, git_walls, taken_in
 
 _FOLDERS = (".git", ".tst")
 
@@ -77,14 +78,14 @@ class Names:
         self._held: list[tuple[int, Path, str | None]] = []
         for name in _FOLDERS:
             self._hold(Path(workspace) / name)
-        self._git = git_walls(Path(workspace))
-        if self._git is not None:
-            for path in self._git.shut:
+        git = git_walls(Path(workspace))
+        if git is not None:
+            for path in git.shut:
                 self._hold(path)
         # Git passes over such a file that isn't there; made from inside it would be read.
         for path in taken_in(Path(workspace)).missing:
             self._hold(path, HELD_TEXT)
-        self._links = links_in(self._git) if self._git is not None else set()
+        self._links = GitLinks(git) if git is not None else None
         self._seen = guard_snapshot(workspace)
 
     def _hold(self, path: Path, says: str | None = None) -> None:
@@ -137,27 +138,10 @@ class Names:
                     "Read it again: a command that was still running could write to the new one"
                 )
         notes += guard_restore(self._workspace, blamed)
-        notes += self._unlinked(ran)
+        if self._links is not None:
+            notes += self._links.look(ran)
         # Not a fresh look: what was planted again meanwhile must not pass for old.
         self._seen = now | blamed
-        return notes
-
-    def _unlinked(self, ran: bool) -> list[str]:
-        """Take away what links a command left in the open ``.git``; a note for each."""
-        if self._git is None:
-            return []
-        notes = []
-        now = links_in(self._git)
-        for link in sorted(now - self._links) if ran else ():
-            with contextlib.suppress(OSError):
-                to = os.readlink(link)
-                os.unlink(link)
-                now.discard(link)
-                notes.append(
-                    f"blocked: the command in the closed-off space put a link to {to} at {link}, "
-                    "where git would write through it; the link was removed"
-                )
-        self._links = now
         return notes
 
     def accept(self, name: str) -> None:

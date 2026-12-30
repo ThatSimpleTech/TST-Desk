@@ -19331,15 +19331,22 @@ start. The space of the first part is a third way: commands run without asking b
       Tried at 13 places in `.git`, before and after, with at least 500 commits and 500 pushes each
 - [x] What the app writes in the project itself never goes through a link out of it, also one that came with a commit
 - [x] A file of the project that git's settings include is read-only in the space
+- [x] New outbound links in `.git` (`logs`, `refs`, `objects`, `info`, `rebase-merge`, `HEAD`, `index`, `packed-refs`,
+      etc.) are moved aside to `<name>.blocked-<time>` at the top of `.git` after each foreground command, at the end of
+      a background command, and when the space closes, restoring moved files/folders (`git reflog`), `HEAD`/branch tips,
+      and leaving pre-existing links (`git-new-workdir`) untouched
 - [x] Every text that a person reads says "closed-off space"
 
 **Still open:**
 
-- [ ] A hook that is a file of the project (`core.hooksPath`, as with husky) runs at a push outside. It can't write
-      outside the project, but it can read the user's files and use the network
+- [ ] A hook that is a file of the project (`core.hooksPath`, as with husky) stays as it is at a push outside (documented
+      in `docs/configuration.md`): it can't write outside the project, but it can read the user's files and use the network
+- [ ] Formatters and language servers that a person set up stay outside in this release
 - [ ] Git behind the walls can't keep what it learns: a new host in `known_hosts`, a new password in `credential.helper
       store`. It works, and says so each time
-- [ ] The user's own git in a terminal is not behind the walls and writes through such a link
+- [ ] The user's own git in a terminal is not behind the walls and can still be misled by a planted `.git` link while a
+      program inside is still running (documented in Settings and `docs/configuration.md`); once the program ends or the
+      space closes, the link is moved aside
 - [ ] Tokens in the environment that the app was started with are passed on, as before
 - [ ] With the switch off, a chat that works freely still reaches the app's data folder
 - [ ] `git init` in a project without `.git`, and git in a project that is a subfolder of a repository

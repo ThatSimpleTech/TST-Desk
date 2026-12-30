@@ -18,8 +18,7 @@ project that everybody shares. Such a file is shut too, wherever ``.git`` lies
 (:func:`taken_in`).
 
 A link is the way out that no mount can shut: git outside follows one in ``logs/HEAD`` and
-writes into the file it leads to. Git makes none itself, so a new one is taken away
-(:func:`links_in`).
+writes into the file it leads to. Those are looked for (:mod:`.git_links`).
 """
 
 from __future__ import annotations
@@ -28,7 +27,6 @@ import contextlib
 import os
 import stat
 import subprocess
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +34,18 @@ HELD_TEXT = "# Held by TST Desk while its closed-off space is open.\n"
 #: What a missing file says while it is held.
 HELD_FILES = {"commondir": ".\n", "config.worktree": HELD_TEXT}
 HELD_FOLDERS = ("hooks", "worktrees", "modules")
+#: The folders that git keeps its own files in and writes without asking what stands there.
+GITS_OWN = (
+    "info",
+    "logs",
+    "objects",
+    "rebase-apply",
+    "rebase-merge",
+    "refs",
+    "reftable",
+    "rr-cache",
+    "sequencer",
+)
 
 
 @dataclass(frozen=True)
@@ -44,7 +54,9 @@ class GitWalls:
 
     open: tuple[Path, ...]
     shut: tuple[Path, ...]
-    #: The folders whose own entries, and those whose whole trees, must hold no new link.
+    #: The git folder that all of it lies in.
+    top: Path
+    #: The folders whose own entries, and those whose whole trees, must hold no new link out.
     flat: tuple[Path, ...]
     deep: tuple[Path, ...]
 
@@ -97,12 +109,13 @@ def _of_copy(project: Path) -> GitWalls | None:
     ):
         return None
     shared = [common / "objects", common / "refs", common / "logs" / "refs"]
-    deep = [path for path in shared[1:] if _is_folder(path)]
+    shared = [path for path in shared if _is_folder(path)]
     return GitWalls(
-        open=(*(path for path in shared if _is_folder(path)), private),
+        open=(*shared, private),
         shut=tuple(private / name for name in ("commondir", "gitdir", "config.worktree")),
+        top=common,
         flat=(private,),
-        deep=(*deep, private / "logs"),
+        deep=(*shared, *(private / name for name in GITS_OWN)),
     )
 
 
@@ -120,8 +133,9 @@ def git_walls(project: Path) -> GitWalls | None:
     return GitWalls(
         open=(git,),
         shut=tuple(git / name for name in ("config", *HELD_FOLDERS, *HELD_FILES)),
+        top=git,
         flat=(git,),
-        deep=(git / "logs", git / "refs"),
+        deep=tuple(git / name for name in GITS_OWN),
     )
 
 
@@ -202,27 +216,6 @@ def _includes(file: Path) -> list[str]:
     return []
 
 
-def _entries(folder: Path, deep: bool) -> Iterator[os.DirEntry[str]]:
-    folders = [os.fspath(folder)]
-    while folders:
-        with contextlib.suppress(OSError), os.scandir(folders.pop()) as entries:
-            for entry in entries:
-                yield entry
-                if deep and entry.is_dir(follow_symlinks=False):
-                    folders.append(entry.path)
-
-
-def links_in(walls: GitWalls) -> set[str]:
-    """Every link where git writes without asking what stands there."""
-    trees = [(folder, False) for folder in walls.flat] + [(folder, True) for folder in walls.deep]
-    return {
-        entry.path
-        for folder, deep in trees
-        for entry in _entries(folder, deep)
-        if entry.is_symlink()
-    }
-
-
 __all__ = [
     "HELD_FILES",
     "HELD_FOLDERS",
@@ -232,6 +225,5 @@ __all__ = [
     "above",
     "common_folder",
     "git_walls",
-    "links_in",
     "taken_in",
 ]
