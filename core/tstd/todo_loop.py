@@ -244,6 +244,7 @@ from .todo_notes import (
 from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
 from .turn_end import Left, Move, Reply, Turn, left_on, met_closes, next_move
+from .turn_owner import follows_its_chat, owns_request
 from .turn_retry import calls_of_last_turn, last_turn
 from .unmerged import UnmergedFiles
 from .work_checks import (
@@ -461,7 +462,7 @@ def request_messages(session: Session, messages: list[ChatMessage]) -> list[Chat
     if isinstance(session.todo_loop, TurnTodoLoop):
         # The numbers that the reply may use for its steps (TD-5589).
         session.todo_loop.shown = [item.content for item in session.task_list]
-    if session.delegate_depth >= 1:
+    if follows_its_chat(session):
         return messages
     # In every mode of the loop: a rule of the user's is no part of the list (TD-5597).
     messages = with_rules(session, messages)
@@ -834,7 +835,7 @@ class TurnTodoLoop:
     async def take_over_conflicts(self) -> None:
         """A merge that the last ending named as still in conflict stays named (TD-5605)."""
         root, found = self._root(), LastEnding(self.session).conflict()
-        if root is not None and found is not None and not self.session.autonomy:
+        if root is not None and found is not None and owns_request(self.session):
             text, own = found
             await self.unmerged.carry(text, root, own=own)
 
@@ -989,9 +990,7 @@ class TurnTodoLoop:
         found = self._at_start or (self._goal_alone and not self.own_goal)
         if self.touched or self.goes_on or not found:
             return False
-        if self.mode not in ("enforce", "end_check") or self.session.autonomy:
-            return False
-        return self.session.delegate_depth < 1
+        return self.mode in ("enforce", "end_check") and owns_request(self.session)
 
     @property
     def older_left(self) -> bool:
@@ -1242,10 +1241,9 @@ class TurnTodoLoop:
         """False for ``off``, plan mode, unattended runs and delegate children."""
         if self.mode == "off":
             return False
-        session = self.session
-        if session.autonomy or session.delegate_depth >= 1:
+        if not owns_request(self.session):
             return False
-        router = session.router
+        router = self.session.router
         return not (router is not None and router.plan_mode)
 
     # ── A job of one step ────────────────────────────────────────────────
@@ -1322,7 +1320,7 @@ class TurnTodoLoop:
     async def see_files(self, calls: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         """Read what the batch is about to change, to know afterwards whether it did."""
         root = self._root()
-        if root is not None and not self.session.autonomy and self.session.delegate_depth < 1:
+        if root is not None and owns_request(self.session):
             await self.work.files.before(calls, root, self.never_made)
             await self.unmerged.before(calls, root)
             if self.active():

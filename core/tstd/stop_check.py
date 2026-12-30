@@ -53,6 +53,7 @@ from .protocol import ToolResult as ToolResultEvent
 from .provider import ChatMessage, content_as_text
 from .session_goal import set_goal
 from .tools.dispatch import build_decision_request
+from .turn_owner import owns_request
 from .turn_retry import DONE_CHECK_ID
 
 if TYPE_CHECKING:
@@ -172,7 +173,7 @@ class TurnStopCheck:
     def items(self) -> list[tuple[str, Source]]:
         """The workspace's checks, then the session's goal."""
         session = self.session
-        if session.autonomy or session.delegate_depth >= 1:
+        if not owns_request(session):
             return []
         # TD-5123: a planning turn is read-only research that ends in a plan
         # to review, not a claim the work is done. Checking it would send

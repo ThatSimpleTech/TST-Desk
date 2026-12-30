@@ -26422,3 +26422,25 @@ appended a commit's message to the start file of a shell, and the next shell ran
 - **mend-b + 3h (`core/wholejobs/jobs/engine_stays.py`):** updated scripted model replies in `work-outlives-the-app` and `killed-during-an-update` from progress-only `"Step N is done."` to result-bearing `"Wrote N.txt."` so they do not trip mend-b's W2B-8 progress-only reply filter.
 - **3d + held-words / walk seed (`core/tstd/e2e_ui.py`, `core/wholejobs/jobs/schedule_cut.py`):** marked `_seed_held_session`'s queued rows `"held": True` (matching `3d`'s `waited_between_turns` rule so un-held rows after a normal turn auto-resume), and updated `cut-night-job-asks-once` to expect the `held-words` Round 4a waiting note (`WAITING` / `Needed: 1`) instead of `"Review round 1"` while a call waits for morning approval.
 - **3e + held-words + small window (`core/tstd/tools/shell_offer.py`, `core/tstd/tools/delegate.py`, `core/tests/test_worktree_daemon.py`):** `shell_offered` omits `ask_ahead` whenever `not session.asks_at_end` (matching `outside`), and delegate helpers inherit `parent.permissions`; this keeps 8,000-token small-window first requests under the 90%/94% room budget without loosening any threshold, while `dispatch.py` still handles explicit `ask_ahead` calls with `ASKS_AT_ONCE`. Updated `test_worktree_daemon.py`'s mid-open removal race hook from `shutil.copy2` to `worktree_config._copy_over` after `3e` migrated config copies onto `held_folder.put`.
+
+- A call of the browser, the computer or a service with arguments has "Open" and not "Approve" on an alert, since the
+  plain words no longer show what it would do.
+
+## 2026-12-29 — TD-5604: whose request a turn works on (Class B)
+
+- Seven places asked "an unattended run, or a helper?" to know one thing: whether the turn has a goal, a list, review
+  rounds and an outcome of its own. They ask `owns_request` now, and one table answers for a chat, a Grok chat, an
+  unattended run and a helper. Every answer is the one from before, also Grok's "yes": its loop has none of those steps.
+- Two places ask for a helper alone: whether the list goes with each request, and whether another text may leave it out.
+  They ask `follows_its_chat`. With `owns_request` there an unattended run would no longer see its list and the person's
+  rules.
+- Whether somebody is there to answer stays a question of its own (`ask_user`, `exit_plan`, a job the agent proposes,
+  the app's own next turn, the last words of a background command). A run with a request of its own still has nobody
+  beside it. Other option: one question for all. Then the day such a run gets a goal, it would ask an empty room.
+- Both halves of the repeated-calls guard (`_tell_of_repeats` and `run_calls`) stay on `_watches_repeats` (the plan's
+  exception for repeated calls), so they stay aligned when unattended runs get a request of their own.
+- `TurnRules` holds the steps by the moment at which they come, in the order they had. A helper's loop calls them only
+  when the request is its own. Other option: always, with every step switched off. Then each helper would have a list
+  loop that does nothing, and any step that forgot to ask would change it.
+- A test names the functions that look at both marks themselves, with what they want to know. A new one has to be named
+  there or ask `owns_request`.

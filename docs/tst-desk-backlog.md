@@ -19631,3 +19631,21 @@ reach another.
 and the write can still be overwritten.
 
 **Size:** 8 · **Depends on:** TD-5585, TD-5593, TD-5597, TD-5605 · **Status:** In review
+
+### TD-5604 — One place says whose request a turn works on
+
+An unattended run, a helper and a Grok chat are to work with the same goal, list and review rounds as a chat. Seven
+places asked for an unattended run or a helper themselves, so each would have needed the same change, and a helper's
+loop had no way to those steps at all. This story changes nothing that a person or an agent sees.
+
+- [x] `owns_request` answers for a chat, a Grok chat, an unattended run and a helper from one table, as before
+- [x] What only a helper goes without (the list with each request) has a question of its own, so an unattended run still
+      sees its list and the person's rules
+- [x] The steps of a turn stand in `TurnRules` by the moment at which they come. The chat's loop calls them, and so does
+      a helper's loop when the request is its own
+- [x] With that switched on in a test, a helper writes a goal and a list, a change before that comes back unrun, its step
+      is asked about, a review round runs, and the chat hears nothing of it
+- [x] A Grok turn sends its prompt in one place, so that it can send more than one
+- [x] The recorded jobs send the same requests as before, letter for letter
+
+**Size:** 3 · **Depends on:** TD-5459, TD-5466, TD-5580 · **Status:** In review
