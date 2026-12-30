@@ -44,6 +44,11 @@ NOTHING_RAN = "No test, build, lint or type check has run."
 #: Of a long chat whose oldest events are gone.
 NOTHING_KEPT = "No test, build, lint or type check has run in what is kept of this chat."
 _FILES_CHARS = 300
+_JOB = re.compile(r"\bjob-\d+\b")
+#: Where what a command printed begins in a result.
+_PRINTED = "── "
+#: The helpers' jobs are counted from here on, far from what a chat has itself.
+_OF_HELPERS = 1_000_000
 
 
 def seen_checks(session: Session, by_app: Sequence[_Run] = ()) -> str:
@@ -54,13 +59,15 @@ def seen_checks(session: Session, by_app: Sequence[_Run] = ()) -> str:
     root = Path(session.workspace_path) if session.workspace_path else None
     work = JobChecks(session)
     work.track(runs[_first_needed(runs, root) :], root)
+    work.track([], root)  # what has ended since in the background
     whole = not events or events[0].seq == 1
     return seen_text(work.shown(), NOTHING_RAN if whole else NOTHING_KEPT)
 
 
 def with_helpers(events: Sequence[DaemonEvent]) -> list[DaemonEvent]:
     """The calls of the chat's branch and of the helpers it started, as they ran. The call
-    that started a helper is left out: what it changed is in the helper's own."""
+    that started a helper is left out: what it changed is in the helper's own. A helper's
+    background jobs get names of their own: every session begins with ``job-1``."""
     kept = {event.seq for event in branch_events(events)}
     calls: dict[str, ToolCall] = {}
     helpers: set[str] = set()
@@ -76,7 +83,35 @@ def with_helpers(events: Sequence[DaemonEvent]) -> list[DaemonEvent]:
                 kept.add(event.seq)
             if isinstance(event, ToolCall):
                 calls[event.tool_call_id] = event
-    return [event for event in events if event.seq in kept and event.seq not in started]
+    names: dict[tuple[str, str], str] = {}
+    return [
+        _with_own_jobs(event, names)
+        if isinstance(event, ToolCall | ToolResultEvent) and event.worker_id in helpers
+        else event
+        for event in events
+        if event.seq in kept and event.seq not in started
+    ]
+
+
+def _with_own_jobs(
+    event: ToolCall | ToolResultEvent, names: dict[tuple[str, str], str]
+) -> ToolCall | ToolResultEvent:
+    """A helper's *event*, each background job in it called by the one of *names* that is its
+    alone in the chat."""
+
+    def its(job: re.Match[str]) -> str:
+        return names.setdefault((str(event.worker_id), job[0]), f"job-{_OF_HELPERS + len(names)}")
+
+    if isinstance(event, ToolCall):
+        job = event.arguments.get("job_id")
+        if not isinstance(job, str) or not _JOB.fullmatch(job):
+            return event
+        arguments = {**event.arguments, "job_id": _JOB.sub(its, job)}
+        return event.model_copy(update={"arguments": arguments})
+    said, begins, printed = event.output.partition(_PRINTED)
+    if not _JOB.search(said):
+        return event
+    return event.model_copy(update={"output": f"{_JOB.sub(its, said)}{begins}{printed}"})
 
 
 def _first_needed(runs: Sequence[_Run], root: Path | None) -> int:

@@ -63,6 +63,7 @@ def turn_ending(
     if router is not None and router.plan_mode:
         return None
     work = todo.work
+    todo.take_ends()
     never_made = _never_made(todo)
     asked = stop_check.outcome or steps.gave_up_on_goal
     unmerged = _unmerged(todo, todo.unmerged.left)
