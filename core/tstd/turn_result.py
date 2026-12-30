@@ -117,7 +117,11 @@ async def _left_behind(session: Session) -> Left:
         return Left()
     asked = _asked(branch, began)
     since = [event for event in events if event.seq > asked.seq]
-    if not any(isinstance(event, ToolCall) for event in since):
+    if not any(
+        isinstance(event, ToolCall)
+        or (isinstance(event, TodoLoop) and event.kind == "review_started")
+        for event in since
+    ):
         return Left()  # it only answered
     root = Path(session.workspace_path)
     seen = await _changes(session, asked.seq)

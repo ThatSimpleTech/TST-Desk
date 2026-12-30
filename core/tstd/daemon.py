@@ -9061,6 +9061,7 @@ class Daemon:
                         or works_freely(s, self.config)
                     ),
                     cu_command=self.config.computer_use.command,
+                    loop=self.config.loop,
                 )
 
             loop_factory = grok_factory
