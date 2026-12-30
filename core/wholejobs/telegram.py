@@ -190,14 +190,15 @@ class Telegram:
         since = given.get("offset", 0)
         self._updates = [each for each in self._updates if each["update_id"] >= since]
         mine = self._ends = asyncio.Event()
-        self.standing += 1
+        held = given.get("timeout", 0)
+        self.standing += bool(held)
         try:
             with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(given.get("timeout", 0) or 0.001):
+                async with asyncio.timeout(held or 0.001):
                     while not self._updates and not mine.is_set():
                         await self._something(mine)
         finally:
-            self.standing -= 1
+            self.standing -= bool(held)
             if self._ends is mine:
                 self._ends = None
         if mine.is_set():
