@@ -34,6 +34,7 @@ import {
 import { isChatUnheard } from "./chat-opening.svelte.js";
 import { chat, selectSession as selectChatSession, sendUserMessage } from "./chat-store.svelte.js";
 import { forgetChat } from "./message-outbox";
+import { forgetChatAnswers, forgetSettled } from "./card-answers";
 import {
 	focusSession,
 	openWorkspace,
@@ -327,7 +328,9 @@ function reduce(event: DaemonEventUnion): void {
 			if (sessions.rows.some((r) => r.sessionId === id)) continue;
 			deleting.delete(id);
 			forgetChat(id);
+			forgetChatAnswers(id);
 		}
+		forgetSettled(sessions.rows, chat.sessionId);
 		// A move re-homes the bound session without unbinding it (TD-1715),
 		// so the title bar's workspace has to follow the list rather than the
 		// attach it never re-ran.

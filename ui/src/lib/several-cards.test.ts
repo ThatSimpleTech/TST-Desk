@@ -36,6 +36,7 @@ import type { LookId } from "./looks/looks";
 import { setLook } from "./looks/store.svelte.js";
 import { bindMemoryProposal } from "./memory-proposal-store.svelte.js";
 import { bindPlanReviews } from "./plan-review-store.svelte.js";
+import { forgetChatAnswers } from "./card-answers";
 import fixtures from "./protocol-fixtures.json";
 import { projects } from "./projects.svelte.js";
 import { bindQuestions } from "./question-store.svelte.js";
@@ -83,7 +84,7 @@ async function press(target: HTMLElement): Promise<void> {
 
 beforeEach(() => {
   // What the last test typed on a card with the same id (TD-5611).
-  localStorage.clear();
+  forgetChatAnswers("s1");
   for (const bind of [bindApprovals, bindQuestions, bindPlanReviews, bindSteeringProposal, bindScheduleProposal, bindMemoryProposal]) {
     bind(null);
     bind("s1");

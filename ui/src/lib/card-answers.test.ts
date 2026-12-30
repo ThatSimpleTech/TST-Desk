@@ -15,13 +15,15 @@ const connection = vi.hoisted(() => ({
 	up: true,
 }));
 
+const hear = vi.hoisted(() => (handler: (event: unknown) => void) => {
+	connection.handlers.add(handler);
+	return () => connection.handlers.delete(handler);
+});
+
 vi.mock("./connection-status.svelte.js", async (orig) => ({
 	...(await orig<Record<string, unknown>>()),
-	onDaemonEvent: (handler: (event: unknown) => void) => {
-		connection.handlers.add(handler);
-		return () => connection.handlers.delete(handler);
-	},
-	onEvent: () => () => {},
+	onDaemonEvent: hear,
+	onEvent: hear,
 	sendToDaemon: (msg: Record<string, unknown>) => {
 		if (!connection.up) return false;
 		connection.sent.push(msg);
@@ -300,14 +302,41 @@ describe("the list while it stands open", () => {
 		expect(connection.sent).toMatchObject([{ allow: ["tc-1"], deny: [] }]);
 	});
 
-	it("a press that was on its way when the list changed does nothing; the next one counts", async () => {
+	it("a press that was on its way when the button changed does nothing; the next one counts", async () => {
 		const own = await Window.open();
 		waits(PUBLISH, TAG);
-		waits(PUBLISH, TAG, PUSH);
+		waits(PUBLISH);
+		expect(words(own.go())).toBe("Allow it and go on");
 		own.press(own.go(), 200);
 		expect(connection.sent).toEqual([]);
 		own.press(own.go(), 900);
+		expect(connection.sent).toMatchObject([{ allow: ["tc-1"], deny: [] }]);
+	});
+
+	it("a button that the change left as it was takes it", async () => {
+		const own = await Window.open();
+		waits(PUBLISH, TAG);
+		waits(PUBLISH, TAG, PUSH);
+		expect(words(own.go())).toBe("Allow 2 and go on");
+		own.press(own.go(), 200);
 		expect(connection.sent).toMatchObject([{ allow: ["tc-1", "tc-tag"], deny: [] }]);
+	});
+
+	it("the same words for another answer are another button", async () => {
+		const [first, second] = [await Window.open(), await Window.open()];
+		waits(PUBLISH, PUSH);
+		first.press(first.button("No", first.row(PUSH)));
+		tellOthers();
+		expect(words(second.go())).toBe("Allow 1, refuse 1, go on");
+		await new Promise((done) => setTimeout(done, 600));
+		first.press(first.button("Allow", first.row(PUSH)));
+		first.press(first.button("No", first.row(PUBLISH)));
+		tellOthers();
+		expect(words(second.go())).toBe("Allow 1, refuse 1, go on");
+		second.press(second.go(), 100);
+		expect(connection.sent).toEqual([]);
+		second.press(second.go());
+		expect(connection.sent).toMatchObject([{ allow: ["tc-push"], deny: ["tc-1"] }]);
 	});
 
 	it("a row that comes into view holds a press only when the button takes it along", async () => {
@@ -462,7 +491,44 @@ describe("two windows of one computer", () => {
 	});
 });
 
+/** All that is stored of answers. */
+const stored = (): string =>
+	Object.keys(localStorage)
+		.filter((key) => key.startsWith("tst.answers."))
+		.map((key) => `${key} ${localStorage.getItem(key)}`)
+		.join("\n");
+
+const SECRET = "My door code is 4711";
+const REQUEST = { type: "approval_request", tool_call_id: "a1", tool_name: "shell", arguments: { command: "npm test" }, decision_class: "B", summary: "Run `npm test`", reason: "" };
+const ASKED = { type: "question_request", tool_call_id: "q1", questions: DATABASE.questions };
+const PLAN = { type: "plan_review", tool_call_id: "p1", plan: "1. One" };
+const STEERING = { ...fixtures.steering_proposal, session_id: "s1" };
+const SCHEDULE = { ...fixtures.schedule_proposal, session_id: "s1" };
+const MEMORY = { ...fixtures.memory_proposal, session_id: "s1" };
+const LIST = { type: "asks_waiting", asks: [PUBLISH, DATABASE] };
+
+/** Each card with something private typed on it: what brings it, where it is
+ *  typed, what sends it, what ends it, and how the engine refuses it. */
+const CARDS: { name: string; comes: Record<string, unknown>; edit?: string; field: string; send: string; ends: Record<string, unknown>; refuses?: Record<string, unknown> }[] = [
+	{ name: "the note of a request", comes: REQUEST, field: "approval-note", send: "approval-deny", ends: { type: "tool_result", tool_call_id: "a1" } },
+	{ name: "a question", comes: ASKED, field: "question-own", send: "question-send", ends: { type: "question_answered", tool_call_id: "q1" }, refuses: { in_reply_to: "answer_question" } },
+	{ name: "a plan", comes: PLAN, edit: "Edit plan", field: "plan-review-editor", send: "plan-review-go", ends: { type: "plan_reviewed", tool_call_id: "p1" }, refuses: { in_reply_to: "review_plan" } },
+	{ name: "the list", comes: LIST, field: "question-own", send: "question-send", ends: { type: "asks_waiting", asks: [] }, refuses: { in_reply_to: "answer_held_asks" } },
+	{ name: "a change of the instructions", comes: STEERING, edit: "Edit", field: "steering-editor", send: "button-primary", ends: { type: "steering_decision", proposal_id: STEERING.proposal_id }, refuses: { in_reply_to: "steering_edit", proposal_id: STEERING.proposal_id } },
+	{ name: "a job", comes: SCHEDULE, edit: "Edit", field: "field", send: "button-primary", ends: { type: "schedule_proposal_decision", proposal_id: SCHEDULE.proposal_id }, refuses: { in_reply_to: "save_job" } },
+	{ name: "a memory", comes: MEMORY, field: "memory-card-editor", send: "button-primary", ends: { type: "memory_proposal_decision", proposal_id: MEMORY.proposal_id } },
+];
+
 describe("what is kept", () => {
+	async function typed(card: (typeof CARDS)[number]): Promise<Window> {
+		const own = await Window.open();
+		come(card.comes);
+		if (card.edit !== undefined) own.press(own.button(card.edit));
+		own.type(card.field, SECRET);
+		expect(stored(), "before").toContain(SECRET);
+		return own;
+	}
+
 	it("is nothing once the cards are answered", async () => {
 		const own = await Window.open();
 		waits(PUBLISH, PUSH);
@@ -478,6 +544,159 @@ describe("what is kept", () => {
 		expect(Object.keys(localStorage).filter((key) => key.startsWith("tst.answers."))).toEqual([]);
 	});
 
+	it.each(CARDS)("$name leaves the storage as it is sent, and stays gone", async (card) => {
+		const own = await typed(card);
+		own.press(own.part(card.send)[0]);
+		expect(JSON.stringify(connection.sent)).toContain(SECRET);
+		expect(stored()).toBe("");
+		come(card.ends);
+		expect(stored()).toBe("");
+	});
+
+	it.each(CARDS.filter((card) => card.refuses !== undefined))("$name is kept again when the engine refuses it", async (card) => {
+		const own = await typed(card);
+		own.press(own.part(card.send)[0]);
+		come({ type: "error", code: "bad_answer", message: "Not like this.", ...card.refuses });
+		expect(stored()).toContain(SECRET);
+		expect((own.part(card.field)[0] as HTMLInputElement).value).toBe(SECRET);
+	});
+
+	it("a request whose answer never reached the other computer has its note again", async () => {
+		const own = await Window.open();
+		const { machines } = await import("./machines.svelte.js");
+		machines.list = [{ ...fixtures.machine_list.machines[0], id: "mch_0123456789ab", status: "connected" }] as typeof machines.list;
+		own.bind("s1:mch_0123456789ab");
+		come({ ...REQUEST, session_id: "s1:mch_0123456789ab" });
+		own.type("approval-note", SECRET);
+		own.press(own.part("approval-deny")[0]);
+		expect(connection.sent).toHaveLength(1);
+		expect(stored()).toBe("");
+		come({ type: "error", code: "machine_unreachable", message: "Off.", session_id: "s1:mch_0123456789ab" });
+		expect((own.part("approval-note")[0] as HTMLInputElement).value).toBe(SECRET);
+		expect(stored()).toContain(SECRET);
+	});
+
+	it.each(CARDS)("$name goes when it is gone, whatever the window shows", async (card) => {
+		const own = await typed(card);
+		own.view("projects");
+		come(card.ends);
+		expect(stored()).toBe("");
+	});
+
+	it.each(CARDS)("$name goes when its chat is opened and it waits no more", async (card) => {
+		const own = await typed(card);
+		own.bind("s2");
+		own.bind("s1");
+		come({ type: "replay_done" });
+		expect(stored()).toBe("");
+	});
+
+	it.each(CARDS)("$name stays when its chat is opened and it still waits", async (card) => {
+		const own = await typed(card);
+		own.bind("s2");
+		own.bind("s1");
+		come(card.comes);
+		come({ type: "replay_done" });
+		expect(stored()).toContain(SECRET);
+	});
+});
+
+describe("what is kept, by the engine's list of chats", () => {
+	const ROW = { ...fixtures.session_list.sessions[0], session_id: "s1", state: "running", busy: false, attention: null, ended: null };
+	const OTHER = { ...ROW, session_id: "s2" };
+
+	/** The kinds of cards that still have something stored. */
+	const kinds = (): string[] => {
+		const raw = localStorage.getItem("tst.answers.v1.s1");
+		return raw === null ? [] : [...new Set(Object.keys(JSON.parse(raw)).map((card) => card.split(":")[0]))].sort();
+	};
+
+	/** One of each kind in chat s1, which the window has left. */
+	async function keepAll(engine: string | null = "mid_a"): Promise<Window> {
+		const own = await Window.open();
+		(await import("./sessions.svelte.js")).startSessions();
+		(await import("./hub.svelte.js")).hub.machineId = engine;
+		const { keepAnswer } = await import("./card-answers");
+		for (const kind of ["approval", "question", "plan", "held", "steering", "schedule", "memory"]) {
+			keepAnswer("s1", `${kind}:1`, "mark", { text: SECRET });
+		}
+		own.bind("s2");
+		(await import("./chat-store.svelte.js")).chat.sessionId = "s2";
+		return own;
+	}
+
+	const list = (...sessions: unknown[]): void => come({ type: "session_list", sessions });
+	const PROPOSALS = ["memory", "schedule", "steering"];
+	const ALL = ["approval", "held", "memory", "plan", "question", "schedule", "steering"];
+
+	it("a chat that is deleted, here or in another window, takes all of it along", async () => {
+		await keepAll();
+		list(ROW, OTHER);
+		expect(stored()).toContain(SECRET);
+		list(OTHER);
+		expect(stored()).toBe("");
+	});
+
+	it("also when it was deleted while no window was open", async () => {
+		await keepAll();
+		await keepAll();
+		list(OTHER);
+		expect(stored()).toBe("");
+	});
+
+	it("also by an engine that names no computer, when it was deleted here", async () => {
+		await keepAll(null);
+		(await import("./sessions.svelte.js")).noteDeleting("s1");
+		list(OTHER);
+		expect(stored()).toBe("");
+	});
+
+	it("a chat of another engine, or of a paired computer that is off, keeps it", async () => {
+		await keepAll();
+		(await import("./hub.svelte.js")).hub.machineId = "mid_b";
+		list(OTHER);
+		expect(kinds()).toEqual(ALL);
+
+		const { keepAnswer } = await import("./card-answers");
+		keepAnswer("s9:mch_0123456789ab", "question:1", "mark", { text: SECRET });
+		list(OTHER);
+		expect(localStorage.getItem("tst.answers.v1.s9:mch_0123456789ab")).toContain(SECRET);
+	});
+
+	it.each([
+		["waits for an answer", { state: "awaiting_approval", busy: true, attention: "waiting" }],
+		["is coming back after a restart, parked on its question", { state: "awaiting_approval" }],
+		["works", { busy: true }],
+		["waits for its model server", { waiting_for_server: true }],
+	])("a chat that %s keeps all of it", async (_name, row) => {
+		await keepAll();
+		list({ ...ROW, ...row }, OTHER);
+		expect(kinds()).toEqual(ALL);
+	});
+
+	it("a turn that is over took its requests with it", async () => {
+		await keepAll();
+		list({ ...ROW, attention: "needs_you" }, OTHER);
+		expect(kinds()).toEqual(["held", ...PROPOSALS]);
+		list({ ...ROW, ended: "needs_you" }, OTHER);
+		expect(kinds()).toEqual(["held", ...PROPOSALS]);
+	});
+
+	it("one that ended well left no list either", async () => {
+		await keepAll();
+		list(ROW, OTHER);
+		expect(kinds()).toEqual(PROPOSALS);
+	});
+
+	it("the open chat is not judged by the list: its own events say it", async () => {
+		await keepAll();
+		(await import("./chat-store.svelte.js")).chat.sessionId = "s1";
+		list(OTHER);
+		expect(kinds()).toEqual(ALL);
+	});
+});
+
+describe("what is kept without storage", () => {
 	it("does for one window what storage would when there is none", async () => {
 		const own = await Window.open();
 		const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

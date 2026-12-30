@@ -15,7 +15,7 @@ import {
   rejectMessage,
   type PendingMemoryProposal,
 } from "./memory-proposal";
-import { forgetAnswers } from "./card-answers";
+import { answersFor, forgetAnswers } from "./card-answers";
 import type { MemoryFileEdit } from "./protocol";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
 
@@ -28,7 +28,7 @@ onDaemonEvent((event) => {
   if (event.type === "memory_proposal") {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
     if (pending.some((p) => p.proposalId === event.proposal_id)) return;
-    pending.splice(0, pending.length);
+    for (const old of [...pending]) dismiss(old.proposalId);
     pending.push(proposalFromEvent(event));
     return;
   }
@@ -38,7 +38,11 @@ onDaemonEvent((event) => {
   }
   if (event.type === "error" && event.code === "no_memory_proposal") {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
-    pending.splice(0, pending.length);
+    for (const old of [...pending]) dismiss(old.proposalId);
+    return;
+  }
+  if (event.type === "replay_done" && event.session_id === boundSessionId) {
+    answersFor(boundSessionId, "memory", pending.map((p) => p.proposalId));
   }
 });
 
@@ -71,8 +75,7 @@ function isPending(proposalId: string): boolean {
 
 function dismiss(proposalId: string): void {
   const idx = pending.findIndex((p) => p.proposalId === proposalId);
-  if (idx === -1) return;
-  pending.splice(idx, 1);
+  if (idx !== -1) pending.splice(idx, 1);
   forgetAnswers(boundSessionId, [`memory:${proposalId}`]);
 }
 

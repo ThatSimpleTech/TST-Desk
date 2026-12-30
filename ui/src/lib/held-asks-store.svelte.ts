@@ -6,7 +6,17 @@
 // which goes with its view (TD-5611). It goes when its thing leaves the list.
 
 import { SvelteMap } from "svelte/reactivity";
-import { ANSWERS_KEY_PREFIX, forgetAnswers, keepAnswer, keptAnswer, keptCards, markOf } from "./card-answers";
+import {
+	ANSWERS_KEY_PREFIX,
+	answersBack,
+	answersFor,
+	answersSent,
+	forgetAnswers,
+	keepAnswer,
+	keptAnswer,
+	keptCards,
+	markOf,
+} from "./card-answers";
 import { isReplaying } from "./chat-opening.svelte.js";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { claimInline } from "./inline-errors";
@@ -37,6 +47,9 @@ export const heldPress = new FreshPress(true);
 /** What went out with the answer that is on its way. */
 let answering: ReadonlySet<string> = new Set();
 
+/** What left the list without the person's answer, until the card has said so. */
+const goneSince = new Set<string>();
+
 const cardOf = (id: string): string => `held:${id}`;
 
 function show(asks: HeldAsk[]): void {
@@ -49,12 +62,17 @@ onDaemonEvent((event) => {
 	if (event.type === "asks_waiting") {
 		if (event.session_id !== held.sessionId) return;
 		show(event.asks);
-		// A chat's past has empty lists in it too, ahead of the one that waits now.
-		if (event.asks.length === 0 && !isReplaying()) forgetGone();
+		// A chat's past has other lists in it too, ahead of the one that waits now.
+		if (!isReplaying()) forgetGone();
+	} else if (event.type === "replay_done") {
+		if (event.session_id !== held.sessionId) return;
+		forgetGone();
+		answersFor(held.sessionId, "held", held.asks.map((ask) => ask.id));
 	} else if (event.type === "error" && event.in_reply_to === "answer_held_asks") {
 		if (event.session_id != null && event.session_id !== held.sessionId) return;
 		held.sent = false;
 		held.notice = event.code === "no_held_ask" ? ANSWERED_ELSEWHERE : event.message;
+		answersBack(held.sessionId, [...answering].map(cardOf));
 		answering = new Set();
 		claimInline(event);
 	}
@@ -66,16 +84,19 @@ export function bindHeldAsks(sessionId: string | null): void {
 	held.sessionId = sessionId;
 	choices.clear();
 	answering = new Set();
+	goneSince.clear();
 	show([]);
 }
 
-/** Take what left the list out of what is kept. Returns the ids. */
-function forgetGone(): string[] {
-	if (held.sessionId === null) return [];
+const idOf = (card: string): string => card.slice(cardOf("").length);
+
+/** Take what left the list out of what is kept. */
+function forgetGone(): void {
+	if (held.sessionId === null) return;
 	const now = new Set(held.asks.map((ask) => cardOf(ask.id)));
 	const gone = keptCards(held.sessionId, "held").filter((card) => !now.has(card));
 	forgetAnswers(held.sessionId, gone);
-	return gone.map((card) => card.slice(cardOf("").length));
+	for (const id of gone.map(idOf)) if (!answering.has(id)) goneSince.add(id);
 }
 
 function keep(ask: HeldAsk, choice: Choice): void {
@@ -94,8 +115,10 @@ function kept(ask: HeldAsk): Choice | null {
  *  the person had, and how many went without their answer. */
 export function listShown(before: ReadonlySet<string> | null): { came: number; gone: number } {
 	const known = held.sessionId === null ? [] : keptCards(held.sessionId, "held");
-	const gone = forgetGone().filter((id) => !answering.has(id)).length;
-	const had = before ?? new Set(known.map((card) => card.slice(cardOf("").length)));
+	forgetGone();
+	const gone = goneSince.size;
+	goneSince.clear();
+	const had = before ?? new Set(known.map(idOf));
 	const isNew = before === null && !held.asks.some((ask) => had.has(ask.id));
 	let came = 0;
 	for (const ask of held.asks) {
@@ -135,6 +158,7 @@ export function sendAnswers(): void {
 		return;
 	}
 	answering = new Set([...(answer.allow ?? []), ...(answer.deny ?? []), ...Object.keys(answer.answers ?? {})]);
+	answersSent(held.sessionId, [...answering].map(cardOf));
 	held.sent = true;
 	held.notice = null;
 }

@@ -26,7 +26,7 @@ import {
   type PendingApproval,
 } from './approval';
 import { isBridged } from './bridged-id';
-import { forgetAnswers } from './card-answers';
+import { answersBack, answersFor, answersSent, forgetAnswers } from './card-answers';
 import { onDaemonEvent, sendToDaemon } from './connection-status.svelte.js';
 import { sessionMachineUp } from './machines.svelte.js';
 import type { ClientMessageUnion } from './protocol';
@@ -58,6 +58,7 @@ onDaemonEvent((event) => {
     // A decision from before this restart may have been lost with it.
     if (event.session_id === boundSessionId) decided.clear();
   } else if (event.type === 'error' && event.code === 'no_pending_approval') {
+    for (const toolCallId of decided) forget(toolCallId);
     decided.clear();
   } else if (event.type === 'tool_result') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
@@ -72,11 +73,14 @@ onDaemonEvent((event) => {
   } else if (event.type === 'error' && event.code === 'machine_unreachable') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
     restoreUndelivered();
+  } else if (event.type === 'replay_done' && event.session_id === boundSessionId) {
+    answersFor(boundSessionId, 'approval', [...pending.map((p) => p.toolCallId), ...decided]);
   }
 });
 
 /** Put back every card whose decision the hub could not deliver. */
 function restoreUndelivered(): void {
+  answersBack(boundSessionId, [...sentRemote.keys()].map(cardOf));
   for (const approval of sentRemote.values()) {
     if (!isPending(approval.toolCallId)) pending.push(approval);
     decided.delete(approval.toolCallId);
@@ -100,9 +104,11 @@ export function bindApprovals(sessionId: string | null): void {
   decided.clear();
 }
 
+const cardOf = (toolCallId: string): string => `approval:${toolCallId}`;
+
 /** What was typed and ticked on it is of no more use (TD-5611). */
 function forget(toolCallId: string): void {
-  forgetAnswers(boundSessionId, [`approval:${toolCallId}`]);
+  forgetAnswers(boundSessionId, [cardOf(toolCallId)]);
 }
 
 function dismiss(toolCallId: string): void {
@@ -128,6 +134,7 @@ function decide(approval: PendingApproval, msg: ClientMessageUnion): void {
   if (!sendToDaemon(msg)) return;
   if (isBridged(approval.sessionId)) sentRemote.set(approval.toolCallId, approval);
   decided.add(approval.toolCallId);
+  answersSent(approval.sessionId, [cardOf(approval.toolCallId)]);
   dismiss(approval.toolCallId);
 }
 

@@ -25,6 +25,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 	},
 }));
 
+import { forgetChatAnswers } from "./card-answers";
 import HeldAsksBar from "./components/HeldAsksBar.svelte";
 import { answerMessage, canGo, goLabel, newChoice, openLine, type Choice } from "./held-asks";
 import { bindHeldAsks, held } from "./held-asks-store.svelte.js";
@@ -59,7 +60,7 @@ function press(label: string, root: Element = target): void {
 }
 
 beforeEach(() => {
-	localStorage.clear();
+	forgetChatAnswers("s1");
 	connection.sent.length = 0;
 	connection.up = true;
 	projects.surface = "home";

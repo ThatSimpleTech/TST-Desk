@@ -14,7 +14,7 @@ import {
   type PendingScheduleProposal,
   type ScheduleEdit,
 } from "./schedule-proposal";
-import { forgetAnswers } from "./card-answers";
+import { answersBack, answersFor, answersSent, forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { claimInline } from "./inline-errors";
 
@@ -47,20 +47,26 @@ onDaemonEvent((event) => {
   }
   // A new connection has caught up: an answer the old one lost can go out again.
   if (event.type === "replay_done") {
-    if (event.session_id === boundSessionId) answered.clear();
+    if (event.session_id !== boundSessionId) return;
+    answered.clear();
+    answersFor(boundSessionId, "schedule", pending.filter((p) => p.open).map((p) => p.proposalId));
     return;
   }
   if (event.type === "error" && lastSent !== null && !event.machine) {
     const ours = SCHEDULE_VERBS.has(event.in_reply_to ?? "") || event.code === "job_invalid";
     if (!ours) return;
     // It names no card, so each may be sent again.
+    answersBack(boundSessionId, [...answered].map(cardOf));
     answered.clear();
     const card = pending.find((p) => p.proposalId === lastSent);
     lastSent = null;
     if (card === undefined) return;
     card.notice = event.message;
     claimInline(event);
-    if (event.code === "proposal_not_found") card.open = false;
+    if (event.code === "proposal_not_found") {
+      card.open = false;
+      forgetAnswers(boundSessionId, [cardOf(card.proposalId)]);
+    }
   }
 });
 
@@ -74,6 +80,8 @@ export function bindScheduleProposal(sessionId: string | null): void {
   pending.splice(0, pending.length);
 }
 
+const cardOf = (proposalId: string): string => `schedule:${proposalId}`;
+
 function indexOf(proposalId: string): number {
   return pending.findIndex((p) => p.proposalId === proposalId);
 }
@@ -82,9 +90,8 @@ function close(proposalId: string): void {
   closed.add(proposalId);
   answered.delete(proposalId);
   const idx = indexOf(proposalId);
-  if (idx === -1) return;
-  pending.splice(idx, 1);
-  forgetAnswers(boundSessionId, [`schedule:${proposalId}`]);
+  if (idx !== -1) pending.splice(idx, 1);
+  forgetAnswers(boundSessionId, [cardOf(proposalId)]);
 }
 
 function send(proposal: PendingScheduleProposal, msg: Parameters<typeof sendToDaemon>[0]): void {
@@ -97,6 +104,7 @@ function send(proposal: PendingScheduleProposal, msg: Parameters<typeof sendToDa
   }
   lastSent = proposal.proposalId;
   answered.add(proposal.proposalId);
+  answersSent(proposal.sessionId, [cardOf(proposal.proposalId)]);
 }
 
 /** Save: the daemon creates the job. The card leaves on the decision. */

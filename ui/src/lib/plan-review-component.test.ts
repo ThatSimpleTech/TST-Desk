@@ -26,6 +26,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 }));
 
 import PlanReviewBar from "./components/PlanReviewBar.svelte";
+import { forgetChatAnswers } from "./card-answers";
 import fixtures from "./protocol-fixtures.json";
 import { bindPlanReviews, pending } from "./plan-review-store.svelte.js";
 import type { Error as DaemonError, PlanReview, PlanReviewed, ToolResult, TurnComplete } from "./protocol";
@@ -45,7 +46,7 @@ let component: ReturnType<typeof mount> | null = null;
 
 beforeEach(() => {
   // What the last test set on a card with the same id (TD-5611).
-  localStorage.clear();
+  forgetChatAnswers("s1");
   connection.sent.length = 0;
   connection.up = true;
   bindPlanReviews(null);

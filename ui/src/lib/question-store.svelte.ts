@@ -11,7 +11,7 @@
 // the question ended: a `bad_answer` refusal comes back to the same card
 // as a notice and the person fixes it there.
 
-import { forgetAnswers } from "./card-answers";
+import { answersBack, answersFor, answersSent, forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { claimInline } from "./inline-errors";
 import { sessionMachineUp } from "./machines.svelte.js";
@@ -58,9 +58,14 @@ onDaemonEvent((event) => {
       card.sent = false;
       card.notice = event.message;
       claimInline(event);
+      answersBack(boundSessionId, [cardOf(target)]);
     }
+  } else if (event.type === "replay_done" && event.session_id === boundSessionId) {
+    answersFor(boundSessionId, "question", pending.map((card) => card.toolCallId));
   }
 });
+
+const cardOf = (toolCallId: string): string => `question:${toolCallId}`;
 
 /** Point the cards at a session, or at nothing (TD-1014). Same session: no-op. */
 export function bindQuestions(sessionId: string | null): void {
@@ -76,9 +81,8 @@ function indexOf(toolCallId: string): number {
 
 function remove(toolCallId: string): void {
   const idx = indexOf(toolCallId);
-  if (idx === -1) return;
-  pending.splice(idx, 1);
-  forgetAnswers(boundSessionId, [`question:${toolCallId}`]);
+  if (idx !== -1) pending.splice(idx, 1);
+  forgetAnswers(boundSessionId, [cardOf(toolCallId)]);
 }
 
 /** False while the card's session is on a computer that isn't connected. */
@@ -93,6 +97,7 @@ function send(card: QuestionCard, build: (live: QuestionCard) => ReturnType<type
     live.notice = NOT_SENT;
     return;
   }
+  answersSent(live.sessionId, [cardOf(live.toolCallId)]);
   live.sent = true;
   live.notice = null;
   lastSent = live.toolCallId;
