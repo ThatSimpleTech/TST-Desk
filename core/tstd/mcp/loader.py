@@ -187,6 +187,7 @@ class McpSupervisor:
                 if self._live.get(server_id) is not live:
                     return  # reloaded meanwhile
                 tools, excluded = sanitize_remote_tools(server_id, listed)
+                changed = tools != live.remote_tools
                 live.remote_tools = tools
                 self._set_row(server_id, live, tools, [*live.client.excluded, *excluded])
                 for registry, dispatcher in self._attached.live():
@@ -198,10 +199,11 @@ class McpSupervisor:
                         tools,
                         self._read_only(server_id),
                     )
-                log.info(
-                    "mcp tool list refreshed",
-                    extra={"extra_fields": {"server_id": server_id, "tools": len(tools)}},
-                )
+                if changed:
+                    log.info(
+                        "mcp tool list refreshed",
+                        extra={"extra_fields": {"server_id": server_id, "tools": len(tools)}},
+                    )
                 if server_id not in self._refresh_again:
                     return
         finally:

@@ -272,6 +272,33 @@ async def test_tools_list_changed_reaches_a_live_session(
         await supervisor.aclose()
 
 
+@pytest.mark.parametrize(("era", "version"), ERAS)
+async def test_a_tool_added_before_anybody_listened(
+    reference: Any, monkeypatch: pytest.MonkeyPatch, era: str, version: str
+) -> None:
+    """The client begins to listen beside the first calls. A change before that is announced
+    to nobody, so it asks once it listens."""
+    grown = asyncio.Event()
+
+    def after_that(listen: Callable[[HttpMcpClient], Awaitable[None]]) -> Any:
+        async def later(client: HttpMcpClient) -> None:
+            await grown.wait()
+            await listen(client)
+
+        return later
+
+    for name in ("_listen_modern", "_listen_legacy"):
+        monkeypatch.setattr(HttpMcpClient, name, after_that(getattr(HttpMcpClient, name)))
+    supervisor, registry, dispatcher = await _load(await reference("http", era))
+    try:
+        grow = dispatcher._handlers["ref__grow"]
+        assert await grow(session=None, tool_call_id="t") == "grown"
+        grown.set()
+        await _until(lambda: registry.get("ref__extra") is not None)
+    finally:
+        await supervisor.aclose()
+
+
 async def test_the_model_is_offered_a_tool_the_server_added(tmp_path: Path) -> None:
     """The loop re-reads the registry when its version moves, so the next
     model call after ``tools/list_changed`` carries the new tool."""
