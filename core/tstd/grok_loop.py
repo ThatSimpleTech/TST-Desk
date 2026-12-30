@@ -20,7 +20,7 @@ import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .grok_acp import (
     AcpClient,
@@ -62,6 +62,9 @@ log = get_logger("tstd.grok_loop")
 # session/prompt. Computer-use MCP often ignores cancel until a tool
 # returns; past this we kill the agent so the next message can run.
 PROMPT_CANCEL_GRACE_S = 1.5
+
+#: Answered by Grok, or interrupted: by a Stop, by a message that waits, by a closed chat.
+PromptEnd = Literal["answered", "stopped", "followup", "cancelled"]
 
 
 def grok_argv(binary: Path, *, yolo: bool) -> list[str]:
@@ -505,6 +508,44 @@ async def grok_loop(
             return {"outcome": {"outcome": "selected", "optionId": chosen.get("optionId")}}
         return {"outcome": {"outcome": "selected", "optionId": chosen.get("optionId")}}
 
+    async def run_prompt(
+        text: str,
+        images: list[tuple[str, bytes, str]] | None = None,
+        files: list[tuple[str, str, str]] | None = None,
+    ) -> tuple[PromptEnd, dict[str, Any]]:
+        """Send Grok one prompt and wait for its end: how it ended, and what Grok says of it.
+        A Stop, a closed chat and a message that waits each interrupt it."""
+        nonlocal grok_id, started
+        assert grok_id is not None
+        prompt_kwargs: dict[str, Any] = {}
+        if files:
+            prompt_kwargs["files"] = files
+        prompt_task = asyncio.create_task(acp.prompt(grok_id, text, images, **prompt_kwargs))
+        followup = False
+        stopped = False
+        while not prompt_task.done():
+            followup = session.pending_user_messages > 0
+            stopped = session.stop_turn_requested and not session.cancel_requested
+            if session.cancel_requested or stopped or followup:
+                await _interrupt_prompt(
+                    acp,
+                    prompt_task,
+                    grok_id,
+                    kill=owned,
+                )
+                if owned and not acp.alive:
+                    started = False
+                    grok_id = None
+                break
+            await asyncio.sleep(0.05)
+        if session.cancel_requested:
+            return "cancelled", {}
+        if stopped or session.stop_turn_requested:
+            return "stopped", {}
+        if followup:
+            return "followup", {}
+        return "answered", {} if prompt_task.cancelled() else await prompt_task
+
     acp.on_update(on_update)
     acp.on_permission(on_permission)
 
@@ -543,7 +584,6 @@ async def grok_loop(
             try:
                 await ensure_started()
                 await covered.begins()
-                assert grok_id is not None
                 images = list(session.pending_images)
                 session.pending_images = []
                 prompt_text = queued.prompt_text
@@ -567,33 +607,13 @@ async def grok_loop(
                     prompt_text = with_sent_note(prompt_text, queued.sent)
                 if not prompt_text.startswith("/"):
                     prompt_text = with_restored_note(prompt_text, put_back)
-                prompt_kwargs: dict[str, Any] = {}
-                if files:
-                    prompt_kwargs["files"] = files
-                prompt_task = asyncio.create_task(
-                    acp.prompt(grok_id, prompt_text, prompt_images, **prompt_kwargs)
-                )
-                followup = False
-                stopped = False
-                while not prompt_task.done():
-                    followup = session.pending_user_messages > 0
-                    stopped = session.stop_turn_requested and not session.cancel_requested
-                    if session.cancel_requested or stopped or followup:
-                        await _interrupt_prompt(
-                            acp,
-                            prompt_task,
-                            grok_id,
-                            kill=owned,
-                        )
-                        if owned and not acp.alive:
-                            started = False
-                            grok_id = None
-                        break
-                    await asyncio.sleep(0.05)
-                covered.over()
-                if session.cancel_requested:
+                try:
+                    ended, result = await run_prompt(prompt_text, prompt_images, files)
+                finally:
+                    covered.over()
+                if ended == "cancelled":
                     break
-                if stopped or session.stop_turn_requested:
+                if ended == "stopped":
                     await session.event_log.add(
                         TurnComplete(
                             session_id=session.id,
@@ -609,19 +629,12 @@ async def grok_loop(
                     session.acknowledge_stop_turn()
                     await session.close_cu_session()
                     continue
-                if followup:
+                if ended == "followup":
                     # Do not emit turn_complete: the next queued message is
                     # the interruption and must start a new prompt. The
                     # interrupted turn's computer-use episode is over.
                     await session.close_cu_session()
                     continue
-                result: dict[str, Any] = {}
-                if not prompt_task.cancelled():
-                    try:
-                        result = await prompt_task
-                    except GrokEngineError as exc:
-                        await _fail_turn(session, turn_start, exc)
-                        continue
                 tokens, cost = _usage_from_result(result)
                 await session.event_log.add(
                     CostUpdate(
