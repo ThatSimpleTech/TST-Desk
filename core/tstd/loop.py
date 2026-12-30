@@ -22,6 +22,7 @@ import asyncio
 import base64
 import functools
 import json
+import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -2992,6 +2993,7 @@ async def agent_loop(
         calls, turns, step = counted
         prompt, words, cached = tracker.turn_words()
         runtime = session.delegate_runtime
+        asked = {"asked": session.model_asked_at} if math.isfinite(session.model_asked_at) else {}
         return {
             **{"calls": calls, "turns": turns, "step": step},
             **{"helpers": runtime.child_calls if runtime is not None else 0},
@@ -2999,6 +3001,7 @@ async def agent_loop(
             **{"prompt": prompt, "words": words, "cached": cached, "cost": tracker.turn_cost()},
             **{"went_on": went_on, "empty_told": empty_told, "attempts": stop_check.attempts},
             **{"consults": session.consult_tally.used},
+            **asked,
         }
 
     async def go_on_from(cut: TurnFile) -> Follows:
@@ -3008,6 +3011,14 @@ async def agent_loop(
         turn_step = int(spent.get("step", 0))
         went_on, empty_told = bool(spent.get("went_on")), bool(spent.get("empty_told"))
         stop_check.attempts = int(spent.get("attempts", 0))
+        asked = spent.get("asked")
+        if isinstance(asked, int | float) and math.isfinite(asked):
+            session.model_asked_at = float(asked)
+        else:
+            for event in reversed(session.event_log.all_events):
+                if isinstance(event, AssistantModel) and event.ts:
+                    session.model_asked_at = event.ts
+                    break
         # The next call is a boundary where a message may join.
         answered = True
         if cut.waiting is not None:
@@ -4095,6 +4106,7 @@ async def agent_loop(
             #     token ratio (TD-5007). A
             #     stall after output began is withdrawn from the window
             #     and the call is made once more (TD-5159).
+            session.model_asked_at = time.time()
             await stands.at("call", n=len(messages))  # with the messages that joined
             turn_step += 1
             reply = await _stream_turn_reply(

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import file_wait
 from ..local_time import SentAt, sent_now
+from ..protocol import AssistantModel
 from ..turn_wait import AgentWait, WokenBy, kept_times, kept_wait, wait
 from .boundary import windows_unsafe_reason
 from .registry import Tool, ToolRegistry
@@ -113,7 +114,7 @@ async def wait_for(
     )
     looks = None
     if file is not None:
-        asked = owner.model_asked_at
+        asked = _model_asked_at(owner)
         looks = await asyncio.to_thread(file_wait.begin, file, owner.workspace_path, kept, asked)
     waiting = AgentWait(tool_call_id, why, job, until, began, looks)
     by = await wait(owner, waiting)
@@ -124,10 +125,27 @@ async def wait_for(
         here = await asyncio.to_thread(sent_now, owner.person_zone)
         said.append(_said(waiting, by, here))
     if looks is not None:
+        if by != "file":
+            await asyncio.to_thread(looks.refresh)
         said.append(looks.said())
     if job is not None:
         said.append(await read_text(job))
     return "\n".join(said)
+
+
+def _model_asked_at(owner: Session) -> float:
+    """When the model was last asked, falling back to ``turn.json`` or the event log on resume."""
+    if math.isfinite(owner.model_asked_at):
+        return owner.model_asked_at
+    place = owner.turn_place
+    if place is not None:
+        asked = place.file.spent.get("asked")
+        if isinstance(asked, int | float) and math.isfinite(asked):
+            return float(asked)
+    for event in reversed(owner.event_log.all_events):
+        if isinstance(event, AssistantModel) and event.ts:
+            return event.ts
+    return owner.model_asked_at
 
 
 async def _stopped(owner: Session, job: ShellJob | None) -> str:

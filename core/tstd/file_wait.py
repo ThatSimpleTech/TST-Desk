@@ -60,6 +60,10 @@ class FileWait:
             if still >= _STILL and seen != self.first:
                 self.came.set()
 
+    def refresh(self) -> None:
+        """Read the file's current state once when woken by something else between polls."""
+        self.now = _seen(look(self.path))
+
     def said(self) -> str:
         """How it stands, for the agent."""
         if self.now is None:
