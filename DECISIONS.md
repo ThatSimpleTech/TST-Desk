@@ -25869,7 +25869,7 @@ Left as it was:
   person needs.
 - A line is progress talk only when all of it is. "The club's goal is met: 500 euros" stays.
 - The app asks for a missing answer before the done-check runs, so the check of the person runs once. Words beside a
-  call that doesn't tick off the last step are no answer. In 86 recorded jobs that ended as done, none would be asked.
+  call that doesn't tick off the last step are no answer. In 87 recorded jobs that ended as done, none would be asked.
 - A turn that a second message joined keeps the open steps of its own job for the card. A question in a turn of its
   own, asked later over the same open steps, has none, as before.
 - A call of the browser, the computer or a service with arguments has "Open" and not "Approve" on an alert, since the
