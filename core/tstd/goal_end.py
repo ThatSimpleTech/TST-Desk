@@ -123,8 +123,8 @@ def _answer(sent_on: bool, *, replied: bool = True) -> str:
         f"nothing is missing it is the first line below{whole}. What is still missing goes on the "
         "second. What the user must decide, give or do goes on the third, also when something "
         "cannot be done from here. What only waits for something that comes by itself goes on the "
-        "fourth. What the user needs to know for one of these three goes above that line: what "
-        "you found, what works already, what each choice means. End your reply with one of these "
+        "fourth. Above one of these three goes what the user needs to know for it, so what you "
+        "found, what works already and what each choice means. End your reply with one of these "
         f"lines:\n{FORMS}"
     )
 
