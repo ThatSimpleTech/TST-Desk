@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Literal
 
 from .goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY
 from .protocol import TaskListItem, TurnNeed, TurnOutcome
+from .turn_owner import owns_request
 from .unmerged import UNMERGED
 from .work_checks import named_files, shown_file
 
@@ -58,7 +59,7 @@ def turn_ending(
     """How the turn these three watched ended, or None when it was no job."""
     session = todo.session
     router = session.router
-    if session.autonomy or session.delegate_depth >= 1:
+    if not owns_request(session):
         return None
     if router is not None and router.plan_mode:
         return None

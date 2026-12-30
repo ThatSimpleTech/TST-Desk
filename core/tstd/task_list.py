@@ -30,6 +30,7 @@ from .compaction_text import is_fold, is_summary, with_carry
 from .protocol import ConversationReset, DaemonEvent, TaskList, TaskListItem, TodoLoop, WorkGoal
 from .protocol import ToolCall as ToolCallEvent
 from .provider import content_as_text
+from .turn_owner import follows_its_chat
 
 if TYPE_CHECKING:
     from .provider import ChatMessage, ToolCall
@@ -698,7 +699,9 @@ def pins_list(session: Session) -> bool:
     Only then may another text leave it out (TD-5589): a helper has none pinned, nor has a
     chat whose ``loop.enforcement`` is ``off`` or ``remind``."""
     loop = session.todo_loop
-    return loop is not None and session.delegate_depth < 1 and loop.mode not in ("off", "remind")
+    if loop is None or follows_its_chat(session):
+        return False
+    return loop.mode not in ("off", "remind")
 
 
 def whole_list(items: Sequence[TaskListItem]) -> str:

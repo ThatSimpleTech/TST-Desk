@@ -102,7 +102,7 @@ from .effort import DEFAULT_EFFORT, with_effort
 from .failure_wording import why_no_answer
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
 from .goal_end import waiting_words
-from .goal_steps import GATE_CODE, NO_GOAL, PUNCH_NO_GOAL, TurnGoalSteps, sets_goal
+from .goal_steps import NO_GOAL, PUNCH_NO_GOAL, TurnGoalSteps
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
 from .keep_warm import KeepWarm, kept_warm
@@ -239,6 +239,7 @@ from .turn_card import goal_answer, make_card
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending, waits_for_answer
+from .turn_owner import owns_request
 from .turn_place import (
     CallsLeft,
     TurnFile,
@@ -250,6 +251,7 @@ from .turn_place import (
     turn_spend,
 )
 from .turn_result import Left, changed_later, left_behind
+from .turn_rules import TurnRules, unrun
 from .turn_wait import GO_ON, inject_job_notes, stop_with_the_turn, wake
 from .valid_text import valid_json_text
 from .worker_jobs import STOPPED_CODE
@@ -1807,13 +1809,7 @@ async def _dispatch_and_append_results(
     ended: dict[str, DispatchResult] = dict(left.results)
     for call_id, call_name, _ in dispatch_items:
         if call_id in refused and call_id not in ended:
-            ended[call_id] = DispatchResult(
-                tool_call_id=call_id,
-                name=call_name,
-                status="error",
-                output=refused[call_id],
-                error_code=GATE_CODE,
-            )
+            ended[call_id] = unrun(call_id, call_name, refused[call_id])
     to_run = [item for item in dispatch_items if item[0] not in ended]
     known = frozenset(ended)  # nothing runs for these: the log has them in call order
     in_order = iter(dispatch_items)
@@ -2817,29 +2813,21 @@ async def agent_loop(
         assert tool_dispatcher is not None
         batch = _batch_calls(calls)
         ids = [str(calls[index]["id"]) for index in sorted(calls)]
-        refused: dict[str, str] = {}
         left = CallsLeft()
         if cut is None:
-            # TD-5466: the reply's first line answers the last step's
-            # question; then the gate decides which calls run.
-            await steps.on_reply(content, messages, batch)
-            goal_in_batch = sets_goal(batch, session)
-            for ident, (name, arguments) in zip(ids, batch, strict=True):
-                why = steps.refusal(name, arguments, goal_in_batch=goal_in_batch)
-                if why is not None:
-                    refused[ident] = why
-            await todo.see_files(batch)
-            steps.before_batch()
+            refused = await rules.before_calls(content, messages, ids, batch)
             await stands.at("batch", n=before, ids=ids, refused=refused)
         else:
             refused = {str(k): str(v) for k, v in cut.step.get("refused", {}).items()}
             reply = cut_reply(messages, cut)
             if reply is not None:
                 left = calls_left(cut, reply, session.event_log.all_events, messages)
-            await todo.see_files(batch)
-            todo.ran_already(
+            await rules.go_on_with_calls(
+                batch,
                 [call for ident, call in zip(ids, batch, strict=True) if ident in left.results],
-                any(r.name == "task_list" and r.status == "success" for r in left.results.values()),
+                saved_list=any(
+                    r.name == "task_list" and r.status == "success" for r in left.results.values()
+                ),
             )
         collected: list[DispatchResult] = []
         notes = await _dispatch_and_append_results(
@@ -2865,15 +2853,9 @@ async def agent_loop(
         if session.stop_turn_requested:
             await _finish_stopped_turn(session, tier, turn_start, tracker)
             return "over"
-        if not session.autonomy and session.delegate_depth < 1:
+        if owns_request(session):
             guard.note_tools(notes)
-        ran = [
-            (call, result)
-            for call, result in zip(batch, collected, strict=False)
-            if result.error_code != GATE_CODE
-        ]
-        await todo.after_batch(messages, [call for call, _ in ran], [result for _, result in ran])
-        await steps.after_batch(messages, batch, collected)
+        await rules.after_calls(messages, batch, collected)
         # TD-5524: no goal, and no message says what to do: more
         # of the same helps nobody, so the person is told.
         if steps.gave_up_on_goal:
@@ -2882,7 +2864,7 @@ async def agent_loop(
                 tier,
                 turn_start,
                 tracker,
-                ending=turn_ending(todo, steps, stop_check),
+                ending=rules.ending(),
             )
             session.snapshot_branches()
             return "over"
@@ -2896,7 +2878,7 @@ async def agent_loop(
     ) -> bool:
         """Read a reply in words. Whether the turn goes on at once: it was cut (TD-5502)."""
         nonlocal went_on
-        await steps.on_reply(content, messages)
+        await rules.on_words(content, messages)
         # TD-5502: text cut at the cap is not the end of the turn.
         if not (
             text_cut(content, finish_reason) and goes_on(config.provider_retry, went_on=was_go_on)
@@ -2939,16 +2921,7 @@ async def agent_loop(
         # TD-5602: a command that ended while it worked is news to it.
         if await inject_job_notes(session, messages):
             return "goes_on"
-        # TD-5466: an unanswered step question is asked again; an
-        # answer the loop acted on (an undo, a reopened item) goes on.
-        if await steps.at_turn_end(messages, response_id) == "retry":
-            return "goes_on"
-        # TD-5459: open items send the model back; a finished list
-        # starts a review round; a round that changed nothing, or the last
-        # one loop.review_rounds allows, ends it, once the reply says how
-        # the work compares with the goal.
-        no_goal = steps.gave_up_on_goal
-        todo_end = "end" if no_goal else await todo.at_turn_end(messages, response_id)
+        todo_end = await rules.at_turn_end(messages, response_id)
         return "goes_on"
 
     def spending() -> dict[str, Any]:
@@ -3000,7 +2973,7 @@ async def agent_loop(
                 reply.content, reply.tool_calls, reply.ids, before=reply.before, cut=in_calls
             )
         if any(not message.check for message in messages[reply.before + 1 :]):
-            await steps.on_reply(reply.content, messages)
+            await rules.on_words(reply.content, messages)
             return "goes_on"  # a message came in after it, or calls that never were whole
         # What the app noted after the reply is said again from here.
         del messages[reply.before + 1 :]
@@ -3466,43 +3439,28 @@ async def agent_loop(
         backups = TurnBackups()
         session.turn_backups = backups
         guard = ProgressGuard()
-        # TD-5124: the done-check when the model ends this turn.
-        stop_check = TurnStopCheck(session, tool_dispatcher, _worker_completion)
-        # TD-5459: the todo list drives the turn: asked for, pinned to each
-        # request, sent back to when the model stops early, then reviewed.
         place = session.server_wait.place if queued.resumed else None
         at_work: list[str] = []
         if cut_step is not None:
             place = cut_step.place or None
             reply_cut = cut_reply(messages, cut_step)
             at_work = reply_cut.ids if reply_cut is not None else []
-        todo = TurnTodoLoop(
+        # What the turn is held to: its list, its goal and its done-check.
+        rules = TurnRules(
             session,
-            config.loop.enforcement,
-            config.loop.review,
-            config.loop.review_rounds,
+            config.loop,
+            queued.id,
             message=GO_ON if queued.from_app else queued.typed or queued.display,
+            asked=queued.display,
+            dispatcher=tool_dispatcher,
+            ask_worker=_worker_completion,
             retry=queued.retry,
             place=place,
             at_work=at_work,
-        )
-        session.todo_loop = todo
-        # TD-5466: the goal comes first, and the work is compared with it,
-        # once per item or after every change (TD-5481).
-        steps = TurnGoalSteps(
-            session,
-            queued.id,
-            config.loop.enforcement,
-            config.loop.goal_check,
-            review=config.loop.review,
-            asked=queued.display,
-            retry=queued.retry,
-            place=place,
             unattended=_nobody_can_resume(session),
         )
-        if place is None:
-            await todo.follow_goal()
-            await todo.take_over_conflicts()
+        todo, steps, stop_check = rules.todo, rules.steps, rules.stop_check
+        await rules.begin()
         turn_step, last_batch, todo_end = 0, [], None
         answered = went_on = False
         tier = router.active_tier
@@ -4179,7 +4137,7 @@ async def agent_loop(
                         tier,
                         turn_start,
                         tracker,
-                        ending=turn_ending(todo, steps, stop_check),
+                        ending=rules.ending(),
                     )
                     session.snapshot_branches()
                     break

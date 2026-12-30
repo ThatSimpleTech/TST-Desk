@@ -605,7 +605,8 @@ async def _child_loop(
 
     from ..cost import CostTracker
     from ..loop import _tool_message_content, browser_offered, dispatch_worker_child_tools
-    from ..todo_loop import with_rules
+    from ..todo_loop import request_messages, with_rules
+    from ..turn_rules import rules_of_helper, unrun
 
     tracker = parent.cost_tracker
     if tracker is None:
@@ -779,6 +780,8 @@ async def _child_loop(
         )
     child_max = runtime.config.delegate.max_iterations if limits is None else limits.max_calls
     spent = 0.0
+    # TD-5604: what holds the helper to a request of its own. None while it works on its chat's.
+    rules = await rules_of_helper(child, runtime.config.loop, tag.worker_id, task_text)
 
     async def wait_out(error: ProviderError) -> bool:
         """Wait as the turn does, keeping what this worker found.
@@ -843,8 +846,8 @@ async def _child_loop(
         request = ChatCompletionRequest(
             model=worker_cfg.require_slug(),
             # What the user said for the whole chat holds for its helpers too (TD-5597).
-            messages=with_rules(parent, list(messages), helper=True),
-            tools=tool_defs or None,
+            messages=request_messages(child, with_rules(parent, list(messages), helper=True)),
+            tools=(tool_defs if rules is None else rules.steps.offered(tool_defs)) or None,
             max_tokens=worker_cfg.max_output_tokens,
             extra_body=extra_body,
             cache_prompt=caching(runtime.config, worker_cfg) is True,
@@ -904,18 +907,25 @@ async def _child_loop(
             )
 
         if not tool_calls and not cut:
+            messages.append(resp.message)
+            if rules is not None:
+                await rules.on_words(content, messages)
             if text_cut(content, resp.finish_reason) and goes_on(
                 runtime.config.provider_retry, went_on=went_on
             ):
                 # TD-5502: as in the main loop, cut text is kept and gone on from.
                 cut_text = last_text
                 record.add("note", "The reply was cut at the output cap; asked to go on.")
+                if rules is not None:
+                    await rules.steps.at_cut(messages)
                 note = cut_text_note(worker_cfg.max_output_tokens)
-                messages += [resp.message, ChatMessage(role="user", content=note)]
+                messages.append(ChatMessage(role="user", content=note))
                 continue
             if resp.finish_reason == LENGTH_FINISH:
                 cap = worker_cfg.max_output_tokens
                 return stop(f"its reply was cut off at max_output_tokens ({cap})")
+            if rules is not None and await rules.at_turn_end(messages) in (None, "retry"):
+                continue
             return finish(last_text.strip() or "Worker finished with no summary.")
 
         # TD-5498: as in the main loop, before anything looks at the names.
@@ -943,17 +953,31 @@ async def _child_loop(
             items.append((child_call_id(tag, tc.id), name, parse_arguments(raw)))
             record.add("tool_call", mask_typed_json(name, raw or "{}"), tool=name)
 
+        batch = [(name, arguments) for _, name, arguments in items]
+        refused: dict[str, str] = {}
+        if rules is not None:
+            refused = await rules.before_calls(content, messages, [i for i, _, _ in items], batch)
+
         relay = CallRelay(parent, child_dispatcher, tag)
         try:
             await relay.announce(items)
+            ended = {i: unrun(i, name, refused[i]) for i, name, _ in items if i in refused}
+            for held in ended.values():
+                await relay.report(held)
             results = await dispatch_worker_child_tools(
-                child_dispatcher, child, items, on_result=relay.report
+                child_dispatcher,
+                child,
+                [item for item in items if item[0] not in ended],
+                on_result=relay.report,
             )
         except BaseException as e:
             # Cancelled or crashed mid-batch: the calls that never ended are
             # answered on the parent's log before the run unwinds (TD-5423).
             await asyncio.shield(relay.settle(e))
             raise
+        if ended:
+            ran = iter(results)
+            results = [ended[i] if i in ended else next(ran) for i, _, _ in items]
         # Results come back in call order; the child's model is answered
         # under its own ids.
         for tc, r in zip(tool_calls, results, strict=True):
@@ -963,6 +987,8 @@ async def _child_loop(
                 _tool_message_content(await with_compact_pictures(r)) if r.images else r.output
             )
             messages.append(ChatMessage(role="tool", content=content, tool_call_id=tc.id))
+        if rules is not None:
+            await rules.after_calls(messages, batch, results)
 
     key = "delegate.max_iterations" if limits is None else "delegate.background.max_iterations"
     return stop(f"the child used all {child_max} of its model calls ({key})")
