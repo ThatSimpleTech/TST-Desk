@@ -634,7 +634,10 @@ leaves the file, which is void then: its turn has ended.
 `sessions/<id>/asks.json` keeps what a chat with "Ask me once, at the end" holds for the
 person (`held_asks.py`, TD-5593). It is a file of its own because it outlives the turn and
 is there for a scheduled run too. Each entry has the call's fingerprint, its tool with all
-of its arguments, and what the list shows of it. After an answer it holds which fingerprints
+of its arguments, and what the list shows of it. The fingerprint holds where the call lands,
+too: the site or window in front, the folder, the MCP server (`asked_about.py`); beside it
+stand the hashes of the files a write is for. When they differ as the call runs, it ends with
+`file_changed` or `page_changed` and nothing of it was done. After an answer it holds which fingerprints
 are allowed and refused, and the id of the message that brings the answer: a yes is taken
 out before its call runs, and what is left of the answer goes when the turn that read that
 message ends. The list in the event log (`asks_waiting`) is only for showing. When the file is

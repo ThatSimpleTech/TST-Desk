@@ -3325,9 +3325,13 @@ export interface ChatPermissionsChanged extends DaemonEvent {
  *  `kind`: `call` is a tool call that would have asked, `import` a file from outside the
  *  project that its instructions name, `question` an `ask_user` call with its `questions`,
  *  `plan` a finished `plan`. `arguments`, `diff`, `sandbox` and `worker` are as on
- *  `approval_request`. */
+ *  `approval_request`. `id` is the app's own and new each time, so that no answer is ever
+ *  one to something else; `tool_call_id` names the call. `place`: the site or the window
+ *  that a click or a key was meant for, and a yes counts for. */
 export interface HeldAsk {
   id: string;
+  tool_call_id?: string;
+  place?: string;
   kind: "call" | "import" | "question" | "plan";
   tool_name: string;
   summary: string;

@@ -8,6 +8,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from ..asked_about import mark_of
 from ..in_time import in_time
 from ..logging import get_logger
 from .calls import (
@@ -66,6 +67,7 @@ class StdioMcpClient:
         if not command:
             raise McpError("stdio MCP command must be a non-empty argv")
         self._command = command
+        self.server_mark = mark_of((command, sorted((env or {}).items())))
         self._use_proxy = use_proxy
         self._env = dict(env or {})
         self._inherit = list(inherit)
