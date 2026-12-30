@@ -29,6 +29,7 @@ from tstd.mock import Script
 from tstd.protocol import QueuedMessages, SessionGoal, TurnAttachment, UserTurn
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import QueuedUserMessage
+from tstd.session_persist import SessionPersist
 
 __all__ = ["_loopback", "moments", "work"]  # the fixtures of that file
 
@@ -67,7 +68,7 @@ def _with_picture() -> QueuedUserMessage:
     )
 
 
-async def test_killed_at_every_write_a_picture_is_seen_or_waits_with_its_message(
+async def test_killed_at_every_write_a_picture_is_seen_with_its_message(
     tmp_path: Path, work: Path, moments: Moments
 ) -> None:
     def model(messages: list[ChatMessage]) -> Script:
@@ -85,16 +86,14 @@ async def test_killed_at_every_write_a_picture_is_seen_or_waits_with_its_message
     wrong: list[str] = []
     for number, (what, copy) in enumerate(moments.taken):
         _moved(copy, work)
+        waited = bool(SessionPersist(copy / "d").load_queue(sid))
         async with _daemon(copy / "d", model, config=sees()) as (daemon, mock):
             await daemon._ensure_restored(sid)
             chat = _chat(daemon, sid)
             shown = [e for e in _of(chat, UserTurn) if e.content == "Which colour?"]
-            held = list(chat.held_messages)
-            if held:  # TD-5587: with its picture, for the person's Send
-                told = _of(chat, QueuedMessages)[-1].messages
-                assert [m.images_dropped for m in told] == [0] and not shown
-                assert await chat.send_held(held[0].id)
-            if not (held or shown):
+            # TD-5587: nobody has to send it, also when its turn had not begun.
+            assert not chat.held_messages
+            if not (waited or shown or chat.turn_in_flight):
                 how = "never accepted"
             else:
                 await _ended(chat, 2)
@@ -102,7 +101,7 @@ async def test_killed_at_every_write_a_picture_is_seen_or_waits_with_its_message
                 read = chat.conversation
                 chips = [a.name for a in shown[0].attachments or []]
                 whole = (_said(read, "Which colour?"), _pictures(read), len(shown), chips)
-                how = "held" if held else "seen"
+                how = "waited" if waited else "seen"
                 if whole != (1, 1, 1, ["red.png"]):
                     how = f"bad {whole}"
                 if mock.calls and _pictures(mock.calls[-1].messages) != 1:
@@ -111,7 +110,7 @@ async def test_killed_at_every_write_a_picture_is_seen_or_waits_with_its_message
             if how.startswith("bad"):
                 wrong.append(f"{number} before {what}: {how}")
     assert not wrong, "\n".join(wrong)
-    assert found.get("held") and found.get("seen"), found
+    assert found.get("waited") and found.get("seen"), found
 
 
 @pytest.mark.parametrize("wrote", ["words", "picture"])

@@ -1131,8 +1131,9 @@ class Session:
         # it. The daemon keeps it in the chat's row and says what it means.
         self.permissions: ChatPermissions = "ask"
         self.charter: Charter | None = None
-        # TD-5587: when the run began, its model calls and its helpers' up to the last stop
-        # of TST Desk, and who keeps it for a restart (``autonomy/kept.py``).
+        # TD-5587: when the run would have begun if it had worked ever since, its model calls
+        # and its helpers' up to the last stop of TST Desk, and who keeps it for a restart
+        # (``autonomy/kept.py``).
         self.autonomy_started = 0.0
         self.autonomy_calls = (0, 0)
         self.run_hook: Callable[[dict[str, Any] | None], Awaitable[None]] | None = None
@@ -1555,15 +1556,15 @@ class Session:
     async def put_away(self, by: Approver = TST_DESK) -> None:
         """Stop what the chat does, before the engine ends (``shutdown`` with ``stop_work``).
 
-        No other turn begins: a message that waits stays in the queue file, and after the next
-        start it waits there for the person's Send (TD-5603).
+        No other turn begins: a message that waits stays in the queue file as held, and after
+        the next start it waits for the person's Send (TD-5603).
         """
         self._takes_no_more = True
         await run_over(self)  # also between two turns of an unattended run
         if not self.at_work:
             return
         async with self._queue_lock:
-            self._waiting = [replace(m, came_in_hold=False) for m in self._waiting]
+            self._waiting = [replace(m, came_in_hold=False, held=True) for m in self._waiting]
             await self._write_queue()
         await self.shell_jobs.let_go()
         await self.stop_turn(by=by)

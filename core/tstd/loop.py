@@ -514,7 +514,9 @@ def _cap_violation(
         return f"spend cap exceeded: ${tracker.session_cost():.4f} >= ${caps.spend_usd:.2f}"
     elapsed_hours = (time.time() - session_start) / 3600.0
     if caps.wall_clock_hours is not None and elapsed_hours >= caps.wall_clock_hours:
-        return f"wall-clock cap exceeded: {elapsed_hours:.2f}h >= {caps.wall_clock_hours}h"
+        # An unattended run may have been cut since it began (autonomy/kept.py).
+        took = f"{elapsed_hours:.2f}h" + (" at work" if session.autonomy else "")
+        return f"wall-clock cap exceeded: {took} >= {caps.wall_clock_hours}h"
     if caps.max_iterations is not None and iterations >= caps.max_iterations:
         return f"iteration cap exceeded: {iterations} >= {caps.max_iterations}"
     return None
@@ -2771,17 +2773,20 @@ async def agent_loop(
         if router.turn_count < router.lead_turns and session.router_count_hook is not None:
             await session.router_count_hook(router.turn_count)
 
-    async def sit_out(wait: Awaitable[float], *, step: int = 0) -> None:
+    async def sit_out(wait: Awaitable[float], *, step: int = 0, held: bool = False) -> None:
         """Let *wait* for the turn's model server end (server_wait.py), then go
-        on with what the chat is set to now and what the person wrote."""
+        on with what the chat is set to now and what the person wrote. *held*: it waits for
+        an update of TST Desk instead (TD-5603)."""
         nonlocal config, _session_start
         waited = await wait
         session.steer_arrived.clear()
         runtime = session.delegate_runtime
-        if not session.autonomy:
+        if held or not session.autonomy:
             # The clock cap is for work. An autonomous run's charter still
-            # counts every hour, and ends the run with its wake-up.
+            # counts the hours without a server, and ends the run with its wake-up.
             _session_start += waited
+            if session.autonomy:
+                session.autonomy_started = _session_start
             if runtime is not None:
                 runtime.session_start = _session_start
         # The person may have switched the model or mended a setting.
@@ -3584,7 +3589,7 @@ async def agent_loop(
             counted = (_iterations, router.turn_count, turn_step)
             await stands.at("call", n=len(messages))
             if session.stays_between_steps:  # TD-5603: TST Desk is about to restart
-                await sit_out(session.wait_between_steps(), step=turn_step)
+                await sit_out(session.wait_between_steps(), step=turn_step, held=True)
                 continue
             # 2a. Determine active tier via router
             tier = router.record_turn_start()

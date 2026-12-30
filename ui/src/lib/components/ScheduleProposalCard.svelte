@@ -4,8 +4,11 @@
 	// Edit then Save, is the only thing that creates it, and the daemon does
 	// the write; Dismiss schedules nothing. A change to a job there is shows the
 	// job as it is beside it; a pause has Pause in the place of Save (TD-5602).
+	// While approvals are off for all chats, a new job has the tick that lets it
+	// follow that, empty: without the person's own tick the job asks.
 	import AlertChannelNote from './AlertChannelNote.svelte';
 	import { cardAnswer } from '../card-answers';
+	import { tickClosed } from '../chat-permissions.svelte.js';
 	import { dismissProposal, forget, save } from '../schedule-proposal-store.svelte.js';
 	import {
 		changeNotes,
@@ -16,6 +19,7 @@
 		type ScheduleEdit,
 	} from '../schedule-proposal';
 	import { isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
+	import { settings } from '../settings.svelte.js';
 	import CardSign from './CardSign.svelte';
 	import ProposalLine from './ProposalLine.svelte';
 
@@ -28,7 +32,7 @@
 	// Several cards share one place: this one may be a line for now. A
 	// component stays with its proposal, the bar keys them by it.
 	untrack(() =>
-		takePlace({ kind: 'proposal', id: proposal.proposalId, card: () => card, touched: () => draft !== null }),
+		takePlace({ kind: 'proposal', id: proposal.proposalId, card: () => card, touched: () => draft !== null || ticked === true }),
 	);
 	const folded = $derived(isFolded(proposal.proposalId));
 	let card: HTMLElement | undefined = $state();
@@ -36,20 +40,29 @@
 	// It is kept: the card goes with its chat, and Save would stand for the job as
 	// it was proposed (TD-5611).
 	const kept = untrack(() =>
-		cardAnswer<ScheduleEdit>(
+		cardAnswer(
 			proposal.sessionId,
 			`schedule:${proposal.proposalId}`,
 			[proposal.instruction, proposal.cadence, proposal.workspace],
-			{ instruction: '', cadence: '' },
+			{ edits: false, instruction: '', cadence: '', ticked: false },
 		),
 	);
-	let editing = $state<ScheduleEdit | null>(kept.was);
-	$effect(() => kept.keep(editing));
+	let editing = $state<ScheduleEdit | null>(
+		kept.was?.edits ? { instruction: kept.was.instruction, cadence: kept.was.cadence } : null,
+	);
+	let picked = $state(kept.was?.ticked ?? false);
+	$effect(() => {
+		const { instruction, cadence } = editing ?? { instruction: '', cadence: '' };
+		kept.keep(editing || picked ? { edits: editing !== null, instruction, cadence, ticked: picked } : null);
+	});
 	const draft = $derived(proposal.open ? editing : null);
 	const oneOff = $derived(proposal.cadence === null);
 	const title = $derived(titleCopy(proposal));
 	const was = $derived(proposal.change?.was ?? null);
 	const pause = $derived(proposal.change?.stop ?? false);
+	const hasTick = $derived(proposal.open && proposal.change === null && settings.skipAllApprovals);
+	const mayTick = $derived(tickClosed() === '');
+	const ticked = $derived(hasTick ? picked && mayTick : undefined);
 
 	// The live region is on the page before its text, so it is read.
 	let announced = $state(false);
@@ -126,6 +139,19 @@
 			{/if}
 		{/if}
 
+		{#if hasTick}
+			<label class="tick" data-part="schedule-card-tick check-label">
+				<input
+					data-part="checkbox"
+					type="checkbox"
+					checked={ticked}
+					disabled={!mayTick}
+					onchange={(e) => (picked = e.currentTarget.checked)}
+				/>
+				Run without approval prompts
+			</label>
+		{/if}
+
 		{#if proposal.notice}
 			<p class="notice" data-part="schedule-card-notice notice" role="status">{proposal.notice}</p>
 		{/if}
@@ -134,7 +160,7 @@
 			{#if !proposal.open}
 				<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={() => forget(proposal)}>Dismiss</button>
 			{:else if draft === null}
-				<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal)}>{pause ? 'Pause' : 'Save'}</button>
+				<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal, undefined, ticked)}>{pause ? 'Pause' : 'Save'}</button>
 				{#if !pause}
 					<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={startEdit}>Edit</button>
 				{/if}
@@ -142,7 +168,7 @@
 					Dismiss
 				</button>
 			{:else}
-				<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal, draft)}>Save</button>
+				<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal, draft, ticked)}>Save</button>
 				<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
 			{/if}
 		</footer>
@@ -246,6 +272,18 @@
 		border: var(--border-width) solid var(--color-hairline);
 		border-radius: var(--radius-sm);
 		padding: var(--space-2);
+	}
+
+	.tick {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+	}
+
+	.tick:has(input:disabled) {
+		color: var(--color-ink-muted);
 	}
 
 	.notice {

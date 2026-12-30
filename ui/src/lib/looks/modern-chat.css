@@ -284,6 +284,15 @@
 	color: var(--color-ink-muted);
 }
 
+:root[data-look="modern"] [data-part~="schedule-card-tick"] {
+	color: var(--color-ink);
+	font-size: var(--text-sm);
+}
+
+:root[data-look="modern"] [data-part~="schedule-card-tick"]:has(> :disabled) {
+	color: var(--color-ink-muted);
+}
+
 :root[data-look="modern"] [data-part~="alert-note"] {
 	color: var(--color-ink-muted);
 }
@@ -1339,6 +1348,10 @@
 	}
 
 	:root[data-look="modern"] :is([data-part~="question-card"], [data-part~="plan-review-card"], [data-part~="memory-card"], [data-part~="steering-card"], [data-part~="schedule-card"], [data-part~="trust-card"]) [data-part~="button"] {
+		min-height: 44px;
+	}
+
+	:root[data-look="modern"] [data-part~="schedule-card-tick"] {
 		min-height: 44px;
 	}
 

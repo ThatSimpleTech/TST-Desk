@@ -24948,12 +24948,17 @@ Room:
 - What waited behind a cut turn follows it by itself, as it would have without the restart. This replaces TD-5155's
   "every message waits for Send after a restart". It waits where nothing goes on: after a Stop, a pause, a second crash
   and behind a turn that can't be taken up. What was held before stays held.
+- What waited between two turns when TST Desk ended, or in a new chat, begins by itself at the next start too. It would
+  have been next. The other option was to let it wait for Send, as nothing went on that it could follow. Nobody could
+  tell the two apart. In the chat of a scheduled job whose run has no receipt yet it waits: the job could take the
+  person's turn for its own. A message to Grok that had pictures waits, and what came after it: Grok would get it
+  without them.
 - The pictures of a queued message are in a file of their own, written once. Other option: in the list. Each change of
   the list would write them again.
 - A message that was sent into the running turn joins it again.
-- An unattended run goes on under the charter it was started with, also when the file changed since. Its hours count
-  from its beginning, the time that TST Desk was off included: a person who gives a run eight hours means the clock.
-  For a turn and for the time limit of a scheduled job only the time at work counts.
+- An unattended run goes on under the charter it was started with, also when the file changed since. Only its
+  time at work counts for the hours it may have, as for a turn and for the time limit of a scheduled job: a run that
+  was cut has to finish its work. The time that it waits for its model server counts, for a scheduled job too.
 - Both checks before an unattended run are made again. Without a container it ends with a message, and what is queued
   is dropped, as at any end of a run. A cut check of the goal is done once more.
 - After a restart the chat of an unattended run that was stopped is an ordinary chat.
@@ -25766,7 +25771,7 @@ Room:
   that the engine still had could be sent a second time.
 - An unattended run goes on after a restart, so what a person writes for it during an update is taken like in any chat.
   Only a chat with Grok still keeps it in the queue until the restart, and refuses pictures there.
-- The time that an update holds a scheduled run between two steps doesn't count for its limit.
+- The time that an update holds a scheduled or an unattended run between two steps doesn't count for its limit.
 - "Stop everything" also ends an unattended run between two turns, and a scheduled run that a crash had cut and that was
   not taken up yet.
 
@@ -26240,3 +26245,19 @@ appended a commit's message to the start file of a shell, and the next shell ran
 - Every text that a person reads says "closed-off space". Doctor's row is `closed_space`, and a file that is moved
   aside ends in `.blocked-<time>`. "Sandbox" stays in the names of settings, in Chrome's own error texts and for the
   frame that shows a page.
+
+## 2026-12-29 — TD-5263: a job from the agent's proposal asks unless the person ticks otherwise (Class B)
+
+- The lead's decision: what TD-5263 says holds again. A job saved from a proposal doesn't follow the switch for all
+  chats "unless the person sets `allow_skip_all` on it", at the computer too. Until 8 December that was so. Since then
+  the field was on for every new job, for one of the agent's as well, and the README went on saying the opposite.
+- While the switch is on, the proposal has the tick "Run without approval prompts", empty. While it is off there is
+  nothing to decide, and the card is as it was. On a phone without "Skip approvals" the tick is grey, without a reason
+  on the card: its place is the job's own card. This replaces the sentence of TD-5586 that a new job has the tick by
+  default.
+- The window sends the tick as it stood, also when it is empty, so an older engine saves the job without it too.
+  What was set stays on the card until it is answered, as an edit does (TD-5611).
+- Saved jobs keep what stands in them. A proposed change has no tick on its card and leaves the job's own as it is,
+  except where a phone without "Skip approvals" gives the job another text or folder (TD-5586).
+- The default in the job's record stays on: it says how the jobs of the person's own behave, and rows without the field
+  are read by it.

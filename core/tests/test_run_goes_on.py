@@ -107,7 +107,6 @@ async def test_the_turn_that_was_cut_goes_on_and_the_run_after_it(
         await _until(lambda: "two" in "".join(e.delta for e in _of(first, AssistantDelta)))
         # A step of the turn writes them down. This one may have done so before they came.
         await keep_run(first)
-        began = first.autonomy_started
         if how == "crash":
             data = _crash(data, tmp_path / "copy")
     async with _daemon(data, lambda _: _say("Done.")) as (daemon, mock):
@@ -121,7 +120,7 @@ async def test_the_turn_that_was_cut_goes_on_and_the_run_after_it(
         assert "Finished 2 turns, 2 of 9 model calls" in _said(session)[2]
         assert len(mock.calls) == 2
         assert len(_of(session, TurnResumed)) == 1
-        assert session.autonomy and session.autonomy_started == began
+        assert session.autonomy
         assert session.file_write_counts == {"a.csv": 1}
         (end,) = _of(session, AutonomySummary)
         # Red after each of three turns, the one before the restart among them.
@@ -224,25 +223,69 @@ async def test_a_run_that_had_not_begun_begins(tmp_path: Path, work: Path) -> No
         assert _said(session) == ["Autonomous run. Do not wait for a user."]
 
 
-async def test_the_hours_of_the_charter_count_from_the_beginning(
-    tmp_path: Path, work: Path
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The hours that have passed beside the real ones: a test adds to them."""
+    real, hours = time.time, [0.0]
+    monkeypatch.setattr("time.time", lambda: real() + hours[0] * 3600)
+    return hours
+
+
+@pytest.mark.parametrize("where", ["in a turn", "between two turns"])
+async def test_only_the_time_at_work_counts_for_the_hours_of_a_run(
+    tmp_path: Path, work: Path, clock: list[float], where: str
 ) -> None:
-    data = tmp_path / "d"
-    async with _daemon(data, [SLOW]) as (daemon, _):
-        first = await _run(daemon, work, Check(), wall_clock_hours=2.0)
-        await _until(lambda: bool(_of(first, AssistantDelta)))
+    """It may work for two hours. It had done one when TST Desk was cut off, for five."""
+    data, check = tmp_path / "d", Check(holds=True)
+
+    def an_hour(_: list[ChatMessage]) -> Script:
+        clock[0] += 1
+        return SLOW if where == "in a turn" and clock[0] == 1 else _say("Done.")
+
+    async with _daemon(data, an_hour) as (daemon, _):
+        first = await _run(daemon, work, check, wall_clock_hours=2.0, max_iterations=9)
+        if where == "in a turn":
+            await _until(lambda: bool(_of(first, AssistantDelta)), 20)
+        else:
+            await _until(lambda: check.began == 1, 20)
         copy = _crash(data, tmp_path / "copy")
-    disk = SessionPersist(copy)
-    kept = disk.load_run(first.id)
-    assert isinstance(kept, dict)
-    counts = {**kept["counts"], "autonomy_started": time.time() - 3 * 3600}
-    disk.save_run(first.id, {**kept, "counts": counts})
-    async with _daemon(copy, []) as (daemon, mock):
+    clock[0] += 5
+    async with _daemon(copy, an_hour) as (daemon, mock):
         session = _chat(daemon, first.id)
+        session.dod_poller = Check()
         await _until(lambda: session.state == "complete", 30)
         (end,) = _of(session, AutonomySummary)
-        assert end.reason.startswith("wall-clock cap exceeded: 3.00h >= 2.0h")
-        assert not mock.calls
+        assert len(mock.calls) == 1, "the second hour was still its own"
+        assert end.reason.startswith("wall-clock cap exceeded: 2.0")
+        assert end.reason.endswith("h at work >= 2.0h")
+
+
+async def test_the_time_that_an_update_holds_it_is_not_the_runs(
+    tmp_path: Path, work: Path, clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The update was called off after three hours, and the run had two."""
+    waits = Session.wait_between_steps
+
+    async def three_hours(self: Session) -> float:
+        took = await waits(self)
+        clock[0] += 3
+        return took + 3 * 3600
+
+    monkeypatch.setattr(Session, "wait_between_steps", three_hours)
+    async with (
+        _daemon(tmp_path / "d", lambda _: SLOW) as (daemon, _),
+        window(daemon) as ws,
+    ):
+        run = await _run(daemon, work, Check(), wall_clock_hours=2.0, max_iterations=9)
+        await _until(lambda: bool(_of(run, AssistantDelta)))
+        await ask(ws, _hold(), "drain_result")
+        assert run.held_between_steps
+        await ask(ws, {"type": "drain", "timeout_s": 0, "hold_s": 0}, "drain_result")
+        await _until(lambda: run.state == "complete", 30)
+        (end,) = _of(run, AutonomySummary)
+        assert clock[0] == 3 and end.reason == "breaker:tests_red"
+        kept = KeptRun.of(run, between=True)
+        assert kept is not None and kept.worked < 600
 
 
 @pytest.mark.parametrize("cut", ["in a turn", "between two"])

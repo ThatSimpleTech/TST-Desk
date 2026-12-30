@@ -2,8 +2,9 @@
 
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 
-from wholejobs import WOKEN, Job, Window, call, equal, job, lacks, say, true, wait
+from wholejobs import KEY, WOKEN, Job, Window, call, equal, job, lacks, say, true, wait
 
 SECOND, THIRD = "Write two.txt.", "Write three.txt."
 #: The Stop ends this command at once, but not what it left behind: that holds the output open,
@@ -38,11 +39,16 @@ async def _held(j: Job, window: Window, calls: int) -> None:
     lacks(j.model.calls[-1].text, SECOND, "what the model was told")
 
 
+async def _quietly(window: Window) -> None:
+    """Without the app's questions about the work, from the next chat on."""
+    path = ["loop", "enforcement"]
+    await window.ask("set_config_value", "config_editor", path=path, value="off")
+
+
 async def _open(j: Job) -> Window:
     """A chat without the app's questions about the work: this is about the messages."""
     window = await j.open_chat()
-    path = ["loop", "enforcement"]
-    await window.ask("set_config_value", "config_editor", path=path, value="off")
+    await _quietly(window)
     await window.new_chat()
     return window
 
@@ -91,6 +97,43 @@ async def what_waited_follows(j: Job) -> None:
     ids = [message["queued_id"] for message in told["following"]]
     equal([began[one] for one in ids], [SECOND, THIRD], "the turns that take their place")
     equal(len({m["seq"] for m in window.all("turn_resumed")}), 1, "lines that say it goes on")
+
+
+@job(
+    "The first message of a chat waits for the setup of the chat's own copy of the project, and "
+    "the engine dies: the message begins by itself, in that copy, with nobody there.",
+    may_swap=WOKEN,
+)
+async def what_waited_before_any_turn_begins(j: Job) -> None:
+    j.put("beds.txt", "tulips\n")
+    j.put(".tst/config.yaml", "worktree:\n  setup: echo begun > setup.txt; sleep 60\n")
+    j.repository()
+    j.model.will(
+        call("fs_write", path="one.txt", content="1\n", asked="Write one.txt."),
+        say("One is there.", wait("the end")),
+    )
+    window = await j.window()
+    await window.add_model(KEY)
+    await _quietly(window)
+    await window.send("open_workspace", path=str(j.work), worktree=True)
+    await window.show(str((await window.wait("session_state"))["session_id"]))
+    copy = Path((await window.wait("worktree_state"))["worktree"]["path"])
+    card = next(m for m in window.all("boundary_update") if m["config_trust"])["config_trust"]
+    yes = {"session_id": window.chat, "sha256": card["sha256"], "trust": True}
+    await window.ask("trust_workspace_config", "boundary_update", **yes)
+    await _until((copy / "setup.txt").exists)
+    await _behind(window, "Write one.txt.")
+    equal((_turns(window), len(j.model.calls)), ([], 0), "what began before the engine died")
+    await j.engine.kill()
+    await j.start()  # no window: nobody opens the app, and nobody opens the chat
+    await j.model.waits("the end")
+    equal((copy / "one.txt").read_text(), "1\n", "what was written in the copy")
+    await window.come_back()
+    j.model.go_on("the end")
+    equal((await window.end())["failed"], False, "how the turn ended")
+    equal(_turns(window), ["Write one.txt."], "what the person said")
+    equal(_follow(window), ["Write one.txt."], "messages that the window shows as sent")
+    equal(window.all("queued_messages")[-1]["messages"], [], "messages that wait for the person")
 
 
 @job(

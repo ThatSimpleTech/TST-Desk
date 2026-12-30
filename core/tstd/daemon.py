@@ -728,6 +728,7 @@ from .queued_messages import (
     not_in_the_log,
     queue_rows,
     restore_queue,
+    waited_between_turns,
 )
 from .read_aloud import ReadAloud
 from .refused_store import REFUSED_FILE
@@ -4622,6 +4623,7 @@ class Daemon:
         store = self._session_persist
         rows = await asyncio.to_thread(store.load_queue, sid)
         came = any(row.pop("came_in_hold", False) for row in rows)
+        came = came or (bool(rows) and await self._begins_from_queue(record, rows))
         stands = await asyncio.to_thread(store.load_turn, sid) is not None
         jobs = await asyncio.to_thread(store.load_jobs, sid)
         waits = isinstance(jobs, dict) and jobs.get("waits") is True  # for a command (TD-5602)
@@ -4635,6 +4637,7 @@ class Daemon:
                 # What a crash left of them is ended when the chat is opened, right after this.
                 await write_off_loop(store.save_jobs, sid, {**jobs, "waits": False})
             if came:
+                rows = [{**row, "held": True} for row in rows]
                 await write_off_loop(store.save_queue, sid, rows)
             await self._session_store.set_server_wait(sid, None)
         except OSError as e:
@@ -5074,12 +5077,41 @@ class Daemon:
             # At its start the log may not have the message yet (``not_in_the_log``).
             goes_on = "works" if cut_off or stood.step["at"] == "start" else None
         if goes_on is None and has_conversation:
-            begins = self._session_persist.queue_begins
+            rows = await asyncio.to_thread(self._session_persist.queued_rows, record.session_id)
             if await self._kept_run(record) is not None:
                 goes_on = "works"  # an unattended run between two of its turns
-            elif await asyncio.to_thread(begins, record.session_id):
+            elif any(row.get("came_in_hold") is True for row in rows):
                 goes_on = "works"  # its message came before the restart, and begins (TD-5603)
+            elif not cut_off and rows and await self._begins_from_queue(record, rows):
+                goes_on = "works"
         return state, tail.last_seq if tail is not None else 0, cut_off and not goes_on, goes_on
+
+    async def _begins_from_queue(
+        self,
+        record: SessionRecord,
+        rows: list[dict[str, Any]],
+        events: list[DaemonEvent] | None = None,
+    ) -> bool:
+        """Whether a message that waited between two turns of this chat begins by itself
+        (TD-5587). *events* are those before the restart: without them they are read."""
+        if read_only() is not None:
+            return False
+        try:
+            job = await asyncio.to_thread(job_of_chat, self.data_dir, record.session_id)
+        except OSError:
+            log.exception("the scheduled jobs could not be read")
+            return False
+        if job is not None:
+            return False  # the scheduler settles that run, whose message this may be
+        folder, _ = record_root(record.workspace_path, record.worktree)
+        if not await asyncio.to_thread(Path(folder).is_dir):
+            return False
+        if events is None:
+            loaded = await asyncio.to_thread(self._session_persist.load, record.session_id)
+            if loaded is None or not (loaded.events and loaded.conversation is not None):
+                return False
+            events = loaded.events
+        return waited_between_turns(rows, events, engine=record.engine)
 
     async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
         """Whether the chat's log holds text the search index has not seen.
@@ -8101,6 +8133,7 @@ class Daemon:
         job = await self._job_of(record)
         # TD-5587: what the agent had read when TST Desk stopped, and the chat does not show.
         late: list[UserTurn] = []
+        unlogged: list[QueuedUserMessage] = []
         if loaded.conversation is not None:
             conversation = loaded.conversation
             unlogged = not_in_the_log(rows, events, conversation) if rebuilt is None else []
@@ -8140,7 +8173,7 @@ class Daemon:
         between = run is not None and not cut
         if run is not None:
             self._be_unattended(sess, run.charter)
-            run.put_back(sess)
+            run.put_back(sess, loaded.events)
         #: The job's run had its chat, and its message had not come up yet.
         works = job is not None and works_in(job, session_id)
         begins = works and not cut and not any(isinstance(e, UserTurn) for e in events)
@@ -8152,6 +8185,12 @@ class Daemon:
         no_log = not events and bool(window_user_turns(sess.conversation))
         if no_log:
             sess.event_log.begins_later()
+        #: Nothing was cut and nothing is lost: what was next in the queue begins.
+        next_one = (
+            record is not None
+            and not (cut or unlogged or no_log or rebuilt or kept)
+            and await self._begins_from_queue(record, rows, events)
+        )
         # TD-5586: chosen for this chat, so it holds over a restart.
         sess.permissions = read_permissions(record.permissions if record is not None else None)
         # TD-5123: plan mode is read-only, so a restart keeps it. Set before
@@ -8180,6 +8219,10 @@ class Daemon:
         )
         sess.asks.restore(await asyncio.to_thread(self._session_persist.load_asks, session_id))
         await self._attach_session_runtime(sess)
+        if run is not None and between:
+            # With the time that the log shows, before a line comes after the restart. The
+            # turn that goes on is kept below.
+            await keep_run(sess, between=run.between)
         events = [*loaded.events, *[await sess.event_log.add(line) for line in late]]
         if cut and not goes_on:
             await self._seal_cut_turn(sess)
@@ -8254,7 +8297,8 @@ class Daemon:
             sess,
             rows,
             events,
-            goes_on=(goes_on or between or begins) and not waits and nobody_paused(events),
+            goes_on=next_one
+            or ((goes_on or between or begins) and not waits and nobody_paused(events)),
         )
         if goes_on:
             sess.run_last_turn(resumed=True)
@@ -11430,11 +11474,11 @@ class Daemon:
 
         *proposer* is the session whose open proposal this save answers
         (TD-5263). The job is then for that session's own project whatever
-        the message says, and is marked as agent-proposed.
+        the message says, and is marked as agent-proposed. It follows the switch for all
+        chats only when the person ticked that on the card.
 
         Without *may_free* (TD-5586) an edit that gives a job other work ends its "Work
-        freely" and takes the tick off an agent's job that lets it follow the switch for all
-        chats, and a job from a proposal is stored without that tick.
+        freely" and takes that tick off an agent's job.
         """
         if proposer is not None:
             msg = msg.model_copy(update={"workspace": proposer.project_path})
@@ -11510,10 +11554,8 @@ class Daemon:
                 raise JobValidationError.about("skip_calendar", str(exc)) from None
         require_chain(list_jobs(self.data_dir), job)
         if proposer is not None:
-            # A new job of the agent's follows the switch for all chats. That is the
-            # person's tick, so a save by somebody who may not give it leaves it off.
             told = {"origin": "agent", "origin_session_id": proposer.id}
-            job = job.model_copy(update={**told, "allow_skip_all": may_free})
+            job = job.model_copy(update={**told, "allow_skip_all": False})
         if msg.allow_skip_all is not None:
             job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
         return save_job(self.data_dir, self._job_permissions(job, msg))

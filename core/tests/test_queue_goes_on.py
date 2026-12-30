@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from tstd.boundary_config import BoundaryConfig, CapsSection
 from tstd.mock import MockProvider, Script
 from tstd.protocol import QueuedMessages, RunPermissions, UserTurn
 from tstd.provider import ChatMessage, content_as_text
+from tstd.queued_messages import queue_rows, waited_between_turns
 from tstd.session import QueuedUserMessage, Session
 from tstd.session_persist import SessionPersist
 
@@ -269,6 +271,128 @@ async def test_after_a_second_crash_they_wait_until_the_person_sends_them(
         assert not (await _ended(session, 1)).failed
         await _nothing_more(session, 1)
         assert _held(session) == ["Two."] and _said(session) == ["Go."]
+
+
+def _busy(session: Session) -> None:
+    """The loop takes no message, as while the setup command of a worktree runs."""
+    session.worktree_ready = asyncio.Event()
+
+
+@pytest.mark.parametrize("ending", ["quit", "crash"])
+@pytest.mark.parametrize("before", [[], ["One."]], ids=["new chat", "after a turn"])
+async def test_what_waited_between_two_turns_begins_by_itself(
+    tmp_path: Path, work: Path, before: list[str], ending: str
+) -> None:
+    data = after = tmp_path / "d"
+    config = quiet()
+    config.vision_models = ["test-*"]
+    async with _daemon(data, _model, config=config) as (daemon, _):
+        raw = await daemon._start_session(str(work))
+        assert raw is not None
+        first = _chat(daemon, str(json.loads(raw)["session_id"]))
+        for text in before:
+            await first.add_user_message(text)
+            await _ended(first, 1)
+            await _until(lambda: not first.turn_in_flight)
+        _busy(first)
+        parts = [{"type": "text", "text": "Two."}, PICTURE]
+        await first.add_user_message(QueuedUserMessage(display="Two.", provider=parts))
+        await first.add_user_message("Three.")
+        if ending == "crash":
+            after = _crash(data, tmp_path / "copy")
+    async with _daemon(after, _model, config=config) as (daemon, mock):
+        session = _chat(daemon, first.id)  # nobody opened it
+        turns = len(before) + 2
+        assert not (await _ended(session, turns)).failed
+        assert _said(session) == [*before, "Two.", "Three."]
+        (listed,) = _of(session, QueuedMessages)
+        assert [m.content for m in listed.following] == ["Two.", "Three."]
+        assert not listed.messages and _held(session) == []
+        assert any(isinstance(m.content, list) and PICTURE in m.content for m in _asked_of(mock))
+        await _nothing_more(session, turns)
+
+
+async def _waits_unopened(daemon: Any, sid: str, texts: list[str], turns: int) -> Session:
+    """The start did not open the chat, and once a window does its messages wait."""
+    assert daemon.session_registry.get(sid) is None
+    return await _waits_for_send(daemon, sid, texts, turns)
+
+
+@pytest.mark.parametrize("why", ["a stop", "a pause", "its folder is gone", "its log is gone"])
+async def test_between_two_turns_they_wait_after(tmp_path: Path, work: Path, why: str) -> None:
+    data = tmp_path / "d"
+    async with _daemon(data, _model) as (daemon, _):
+        first = await _asked(daemon, work, "Go." if why == "a stop" else "One.")
+        if why == "a stop":
+            await _at_the_long_one(first, work)
+            await first.stop_turn()
+        await _ended(first, 1)
+        await _until(lambda: not first.turn_in_flight)
+        if why == "a pause":
+            await first.set_state("paused")
+        _busy(first)
+        await first.add_user_message("Two.")
+        copy = _crash(data, tmp_path / "copy")
+    if why == "its folder is gone":
+        shutil.rmtree(work)
+    if why == "its log is gone":
+        (copy / "sessions" / first.id / "events.jsonl").unlink()
+    async with _daemon(copy, _model) as (daemon, mock):
+        turns = 0 if why == "its log is gone" else 1
+        session = await _waits_unopened(daemon, first.id, ["Two."], turns)
+        await _nothing_more(session, turns)
+        assert not mock.calls
+
+
+async def test_what_was_held_stays_held_when_the_others_follow(tmp_path: Path, work: Path) -> None:
+    """And what a ``tst run`` sent waits, too."""
+    data = tmp_path / "d"
+    async with _daemon(data, _model) as (daemon, _):
+        first = await _asked(daemon, work, "One.")
+        await _ended(first, 1)
+        await _until(lambda: not first.turn_in_flight)
+        _busy(first)
+        command = QueuedUserMessage(display="run", provider="run", wait_for_server=False)
+        await first.add_user_message(command)
+        first.held_messages = [QueuedUserMessage(display="Old.", provider="Old.", held=True)]
+        await first.add_user_message("Two.")
+        copy = _crash(data, tmp_path / "copy")
+    async with _daemon(copy, _model) as (daemon, _):
+        session = _chat(daemon, first.id)
+        assert not (await _ended(session, 2)).failed
+        await _nothing_more(session, 2)
+        assert _said(session) == ["One.", "Two."] and _held(session) == ["Old.", "run"]
+
+
+async def test_behind_a_turn_that_cannot_go_on_the_chat_still_says_that_it_was_cut(
+    tmp_path: Path, work: Path
+) -> None:
+    """An older version wrote no place for its turn."""
+    data = tmp_path / "d"
+    async with _daemon(data, _model) as (daemon, _):
+        first = await _asked(daemon, work, "Go.")
+        await _at_the_long_one(first, work)
+        await first.add_user_message("Two.")
+        copy = _crash(data, tmp_path / "copy")
+    (copy / "sessions" / first.id / "turn.json").unlink()
+    async with _daemon(copy, _model) as (daemon, mock):
+        (row,) = json.loads(await daemon._handle_list_sessions())["sessions"]
+        assert (row["attention"], row["busy"]) == ("cut_off", False)
+        await _waits_unopened(daemon, first.id, ["Two."], 1)
+        assert not mock.calls
+
+
+@pytest.mark.parametrize("picture", [False, True])
+def test_grok_gets_no_message_whose_picture_is_lost_unasked(picture: bool) -> None:
+    """It is sent the text alone. What came behind that message waits with it."""
+    content: Any = [{"type": "text", "text": "Two."}, PICTURE] if picture else "Two."
+    both = [
+        QueuedUserMessage(display="Two.", provider=content),
+        QueuedUserMessage(display="Three.", provider="Three."),
+    ]
+    rows = queue_rows(both)
+    assert waited_between_turns(rows, [], engine="native")
+    assert waited_between_turns(rows, [], engine="grok") is not picture
 
 
 async def test_what_a_command_sent_waits_while_the_others_follow(

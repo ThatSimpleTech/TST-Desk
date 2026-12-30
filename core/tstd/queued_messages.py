@@ -9,8 +9,9 @@ whose turn is in the log already ran, and one that only the conversation has
 gets its line in the log, when the turn goes on (TD-5587).
 
 When the turn that a restart cut goes on by itself, the messages that waited
-behind it follow it, as they would have without the restart (TD-5587). After a
-Stop, a pause or a second crash, and when that turn cannot go on, they come back
+behind it follow it, as they would have without the restart (TD-5587). So do
+those that waited between two turns, when nothing was cut. After a
+Stop, a pause or a second crash, and when a cut turn cannot go on, they come back
 *held*: logged as ``queued_messages`` and sent only when the person picks Send
 (AGENTS §2.3, TD-5018). A held one stays held until then, whatever comes after.
 What came while TST Desk was about to restart begins by itself in any case
@@ -41,10 +42,11 @@ from .protocol import (
     SessionState,
     SteerPoint,
     TurnAttachment,
+    TurnComplete,
     UserTurn,
 )
 from .provider import ChatMessage
-from .session import QueuedUserMessage, Session
+from .session import TERMINAL_STATES, QueuedUserMessage, Session
 from .turn_seal import SHUTDOWN_REASON
 
 log = get_logger("tstd.queued_messages")
@@ -280,15 +282,53 @@ def missing_lines(
     return lines
 
 
-def nobody_paused(events: Sequence[DaemonEvent]) -> bool:
-    """Whether the turn was not paused when TST Desk stopped. *events* are those before."""
-    # A quit logs its own cancel on top of what the chat was in.
+def _stood_in(events: Sequence[DaemonEvent]) -> str:
+    """The state that the chat was in when TST Desk stopped."""
+    # A quit logs its own cancel on top of it.
     states = (
         e.state
         for e in reversed(events)
         if isinstance(e, SessionState) and e.reason != SHUTDOWN_REASON
     )
-    return next(states, "") != "paused"
+    return next(states, "")
+
+
+def nobody_paused(events: Sequence[DaemonEvent]) -> bool:
+    """Whether the turn was not paused when TST Desk stopped. *events* are those before."""
+    return _stood_in(events) != "paused"
+
+
+def waited_between_turns(
+    rows: Sequence[dict[str, Any]], events: Sequence[DaemonEvent], *, engine: str | None
+) -> bool:
+    """Whether a message of the queue file begins by itself although no turn was cut (TD-5587).
+
+    TST Desk stopped after a turn's end, or before the first turn, and the message would have
+    been next. Not after a Stop, in a paused chat or in one that had ended: there all wait.
+    A chat with Grok gets text alone. A message that had pictures waits there, and so does
+    what came behind it.
+    """
+    if engine == "grok" and any(row.get("images_dropped") for row in rows):
+        return False
+    ended = next((e for e in reversed(events) if isinstance(e, TurnComplete)), None)
+    if ended is not None and ended.error_code == "stopped":
+        return False
+    if _stood_in(events) in {"paused", *TERMINAL_STATES}:
+        return False
+    shown = _shown_as_held(events)
+    return any(_would_begin(message, shown) for message in messages_from_rows(rows))
+
+
+def _shown_as_held(events: Sequence[DaemonEvent]) -> set[str]:
+    """The ids that the log's last list shows as waiting for Send."""
+    last = next((e for e in reversed(events) if isinstance(e, QueuedMessages)), None)
+    return {m.queued_id for m in last.messages} if last is not None else set()
+
+
+def _would_begin(message: QueuedUserMessage, shown_as_held: set[str]) -> bool:
+    """Whether nobody has to send it. A ``tst run`` has ended with the engine."""
+    theirs = message.wait_for_server and message.run_permissions is None
+    return theirs and not message.held and message.id not in shown_as_held
 
 
 async def restore_queue(
@@ -301,9 +341,10 @@ async def restore_queue(
     """Take over what the last daemon left queued (TD-5155). Returns the messages that
     begin by themselves, for :meth:`Session.follow_turn`; the others are held.
 
-    *goes_on*: the turn that was cut goes on and nobody has to let it (TD-5587). What was
-    held before stays held, and so does what a ``tst run`` sent. What came while that
-    daemon was about to restart is never held (TD-5603).
+    *goes_on*: the turn that was cut goes on and nobody has to let it, or none was cut and
+    nobody had stopped the chat (TD-5587). What was held before stays held, and so does what
+    a ``tst run`` sent. What came while that daemon was about to restart is never held
+    (TD-5603).
 
     Runs after the persist hooks are attached. A message whose
     ``user_turn`` is in *events* already started, so it is not held again.
@@ -315,16 +356,14 @@ async def restore_queue(
         rows = [{name: value for name, value in row.items() if name != "parts"} for row in rows]
     started = {e.turn_id for e in events if isinstance(e, UserTurn)}
     last = next((e for e in reversed(events) if isinstance(e, QueuedMessages)), None)
-    named = {m.queued_id for m in last.messages} if last is not None else set()
+    named = _shown_as_held(events)
     followed = last is not None and bool(last.following)
     held: list[QueuedUserMessage] = []
     follow: list[QueuedUserMessage] = []
     for message in messages_from_rows(rows):
         if message.id in started:
             continue
-        theirs = message.wait_for_server and message.run_permissions is None
-        waited = goes_on and theirs and not message.held and message.id not in named
-        if waited or message.came_in_hold:
+        if (goes_on and _would_begin(message, named)) or message.came_in_hold:
             follow.append(message if goes_on else replace(message, steer_into=None))
         else:
             held.append(replace(message, held=True, steer_into=None, wait_for_server=True))
