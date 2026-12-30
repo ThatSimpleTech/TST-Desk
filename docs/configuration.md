@@ -1419,13 +1419,15 @@ These lines are between the agent and the app (TD-5607). Once the app has asked,
 nor the first line that answers a question about a step is in the chat, in a chat opened again, in a copied reply or
 one read aloud, in the search, a notice, a mail, Telegram or the report of a scheduled job. The same goes for a reply
 that begins with `Goal: met` or `Goal: not met`, alone on the first line and with the report below it. The app still reads only the end of
-the reply, and any other line about a goal above the last one stays part of the report. Both stand in the
-reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end and
-has changed nothing since. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
+the reply, and any other line about a goal above the last one stays part of the report. A line behind a sentence or in
+a code block is no answer, and neither is a bare "Goal: met" in a turn where the app has not asked (TD-5612). Both stand in the
+reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end, says that the goal is met and
+has changed nothing since: a reply no longer than the report goes, and of a longer one the lines that tell of the checks. When it needs
+you, waits or is not finished, what stands above the line is shown. Out of every reply to that question go the lines that say
+nothing but how far the work is ("Step 2 of 2 is done and the goal is reached"), in a job of one step too. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
 corrected report below that line. So it does when the report does not name what it made up or assumed (TD-5600). The chat keeps the first one and shows the new one under "This replaces the
 reply above:", and only the new one is sent on. What the agent did after its report is folded below it, under
-"From the last check". What the agent says of its steps in its own words, anywhere else, is not taken out: it is
-asked not to.
+"From the last check". What the agent says of its steps before the app has asked is not taken out.
 
 - `Goal: met`, also as "Goal met", "The goal is met", "Goal: achieved", "completed" or "done", and
   "Objetivo: cumplido": the turn may end, an approved plan it carried out is closed, and so are the items the app
@@ -1530,11 +1532,17 @@ plan with no step on the list is named as "Left open" too.
 
 | Title | When | The sentence |
 |---|---|---|
-| Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more |
+| Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more. What was held for the end comes first, as "May the agent run `npm publish`?", and then only what you can answer there counts (TD-5612) |
 | Not finished | the goal is not met, a check fails, a file has two versions, a file was never written, or steps are open | what is missing in the agent's words, or one of the app's own, such as "A test still fails, so it may not work." |
 | Waiting | what is missing comes without you (`waits_for`) | what it waits for, or "Write to me when it is finished." when the agent named nothing; with "It's finished, go on", unless a background command wakes the agent |
 | Done, not checked | nothing shows that the result is right | why, such as "notes.md was changed after the last test." |
 | Done | a check passed after the last change | none, or "One part was left out." or "An older test still fails." |
+
+The sentence is the agent's whole one, also behind a dash or a "but". Several short ones are joined with semicolons as
+long as they fit in about 160 characters. Else the first one ends with "…", and the Plan pane has them all. A job that
+is done and showed you nothing is asked for its answer once, and when none comes the sentence is "The agent wrote no
+answer." When you write while a job runs and it is stuck, the agent goes on with your message. If it only answers
+that, the card still names the job's open steps and the test that fails (TD-5612).
 
 A plain answer has no card. A turn that failed, was cut off or was stopped says so as before. The card names no
 step and repeats neither the goal nor a reason of the app's own. All of that is one tap on the title away, in the

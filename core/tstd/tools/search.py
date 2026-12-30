@@ -32,6 +32,7 @@ from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..clip_text import keep_start
 from ..late import regex
 from .results import HandlerRefusal
 from .search_files import glob_matcher, iter_files
@@ -120,7 +121,7 @@ def _file_blocks(path: Path, *, any_size: bool) -> Generator[list[str]]:
 def _clip(line: str) -> str:
     if len(line) <= MAX_LINE_CHARS:
         return line
-    return line[:MAX_LINE_CHARS] + " …"
+    return keep_start(line, MAX_LINE_CHARS, "") + " …"
 
 
 #: Search stopped because the user stopped the turn.

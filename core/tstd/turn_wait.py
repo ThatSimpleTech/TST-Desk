@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from .clip_text import keep_end, keep_start, one_line
 from .protocol import TurnComplete, TurnWait, TurnWaitsFor
 from .provider import ChatMessage
 
@@ -69,8 +70,8 @@ class AgentWait:
         job = self.job
         return TurnWaitsFor(
             job_id=job.job_id if job is not None else None,
-            command=job.command[:_COMMAND_CHARS] if job is not None else None,
-            file=self.file.name[-_FILE_CHARS:] if self.file is not None else None,
+            command=keep_start(job.command, _COMMAND_CHARS, "") if job is not None else None,
+            file=keep_end(self.file.name, _FILE_CHARS) if self.file is not None else None,
             until=self.until,
             why=self.why,
         )
@@ -163,8 +164,7 @@ async def _say(session: Session, waits: TurnWaitsFor | None, by: WokenBy | None 
 
 
 def _command(job: ShellJob, limit: int) -> str:
-    command = " ".join(job.command.split())
-    return command if len(command) <= limit else f"{command[: limit - 1]}…"
+    return one_line(job.command, limit)
 
 
 def _ended_line(job: ShellJob) -> str:

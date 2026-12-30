@@ -42,6 +42,7 @@ from .app_goal import says_a_job, words_of
 from .branch_log import branch_events, jobs
 from .check_commands import STILL_RAN, CheckLine, CheckName, inline_program, read_line
 from .checks_gone import checks_gone
+from .clip_text import keep_start
 from .goal_end import NEVER_MADE, says_go_on
 from .job_checks import HIDDEN, JobChecks, LeftCheck, helpers_files, shown_name
 from .plain_checks import INTERPRETERS, kinds_of
@@ -261,7 +262,7 @@ class LastEnding:
         """The commands it named. The done-check's items are left out: the
         done-check runs again at the end of every turn."""
         items = {
-            item.item[:NEED_TEXT_CHARS]
+            keep_start(item.item, NEED_TEXT_CHARS, "")
             for event in self._before
             if isinstance(event, StopCheck)
             for item in event.items

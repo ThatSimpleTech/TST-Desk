@@ -110,12 +110,6 @@ export function runningCall(messages: readonly ChatMessage[]): ToolBlock | undef
 	return lastReply(messages)?.tools?.findLast((tool) => tool.status === undefined);
 }
 
-/** "round 1 of up to 5" */
-export function roundWords(review: ReviewRound): string {
-	const of = review.limit > 0 ? ` of up to ${review.limit}` : "";
-	return `round ${review.round}${of}`;
-}
-
 function liveStep(input: WorkInput): string {
 	const call = runningCall(input.messages);
 	if (call !== undefined) return stepWords(call.name, call.arguments);
@@ -183,8 +177,7 @@ export function workStatus(input: WorkInput, asked: Asked | null = null): WorkSt
 		if (input.undelivered) return null;
 		const step = liveStep(input);
 		if (review === null) return status("working", step, true);
-		const round = roundWords(review);
-		return status("checking", round, true, `Checking the work, ${round} · ${step}`);
+		return status("checking", step, true, `Checking the work · ${step}`);
 	}
 	if (input.reviewRunning) return status("checking", "Reading the changes once more", true);
 	if (turnState === "failed") return status("failed", "", false);

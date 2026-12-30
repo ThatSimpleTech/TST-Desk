@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .autonomy.dod import shell_exit_code
 from .check_commands import CheckName, printed_code, read_line
+from .clip_text import keep_end, one_line
 from .file_changes import WRITES, FileChanges, resolved
 from .look_only import looks_only
 from .no_page import says_no_page
@@ -525,7 +526,7 @@ def named_files(files: Sequence[str], chars: int, most: int = _FILES_NAMED) -> s
         text = ", ".join(files[:shown]) + more
         if len(text) <= chars:
             return text
-    return f"…{text[1 - chars :]}"
+    return keep_end(text, chars, "…")
 
 
 def _command(name: str, arguments: Mapping[str, Any]) -> str:
@@ -536,5 +537,4 @@ def _command(name: str, arguments: Mapping[str, Any]) -> str:
 
 def shown_command(command: str) -> str:
     """The check as a person knows it, on one line."""
-    line = " ".join(command.split())
-    return line if len(line) <= _COMMAND_CHARS else line[: _COMMAND_CHARS - 1] + "…"
+    return one_line(command, _COMMAND_CHARS)

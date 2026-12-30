@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import phone_permissions as perms
+from .clip_text import keep_start
 from .logging import get_logger
 from .protocol import DiagnosticCheck, PhonePermissionState
 
@@ -27,7 +28,7 @@ _QUOTE_LIMIT = 200
 
 
 def _clip(text: str) -> str:
-    return text if len(text) <= _QUOTE_LIMIT else text[: _QUOTE_LIMIT - 1] + "…"
+    return keep_start(text, _QUOTE_LIMIT)
 
 
 def server_saved_summary(server_id: str, command: Sequence[str], url: str, *, existed: bool) -> str:

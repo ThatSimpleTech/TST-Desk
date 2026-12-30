@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..clip_text import keep_end
 from ..full_output import FullOutput
 from ..shell_jobs import NEW_OUTPUT, READ_MAX_CHARS, JobOutput, ShellJob
 from ..turn_wait import LOST
@@ -131,7 +132,7 @@ def _both_ends(output: JobOutput, full: FullOutput, room: int) -> list[str]:
     head, left_out, tail = output.ends(*split_room(room))
     after: list[str] = []
     for stream, end in output.buried(tail):
-        end = end[-(room // 4) :]
+        end = keep_end(end, room // 4)
         if end not in head:
             after += [f"── the end of {stream}, from before that ──", end]
     if after:

@@ -44,6 +44,7 @@ from .autonomy.dod import (
     parse_dod_verdict,
     poll_definition_of_done,
 )
+from .clip_text import keep_end, keep_start
 from .hooks import MAX_STOP_BLOCKS
 from .logging import get_logger
 from .protocol import StopCheck, StopCheckItem, StopCheckOutcome
@@ -82,7 +83,7 @@ def clip_detail(text: str, limit: int = DETAIL_CHARS) -> str:
         return text
     marker = "\n…\n"
     tail = limit - _DETAIL_HEAD - len(marker)
-    return text[:_DETAIL_HEAD] + marker + text[-tail:]
+    return keep_start(text, _DETAIL_HEAD, "") + marker + keep_end(text, tail)
 
 
 def _turn_request(conversation: Sequence[ChatMessage]) -> str:
@@ -381,7 +382,7 @@ class TurnStopCheck:
             if any(i.via == "worker" and i.decided and not i.passed for i in event.items):
                 report.begin_again()
         *older, latest = report.parts() or [""]
-        return "\n\n".join([judged_part(latest), *reversed(older)])[:JUDGED_CHARS]
+        return keep_start("\n\n".join([judged_part(latest), *reversed(older)]), JUDGED_CHARS, "")
 
     async def _ask_worker(self, item: str) -> tuple[bool | None, str]:
         if self.ask_worker is None:
@@ -392,7 +393,8 @@ class TurnStopCheck:
         conversation = self.session.conversation
         prompt = dod_worker_prompt(
             item,
-            _turn_request(conversation)[:_OBJECTIVE_CHARS] + judged_rules(self.session.rules),
+            keep_start(_turn_request(conversation), _OBJECTIVE_CHARS, "")
+            + judged_rules(self.session.rules),
             self._report() or last_assistant_text(conversation),
             await asyncio.to_thread(seen_checks, self.session),
         )

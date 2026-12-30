@@ -76,14 +76,14 @@ describe("the status of a chat", () => {
 		apply(running, turn(), call("c1", "fs_edit", { path: "a.py" }), result("c1"));
 		expect(workStatus(state)?.label).toBe("Working");
 		apply(loop("review_started", 1));
-		expect(workStatus(state)).toMatchObject({ label: "Checking", step: "round 1 of up to 5" });
+		expect(workStatus(state)).toMatchObject({ label: "Checking", step: "Thinking" });
 		// A repair inside the round is still the review's.
 		apply(call("c2", "shell", { command: "pytest" }));
 		expect(workStatus(state)?.line).toBe(
-			"Checking the work, round 1 of up to 5 · Running pytest",
+			"Checking the work · Running pytest",
 		);
 		apply(result("c2"), loop("review_started", 2));
-		expect(workStatus(state)?.step).toBe("round 2 of up to 5");
+		expect(workStatus(state)?.line).toBe("Checking the work · Thinking");
 		apply(loop("review_clean", 2), end({ outcome: "checked", needs: [] }));
 		expect(workStatus(state)).toMatchObject({
 			label: "Done",
@@ -200,7 +200,7 @@ describe.each(FACTS_BARS)("in %s", (_where, look, Bar) => {
 		chat.review = { round: 1, limit: 5 };
 		flushSync();
 		expect(target.querySelector(".indicator")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
-			"Checking round 1 of up to 5",
+			"Checking Thinking",
 		);
 		chat.turnState = null;
 		chat.review = null;
@@ -218,7 +218,7 @@ describe("above the message box", () => {
 		app = mount(TaskStrip, { target, props: { items, status: workStatus(state) } });
 		flushSync();
 		expect(target.querySelector(".now")?.textContent).toBe(
-			"Checking the work, round 1 of up to 5 · Thinking",
+			"Checking the work · Thinking",
 		);
 		expect(target.querySelector(".progress")?.textContent).toBe("Tasks · All 1 done");
 		void unmount(app);

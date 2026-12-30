@@ -53,16 +53,15 @@ function folds(block: ToolBlock, rowComplete: boolean): boolean {
 	return !OWN_ROW.has(block.name) && (rowComplete || block.status !== undefined);
 }
 
-/** The loop's notes that stay on the reply. */
+/** The loop's notes that stay on the reply. How the goal reads is none: the Plan pane has it (TD-5612). */
 const LOUD_TODO: ReadonlySet<TodoNote["kind"]> = new Set([
 	"paused",
-	"goal_changed",
 	"advice_asked",
 	"advice_failed",
 ]);
 
 function quietTodo(note: TodoNote): boolean {
-	return !LOUD_TODO.has(note.kind) && !note.byApp;
+	return !LOUD_TODO.has(note.kind);
 }
 
 /** That a first version is ready stays in sight while it is being checked (TD-5601). */

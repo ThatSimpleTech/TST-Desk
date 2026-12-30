@@ -30,6 +30,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
+from .clip_text import keep_start
 from .credit import QUOTA_EXHAUSTED, names_quota, spent_code, spent_status
 from .keychain import invalid_key_message, unsendable_key_position
 from .late import httpx, httpx_sse
@@ -2330,7 +2331,7 @@ class ProviderClient:
             # hidden before anything is cut: half a key has no shape left.
             reason = redact_secrets(reason_in(body_text)).strip()
             if not provider_msg:
-                provider_msg = body_text[:300]
+                provider_msg = keep_start(body_text, 300, "")
                 if len(reason) > _PLAIN_REASON_CHARS:
                     reason = reason[: _PLAIN_REASON_CHARS - 1].rstrip() + "…"
 

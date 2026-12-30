@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from .clip_text import keep_end, keep_start
 from .full_output import FullOutput
 from .in_time import in_time
 from .left_processes import LeftProcess, end_left
@@ -111,7 +112,10 @@ class JobOutput:
         text = self._text[len(self._text) - self.unread :]
         head = text[:start]
         tail = text[len(head) :][-end:] if end else ""
-        return head, self.dropped + len(text) - len(head) - len(tail), tail
+        left = len(text) - len(head) - len(tail)
+        if left:  # no part of a secret stays on either side of the gap
+            head, tail = keep_start(text, start, ""), keep_end(text, end) if end else ""
+        return head, self.dropped + left, tail
 
     def buried(self, tail: str) -> list[tuple[str, str]]:
         """The streams whose last piece came before *tail*, each with its end."""
@@ -120,7 +124,7 @@ class JobOutput:
 
     def last(self, lines: int, chars: int) -> str:
         """The last lines of all it printed, read or not."""
-        return "\n".join(self._text.rstrip()[-chars:].splitlines()[-lines:])
+        return "\n".join(keep_end(self._text.rstrip(), chars).splitlines()[-lines:])
 
     @property
     def held(self) -> str:
@@ -194,7 +198,7 @@ class ShellJob:
     def info(self) -> ShellJobInfo:
         return ShellJobInfo(
             job_id=self.job_id,
-            command=self.command[:_COMMAND_CHARS],
+            command=keep_start(self.command, _COMMAND_CHARS, ""),
             status=self.status,
             exit_code=self.exit_code,
             started_at=self.started_at,

@@ -10,6 +10,8 @@ import difflib
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
+from .clip_text import keep_start
+
 #: The shown diff stops here; the file list is always whole.
 MAX_DIFF_CHARS = 200_000
 
@@ -58,7 +60,7 @@ def cut_short(text: str) -> tuple[str, bool]:
     if len(text) <= MAX_DIFF_CHARS:
         return text, False
     cut = text.rfind("\n", 0, MAX_DIFF_CHARS)
-    return text[: cut if cut > 0 else MAX_DIFF_CHARS], True
+    return text[:cut] if cut > 0 else keep_start(text, MAX_DIFF_CHARS, ""), True
 
 
 def diff_of(path: str, then: bytes | None, now: bytes | None, *, gone: bool = False) -> str:

@@ -32,6 +32,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from .clip_text import keep_end
 from .data_writes import write_off_loop
 from .git_raw import GitRawError, checked_git, filter_pins, run_git
 from .git_stage import IndexCheck, commit_on_head
@@ -419,7 +420,7 @@ async def run_setup(
         out, _err = await finish_subprocess(proc, timeout=timeout)
     except TimeoutError:
         return False, f"Setup stopped after {int(timeout)} s: {command}"
-    text = out.decode("utf-8", "replace").strip()[-_SETUP_NOTE_CHARS:]
+    text = keep_end(out.decode("utf-8", "replace").strip(), _SETUP_NOTE_CHARS)
     if proc.returncode == 0:
         return True, text
     return False, f"Setup exited with {proc.returncode}: {command}\n{text}".strip()

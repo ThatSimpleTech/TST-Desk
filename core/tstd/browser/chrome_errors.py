@@ -13,6 +13,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar
 
+from ..clip_text import keep_start
+
 _Kept = TypeVar("_Kept")
 ErrorKind = Literal["script", "console", "missing", "load", "other"]
 
@@ -90,7 +92,7 @@ class PageErrors:
 
     def add(self, kind: ErrorKind, text: str, where: str = "") -> PageError | None:
         """Count one more; its entry, or None when there are too many different ones."""
-        text = text.strip()[:TEXT_CAP]
+        text = keep_start(text.strip(), TEXT_CAP, "")
         key = (kind, text, where)
         known = self._seen.get(key)
         if known is None:
@@ -127,7 +129,9 @@ class PageErrors:
         if method == "Runtime.exceptionThrown":
             details = params.get("exceptionDetails") or {}
             said, place = exception_text(details), self._place(details)
-            self.broke = self.broke or (f"{said} at {place}" if place else said)[:TEXT_CAP]
+            self.broke = self.broke or keep_start(
+                f"{said} at {place}" if place else said, TEXT_CAP, ""
+            )
             error = self.add("script", said, place)
             if error is not None:
                 self._thrown[int(details.get("exceptionId") or 0)] = error

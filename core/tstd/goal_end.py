@@ -41,6 +41,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from .clip_text import keep_start
 from .held_asks import is_answer
 from .late import late_re as re
 from .protocol import GoalCheck, TaskListItem
@@ -87,7 +88,7 @@ FORMS = (
 _IN_THE_CHAT = (
     "If you changed something since, or your last reply was wrong or does not name "
     f'{MADE_UP}, write the line "New reply:", in English whatever language you write in, and below '
-    "it what the user should read instead of it. Only what stands below it is for the user."
+    "it what the user should read instead of it."
 )
 _SENT_ON = (
     f'If you correct something, or it does not name {MADE_UP}, write the line "New reply:", below '
@@ -103,6 +104,13 @@ _NO_REPLY_YET = (
 )
 
 
+#: To a job that is done and of which the person has read nothing: only the answer is missing.
+ANSWER_ASK = (
+    f"{NOTE_PREFIX} The work is done, but the user has had no reply yet. Write it now, and nothing "
+    "else: what you made or found, and what does not work or is missing."
+)
+
+
 def _answer(sent_on: bool, *, replied: bool = True) -> str:
     """How each question wants its answer. A model may send back what follows the colon, so
     nothing but the lines themselves stands there, here and in every note below."""
@@ -112,13 +120,14 @@ def _answer(sent_on: bool, *, replied: bool = True) -> str:
         stands += _SENT_ON if sent_on else _IN_THE_CHAT
         whole = ", and with nothing changed that line is your whole reply"
     return (
-        f"{stands} Weigh the goal and the steps in your thinking, "
-        "or in lines above the last one. How the goal stands goes on a line of its own, at the "
-        "end, in English, which only TST Desk reads. When nothing is missing it is the first line "
-        f"below{whole}. What is still missing goes on the second. What the user must decide, "
-        "give or do goes on the third, also when something cannot be done from here. What only "
-        "waits for something that comes by itself goes on the fourth. End your reply with one of "
-        f"these lines:\n{FORMS}"
+        f"{stands} Weigh the goal and the steps in your thinking, not in your reply. How the goal "
+        "stands goes on a line of its own, at the end, in English, which only TST Desk reads. When "
+        f"nothing is missing it is the first line below{whole}. What is still missing goes on the "
+        "second. What the user must decide, give or do goes on the third, also when something "
+        "cannot be done from here. What only waits for something that comes by itself goes on the "
+        "fourth. Above one of these three goes what the user needs to know for it, so what you "
+        "found, what works already and what each choice means. End your reply with one of these "
+        f"lines:\n{FORMS}"
     )
 
 
@@ -309,7 +318,8 @@ def short_steps(short: Mapping[str, str]) -> str:
 
 def short_reason(short: Mapping[str, str]) -> str:
     """The same on one line, as the record of an answer takes it."""
-    return "; ".join(f'"{name}": {why}' for name, why in short.items())[:_WHAT_CHARS]
+    said = "; ".join(f'"{name}": {why}' for name, why in short.items())
+    return keep_start(said, _WHAT_CHARS, "")
 
 
 def _short_part(short: Mapping[str, str] | None) -> str:
@@ -581,7 +591,7 @@ def _clean(text: str) -> str:
     """*text* on one line, without the marks around it and its last full stop."""
     line = " ".join(_LEAD.sub("", text).split()).rstrip(" .*_")
     # A code mark without its partner goes: "`npm test` fails" keeps both.
-    return (line.strip("`") if line.count("`") % 2 else line)[:_WHAT_CHARS]
+    return keep_start(line.strip("`") if line.count("`") % 2 else line, _WHAT_CHARS, "")
 
 
 def _adds_nothing(text: str) -> bool:
@@ -670,18 +680,13 @@ _PARTIAL = re.compile(
 )
 
 
-def _belongs(line: str) -> int | None:
-    """Where in *line*, which stands directly above a goal line, that one begins: a rule or an
-    empty line belongs to it, and so does an older answer, "Goal: not met, the photo"."""
+def _belongs(line: str) -> bool:
+    """Whether *line*, which stands directly above a goal line, belongs to it: a rule or an
+    empty line does, and so does an older answer, "Goal: not met, the photo"."""
     if not re.search(r"[\w`~|]", line):
-        return 0
-    for said in _SAID.finditer(line):
-        inline = re.search(r"\w", line[: said.start()]) is not None
-        if inline and re.match(r"[*_`]*\s+\w", said["rest"]):
-            continue
-        if not said["met"] or _adds_nothing(said["rest"]):
-            return said.start()
-    return None
+        return True
+    said = _SAID.match(line)
+    return said is not None and (not said["met"] or _adds_nothing(said["rest"]))
 
 
 def _with_lines_above(reply: str, start: int) -> int:
@@ -691,21 +696,21 @@ def _with_lines_above(reply: str, start: int) -> int:
         above = reply.rfind("\n", 0, end) + 1
         if not end or reply.find("\n", end, start) < 0:
             return start if end else 0
-        at = _belongs(reply[above:end])
-        if at is None:
+        if not _belongs(reply[above:end]):
             return start
-        start = above + at
-        if at:
-            return start
+        start = above
     return start
 
 
 def goal_span(reply: str) -> tuple[int, int, str] | None:
     """What of *reply* is the line that :func:`read_goal` reads (TD-5607): where it begins and
     ends, with the marks and the older answers above it that belong to it, and the words
-    behind "met" that are for the person: "Goal: met, but the form sends no mail yet"."""
+    behind "met" that are for the person: "Goal: met, but the form sends no mail yet".
+
+    The app asks for a line of its own. One behind a sentence, or in a code block, belongs to
+    the text it stands in (TD-5612)."""
     line = _goal_line(reply)
-    if line is None:
+    if line is None or not _alone(reply, line.start()):
         return None
     words = ""
     if line["met"] and not _adds_nothing(line["rest"]) and not is_form(line["rest"]):
@@ -713,13 +718,14 @@ def goal_span(reply: str) -> tuple[int, int, str] | None:
             return None  # "Goal: met by Ana in minute 80" is a line of the report
         words = _LEAD.sub("", line["rest"]).strip()
         words = words[:1].upper() + words[1:]
-    start = line.start()
-    fences = list(_FENCE.finditer(reply[:start]))
-    if len(fences) % 2:  # it stands in a code block: that goes when nothing else is in it
-        if re.search(r"\w", reply[fences[-1].end() : start]):
-            return _with_lines_above(reply, start), line.end(), words
-        start = fences[-1].start()
-    return _with_lines_above(reply, start), len(reply), words
+    return _with_lines_above(reply, line.start()), len(reply), words
+
+
+def _alone(reply: str, at: int) -> bool:
+    """Whether what begins at *at* begins a line of *reply* itself, not of a code block."""
+    if re.search(r"\w", reply[reply.rfind("\n", 0, at) + 1 : at]):
+        return False
+    return len(_FENCE.findall(reply[:at])) % 2 == 0
 
 
 def is_goal_alone(line: str) -> bool:
@@ -755,7 +761,7 @@ def goal_line_begins(reply: str) -> int | None:
 def partial_goal_line(reply: str) -> int | None:
     """Where the goal line begins that the end of *reply* cut off, or None."""
     line = _PARTIAL.search(reply)
-    if line is None or "?" in line.group():
+    if line is None or "?" in line.group() or not _alone(reply, line.start()):
         return None
     return _with_lines_above(reply, line.start())
 
@@ -771,12 +777,12 @@ def met_without(reply: str, gone: Sequence[str]) -> GoalSaid:
     says of them counts."""
     line = _goal_line(reply)
     words = _clean(reply[line.start("rest") :]) if line is not None else ""
-    return GoalSaid("met", words, ", ".join(gone[:_NAMED])[:_WHAT_CHARS])
+    return GoalSaid("met", words, keep_start(", ".join(gone[:_NAMED]), _WHAT_CHARS, ""))
 
 
 def not_found(said: GoalSaid) -> str:
     """Why such a job is not called checked, as the record of an answer takes it."""
-    return f'{NOT_FOUND}: {said.gone} ("{said.what}")'[:_WHAT_CHARS]
+    return keep_start(f'{NOT_FOUND}: {said.gone} ("{said.what}")', _WHAT_CHARS, "")
 
 
 def clean_met(said: GoalSaid, reply: str) -> bool:
@@ -967,7 +973,7 @@ def not_done_part(reply: str) -> str | None:
         lines = [_BULLET.sub("", line) for line in [beside, *below]]
         named = [_clean(line) for line in lines if not _is_empty(line)]
         if named:
-            return "; ".join(named)[:_WHAT_CHARS]
+            return keep_start("; ".join(named), _WHAT_CHARS, "")
     return _not_made(reply)
 
 

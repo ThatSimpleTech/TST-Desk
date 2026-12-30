@@ -116,9 +116,9 @@
       ]
     },
     "summary": "Call tag({\"id\":7,\"labels\":[\"a\",\"b\"]})",
-    "approve": true,
+    "approve": false,
     "deny": true,
-    "text": "Call tag({\"id\":7,\"labels\":[\"a\",\"b\"]})"
+    "text": "Use tag"
   },
   {
     "name": "a switch that is on and not shown",
@@ -139,8 +139,9 @@
       }
     },
     "summary": "Call send({\"to\":{\"name\":\"\u00e9\",\"on\":true}})",
-    "approve": true,
-    "deny": true
+    "approve": false,
+    "deny": true,
+    "text": "Use send"
   },
   {
     "name": "what is written stands on the card only",
@@ -210,8 +211,9 @@
       "text": ""
     },
     "summary": "Call note({\"text\":\"\",\"to\":\"x\"})",
-    "approve": true,
-    "deny": true
+    "approve": false,
+    "deny": true,
+    "text": "Use note"
   },
   {
     "name": "a doubled text",
@@ -220,8 +222,9 @@
       "to": "x"
     },
     "summary": "Call move({\"from\":\"x\",\"to\":\"x\"})",
-    "approve": true,
-    "deny": true
+    "approve": false,
+    "deny": true,
+    "text": "Use move"
   },
   {
     "name": "outside the sandbox",
@@ -283,5 +286,35 @@
     "approve": false,
     "deny": false,
     "text": "rm -rf build"
+  },
+  {
+    "name": "a call that has no arguments",
+    "arguments": {},
+    "summary": "Call browser_screenshot({})",
+    "approve": true,
+    "deny": true,
+    "text": "Look at a page in the browser"
+  },
+  {
+    "name": "a click, whose place is a number",
+    "arguments": {
+      "x": 12,
+      "y": 40
+    },
+    "summary": "Call browser_click({\"x\":12,\"y\":40})",
+    "approve": false,
+    "deny": true,
+    "text": "Click in the browser"
+  },
+  {
+    "name": "a service's tool",
+    "arguments": {
+      "owner": "ann",
+      "title": "It hangs"
+    },
+    "summary": "Call github__create_issue({\"owner\":\"ann\",\"title\":\"It hangs\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use create issue of github"
   }
 ]

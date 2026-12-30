@@ -230,6 +230,16 @@ async def test_a_job_that_needs_the_person_says_so_in_its_own_words(tmp_path: Pa
     assert "Goal:" not in chat and "I need the login of the shop." in chat
 
 
+async def test_what_they_need_to_decide_stands_above_the_question(tmp_path: Path) -> None:
+    """The app takes nothing of it out, though it tells of a check (TD-5612)."""
+    why = "I checked the address: two shops use it, and the notes name neither."
+    needs = f"{why}\n\nGoal: needs the user, which of the two shops is yours?"
+    session, _ = await _run(tmp_path, [*JOB, _say(REPORT), *[_say(needs)] * 3])
+    assert (await _done(session)).outcome == "needs_you"
+    chat = _chat_text(session.event_log.all_events)
+    assert chat.startswith(f"{REPORT}\n\n{why}") and "Goal:" not in chat
+
+
 # ── the loop decides as before ───────────────────────────────────────────
 
 
@@ -453,6 +463,25 @@ def test_what_answers_somebody_else_is_no_answer_to_the_app(
     assert _chat_text(reply_sides.sort_log(log)) == (f"{REPORT}\n\n{TOTAL}" if shown else REPORT)
 
 
+def test_a_new_report_after_a_held_call_loses_its_label() -> None:
+    """The app holds a call for the person during its last question (TD-5593). What the agent
+    says then is for them, and still it may write the report anew (TD-5612)."""
+
+    def reply(name: str, text: str) -> list[DaemonEvent]:
+        author = AssistantModel(session_id="s", response_id=name, tier="brain", model="m", seq=1)
+        return [author, AssistantDelta(session_id="s", response_id=name, delta=text, seq=1)]
+
+    log = [
+        UserTurn(session_id="s", turn_id="t", content="Make the page.", seq=1),
+        *[_call("fs_write", path="page.html"), _result("fs_write")],
+        *reply("a", REPORT),
+        TodoLoop(session_id="s", kind="review_started", round=1, asks_goal=True, seq=1),
+        *[_call("shell", command="git push"), _result("shell", HELD_CODE)],
+        *reply("b", f"New reply:\n{NEW}\n\nGoal: needs the user, a yes to the push"),
+    ]
+    assert _chat_text(reply_sides.sort_log(log)) == f"{REPORT}\n\n{CORRECTED}\n\n{NEW}"
+
+
 @pytest.mark.parametrize("called", [False, True], ids=["a reply stands", "beside its calls"])
 def test_a_restart_before_the_question_keeps_what_it_asks_after(called: bool) -> None:
     """The log may have lost the reply meanwhile: ``turn.json`` says whether one stands."""
@@ -464,6 +493,7 @@ def test_a_restart_before_the_question_keeps_what_it_asks_after(called: bool) ->
         before.take(event)
     after.put_back(json.loads(json.dumps(before.place())))
     for sides in (before, after):
+        assert sides.answered is not called  # so nobody is asked for the answer again
         sides.take(asks)
         assert sides.asked(step=False).last_check is not called
 

@@ -20,6 +20,7 @@ from ..browser import BrowserBackend, BrowserError, PageCheck, agents_chrome
 from ..browser.address import in_folder, local_file
 from ..browser.chrome_words import Picture, SizeResult, StepResult, size_from, step_from
 from ..browser.panel_and_chrome import PanelAndChrome
+from ..clip_text import one_line
 from ..no_page import say_no_page
 from ..screen.frames import persist_screen_frame, save_for_model
 from .results import HandlerOutput, HandlerRefusal, ToolImage
@@ -209,9 +210,7 @@ def _step(step: StepResult) -> str:
         value = f"({len(value)} characters)"  # never shown back, as in browser_type
     elif kind == "picture":
         value = "of the whole page" if value == "page" else ""
-    label = " ".join(f"{kind} {value}".split())
-    if len(label) > _LABEL_CHARS:
-        label = label[: _LABEL_CHARS - 1] + "…"
+    label = one_line(f"{kind} {value}", _LABEL_CHARS)
     result = step.text if kind in ("run", "expect") else ""
     if kind == "expect" and step.text:
         result = f"{'true' if step.ok else 'not true'}, it gave {step.text}"

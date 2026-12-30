@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
+from ..clip_text import keep_start
 from ..data_writes import write_off_loop
 from ..logging import get_logger
 from ..notify.email import EmailNotifyError
@@ -123,7 +124,7 @@ async def _send_email(
             "scheduled email delivery failed",
             extra={"extra_fields": {"job_id": job.id, "error_class": exc.error_class}},
         )
-        return "failed", f"{exc.error_class}: {exc.message}"[:300]
+        return "failed", keep_start(f"{exc.error_class}: {exc.message}", 300, "")
     except Exception as exc:
         log.warning(
             "scheduled email delivery failed",
