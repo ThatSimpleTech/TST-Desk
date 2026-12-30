@@ -118,11 +118,24 @@ def has_walls(folder: str | Path) -> bool:
     """Whether git outside has walls in *folder*: a space is or was open where it works."""
     if not _projects:
         return False
+    raw = Path(os.path.abspath(folder))
     real = Path(folder).resolve()
-    if any(real.is_relative_to(p) or p.is_relative_to(real) for p in _projects):
-        return True
-    top = above(real)
-    return top is not None and common_folder(top) in _shared
+    for candidate in (raw, real):
+        if any(candidate.is_relative_to(p) or p.is_relative_to(candidate) for p in _projects):
+            return True
+        top = above(candidate)
+        if top is not None and common_folder(top) in _shared:
+            return True
+    return False
+
+
+def walled_root(folder: str | Path) -> Path | None:
+    """The walled project root containing *folder* lexically, if any (W5B-1)."""
+    if not _projects:
+        return None
+    raw = Path(os.path.abspath(folder))
+    matches = [p for p in _projects if raw.is_relative_to(p)]
+    return max(matches, key=lambda p: len(p.parts)) if matches else None
 
 
 def note(command: str, workspace: str, said: str) -> str:

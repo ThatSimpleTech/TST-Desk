@@ -741,12 +741,9 @@ async def _end_of_turn(
     has_unanswered_calls = bool(
         messages and messages[-1].role == "assistant" and messages[-1].tool_calls
     )
-    no_reply = (card is not None and card.line == NO_REPLY) or (
-        card is None
-        and not session.asks.waiting
-        and not has_unanswered_calls
-        and sides is not None
-        and not sides.said_any
+    no_reply = not has_unanswered_calls and (
+        (card is not None and card.line == NO_REPLY)
+        or (card is None and not session.asks.waiting and sides is not None and not sides.said_any)
     )
     if no_reply and await todo.ask_for_answer(messages):
         return "goes_on"

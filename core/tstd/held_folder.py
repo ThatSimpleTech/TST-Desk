@@ -133,6 +133,12 @@ def leads_out(path: Path, top: Path) -> bool:
     return real.is_relative_to(whole) and _has_link(path, top)
 
 
+def _has_dangling_link(path: Path) -> bool:
+    """Whether any prefix of *path* is a symlink whose target does not exist."""
+    cur = Path(os.path.abspath(path))
+    return any(p.is_symlink() and not p.exists() for p in (cur, *cur.parents))
+
+
 def open_own(path: Path, top: Path, flags: int) -> int:
     """Open the app's own file *path* of the project *top* for writing, its folder made.
 
@@ -143,22 +149,27 @@ def open_own(path: Path, top: Path, flags: int) -> int:
     Raises:
         OSError: Among others where :func:`leads_out` holds.
     """
-    from .sandbox.git_outside import has_walls
+    from .sandbox.git_outside import has_walls, walled_root
 
     flags |= os.O_CREAT | getattr(os, "O_BINARY", 0)
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     whole = top.resolve()
+    walled = has_walls(top)
+    if walled:
+        wall = walled_root(top)
+        if wall is not None and (not whole.is_relative_to(wall.resolve()) or _has_link(top, wall)):
+            raise NotADirectoryError(errno.ENOTDIR, "a link leads out of the project", str(path))
     try:
         inside = path.resolve().is_relative_to(whole)
     except RuntimeError:
         inside = True
-    if not has_walls(top) and not inside:
+    if not walled and not inside:
         path.parent.mkdir(parents=True, exist_ok=True)
         return os.open(path, flags | nofollow, 0o666)
     rel = _rel_under(path, top)
     if rel is None or not rel.parts:
         raise NotADirectoryError(errno.ENOTDIR, "a link leads out of the project", str(path))
-    if not has_walls(top) and not top.is_symlink() and not whole.exists():
+    if not walled and not whole.exists() and not _has_dangling_link(top):
         whole.mkdir(parents=True, exist_ok=True)
     with held(whole / rel.parent, whole, make=True, follow=False) as folder:
         return os.open(folder / rel.name, flags | nofollow, 0o666)
