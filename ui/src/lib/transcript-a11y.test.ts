@@ -127,4 +127,14 @@ describe("what a screen reader is told about a turn", () => {
 	it("says Turn stopped for the daemon's stopped code", () => {
 		expect(run([{}, { live: true }, { live: false, error: "stopped" }])[2]).toBe("Turn stopped");
 	});
+
+	it("announces that a cut Grok turn cannot go on by itself (TD-5604)", () => {
+		expect(
+			run([
+				{ engine: "grok" },
+				{ engine: "grok", live: true },
+				{ engine: "grok", live: false, error: "interrupted_by_restart" },
+			])[2],
+		).toBe("Cut off by a restart. Grok can't go on by itself.");
+	});
 });

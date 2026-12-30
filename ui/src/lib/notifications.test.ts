@@ -326,6 +326,15 @@ describe("notification routing", () => {
     expect(toasts[0].body).not.toContain("unrecognised");
   });
 
+  it("a cut Grok turn toast says plainly that Grok can't go on by itself (TD-5604)", () => {
+    ingestEvent({ type: "session_state", session_id: "s1", state: "running", engine: "grok", seq: 1 } as DaemonEventUnion);
+    notifyEvent(turnComplete("interrupted_by_restart"));
+    expect(banners).toHaveLength(0);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].title).toBe("Turn cut off by a restart");
+    expect(toasts[0].body.toLowerCase()).toContain("grok can't go on by itself");
+  });
+
   it("a send the daemon could not save is a readable toast (TD-5158)", () => {
     const message = "Couldn't save the message to disk (Permission denied), so it was not sent.";
     notifyEvent({ type: "error", code: "message_not_saved", message, session_id: "s1", seq: 3 } as DaemonEventUnion);

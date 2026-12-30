@@ -474,9 +474,19 @@ export function namedTurnFailureCopy(errorCode: string): NoticeSpec | null {
 
 /** Copy for a failed turn's typed error code, or null to stay silent.
  *  `cancelled` ends a session. `stopped` ends only the turn (TD-5003). */
-export function turnFailureCopy(errorCode: string | null): NoticeSpec | null {
+export function turnFailureCopy(
+	errorCode: string | null,
+	engine: "native" | "grok" | null = null,
+): NoticeSpec | null {
 	if (errorCode === null || errorCode === "cancelled" || errorCode === "stopped") return null;
 	if (errorCode === "loop_crashed") return null;
+	if (errorCode === "interrupted_by_restart" && engine === "grok") {
+		return {
+			severity: "toast",
+			title: "Turn cut off by a restart",
+			body: "TST Desk restarted mid-reply. Grok can't go on by itself — click Continue to pick up where it left off.",
+		};
+	}
 	const known = namedTurnFailureCopy(errorCode);
 	if (known) return known;
 	// Unknown codes still never surface as tracebacks, just as a named code.
