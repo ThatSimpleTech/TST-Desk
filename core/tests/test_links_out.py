@@ -371,3 +371,46 @@ async def test_file_tools_hold_folder_in_symlinked_workspace(
     with pytest.raises(OSError):
         await fs_edit(Chat(link_proj), str(real_proj / "src" / "a.txt"), "one", "two")
     assert seen(outside) == before
+
+
+def test_open_own_blocks_non_leaf_symlinks_under_walled_projects_and_dangling_parents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W5B-1 + check5-a #4: open_own never creates or writes through non-leaf symlinks inside
+    a walled project or through a dangling parent symlink outside a walled project."""
+    from tstd.held_folder import open_own
+
+    # 1. Walled project with attacker-planted link_sub -> outside_escape (both non-existent deep
+    #    subfolder and existing target folder).
+    walled_proj = tmp_path / "walled_proj"
+    walled_proj.mkdir()
+    outside_escape = tmp_path / "outside_escape"
+    (walled_proj / "link_sub").symlink_to(outside_escape)
+    monkeypatch.setattr(git_outside, "_projects", set(git_outside._projects))
+    monkeypatch.setattr(git_outside, "_shared", set(git_outside._shared))
+    git_outside.opens(tmp_path / "box", walled_proj)
+
+    evil_deep = walled_proj / "link_sub" / "deep"
+    assert git_outside.has_walls(evil_deep)
+    with pytest.raises(OSError):
+        fd = open_own(evil_deep / ".tst" / "pwn.txt", evil_deep, os.O_WRONLY)
+        os.close(fd)
+    assert not outside_escape.exists()
+
+    outside_escape.mkdir()
+    evil_existing = walled_proj / "link_sub"
+    assert git_outside.has_walls(evil_existing)
+    with pytest.raises(OSError):
+        fd = open_own(evil_existing / ".tst" / "pwn2.txt", evil_existing, os.O_WRONLY)
+        os.close(fd)
+    assert not (outside_escape / ".tst" / "pwn2.txt").exists()
+
+    # 2. Non-walled project whose parent traverses a dangling symlink must not create the target.
+    dangling_target = tmp_path / "dangling_parent_target"
+    parent_link = tmp_path / "parent_link"
+    parent_link.symlink_to(dangling_target)
+    nested_top = parent_link / "proj"
+    with pytest.raises(OSError):
+        fd = open_own(nested_top / ".tst" / "x.txt", nested_top, os.O_WRONLY)
+        os.close(fd)
+    assert not dangling_target.exists()

@@ -598,3 +598,133 @@ async def test_grok_respects_loop_config_and_owns_request(
     acp3 = ScriptedAcp([writes3])
     await _run_turn(session3, acp3, "Write c.py.")
     assert len(acp3.prompts) == 1
+
+
+@pytest.mark.asyncio
+async def test_grok_ask_again_keeps_last_check_and_hides_repeats_and_confirmations(
+    tmp_path: Path,
+) -> None:
+    """W5B-7: follow-up goal asks (ask_again/met_but/named_not_done) do not emit
+    TodoLoop(sent_back, asks_goal=True), so sides.noted stays True and repeats/confirmations
+    stay out of visible AssistantDelta both live and on sort_log replay."""
+    from tstd.reply_sides import sort_log
+
+    # 1. Repeated report on ask_again stays suppressed.
+    session, top, _ = _session(tmp_path / "repeat")
+    report = (
+        "I created calculator.py with add, subtract, multiply, and divide functions, "
+        "and added comprehensive unit tests in test_calculator.py."
+    )
+
+    async def s0(acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        (top / "calculator.py").write_text("def add(a, b): return a + b\n")
+        await acp.say(report)
+        return {"stopReason": "end_turn"}
+
+    async def s1(acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        await acp.say("Checked calculator.py and tests.")
+        return {"stopReason": "end_turn"}
+
+    async def s2(acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        await acp.say(f"{report}\n\nGoal: met")
+        return {"stopReason": "end_turn"}
+
+    events = await _run_turn(session, ScriptedAcp([s0, s1, s2]), "Build calculator.py")
+    deltas = "".join(e.delta for e in events if isinstance(e, AssistantDelta))
+    assert deltas.count("I created calculator.py with add") == 1
+    assert not any(isinstance(e, TodoLoop) and e.kind == "sent_back" for e in events)
+    old_events = [
+        e.model_copy(update={"clean": False}) if e.type == "assistant_model" else e for e in events
+    ]
+    replayed = "".join(e.delta for e in sort_log(old_events, top) if isinstance(e, AssistantDelta))
+    assert replayed.count("I created calculator.py with add") == 1
+
+    # 2. Short unchanged review confirmation stays quiet on ask_again.
+    session2, top2, _ = _session(tmp_path / "confirm")
+
+    async def b0(acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        (top2 / "app.py").write_text("print('hi')\n")
+        await acp.say("Created app.py that prints hi.")
+        return {"stopReason": "end_turn"}
+
+    async def b1(acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        await acp.say("Verified app.py runs cleanly.")
+        return {"stopReason": "end_turn"}
+
+    async def b2(acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        await acp.say("Everything matches your request with no issues found.\n\nGoal: met")
+        return {"stopReason": "end_turn"}
+
+    events2 = await _run_turn(session2, ScriptedAcp([b0, b1, b2]), "Create app.py")
+    deltas2 = "".join(e.delta for e in events2 if isinstance(e, AssistantDelta))
+    assert "Everything matches your request" not in deltas2
+
+
+@pytest.mark.asyncio
+async def test_grok_followup_interrupting_review_keeps_cost_and_pops_check_note(
+    tmp_path: Path,
+) -> None:
+    """W5B-4: queued follow-up interrupting a Grok review round records accumulated cost,
+    persists conversation, and pops the dangling check=True review note."""
+    from tstd.protocol import CostUpdate
+
+    session, top, _ = _session(tmp_path / "followup")
+    r2_started = asyncio.Event()
+    saves = 0
+
+    async def _on_saved() -> None:
+        nonlocal saves
+        saves += 1
+
+    session._conversation_hook = _on_saved
+
+    async def s0(acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        (top / "index.html").write_text("<h1>v1</h1>\n")
+        await acp.say("Created index.html.")
+        return {"stopReason": "end_turn", "usage": {"total_tokens": 1000, "cost": 0.05}}
+
+    async def s1(acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        (top / "index.html").write_text("<h1>v2</h1>\n")
+        await acp.say("Polished index.html.")
+        return {"stopReason": "end_turn", "usage": {"total_tokens": 500, "cost": 0.03}}
+
+    async def s2(_acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        r2_started.set()
+        await asyncio.sleep(5.0)
+        return {"stopReason": "end_turn", "usage": {"total_tokens": 200, "cost": 0.02}}
+
+    async def s3(acp: ScriptedAcp, _text: str) -> dict[str, Any]:
+        await acp.say("Explained how it works.")
+        return {"stopReason": "end_turn", "usage": {"total_tokens": 100, "cost": 0.01}}
+
+    acp = ScriptedAcp([s0, s1, s2, s3])
+    await session.set_state("running")
+    task = asyncio.create_task(grok_loop(session, client=acp, loop=LoopConfig()))
+    try:
+        await session.add_user_message("Make index.html")
+        await asyncio.wait_for(r2_started.wait(), timeout=10.0)
+        saves_before = saves
+        await session.add_user_message("Actually just explain how it works")
+        done = asyncio.Event()
+
+        async def _sub(ev: Any, _log: Any) -> None:
+            if isinstance(ev, TurnComplete):
+                done.set()
+
+        session.event_log.subscribe(_sub)
+        if not any(isinstance(e, TurnComplete) for e in session.event_log.all_events):
+            await asyncio.wait_for(done.wait(), timeout=10.0)
+    finally:
+        await session.cancel()
+        await asyncio.wait_for(task, timeout=5.0)
+
+    costs = [e for e in session.event_log.all_events if isinstance(e, CostUpdate)]
+    assert costs and costs[-1].session_cost == pytest.approx(0.09)
+    assert saves > saves_before
+    assert not any(
+        session.conversation[i].role == "user"
+        and session.conversation[i].check
+        and i + 1 < len(session.conversation)
+        and session.conversation[i + 1].role == "user"
+        for i in range(len(session.conversation))
+    )

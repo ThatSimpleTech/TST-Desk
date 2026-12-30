@@ -226,6 +226,7 @@ class ChildTask:
     limits: WorkerLimits | None = None
     steps: list[WorkerStep] | None = None
     progress: Callable[[float], Awaitable[None]] | None = None
+    on_keep_cost: Callable[[float], Awaitable[None]] | None = None
     # TD-5423: a background worker's run, named and announced at spawn while
     # its delegate call was dispatched. None: named when the child starts,
     # which for a foreground child is during its call.
@@ -488,6 +489,7 @@ async def run_child_task(parent: Session, spec: ChildTask) -> ChildDone:
                 label=spec.label,
                 limits=spec.limits,
                 progress=spec.progress,
+                on_keep_cost=spec.on_keep_cost,
                 tag=spec.tag,
                 commands=commands,
                 chat=chat,
@@ -596,6 +598,7 @@ async def _child_loop(
     label: str = "",
     limits: WorkerLimits | None = None,
     progress: Callable[[float], Awaitable[None]] | None = None,
+    on_keep_cost: Callable[[float], Awaitable[None]] | None = None,
     tag: WorkerTag | None = None,
     commands: list[ShellJobs],
     chat: str,
@@ -617,7 +620,6 @@ async def _child_loop(
 
     from ..before_files import drop_before
     from ..cost import CostTracker
-    from ..goal_end import without_goal_line
     from ..loop import _tool_message_content, browser_offered, dispatch_worker_child_tools
     from ..todo_loop import request_messages, with_rules, worded_for
     from ..turn_rules import rules_of_helper, unrun
@@ -744,7 +746,6 @@ async def _child_loop(
     relay_decisions(child, parent, tag)
 
     last_text = ""
-    raw_last_text = ""
     has_report = False
     edits_at_reply = 0
     calls_at_reply = 0
@@ -769,10 +770,6 @@ async def _child_loop(
     def summary_text() -> str:
         if last_text.strip():
             return last_text.strip()
-        if raw_last_text.strip():
-            fallback = without_goal_line(raw_last_text).strip()
-            if fallback:
-                return fallback
         return "Worker finished with no summary."
 
     def finish(text: str, stopped: str | None = None) -> _ChildEnd:
@@ -856,6 +853,7 @@ async def _child_loop(
         worker_id=tag.worker_id,
         parent_call_id=tag.parent_call_id,
         stop_reason=_keep_stop if limits is not None else None,
+        on_cost=on_keep_cost,
     )
     # TD-5604: what holds the helper to a request of its own. None for workflow checkers.
     rules = await rules_of_helper(child, loop_cfg, tag.worker_id, task_text)
@@ -1035,7 +1033,6 @@ async def _child_loop(
             is_cut = not has_calls and resp.finish_reason == LENGTH_FINISH
             full_raw = f"{cut_raw}\n{content}" if cut_raw and content.strip() else content
             if content.strip():
-                raw_last_text = full_raw
                 shown, replaces = (
                     (full_raw, False)
                     if rules is None
@@ -1134,14 +1131,16 @@ async def _child_loop(
             else:
                 messages.append(resp.message)
             items: list[tuple[str, str, dict[str, Any]]] = []
+            raw_by_id: dict[str, str] = {}
             for tc in tool_calls:
                 name = tc.function.name if tc.function is not None else ""
                 raw = tc.function.arguments if tc.function is not None else "{}"
                 # TD-5195: two children on one model both say ``call_0``; the
                 # run's id in front keeps their cards, results and rows apart,
                 # even under one parent id (TD-5423).
-                items.append((child_call_id(tag, tc.id), name, parse_arguments(raw)))
-                record.add("tool_call", mask_typed_json(name, raw or "{}"), tool=name)
+                cid = child_call_id(tag, tc.id)
+                items.append((cid, name, parse_arguments(raw)))
+                raw_by_id[cid] = raw or "{}"
 
             batch = [(name, arguments) for _, name, arguments in items]
             refused: dict[str, str] = {}
@@ -1150,12 +1149,20 @@ async def _child_loop(
                     content, messages, [i for i, _, _ in items], batch
                 )
 
+            # TD-5604: internal task_list calls and goal_required refusals stay
+            # inside the helper rather than leaking onto the parent log or steps.
+            internal_ids = {i for i, name, _ in items if name == "task_list" or i in refused}
+            for cid, name, _ in items:
+                if cid not in internal_ids:
+                    record.add("tool_call", mask_typed_json(name, raw_by_id[cid]), tool=name)
+
             relay = CallRelay(parent, child_dispatcher, tag)
             try:
-                await relay.announce(items)
+                await relay.announce([item for item in items if item[0] not in internal_ids])
                 ended = {i: unrun(i, name, refused[i]) for i, name, _ in items if i in refused}
                 for held in ended.values():
-                    await relay.report(held)
+                    if held.tool_call_id not in internal_ids:
+                        await relay.report(held)
                 async with keeper.while_waiting():
                     results = await dispatch_worker_child_tools(
                         child_dispatcher,
@@ -1173,8 +1180,9 @@ async def _child_loop(
                 results = [ended[i] if i in ended else next(ran) for i, _, _ in items]
             # Results come back in call order; the child's model is answered
             # under its own ids.
-            for tc, r in zip(tool_calls, results, strict=True):
-                record.add("tool_result", r.output, tool=r.name, status=r.status)
+            for (cid, _, _), tc, r in zip(items, tool_calls, results, strict=True):
+                if cid not in internal_ids:
+                    record.add("tool_result", r.output, tool=r.name, status=r.status)
                 # TD-5595: a large picture gets its final form now, as in the main loop.
                 msg_content = (
                     _tool_message_content(await with_compact_pictures(r)) if r.images else r.output
@@ -1182,6 +1190,8 @@ async def _child_loop(
                 messages.append(ChatMessage(role="tool", content=msg_content, tool_call_id=tc.id))
             if rules is not None:
                 await rules.after_calls(messages, batch, results)
+                if rules.steps.gave_up_on_goal:
+                    return finish(summary_text())
 
         key = "delegate.max_iterations" if limits is None else "delegate.background.max_iterations"
         why = f"the child used all {child_max} of its model calls ({key})"
@@ -1204,13 +1214,14 @@ def _shown_reply(
     edits_at_reply: int,
 ) -> tuple[str, bool]:
     """What of a helper's *reply* belongs in its report and transcript (TD-5604, TD-5607)."""
+    from ..goal_end import without_goal_line
     from ..quiet_reply import Asked, said, sort_reply
 
     todo, steps = rules.todo, rules.steps
     step = steps.waits_for_answer()
     goal = todo.line_asked
     if not (step or goal):
-        return reply, False
+        return without_goal_line(reply), False
     asked = Asked(
         step=step,
         goal=goal,

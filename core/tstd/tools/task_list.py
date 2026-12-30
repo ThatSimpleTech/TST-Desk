@@ -344,7 +344,12 @@ async def task_list(
     items = marked(merged, older)
     previous = session.work_goal
     new_goal, about_goal = sent_goal or (previous if goes_on else None), ""
-    stays = loop is not None and loop.goal_stays and goes_on and not wrote_since_goal(session)
+    stays = (
+        loop is not None
+        and loop.goal_stays
+        and goes_on
+        and (session.autonomy or not wrote_since_goal(session))
+    )
     if stays and previous:
         if sent_goal:
             new_goal, about_goal = grown_goal(previous, sent_goal)

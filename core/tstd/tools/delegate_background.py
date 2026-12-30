@@ -145,6 +145,10 @@ async def spawn(parent: Session, spec: ChildTask) -> str:
         job.cost_usd += cost
         await jobs.changed(job, progress=True)
 
+    async def on_keep_cost(cost: float) -> None:
+        job.cost_usd += cost
+        await jobs.changed(job, progress=True)
+
     # TD-5423: the run is named now and announced below, while its delegate
     # call is being dispatched: it may wait for a slot until after that call
     # returned, and a later call may have the same id.
@@ -156,6 +160,7 @@ async def spawn(parent: Session, spec: ChildTask) -> str:
         limits=limits,
         steps=job.steps,
         progress=progress,
+        on_keep_cost=on_keep_cost,
         isolate_writer=True,
         tag=tag,
     )

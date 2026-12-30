@@ -446,12 +446,12 @@ def sort_log(
         root,
         goal=goal or (begins > 1 and any(isinstance(e, TodoLoop) and e.asks_goal for e in events)),
     )
-    before = ""  # the last report, as the agent wrote it
+    before: list[str] = []  # prior reports in this turn, as the agent wrote them
     mine: list[int] = []  # the events of the reply that is being read
     response: str | None = None
 
     def end() -> None:
-        nonlocal response, before
+        nonlocal response
         if response is None:
             return
         whole = "".join(e.delta for at in mine if isinstance(e := events[at], AssistantDelta))
@@ -461,13 +461,14 @@ def sort_log(
             asked,
             calls=response in calling,
             cut=response in cut,
-            repeat=asked.last_check and says_nothing_new(whole, before, _OLD_NOTE),
+            repeat=asked.last_check
+            and any(says_nothing_new(whole, prior, _OLD_NOTE) for prior in before),
         )
         _put(out, mine, pieces, authors.get(response))
         for at in mine:
             sides.take(out[at])
         if response not in calling and said(pieces).strip():
-            before = whole
+            before.append(whole)
         mine.clear()
         response = None
 
@@ -486,7 +487,7 @@ def sort_log(
             end()
         sides.take(event)
         if isinstance(event, UserTurn) and event.steer is None:
-            before = ""
+            before.clear()
     end()
     return out
 

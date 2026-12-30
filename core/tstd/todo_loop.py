@@ -946,6 +946,7 @@ class TurnTodoLoop:
             self._question = _Question.at(place["question"])
         self._ran_before()
         self._ended_before = self.work.ended - int(place.get("ended", 0))
+        self._sync_run_rounds()
 
     def _count_before(self) -> None:
         """Tried again: what the turn did before it failed is its work as much as what comes
@@ -1048,8 +1049,11 @@ class TurnTodoLoop:
     @property
     def goal_stays(self) -> bool:
         """The work is measured by its goal now: a review adds to how it is checked, and only
-        the user's own words make it another one (TD-5600)."""
-        return self.review_round > 0 and self.review != "basic"
+        the user's own words make it another one (TD-5600). A charter run's goal comes from
+        its signed charter and stays for the whole run (TD-5604)."""
+        if self.session.autonomy and self.session.charter is not None:
+            return self.review != "basic"
+        return self._rounds_used > 0 and self.review != "basic"
 
     @property
     def open_plan(self) -> str:
@@ -1831,6 +1835,13 @@ class TurnTodoLoop:
             unmade = self.never_made and self.goal_answer is None and self._so_far().works
             if end == "end" and unmade:
                 await self._name_never_made()
+            elif (
+                end == "end"
+                and self.compares
+                and self.goal_answer is None
+                and not session_has_list(self.session)
+            ):
+                await self._unreviewed(asked.reply)
         finally:
             self._quiet = False
         return end
