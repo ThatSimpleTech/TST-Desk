@@ -16,7 +16,7 @@ from wholejobs import (
     todo,
     wait,
 )
-from wholejobs.jobs.asking_once import CHECK, HELD, LIST, MOVE, PHOTOS
+from wholejobs.jobs.asking_once import CHECK, HELD, LIST, MOVE, PHOTOS, WAITING
 
 HOUR = "2026-01-05T09:00:00+00:00"
 #: Each run of it leaves a line, so that a second one would be seen.
@@ -89,8 +89,7 @@ async def cut_night_job_asks_once(j: Job) -> None:
         call("shell", command=CHECK, asked="list.txt"),
         todo((LIST, "done", "it is there"), (PHOTOS, "blocked", "your yes"), asked="old"),
         say(f"Yes, {CHECK} passed.\n\nThe list is there.", asked="You marked"),
-        call("shell", command=CHECK, asked="Review round 1"),
-        say("Goal: needs the user, a yes to moving the photo", asked="exit code: 0"),
+        say("Needed: 1", asked=WAITING),
     )
     window = await j.open_chat()
     job_id = await _due(j, window, "Tidy up and write a list.", "at_end")
