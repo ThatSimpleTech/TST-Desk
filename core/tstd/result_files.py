@@ -6,7 +6,8 @@ most, the first of these that there is:
 
 1. what the goal or the list names,
 2. what the reply on the screen names (:mod:`tstd.reply_names`), but for source code,
-3. the page, document, picture, sound or film that changed last,
+3. the page, document, picture, sound or film that changed last, and with none of them the last
+   file of any other kind but source code, without what a tool makes by itself,
 4. source code that the reply names: opened, it shows nobody how the work is.
 
 The work may be of any kind: a part to print, a table, a bundle, a program. So the endings of
@@ -72,6 +73,20 @@ _SOURCE_NAMES = frozenset(
     }
 )
 _SOURCE_LISTS = re.compile(r"(?:requirements|constraints)[\w.-]*\.txt|cmakelists\.txt")
+#: What a tool makes by itself: folders, endings and names.
+_TOOL_FOLDERS = frozenset(
+    {
+        *("node_modules", "bower_components", "__pycache__", "site-packages", "venv"),
+        *("htmlcov",),
+    }
+)
+_TOOL_ENDINGS = frozenset(
+    {
+        *(".log", ".tmp", ".temp", ".cache", ".bak", ".swp", ".pid", ".pyc", ".pyo", ".o"),
+        *(".class", ".tsbuildinfo", ".crdownload"),
+    }
+)
+_TOOL_NAMES = frozenset({"nohup.out", "thumbs.db", "desktop.ini"})
 #: What only tells about the work beside it.
 _ABOUT = frozenset({"readme", "changelog", "license"})
 #: What kind of file it is, the one that a person sooner opens first.
@@ -115,7 +130,7 @@ def result_files(
     if wanted or shown:
         first = sorted(shown or wanted, key=in_order)
         return sorted(first, key=lambda path: _stem(path) in _ABOUT)[:MOST]
-    others = [path for path, at in found.items() if at.kind < _OTHER]
+    others = [path for path, at in found.items() if at.kind < _CODE and not _by_a_tool(path)]
     others = sorted(set(others).difference(ignored(others)), key=in_order)
     return others[:1] or sorted(told, key=in_order)[:MOST]
 
@@ -179,6 +194,18 @@ def _look(path: str, folder: Path) -> _Found | None:
     return _Found(there.st_mtime_ns, _kind(path))
 
 
+def _by_a_tool(path: str) -> bool:
+    """Whether a tool makes the file *path* by itself: a cache, a log, a package. A folder or a
+    file with a dot before its name is hidden from people, too."""
+    *folders, name = path.casefold().split("/")
+    return (
+        any(part.startswith(".") or part in _TOOL_FOLDERS for part in (*folders, name))
+        or name in _TOOL_NAMES
+        or name.endswith("~")
+        or os.path.splitext(name)[1] in _TOOL_ENDINGS
+    )
+
+
 def _stem(path: str) -> str:
     return path.split("/")[-1].casefold().split(".")[0]
 
@@ -200,7 +227,9 @@ def _order(path: str, found: Mapping[str, _Found]) -> tuple[object, ...]:
     the last changed first."""
     parts = path.split("/")
     first = parts[-1].casefold() in _FIRST_PAGES
-    return (not first, len(parts) if first else 0, found[path].kind, -found[path].changed, path)
+    changed, kind = found[path]
+    beside = kind == _OTHER and _stem(path) in _ABOUT
+    return (not first, len(parts) if first else 0, kind, beside, -changed, path)
 
 
 def told_before(events: Iterable[DaemonEvent], goal: WorkGoal | None, *, goes_on: bool) -> bool:

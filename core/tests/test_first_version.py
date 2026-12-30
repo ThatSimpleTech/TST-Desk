@@ -88,13 +88,28 @@ def test_code_counts_only_when_it_is_named(tmp_path: Path) -> None:
         (["song.mp3", "run.py"], ["song.mp3"]),
         (["dist/index.html", "guide.md"], ["guide.md"]),
         ([".env", ".tst/scratch/c/look.png"], []),
+        # With nothing to read or to see: the last file of any kind but source code.
+        (["cup.stl", "make.py"], ["cup.stl"]),
+        (["cup.stl", "lid.stl", "LICENSE"], ["lid.stl"]),
+        (["cup.stl", "photo.jpg", "lid.stl"], ["photo.jpg"]),
+        (["app.zip", "data.xyzzy"], ["data.xyzzy"]),
+        (["app.zip", "cup.obj"], ["cup.obj"]),
+        (["cup.stl", "dist/app.zip"], ["cup.stl"]),
+        # What a tool makes by itself is none.
+        (
+            ["cup.stl", "run.log", "__pycache__/a.pyc", "b.pyc", "node_modules/x/x.wasm"],
+            ["cup.stl"],
+        ),
+        (["cup.stl", ".cache/x/data.bin", "nohup.out", "x.tmp", "cup.stl~"], ["cup.stl"]),
+        (["cup.stl", "node_modules/x/README.md", "htmlcov/index.html"], ["cup.stl"]),
+        (["run.log", "make.py", "venv/bin/python3"], []),
     ],
 )
 def test_without_a_name_it_is_what_a_person_can_open(
     tmp_path: Path, files: list[str], found: list[str]
 ) -> None:
     _made(tmp_path, *files)
-    assert _pick(tmp_path, files, ignored=["dist/index.html"]) == found
+    assert _pick(tmp_path, files, ignored=["dist/index.html", "dist/app.zip"]) == found
 
 
 def test_a_file_that_is_gone_or_empty_is_none(tmp_path: Path) -> None:

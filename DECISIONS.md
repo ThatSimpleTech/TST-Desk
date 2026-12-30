@@ -25877,7 +25877,9 @@ Left as it was:
 - The first version is named when the first look at the whole begins, not at the end: that is when a person can already
   open it. That is round 1, or round 2 when round 1 went after what the agent itself called missing. Up to three files,
   the first of these that there is: what the goal or the list names; what the reply names, but for source code; the page
-  or document that changed last; source code that the reply names.
+  or document that changed last, and with none of them the last file of any other kind but source code; source code
+  that the reply names. What a tool makes by itself (caches, logs, packages, hidden files, what git ignores) is never
+  the last one changed.
 - The app fits any kind of work, so the endings of source code are listed (scripts, sources, their settings and lock
   files), and every other file that the reply names is a result, also one with an ending that the app doesn't know.
   `.json`, `.yaml` and `.xml` count as settings. Other option: list what a person can open. A part to print or a bundle
