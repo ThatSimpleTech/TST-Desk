@@ -25871,7 +25871,8 @@ Left as it was:
   lower half of a long list would then be allowed unread.
 - After a change of the list that the person didn't make, its buttons take no press for 500 ms, by key neither. That is
   the time of a double press here already. The buttons elsewhere that turn into another one hold only presses of the
-  pointer: a key's button loses the focus when it goes.
+  pointer: a key's button loses the focus when it goes. Cancel and Close of a dialog take every press: they do the same
+  whatever it says.
 - The second press of a double press is held on a card that came up under it also when the first was for Send or a chat.
   A single press on a card that has just come still counts at once, as before.
 - With the list of chats over a narrow window the chat's cards are hidden, not closed. Other option: make them lower.

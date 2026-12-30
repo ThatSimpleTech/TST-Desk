@@ -19311,8 +19311,8 @@ of chats that could not be tapped behind a card, and a Quit that asked nothing b
 - [x] A list with a question that nobody answered can be sent: the question is left to the agent. The engine had refused
       the whole answer
 - [x] When the list changes it says so, and a press within half a second of it counts for nothing. So do Send and Stop,
-      Cancel and Restore, the buttons of a queued message, and the second press of a double press on a card that came
-      up under it
+      what Restore files offers once it has looked, the buttons of a queued message, and the second press of a double
+      press on a card that came up under it
 - [x] The strip and the update's banner name the call whose card is shown. With several: "2 things need your OK"
 - [x] The list of chats has a narrow window to itself, in the three looks, at 390 px and from 600 px of height. A
       request for a yes leaves one line there, whose Review leads to it
