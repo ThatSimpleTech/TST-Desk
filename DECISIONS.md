@@ -26411,3 +26411,12 @@ appended a commit's message to the start file of a shell, and the next shell ran
   Reading the file (`cat x.sh`, `open('x.sh').read()`) stays free. Only currently held entries are matched; a user rule
   stays as wide as written outside that, and after Allow or No nothing of it remains.
 - The per-call refusal text is shortened by what moved into the waiting note (from 87/94 words to 47/58 words).
+
+## 2026-12-30 — TD-5571: joining wave 3 and the wave-2 mends (Class B)
+
+- **3a + 3e (`before_files.py`, `work_points.py`, `undo_view.py`, `undo_clone.py`):** review-round snapshots under `.tst/scratch/<chat>/before` write and remove through `held_folder.held`/`put` so a link placed in the project cannot redirect scratch writes outside it. Large-file fallback copies (`undo_clone.full_copy`) create targets with `O_CREAT | O_EXCL | O_NOFOLLOW` and apply `fchmod`/`utime` on the open descriptor, closing leaf-symlink TOCTOU.
+- **3e + mend-a (`git_restore.py`):** `_folder` and `_place` yield `held_folder.Place` directly instead of calling `reach()` on `/proc/self/fd/N` paths, combining symlink-pinned restoration with mend-a's atomic `check_still`/`put_in`/`take_out`.
+- **3b + mend-b (`alerts.py`):** `first_version` alert text passes through `without_named_secrets` along with ending cards and approval alerts.
+- **mend-a + mend-c + held-words (`held_asks.py`, `tools/dispatch.py`, `session.py`, `asks_note.py`, `ask_ahead.py`, `ui/src/lib/held-asks.ts`, `HeldAsksCard.svelte`):** lasting `uuid4` entry IDs are assigned once per entry (shared across asking parts of one shell line via `not_now().entry`); `CallKey` normalizes shell calls through `_what_runs`; `is_answered` checks `refuses(key)` (`key.anywhere`) and `_joins_held` / `answers.has_refused` key on `parent_folder` + `in_copy`; `need()`, the ending card, alerts, and the list title all count entries; `asks_note` and `ask_ahead` clip through `clip_text.one_line` so `test_secrets_before_the_cut` stays OPEN-empty.
+- **3e + held-words (`tools/dispatch.py`):** `_judged_by_part` and `_joins_held` classify parts through `with_browser_site` (`in_space=True`) and respect `shell_sandbox.leaves` so a command that stays in the closed-off space is judged inside it and never runs outside beside a `git push`.
+- **mend-b + 3h (`core/wholejobs/jobs/engine_stays.py`):** updated scripted model replies in `work-outlives-the-app` and `killed-during-an-update` from progress-only `"Step N is done."` to result-bearing `"Wrote N.txt."` so they do not trip mend-b's W2B-8 progress-only reply filter.
