@@ -19631,3 +19631,31 @@ reach another.
 and the write can still be overwritten.
 
 **Size:** 8 · **Depends on:** TD-5585, TD-5593, TD-5597, TD-5605 · **Status:** In review
+
+### TD-5614 — Wave 3a safety and data-loss mends
+
+A fresh safety audit of the joined Wave 3 tree (`check3-a`) proved 14 safety and data-loss gaps across the closed-off
+space, app writes, shell policy, held refusals, session sealing, schedule proposals, and phone permissions, plus 3
+additional read-only code gaps.
+
+- [x] Closed-off space `.git` link checks follow in-git directory links, block new `.git` directory links, and temporarily
+      restore owner mode bits on `0100`/`0500`/`0000` directories so outbound links cannot be hidden or pinned (TD-5592)
+- [x] `git push -u`, `git branch`, and `git remote` keep `.git/hooks`, submodule hooks, `.git/commondir`, and
+      `.git/worktrees` read-only outside the space (TD-5592)
+- [x] App writes (`held_folder.open_own`/`write_own`, `scratch.py`, `worktree_config.refresh_config`, `tools/write.py`)
+      refuse in-project symlinks and still pin writes through `held()` in symlinked workspaces (TD-5592)
+- [x] Undo restore keeps the stat of the restored file across the 5 ms `_MOMENT` hold window so a newer user save is
+      never overwritten or unlinked (TD-5585)
+- [x] Shell policy sees through valued `env` flags before `-S` and optional-arg GNU `xargs` long flags; Work freely
+      enforces a user's `No` across shell mode flags and compound sub-commands; `held_under` catches script-runner flags,
+      `python -m`, and stdin redirects `<`, and `_joins_held` honours `ask_everything_fn` and `before_tool` hooks;
+      `rule_sentence` preserves restricting words (`only`, `forbid`, `prohibit`, `skip`, `refrain`, `ban`) (TD-5593,
+      TD-5597, TD-5605)
+- [x] `YesSeal` fails closed whenever the integrity signature cannot be verified (for both `asks.json` and domain-separated
+      `run.json`), closing waiting-list summary spoofing and unattended-run charter widening across restarts (TD-5587,
+      TD-5592)
+- [x] Agent-proposed instruction changes clear `allow_skip_all` and set `asks_again`; phone `save_job` zero-permission
+      pause exemption applies only to pure pauses, and `save_charter` requires `UNATTENDED_RUNS` and respects managed
+      workspace roots (TD-5263, TD-5586, TD-5587)
+
+**Size:** 8 · **Depends on:** TD-5571, TD-5585, TD-5587, TD-5592, TD-5593, TD-5613 · **Status:** In review
