@@ -61,18 +61,60 @@ def test_source_code_that_the_reply_names_comes_last(tmp_path: Path) -> None:
     assert _picked(tmp_path, "Start dist/tea.AppImage.", files) == ["dist/tea.AppImage"]
     # What changed last is a page or a document, never a program.
     assert _picked(tmp_path, "Done.", files) == ["cards.html"]
-    code = [name for name in files if name != "cards.html"]
-    assert _picked(tmp_path, "It is in make.py and style.css.", code) == ["style.css", "make.py"]
     # The goal and the list stand above all of it, also with source code.
     assert _picked(tmp_path, "See cards.html.", files, "Write make.py") == ["make.py"]
 
 
-@posix
-def test_a_built_program_without_an_ending_is_one(tmp_path: Path) -> None:
-    files = _made(tmp_path, "notes.md", "bin/tea", "bin/list")
-    (tmp_path / "bin/tea").chmod(0o755)
-    assert _picked(tmp_path, "Start bin/tea.", files) == ["bin/tea"]
-    assert _picked(tmp_path, "The names are in bin/list.", files) == ["notes.md"]
+@pytest.mark.parametrize(
+    ("made", "beside"),
+    [
+        ("parts/cup holder.stl", "README.md"),
+        ("cup.step", "README.md"),
+        ("prices.csv", "report.py"),
+        ("prices.xlsx", "report.py"),
+        ("site.zip", "index.html"),
+        ("song.mp3", "notes.md"),
+        ("film.mp4", "notes.md"),
+        ("sales.ipynb", "notes.md"),
+        ("board.kicad_pcb", "notes.md"),
+        ("result.xyzzy", "index.html"),
+        ("bin/tea", "notes.md"),
+    ],
+)
+def test_any_kind_of_work_that_the_reply_names_is_a_result(
+    tmp_path: Path, made: str, beside: str
+) -> None:
+    """A print part, a table, a bundle, or a kind that nobody here knows: only source code
+    stands behind the page or document that changed last."""
+    files = _made(tmp_path, made, beside)
+    assert _picked(tmp_path, f"It is in `{made}`.", files) == [made]
+
+
+def test_what_only_tells_about_the_work_is_not_opened_first(tmp_path: Path) -> None:
+    files = _made(tmp_path, "cup.stl", "README.md")
+    reply = "The part is in cup.stl, and README.md says how to print it."
+    assert _picked(tmp_path, reply, files) == ["cup.stl", "README.md"]
+    assert _picked(tmp_path, "Done.", files) == ["README.md"]
+
+
+CODE = [
+    *("src/main.py", "lib.rs", "build.sh", "App.svelte", "cup.scad", "query.sql"),
+    *("package.json", "pyproject.toml", "ci.yml", "uv.lock", "go.sum", ".gitignore"),
+    *("Makefile", "Dockerfile.dev", "requirements-dev.txt", "CMakeLists.txt"),
+]
+
+
+@pytest.mark.parametrize("name", CODE)
+def test_scripts_sources_configs_and_lock_files_are_source_code(tmp_path: Path, name: str) -> None:
+    files = _made(tmp_path, "cards.html", name)
+    assert _picked(tmp_path, f"I changed `./{name}`.", files) == ["cards.html"]
+
+
+def test_a_job_of_code_alone_names_what_its_reply_names(tmp_path: Path) -> None:
+    files = _made(tmp_path, *CODE)
+    assert _picked(tmp_path, "Start src/main.py.", files) == ["src/main.py"]
+    assert _picked(tmp_path, "It is in lib.rs and build.sh.", files) == ["build.sh", "lib.rs"]
+    assert _picked(tmp_path, "The tests pass.", files) == []
 
 
 def test_a_file_that_the_job_did_not_change_is_none(tmp_path: Path) -> None:
