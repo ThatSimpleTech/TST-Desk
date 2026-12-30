@@ -310,6 +310,50 @@ describe("the list while it stands open", () => {
 		expect(connection.sent).toMatchObject([{ allow: ["tc-1", "tc-tag"], deny: [] }]);
 	});
 
+	it("a row that comes into view holds a press only when the button takes it along", async () => {
+		let below = "";
+		const looks: (() => void)[] = [];
+		const more = (): void => {
+			below = "";
+			for (const look of [...looks]) look();
+		};
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(look: () => void) {
+				looks.push(look);
+			}
+			observe(): void {}
+			unobserve(): void {}
+			disconnect(): void {}
+		});
+		const at = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			const top = below !== "" && words(this).includes(below) && this.matches(".top") ? 5000 : 0;
+			return { top, bottom: top + 20, height: 20, left: 0, right: 0 } as DOMRect;
+		});
+		try {
+			below = TAG.summary;
+			const own = await Window.open();
+			waits(PUBLISH, TAG);
+			expect(words(own.go())).toBe("Allow 1 and go on");
+			more();
+			own.flush();
+			expect(words(own.go())).toBe("Allow 2 and go on");
+			own.press(own.go(), 200);
+			expect(connection.sent).toEqual([]);
+
+			below = PUSH.summary;
+			waits(PUBLISH, TAG, PUSH);
+			const now = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 5000);
+			own.press(own.button("No", own.row(TAG)), 0);
+			more();
+			own.press(own.go(), 100);
+			now.mockRestore();
+			expect(connection.sent).toMatchObject([{ allow: ["tc-1"], deny: ["tc-tag"] }]);
+		} finally {
+			at.mockRestore();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("a finger that came down before the change has not read it, however long it stays", async () => {
 		const own = await Window.open();
 		waits(PUBLISH);
@@ -380,7 +424,7 @@ describe("the list while it stands open", () => {
 		own.press(own.button("Leave it to the agent"));
 		expect(own.button("Postgres").getAttribute("aria-pressed")).toBe("false");
 		own.press(own.go());
-		expect(connection.sent[1]).toMatchObject({ answers: { "tc-q": [] } });
+		expect(connection.sent[1]).toMatchObject({ allow: [], deny: ["tc-q"], answers: {} });
 	});
 
 	it("says in plain words that something was answered elsewhere", async () => {

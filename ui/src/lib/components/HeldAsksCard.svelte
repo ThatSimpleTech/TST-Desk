@@ -14,6 +14,7 @@
 		cardTitle,
 		changeLine,
 		goLabel,
+		isOpen,
 		isQuestion,
 		isTouched,
 		marked,
@@ -112,7 +113,8 @@
 	function inView(ask: HeldAsk, by: CameBy): void {
 		if (choiceOf(ask).seen) return;
 		setChoice(ask, { seen: true });
-		if (by === 'room') heldPress.changed();
+		// Without the person's doing the button takes one more along from now on.
+		if (by === 'room' && !isOpen(choiceOf(ask))) heldPress.changed();
 	}
 
 	function go(): void {

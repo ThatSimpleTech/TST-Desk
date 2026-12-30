@@ -4,7 +4,7 @@
 // second time by a notice with the engine's code for it. When the place isn't on
 // the screen any more, the notice is the only one to say it, and stays.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { audit, loadAudit, startAudit } from "./audit.svelte.js";
 import { artifacts, startArtifacts } from "./artifacts.svelte.js";
 import { browserLogins } from "./browser-logins.svelte.js";
@@ -269,22 +269,20 @@ const PLACES: Record<string, { open: () => void; refused: () => void; said: () =
 	},
 };
 
-describe.each(Object.entries(PLACES))("%s", (_name, place) => {
-	it("says it, and no notice says it again", () => {
-		place.open();
-		toasts.splice(0);
-		place.refused();
-		expect(place.said()).toBeTruthy();
-		expect(toasts.map((t) => t.title)).toEqual([]);
-	});
+it.each(Object.entries(PLACES))("%s says it, and no notice says it again", (_name, place) => {
+	place.open();
+	toasts.splice(0);
+	place.refused();
+	expect(place.said()).toBeTruthy();
+	expect(toasts.map((t) => t.title)).toEqual([]);
+});
 
-	it.runIf(place.leave)("leaves it to a notice once it isn't on the screen", () => {
-		place.open();
-		place.leave!();
-		toasts.splice(0);
-		place.refused();
-		expect(toasts).toHaveLength(1);
-	});
+it.each(Object.entries(PLACES).filter(([, place]) => place.leave))("%s leaves it to a notice once it isn't on the screen", (_name, place) => {
+	place.open();
+	place.leave!();
+	toasts.splice(0);
+	place.refused();
+	expect(toasts).toHaveLength(1);
 });
 
 it.each(["no_pending_approval", "no_pending_question", "no_pending_plan"])("%s is said in words, not by its code and ids", (code) => {

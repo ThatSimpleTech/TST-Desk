@@ -186,7 +186,8 @@ describe("a question and a plan on the list", () => {
 			{ type: "answer_held_asks", session_id: "s1", allow: [], deny: [], answers: { "tc-q": [{ selected: ["Postgres"], text: "" }] } },
 		]);
 		const seen = new Map([[DATABASE.id, { ...newChoice(DATABASE), seen: true }]]);
-		expect(answerMessage("s1", [DATABASE], seen).answers).toEqual({ "tc-q": [] });
+		// The engine refuses an empty answer, and all that is sent with it (TD-5611).
+		expect(answerMessage("s1", [DATABASE], seen)).toMatchObject({ allow: [], deny: ["tc-q"], answers: {} });
 	});
 
 	it("does not send half the answers of one call", () => {

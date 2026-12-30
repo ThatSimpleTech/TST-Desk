@@ -25863,8 +25863,9 @@ Left as it was:
   option: in the engine, so that a phone and the computer share it. Half-made choices would then travel, and one
   person's No could change under another's finger.
 - The first list a person sees is preset on "Allow", as before. An entry that comes later is preset on nothing. The
-  button counts what it sends: "Refuse 1 and go on". A question of the first list that is left open goes to the agent
-  as before, one that came later only by "Leave it to the agent".
+  button counts what it sends: "Refuse 1 and go on". A question of the first list that is left open goes to the agent,
+  one that came later only by "Leave it to the agent". Both are sent as the protocol says, under `deny`. The window sent an
+  empty answer before, which the engine refuses together with every Allow and No beside it.
 - An entry counts as seen when its line with "Allow" and "No" was wholly in view, in one of the windows of this
   computer. An entry not seen yet is not sent. Other option: count the list as seen when it opens. On a phone the
   lower half of a long list would then be allowed unread.

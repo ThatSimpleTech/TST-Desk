@@ -129,12 +129,14 @@ export function answerMessage(sessionId: string, asks: readonly HeldAsk[], choic
 	const answers: Record<string, QuestionAnswer[]> = {};
 	for (const ask of answered(asks, choices)) {
 		const choice = choiceOf(choices, ask);
-		if (isQuestion(ask)) {
-			answers[ask.id] = isSettled(choice)
-				? choice.drafts.map((draft) => ({ selected: [...draft.selected], text: draft.text.trim() }))
-				: [];
-		} else {
+		if (!isQuestion(ask)) {
 			(choice.allow ? allow : deny).push(ask.id);
+		} else if (isSettled(choice)) {
+			answers[ask.id] = choice.drafts.map((draft) => ({ selected: [...draft.selected], text: draft.text.trim() }));
+		} else {
+			// Left to the agent: what it assumed stands. The engine refuses the whole
+			// message over an empty answer (TD-5611).
+			deny.push(ask.id);
 		}
 	}
 	return { type: "answer_held_asks", session_id: sessionId, allow, deny, answers };

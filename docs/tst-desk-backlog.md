@@ -19308,6 +19308,8 @@ of chats that could not be tapped behind a card, and a Quit that asked nothing b
       of an approval, a question, a plan, a rule, a schedule and a memory
 - [x] What comes onto the list later has no answer yet, stands there as new, and isn't allowed with the rest. An entry
       that wasn't on the screen isn't either
+- [x] A list with a question that nobody answered can be sent: the question is left to the agent. The engine had refused
+      the whole answer
 - [x] When the list changes it says so, and a press within half a second of it counts for nothing. So do Send and Stop,
       Cancel and Restore, the buttons of a queued message, and the second press of a double press on a card that came
       up under it
