@@ -112,9 +112,8 @@ PUNCH_LIST_DESCRIPTIONS: dict[str, str] = {
     + _THEN
     + _RULES_TOO
     + _PUNCH_CHECKS
-    + "The turn cannot end with items open. When all are closed, the work is compared with the "
-    "request: a list of one item whose check passed only that once, others in review rounds until "
-    "one finds nothing.",
+    + "No turn ends with items open. Once all are closed, reviews follow until one finds "
+    "nothing; a lone item whose check passed has none.",
     "end_check": _GOAL_AND_LIST
     + _PUNCH_FIRST_CALL
     + _THEN

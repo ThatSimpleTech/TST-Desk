@@ -398,8 +398,7 @@ def test_the_list_tool_promises_a_job_of_one_step_no_rounds() -> None:
     from tstd.tools.task_list import task_list_description
 
     told = task_list_description("enforce", "punch_list")
-    assert "a list of one item whose check passed only that once" in told
-    assert "others in review rounds until one finds nothing" in told
+    assert "reviews follow until one finds nothing; a lone item whose check passed has none" in told
 
 
 @posix
