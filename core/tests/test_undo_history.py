@@ -16,6 +16,7 @@ import pytest
 from tests.test_undo_git import commit, git, whole
 from tests.undo_kit import Project
 from tstd import undo_big
+from tstd.undo_index import Index
 from tstd.undo_store import close_all
 
 pytestmark = [
@@ -85,18 +86,32 @@ def test_a_repository_that_is_not_all_back_is_not_called_back(project: Project) 
     assert project.text(".git/HEAD") == "ref: refs/heads/main\n"
 
 
-def test_an_object_written_over_in_place_is_named(project: Project) -> None:
-    """The kept one is the same file: it went too, and nobody says that it came back."""
+@pytest.mark.parametrize("how", ["plain", "a tick behind", "set back"])
+def test_an_object_written_over_in_place_is_named(
+    project: Project, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The kept one is the same file: it went too, and nobody says that it came back.
+
+    Also when the disk's clock ticks a moment behind the wall clock, or a program sets
+    the modification time back to before the point.
+    """
     objects = (project.top / ".git/objects").glob("??/*")
     (loose,) = [p for p in objects if zlib.decompress(p.read_bytes()) == b"blob 6\0loose\n"]
+    was = loose.stat()
     start = project.turn()
 
     def work() -> None:
         shutil.rmtree(project.top / ".git/refs")
         loose.chmod(0o644)
         loose.write_bytes(b"no object")
+        if how == "set back":
+            os.utime(loose, (was.st_atime - 60, was.st_mtime - 60))
 
     project.call(work)
+    if how == "a tick behind":
+        now = loose.stat()
+        ahead = max(now.st_mtime, now.st_ctime) + 0.005
+        monkeypatch.setattr(Index, "time_of", lambda _self, _point: ahead)
     done = project.store.put_back("A", 9, start, [], git=[""])
     assert (done.git, dict(done.not_done)) == ((), {".git": "overwritten"})
 

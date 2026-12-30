@@ -65,6 +65,8 @@ class Asked:
     #: It asked for the goal line in an earlier turn only. The agent writes it out of habit
     #: then, with what it needs; a bare "Goal: met" is a text that the person asked for.
     earlier: bool = False
+    #: The person has written since the agent's last reply: they may have asked how far it is.
+    wrote: bool = False
 
     @property
     def replaces(self) -> bool:
@@ -73,8 +75,9 @@ class Asked:
 
     @property
     def weighed(self) -> bool:
-        """Whether lines that only say how far the work is are taken out."""
-        return self.at_end or self.replaces
+        """Whether lines that only say how far the work is are taken out: they answer the app,
+        whichever of its questions is open."""
+        return self.at_end or self.replaces or (self.step and not self.wrote)
 
     @property
     def may_begin(self) -> bool:

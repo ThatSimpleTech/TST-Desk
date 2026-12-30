@@ -1,6 +1,7 @@
 package com.thatsimpletech.tstdesk
 
 import java.net.URLEncoder
+import kotlin.math.ceil
 
 /*
  * What a notice of the alerts (TD-5599) shows, and what has to happen before a
@@ -82,6 +83,10 @@ private const val FULL_ROWS = 10.0
 
 /** How many rows a text of this [width] fills, in pixels of a phone whose screen is [smallerSide] wide or high. */
 fun rowsOf(width: Float, smallerSide: Int): Double = width / (smallerSide * ROW_SHARE)
+
+/** The same for a text of several lines with these [widths]: each begins a row of its own. */
+fun rowsOf(widths: List<Float>, smallerSide: Int): Double =
+    if (widths.size == 1) rowsOf(widths[0], smallerSide) else widths.sumOf { ceil(rowsOf(it, smallerSide)).coerceAtLeast(ONE_ROW) }
 
 /** `tstdesk-alert://<what>/<chat>/<id>`. Whatever stands in the names, they stay apart. */
 fun alertAddress(what: String, chat: String, id: String): String {

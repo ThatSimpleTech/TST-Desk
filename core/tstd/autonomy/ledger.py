@@ -10,12 +10,14 @@ attributed to a commit is **not** Class A.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from ..held_folder import open_own
 from ..logging import get_logger, redact_secrets
 from ..own_files import leave_out_of_commits
 
@@ -191,9 +193,10 @@ class DecisionLedger:
 
     def _locked_append(self, rendered: str) -> None:
         """Append *rendered* under an advisory lock (flock / MSVCRT)."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        leave_out_of_commits(self.workspace)
-        with open(self.path, "a", encoding="utf-8") as f:
+        # The text holds words of a command, so it must not end up in a file outside.
+        opened = open_own(self.path, self.workspace, os.O_WRONLY | os.O_APPEND)
+        with open(opened, "a", encoding="utf-8") as f:
+            leave_out_of_commits(self.workspace)
             fd = f.fileno()
             if sys.platform == "win32":
                 # Windows append mode seeks to EOF before every write but

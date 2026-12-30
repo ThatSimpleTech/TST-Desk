@@ -18,6 +18,7 @@ from ..alert_text import message_for
 from ..keychain import KeychainError, get_telegram_bot_url
 from ..late import httpx
 from ..logging import get_logger
+from ..named_secrets import without_named_secrets
 from ..protocol import DaemonEvent
 
 if TYPE_CHECKING:
@@ -80,7 +81,8 @@ async def send(
     timeout = config.notify.telegram.timeout_seconds
     try:
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
-            response = await client.post(post_url, json={"chat_id": chat_id, "text": message})
+            text = without_named_secrets(message)
+            response = await client.post(post_url, json={"chat_id": chat_id, "text": text})
             response.raise_for_status()
     except httpx.HTTPError:
         # httpx error text often includes the request URL — do not log it.

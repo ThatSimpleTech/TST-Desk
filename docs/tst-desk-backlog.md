@@ -18610,6 +18610,8 @@ needed a yes waited for one through the night. And a tool of an MCP server asked
       chosen is answered. The choice holds over a restart, and a new chat starts with the last one made in its project
 - [x] The same in a scheduled job, for its runs. On the card of a job the agent proposed it takes the place of "Run
       without approval prompts". The agent can't set it
+- [x] A job saved from the agent's proposal asks also while all chats work freely, unless the person ticks "Run without
+      approval prompts" on the proposal (TD-5263). Jobs saved before keep what they had
 - [x] "Always allow this tool, whatever the input" on the card of a tool from an MCP server or a plugin
 - [x] A `never` rule and the limits the person typed hold in a chat that works freely, also for its workers
 - [x] While the switch for all chats is on, both places say "Work freely (all chats)"
@@ -18645,11 +18647,12 @@ was the end of the work. Only a turn that was waiting for its model server went 
       Send. A message sent into a running turn counts too
 - [x] What one helper found isn't lost because another one was still at work. A helper's open card goes when its run is
       gone, and a crash in what the person approved for a helper counts as one
-- [x] What waited in the queue behind a cut turn follows it by itself, in its order and with its pictures. After a
-      Stop, a pause or a second crash it waits
+- [x] What waited in the queue behind a cut turn follows it by itself, in its order and with its pictures. So does what
+      waited between two turns or in a new chat. After a Stop, a pause or a second crash it waits
 - [x] Until its turn begins the window shows it over the composer as sent, once, and the person can take it out
-- [x] An unattended run goes on with its charter, its start, its turns and its drift checks. Both checks before a run
-      are made again; without a container the run ends with a message that says so
+- [x] An unattended run goes on with its charter, the hours it worked, its turns and its drift checks. The time that TST
+      Desk was off is not among those hours. Both checks before a run are made again; without a container the run ends
+      with a message that says so
 - [x] A scheduled run goes on in its chat, by itself at start, and has one receipt. One that waits for a yes waits on
       with its card. After a second crash the job waits for its person
 - [x] Whole jobs: three messages behind a killed turn, also after a Stop, a pause and a second crash; an unattended run
@@ -18836,13 +18839,10 @@ The space itself, used by nothing yet:
 - [x] The packaged app is its own runner (`tstd --box-runner`), so no Python is needed for that
 - [x] A command no longer dies with "Bad file descriptor" when its way to the listed websites has file number 9
 
-Still to come: the shell tool uses it, one for each chat; `.git` open but for its settings; caches of its own; the
-list of websites; the switch in Settings.
+The shell tool, `.git`, the caches, the list of websites and the switch are in its second part, at the end of this
+file.
 
-- [ ] Commands of a chat run in its space, and a new one is opened when it ended or no longer fits
-- [ ] Settings, Permissions: "Run commands in a closed-off space"
-
-**Size:** 8 · **Depends on:** TD-5138, TD-5306, TD-5116 · **Status:** In progress
+**Size:** 8 · **Depends on:** TD-5138, TD-5306, TD-5116 · **Status:** In review
 
 ### TD-5593 — A refused step ends nothing, and a chat can ask once, at the end
 
@@ -18862,6 +18862,26 @@ until somebody pressed Resume. Who left a chat alone found it waiting at the fir
       nowhere, before the answer and after it
 - [x] The list holds over a restart, and so does a yes that the agent has not read yet
 - [x] A scheduled job with this choice does not stand on a card through the night. Its run ends in "Needs you"
+- [x] The agent is told that only this call waits, and which parts of a command line ask: it runs the others without
+      them. It goes on with later steps as far as they can be prepared, says what is provisional, and sends, publishes
+      or deletes nothing that rests on what is missing. A line that can't be cut safely waits as a whole
+- [x] The list has one entry for each line the agent sent, with only the parts that ask, one below the other. One answer
+      is for all that it shows. After a yes each part may be made once, so the checks of the same line don't run again
+      because of it. The same line sent again, or one of its parts alone, adds nothing
+- [x] The agent asks for a later step along with the one that waits now (`ask_ahead`), so that one answer does for both.
+      Such a call never runs. The list says "Runs later, when the steps before it are done.", and after the yes the
+      agent is told that it has to wait for those
+- [x] A line whose parts would each run without a question runs without one, in every chat, where two calls would do the
+      same. The person's "ask" and "never" rules on the whole line hold
+- [x] A `cd` to the folder in which the command starts anyway counts for nothing at the front of a line, except for the
+      person's "ask" and "never" rules on the line as written
+- [x] While anything is held for the end, the to-do loop does not push on open or blocked steps; one waiting note comes
+      once instead, numbering what waits so the agent can drop unneeded entries (`Needed:`, never shown to the user),
+      finish unblocked or provisional work, and ask ahead for later commands (scheduled runs with `at_end` too)
+- [x] What waits for a yes stays held under another name: a line that visibly starts the held script file or PATH program
+      (`git push`, not every `git`) out of another program (`python3 -c`, `bash -c`, `sh x.sh`, `env`, `xargs`, etc.)
+      joins that held entry even when a rule allows the outer program; reading the file stays free, and after Allow or
+      No nothing of it remains
 - [x] A limit the person typed for money, time or calls holds in a chat that works freely: for its own calls, its
       helpers, the advice of a stronger model and the pages that are read for it
 - [x] On the phone the list is the same, and who may press Approve may answer it
@@ -19469,8 +19489,9 @@ of chats that could not be tapped behind a card, and a Quit that asked nothing b
       something else now. One that the change left as it was takes it. The same for what Restore files offers once it
       has looked, for the buttons of a queued message, and for the second press of a double press on a card that came
       up under it
-- [x] A press on Send or Stop within half a second of the turn's end or beginning waits until that time is over, and
-      counts then if it still means the same. Typing, pasting and attaching hold nothing back
+- [x] A press on Send or Stop that begins within half a second of the turn's end or beginning does nothing: it may have
+      been meant for the other one. A half-written text stays in the box. Typing, pasting and attaching hold nothing
+      back, and Enter in the box sends at once
 - [x] The strip and the update's banner name the call whose card is shown. With several: "2 things need your OK"
 - [x] The list of chats has a narrow window to itself, in the three looks, at 390 px and from 600 px of height. A
       request for a yes leaves one line there, whose Review leads to it
@@ -19483,6 +19504,8 @@ of chats that could not be tapped behind a card, and a Quit that asked nothing b
 - [x] The app starts with the computer only when the person was told so: on a full disk an error stood beside an entry
       that was on
 - [x] A notice stands above whatever asks for an answer, and wholly on the screen
+- [x] A request that is answered in another window or on the phone leaves every window at that moment, not when its
+      command has ended. The command shows as running there too, also in a window that opens the chat meanwhile
 - [x] An answer about the computer's permissions that was lost with the connection is no longer waited for
 - [x] On Linux the window finds out whose engine runs without starting a program for each process above it. With many
       processes, or started from a deep shell, joining another window's engine took more than a second
@@ -19510,8 +19533,104 @@ and replies that lost what the person needed to decide.
 - [x] A second message that is only answered doesn't take the card of the unfinished job, and an alert without a card
       has a text
 - [x] The list tool promises a job of one step no review rounds
+- [x] Such lines about how far the work is go out of an answer about a step too, unless the person has just written
+- [x] An alert and a notice show each argument of a call below its words ("channel: general") and have Approve, when all
+      are short, whole and mean something to a person; else they have Open. So has a call on a site where the person is
+      signed in, which the alert doesn't name
+- [x] A password known by its name alone (`--password x`, `API_KEY=x`, `"password": "x"`) is in no alert, notice, mail,
+      message or card at the end. The agent, the approval card and the list have it whole
 
 **Size:** 5 · **Depends on:** TD-5593, TD-5594, TD-5607 · **Status:** In review
+
+### TD-5592, second part — Commands of a chat run in the closed-off space, and only what must leave asks
+
+Who lets the agent ask gets a card for nearly every command. Who lets it work freely gives each command the whole
+computer: the keys, the other projects, and the app's own folder, where a program could write a "yes" for the next
+start. The space of the first part is a third way: commands run without asking because they can't get anywhere.
+
+- [x] Settings, Policy: "Run commands in a closed-off space", off for everybody. On changes three lines of
+      `config.yaml` and nothing else in it. Where it can't work (Windows, macOS, no bubblewrap, walls with a gap) it is
+      grey and says why. Open chats follow at once
+- [x] All commands of a chat run in one space, those of its helpers too. A new one is opened when it ended or when its
+      walls no longer fit, and the agent is told what stopped with it. It closes with the chat, and after a turn when
+      nothing runs in it
+- [x] Commands in there don't ask, also those that the walls stop anyway and those in `/tmp`, which is the chat's own.
+      Still asked: deleting the whole project, `git clean`, a file in the project that runs something outside later or
+      steers the agent from a subfolder
+- [x] What must leave asks: `outside: true` in the shell tool, offered only while the
+      space is on, goes the way of any other command: a card, the list at the end, or no question in a free chat. A
+      `git push` leaves by itself. Under `sandbox.default: require` nothing leaves
+- [x] `git add`, `commit`, `switch`, `merge` and `stash` work in there, also in a chat's own copy. Git's settings and
+      hooks, `commondir` and the name `.git` are shut, and links left where git writes are taken away
+- [x] npm, pip, uv, cargo, go and others keep their downloads per project in the app's data folder. `/tmp` is the
+      chat's until it ends
+- [x] The websites: public package registries and GitHub's downloads, shown under the switch and editable. "A listed
+      site can also receive data." A command that asked for another one is told which, and how to ask for it
+- [x] A server in there opens at its usual `localhost` address in the side panel, from a link in the chat, in the
+      agent's browser and in the page check. Where the number is taken, at another one, and the agent is told
+- [x] The app's data folder can't be read or written from in there. In every chat, a saved "yes" that the app didn't
+      write itself counts for nothing at the next start
+- [x] 72 ways out, tried one by one from outside: three get out, and all three are written down below
+- [x] A whole job (`core/wholejobs/jobs/closed_space.py`): install, server, page check, commit, push, with one card
+- [x] An ordinary job (npm, a virtual environment, tests, a server, two commits, a push): 9 cards before, 1 after
+- [x] An unattended run with the network off can look at a page of the project, in a browser that reaches nothing else
+- [x] Git outside the space (the app's own, `git push`, `outside: true`) can write in the project and, for a push to
+      a folder of this computer, in that repository. A link that a program inside swaps in a loop leads nowhere.
+      Tried at 13 places in `.git`, before and after, with at least 500 commits and 500 pushes each
+- [x] What the app writes in the project itself never goes through a link out of it, also one that came with a commit
+- [x] A file of the project that git's settings include is read-only in the space
+- [x] New outbound links in `.git` (`logs`, `refs`, `objects`, `info`, `rebase-merge`, `HEAD`, `index`, `packed-refs`,
+      etc.) are moved aside to `<name>.blocked-<time>` at the top of `.git` after each foreground command, at the end of
+      a background command, and when the space closes, restoring moved files/folders (`git reflog`), `HEAD`/branch tips,
+      and leaving pre-existing links (`git-new-workdir`) untouched
+- [x] Every text that a person reads says "closed-off space"
+
+**Still open:**
+
+- [ ] A hook that is a file of the project (`core.hooksPath`, as with husky) stays as it is at a push outside (documented
+      in `docs/configuration.md`): it can't write outside the project, but it can read the user's files and use the network
+- [ ] Formatters and language servers that a person set up stay outside in this release
+- [ ] Git behind the walls can't keep what it learns: a new host in `known_hosts`, a new password in `credential.helper
+      store`. It works, and says so each time
+- [ ] The user's own git in a terminal is not behind the walls and can still be misled by a planted `.git` link while a
+      program inside is still running (documented in Settings and `docs/configuration.md`); once the program ends or the
+      space closes, the link is moved aside
+- [ ] Tokens in the environment that the app was started with are passed on, as before
+- [ ] With the switch off, a chat that works freely still reaches the app's data folder
+- [ ] `git init` in a project without `.git`, and git in a project that is a subfolder of a repository
+
+**Size:** 13 · **Depends on:** TD-5592, TD-5593, TD-5586, TD-5591 · **Status:** In review
+
+### TD-5613 — No word of a person is lost, and a yes counts for one thing
+
+A fresh reader tried the undo and the held questions on the joined work. An undo could take a person's words along with
+a file that the agent had moved, or with one they saved while it was at work. A yes for one site, file or call could
+reach another.
+
+- [x] What anybody wrote in a file counts as theirs also after the agent moved, copied or renamed it or its folder. An
+      undo and a step taken back put those words back at the old place or leave them where they are, and the list says
+      which (TD-5585)
+- [x] Right before an undo writes or deletes a file it looks at it again. One that has changed stays and is named. The
+      same for "Undo" of a restore, a step taken back, and files that come back from git (TD-5585)
+- [x] A yes for a click, a key, typing or a tool of a server counts for the site, window or server it was asked on.
+      Elsewhere it asks anew (TD-5593)
+- [x] A write that waited runs only on the file it was shown for, also while a card stands open and over a restart. When
+      the file has changed, the agent is told and makes its change on the file as it is now (TD-5593)
+- [x] An answer belongs to one call by an id the app makes. An id that a helper or Grok uses again carries no yes to
+      another call: not in the engine, the window, the phone or a notice (TD-5593)
+- [x] A No on the list holds in the turn that reads it, in every mode, also under "Work freely" (TD-5593)
+- [x] Editing a message takes the old message's held questions off the list (TD-5593)
+- [x] An entry of the list keeps its id while it waits: over a second attempt, a restart and a compaction. No other call
+      ever gets that id (TD-5593)
+- [x] "Never" and "ask" rules see through `xargs`, `parallel` and `env -`. Names that come through a pipe aren't known,
+      and the configuration page says so (TD-5605)
+- [x] A rule is kept with the whole sentence it stands in. A piece that drops the "never" is refused, and the agent is
+      told to send the whole sentence (TD-5597)
+
+**Limits:** Windows and some disks can't swap two files in one step. There a save in the instant between the last look
+and the write can still be overwritten.
+
+**Size:** 8 · **Depends on:** TD-5585, TD-5593, TD-5597, TD-5605 · **Status:** In review
 
 ### TD-5604 — One place says whose request a turn works on
 

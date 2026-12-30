@@ -77,13 +77,14 @@ from ..autonomy.sandbox import WORKSPACE_DEST as _AUTONOMY_WORKSPACE
 from ..full_output import FullOutput
 from ..host_shell import host_shell
 from ..in_time import in_time
+from ..policy_shell_parts import past_start
 from ..proc_lifecycle import (
     kill_left_leader_running,
     reap_subprocess,
     retain_subprocess_transport,
 )
 from ..protocol import ShellOutput
-from ..sandbox import Enforcement, current_status, egress, reprobe
+from ..sandbox import Enforcement, current_status, git_outside, reprobe
 from ..scratch import ensure_scratch
 from ..session import Session
 from ..shell_read_only import run_env
@@ -93,6 +94,7 @@ from .shell_output import StreamCapture, format_result
 from .shell_writes import SHELL_WRITE_NOTE, writes_workspace_files
 
 if TYPE_CHECKING:
+    from ..closed_space import ClosedSpace
     from ..shell_jobs import ShellJob
     from ..shell_watch import ShellWatch
 
@@ -527,8 +529,9 @@ async def _drain(
         )
 
 
-def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
-    """Whether *command* runs in the interactive sandbox (TD-5138).
+def _sandbox_for(session: Session, command: str, tool_call_id: str, outside: bool = False) -> bool:
+    """Whether *command* runs in the interactive sandbox (TD-5138). *outside*: the agent asked
+    for it to run on the computer (TD-5592).
 
     Raises:
         ValueError: The sandbox applies but this host cannot run it, or
@@ -538,13 +541,18 @@ def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
     """
     promised = tool_call_id in session.bwrap_promised
     session.bwrap_promised.discard(tool_call_id)
-    sandboxed = shell_sandbox.applies(
-        session.boundary_config.sandbox, command, autonomy=session.contained
-    )
+    section, defaults = session.boundary_config.sandbox, session.sandbox_defaults
+    sandboxed = shell_sandbox.applies(section, command, autonomy=session.contained)
+    if sandboxed and outside and not shell_sandbox.may_leave(section, defaults):
+        raise ValueError(
+            "refused: this computer's settings let no command run outside the closed-off space"
+        )
+    asked = {"command": command, "outside": outside}
+    sandboxed = sandboxed and not shell_sandbox.leaves(section, defaults, asked)
     if promised and not sandboxed:
         raise ValueError(
             "refused: this command was allowed to run without asking because it would run "
-            "in the shell sandbox, and the sandbox no longer applies; run it again to be asked"
+            "in the closed-off space, and it no longer applies; run it again to be asked"
         )
     reason = shell_sandbox.unavailable_reason() if sandboxed else None
     if reason is not None:
@@ -552,8 +560,8 @@ def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
     # TD-5294: a run promised to a full sandbox does not go ahead in a weaker one.
     if promised and current_status().enforcement is not Enforcement.FULL:
         raise ValueError(
-            "refused: this command was allowed to run without asking because the sandbox "
-            "held every promise, and it no longer does; run it again to be asked"
+            "refused: this command was allowed to run without asking because the closed-off "
+            "space held every promise, and it no longer does; run it again to be asked"
         )
     return sandboxed
 
@@ -570,8 +578,8 @@ def _open_shell_process(
     run and its helpers (TD-5506).
 
     *cap* is the memory cap the command runs under (TD-5116). *sandboxed*
-    wraps the interactive command in bubblewrap (TD-5138). *watch* has bash write down
-    how each check of the command ends (TD-5590).
+    starts the interactive command in the chat's closed-off space (TD-5592). *watch*
+    has bash write down how each check of the command ends (TD-5590).
     """
     env = shell_env(session)
     if not session.contained:
@@ -580,50 +588,13 @@ def _open_shell_process(
         ro_entries = (
             session.config.shell.read_only.entries() if session.config is not None else None
         )
-        env.update(run_env(command, env, Path(session.workspace_path), entries=ro_entries))
+        reads = past_start(command, session.workspace_path)
+        env.update(run_env(reads, env, Path(session.workspace_path), entries=ro_entries))
         if watch is not None:
-            env["BASH_ENV"] = str(watch.path)
-        text = command
-        channel: egress.Channel | None = None
-        pass_fds: tuple[int, ...] = ()
+            env["BASH_ENV"] = watch.at
         if sandboxed:
-            section = session.boundary_config.sandbox
-            if shell_sandbox.network_allowed(section):
-                # TD-5306: the one way out, to boundary.network's hosts.
-                channel = egress.open_channel(
-                    session.id, tool_call_id, session.boundary_config.allowed_hosts
-                )
-            if channel is not None:
-                env.update(channel.env)
-                pass_fds = (channel.child_fd,)
-            # Session state lives at <data dir>/sessions/<id>: hide that root.
-            persist = session.persist_dir
-            plan = shell_sandbox.build_plan(
-                session.workspace_path,
-                command,
-                section,
-                extra_hidden=[persist.parent.parent] if persist is not None else [],
-                writable=[session.scratch_path],
-                outside=[watch.path] if watch is not None else [],
-                bridge=channel.bridge if channel is not None else (),
-                pass_fds=pass_fds,
-            )
-            text = plan.shell_text()
-        spawn = asyncio.create_subprocess_shell(
-            shell_memory.host_command(cap, text),
-            cwd=session.workspace_path,
-            env=env,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-            pass_fds=pass_fds,
-            executable=None if sys.platform == "win32" else host_shell(),
-            # OR is a no-op off Windows: both flags are 0 there.
-            # CREATE_NO_WINDOW stops cmd.exe flashing a console per call.
-            creationflags=_CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
-        )
-        return spawn if channel is None else _with_channel(spawn, channel)
+            return session.space.start(command, env, cap, tool_call_id)
+        return _start_outside(session, shell_memory.host_command(cap, command), env)
     return _in_container(session, command, cap, env)
 
 
@@ -653,28 +624,40 @@ async def _in_container(
         raise ValueError(str(e)) from e
 
 
-def sandbox_note(session: Session) -> str:
-    """The sandbox line for this session's result: with the network or without."""
-    boundary = session.boundary_config
-    network = shell_sandbox.network_allowed(boundary.sandbox) and bool(boundary.allowed_hosts)
-    return shell_sandbox.note(network=network)
-
-
-async def _with_channel(
-    spawn: Awaitable[asyncio.subprocess.Process], channel: egress.Channel
+async def _start_outside(
+    session: Session, command: str, env: dict[str, str]
 ) -> asyncio.subprocess.Process:
-    """Start the command, then drop the daemon's copy of its channel end.
+    """Start *command* on the computer itself.
 
-    The grant then lasts exactly as long as something inside the sandbox
-    holds the other end (TD-5306).
+    Where a chat's closed-off space is or was, it finds a ``git`` that keeps to the project
+    (TD-5592).
     """
-    try:
-        proc = await spawn
-    except BaseException:
-        channel.close()
-        raise
-    channel.started()
-    return proc
+    workspace = session.workspace_path
+    if git_outside.has_walls(workspace):
+        folder = await asyncio.to_thread(session.space.git, workspace)
+        if folder is not None:
+            env["PATH"] = os.pathsep.join([str(folder), env.get("PATH", os.defpath)])
+    return await asyncio.create_subprocess_shell(
+        command,
+        cwd=workspace,
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+        executable=None if sys.platform == "win32" else host_shell(),
+        # OR is a no-op off Windows: both flags are 0 there.
+        # CREATE_NO_WINDOW stops cmd.exe flashing a console per call.
+        creationflags=_CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
+    )
+
+
+def sandbox_note(session: Session) -> str:
+    """The sandbox lines for this session's result: what it ran in, and what came of it."""
+    boundary = session.boundary_config
+    network = shell_sandbox.network_allowed(boundary.sandbox)
+    websites = network and bool(boundary.allowed_hosts or session.space_websites)
+    return "\n".join([shell_sandbox.note(network=websites), *session.space.news()])
 
 
 async def run_shell(
@@ -686,6 +669,7 @@ async def run_shell(
     policy: ShellPolicy | None = None,
     background: bool = False,
     on_timeout: OnTimeout = "background",
+    outside: bool = False,
 ) -> str:
     """Run *command* in the session's workspace and return its result.
 
@@ -694,7 +678,8 @@ async def run_shell(
     capped output.  Non-zero exits are normal results, not errors.
     *background* starts a job instead and returns its id.  A command that
     outlives *timeout_secs* becomes such a job and goes on; *on_timeout*
-    ``"kill"`` ends it there (TD-5602).
+    ``"kill"`` ends it there (TD-5602). *outside* runs it on the
+    computer where commands run in the chat's closed-off space (TD-5592).
 
     Raises:
         ValueError: Refusals — no session, invalid timeout, allowlist
@@ -715,7 +700,7 @@ async def run_shell(
         return "stopped — command not started"
 
     # A background job runs in the sandbox too: it is the same call.
-    sandboxed = _sandbox_for(session, command, tool_call_id)
+    sandboxed = _sandbox_for(session, command, tool_call_id, outside)
     # TD-5479: the chat's scratch folder exists before the guard looks at
     # ``.tst`` and before the sandbox binds the folder writable.
     await asyncio.to_thread(ensure_scratch, session.scratch_path)
@@ -725,9 +710,9 @@ async def run_shell(
         return await start_job(session, command, sandboxed=sandboxed, tool_call_id=tool_call_id)
 
     # Guarded names a bind cannot pin (missing, symlinked) are checked after.
-    guard = shell_sandbox.guard_snapshot(session.workspace_path) if sandboxed else None
+    guard = session.space if sandboxed else None
     cap = await shell_memory.plan_cap(session, shell_env(session))
-    watch = watched(session, command)
+    watch = watched(session, command, await space_tmp(session, sandboxed))
     try:
         proc = await spawn_shell(
             session,
@@ -756,14 +741,27 @@ async def run_shell(
             watch.close()
 
 
-def watched(session: Session, command: str) -> ShellWatch | None:
-    """*command* made ready for bash to say how each of its checks ended (TD-5590)."""
+async def space_tmp(session: Session, sandboxed: bool) -> Path | None:
+    """The ``/tmp`` of the chat's closed-off space, for a command that runs in there."""
+    if not sandboxed:
+        return None
+    try:
+        return (await asyncio.to_thread(session.space.folders)).tmp
+    except OSError as e:
+        raise ValueError(f"could not make the folders of the closed-off space: {e}") from e
+
+
+def watched(session: Session, command: str, folder: Path | None = None) -> ShellWatch | None:
+    """*command* made ready for bash to say how each of its checks ended (TD-5590).
+
+    Bash writes that into *folder*, the ``/tmp`` of the closed-off space the command runs in.
+    """
     # Imported here: what reads the checks of a line is above the tools.
     from ..shell_watch import watch_line
 
     if session.contained:
         return None  # its container has a shell of its own
-    return watch_line(command, Path(session.workspace_path), shell_env(session))
+    return watch_line(command, Path(session.workspace_path), shell_env(session), folder)
 
 
 async def spawn_shell(
@@ -772,14 +770,14 @@ async def spawn_shell(
     cap: ShellMemoryCap | None,
     *,
     sandboxed: bool = False,
-    guard: shell_sandbox.GuardSnapshot | None = None,
+    guard: ClosedSpace | None = None,
     tool_call_id: str = "",
     watch: ShellWatch | None = None,
 ) -> asyncio.subprocess.Process:
     """Start *command*, killing it again if this task is cancelled mid-spawn.
 
-    *sandboxed* runs it in bubblewrap; *guard* is the snapshot checked
-    again if the spawn is cancelled (TD-5138).
+    *sandboxed* runs it in the chat's closed-off space; *guard* is that space, which looks
+    at the guarded names again if the spawn is cancelled (TD-5138, TD-5592).
 
     Raises:
         ValueError: The shell could not be started.
@@ -810,7 +808,7 @@ async def spawn_shell(
             if not kill_left_leader_running(spawned, kill_note):
                 await reap_subprocess(spawned, timeout=_KILL_GRACE_SECS)
         if guard is not None:
-            for note in shell_sandbox.guard_restore(session.workspace_path, guard):
+            for note in guard.look():
                 _log.warning("%s", note)
         # The outer ``finally`` does not cover this raise. Same close
         # rule: a dead transport is closed, a live leader is watched.
@@ -832,7 +830,7 @@ async def _run_foreground(
     on_timeout: OnTimeout,
     *,
     sandboxed: bool = False,
-    guard: shell_sandbox.GuardSnapshot | None = None,
+    guard: ClosedSpace | None = None,
     watch: ShellWatch | None = None,
 ) -> str:
     """Wait for a started command, streaming it, until it ends or times out."""
@@ -921,7 +919,7 @@ async def _run_foreground(
         # Before any await: a cancelled run is checked too. An adopted
         # command is checked by its job watcher when it ends (TD-5138).
         if guard is not None and not adopted:
-            guard_notes = shell_sandbox.guard_restore(session.workspace_path, guard)
+            guard_notes = guard.look()
             for note in guard_notes:
                 _log.warning("%s", note)
         for task in (cancel_task,) if adopted else (work_task, cancel_task):
@@ -943,7 +941,10 @@ async def _run_foreground(
     wrote = writes_workspace_files(command, session.workspace_path, mount=mount)
     # A command this tool killed (timeout, cancel, stop) already says why.
     memory = "" if header else await shell_memory.cap_note(cap, exit_code, err.tail)
-    sandbox = sandbox_note(session) if sandboxed else ""
+    if sandboxed:
+        sandbox = sandbox_note(session)
+    else:
+        sandbox = git_outside.note(command, session.workspace_path, f"{out.tail}\n{err.tail}")
     if sandboxed and exit_code != 0 and err.tail.lstrip().startswith("bwrap:"):
         # bubblewrap itself failed, not the command: what it can do here may
         # have changed, so the next card and Doctor say so (TD-5294).

@@ -107,9 +107,14 @@ function send(proposal: PendingScheduleProposal, msg: Parameters<typeof sendToDa
   answersSent(proposal.sessionId, [cardOf(proposal.proposalId)]);
 }
 
-/** Save: the daemon creates the job. The card leaves on the decision. */
-export function save(proposal: PendingScheduleProposal, edit?: ScheduleEdit): void {
-  send(proposal, saveMessage(proposal, edit));
+/** Save: the daemon creates the job. The card leaves on the decision. *followsSwitch* is
+ *  the tick of a card that has one. */
+export function save(
+  proposal: PendingScheduleProposal,
+  edit?: ScheduleEdit,
+  followsSwitch?: boolean,
+): void {
+  send(proposal, saveMessage(proposal, edit, followsSwitch));
 }
 
 /** Dismiss: nothing is scheduled; the daemon logs it. */

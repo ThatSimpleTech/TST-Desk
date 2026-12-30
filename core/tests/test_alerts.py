@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 from tstd.alert_text import message_for
 from tstd.alerts import alert_for, ending_card, goes_on_unattended
 from tstd.autonomy.runner import DOD_MET, WAITS_FOR_YOU
+from tstd.browser.sites import site_reason
 from tstd.protocol import (
     ApprovalRequest,
     AutonomySummary,
@@ -70,15 +72,22 @@ def _question(text: str) -> QuestionRequest:
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
 def test_the_buttons_are_the_windows(case: dict[str, Any]) -> None:
     """The same file of cases as ``os-notify.test.ts``: one rule, in two languages."""
-    given = ("arguments", "summary", "diff", "sandbox", "decision_class")
+    given = ("arguments", "summary", "diff", "sandbox", "decision_class", "reason")
     said = alert_for(_approval(**{key: case[key] for key in given if key in case}))
     assert said is not None
     assert (said.can_approve, said.can_deny) == (case["approve"], case["deny"])
     if "text" in case:
         assert said.text == case["text"]
     if said.can_approve:
-        assert "\n" not in said.text
+        # Below the first line each argument has one of its own, and nothing is cut.
+        assert all(re.match(r"[^:\n]+: .", line) for line in said.text.split("\n")[1:])
         assert len(said.text.encode("utf-16-le")) // 2 <= 100
+
+
+def test_a_site_where_they_are_signed_in_is_named_by_the_card_alone() -> None:
+    """The yes to such a call counts for that site, which stands in no argument of it."""
+    (case,) = [case for case in CASES if "reason" in case]
+    assert case["reason"] == site_reason("example.com")
 
 
 def test_an_approval_asks_with_the_command_alone() -> None:

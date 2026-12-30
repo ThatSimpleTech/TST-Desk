@@ -5,13 +5,21 @@ for now, the agent does what it can without it, and the end of the turn lists wh
 held: each command or file with the reason, each question, a plan. The person allows or
 refuses each and says "Go on" once; that starts a turn, or joins the running one.
 
-A yes is for one call: the same tool with the same arguments, once, and only until the
-turn that reads the answer has ended. Any other call asks again. A no holds for the same
-turn: the call is refused there without being asked about once more.
+Of a shell line the parts that ask are one thing, answered together (``HeldAsk.parts``).
+Here each is a call of its own: an entry is all calls with the same id.
+
+A yes is for one call: the same tool with the same arguments, in the same folder and on
+the same site or window (:mod:`tstd.asked_about`), once, and only until the turn that
+reads the answer has ended. Any other call asks again. A write is done only on the file
+that the person was shown. A no holds for the same turn, whatever the chat allows by
+itself: the call is refused there without being asked about once more.
+
+Each thing that waits has an id that the app made, for this one time: an answer that
+comes late, or twice, is never one to something else.
 
 ``sessions/<id>/asks.json`` keeps it, since it outlives the turn (``turn.json`` does not)
 and the event log is redacted and capped. The file has each call's fingerprint
-(:func:`call_key`) and what the card shows of it; text typed into a page is masked, as in
+(:class:`CallKey`) and what the card shows of it; text typed into a page is masked, as in
 the saved conversation. Damaged or unknown: nothing waits, and the agent asks again.
 """
 
@@ -20,23 +28,29 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import uuid
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from pydantic import ValidationError
 
 from .approval_record import APPROVER_KINDS, Approver, decision_for
+from .ask_ahead import ASK_AHEAD, named, not_now
 from .call_words import call_words
 from .clip_text import keep_start
 from .logging import get_logger
+from .policy_shell_parts import past_start
 from .protocol import (
     AnswerHeldAsks,
+    ApprovalSandbox,
     AsksWaiting,
+    ConversationReset,
     HeldAsk,
     Question,
     QuestionAnswer,
     TurnNeed,
+    UserTurn,
     build_error,
 )
 from .questions import QuestionReply, check_answers, format_reply
@@ -46,14 +60,30 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 
-VERSION = 1
+VERSION = 2
 #: The ``error_code`` of a call that waits for the end, and of a question and a plan.
 HELD_CODE = "ask_held"
 
-HELD = (
-    "Refused for now: the user is asked at the end of this turn. Do what you can without it, "
-    "but not the same step under another name. Mark a step of your list that needs it as blocked."
-)
+
+def held(parts: Sequence[str] = (), others: bool = True) -> str:
+    """What the agent reads of a call that waits, a helper as well. *parts*: those of a shell
+    line that ask. *others*: the line has some that don't."""
+    first = "Nothing ran: this call waits for the user's yes, asked at the end of this turn."
+    if parts:
+        wait, them = ("wait", "them") if parts[1:] else ("waits", "it")
+        first = (
+            f"Nothing ran: {named(parts)} {wait} for the user's yes, asked at the end of this turn."
+        )
+        if others:
+            first += f" Run the others now without {them}."
+    return (
+        f"{first} Only this waits: other commands and tools still run. Don't try it again in this "
+        "turn, nor under another name. Go on with what doesn't rest on it; send, publish or "
+        "delete nothing that does."
+    )
+
+
+HELD = held()
 QUESTION_HELD = (
     "The user answers this at the end of this turn, not now. Go on with the answer you think "
     "likeliest, and name it in your reply."
@@ -98,12 +128,72 @@ def answers_in(message: str) -> list[str] | None:
     return [words for _, mark, words in said if mark]
 
 
-def call_key(tool: str, arguments: Mapping[str, Any], *, in_copy: bool = False) -> str:
-    """The fingerprint of a call: equal only for the same tool with the same arguments, and
-    for a helper that works *in_copy*, not in the project itself, only for such a helper."""
-    call = [tool, arguments, "copy"] if in_copy else [tool, arguments]
-    said = json.dumps(call, sort_keys=True, ensure_ascii=False, default=str)
-    return hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
+class CallKey(NamedTuple):
+    """The fingerprint of a call: equal only for the same tool with the same arguments
+    (``call``), on the same site or window, in the same folder. ``in_copy``: by a helper that
+    works in a copy of the project, which is another one each time."""
+
+    call: str
+    place: str = ""
+    folder: str = ""
+    in_copy: bool = False
+
+    @property
+    def anywhere(self) -> CallKey:
+        """What a no is for: whoever makes the call, and in which folder."""
+        return CallKey(self.call, self.place)
+
+
+def call_key(
+    tool: str,
+    arguments: Mapping[str, Any],
+    *,
+    server: str = "",
+    place: str = "",
+    folder: str = "",
+    in_copy: bool = False,
+) -> CallKey:
+    if tool == "shell":
+        arguments = _what_runs(arguments, "" if in_copy else folder)
+    said = json.dumps([tool, arguments, server], sort_keys=True, ensure_ascii=False, default=str)
+    call = hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
+    return CallKey(call, place, folder, in_copy)
+
+
+def _text(key: CallKey) -> str:
+    return json.dumps(key, ensure_ascii=False)
+
+
+def _key(text: object) -> CallKey:
+    call, place, folder, in_copy = json.loads(str(text))
+    return CallKey(str(call), str(place), str(folder), bool(in_copy))
+
+
+@dataclass(frozen=True)
+class _Held:
+    """One thing that waits. ``files``: those it writes, as they were when the change was
+    made visible. ``turn``: the message it waits since, None when there was none."""
+
+    ask: HeldAsk
+    files: Mapping[str, str] = field(default_factory=dict)
+    turn: str | None = None
+
+
+@dataclass(frozen=True)
+class _Yes:
+    by: Approver
+    files: Mapping[str, str]
+
+
+def _what_runs(arguments: Mapping[str, Any], start: str) -> dict[str, Any]:
+    """The arguments of a shell call that say what it does. How long it may take isn't one, nor
+    is a ``cd`` to *start*, where the shell starts: a part of a line is the same command when the
+    agent calls it by itself."""
+    usual = {"background": False, "on_timeout": "kill"}
+    said = {k: v for k, v in arguments.items() if k not in ("timeout_secs", ASK_AHEAD)}
+    if isinstance(command := said.get("command"), str):
+        said["command"] = (past_start(command, start) if start else command).strip()
+    return {k: v for k, v in said.items() if k not in usual or v != usual[k]}
 
 
 @dataclass
@@ -112,9 +202,8 @@ class _Answered:
 
     #: The message that brings it. The answer lapses at the end of the turn that took it.
     message: str
-    #: Fingerprint of a call, and who allowed it.
-    allowed: dict[str, Approver] = field(default_factory=dict)
-    refused: set[str] = field(default_factory=set)
+    allowed: dict[CallKey, _Yes] = field(default_factory=dict)
+    refused: set[CallKey] = field(default_factory=set)
 
 
 class HeldAsks:
@@ -123,41 +212,97 @@ class HeldAsks:
     def __init__(self, session: Session) -> None:
         self._session = session
         self.save: Save | None = None
-        #: By fingerprint, in the order they came.
-        self._waiting: dict[str, HeldAsk] = {}
+        #: By fingerprint, in the order they came. The parts of one line have the same id.
+        self._waiting: dict[CallKey, _Held] = {}
+        #: What waits in versions of the chat that aren't the one on screen. Two of them may
+        #: wait for the same call: each has an entry of its own.
+        self._elsewhere: list[tuple[CallKey, _Held]] = []
         self._answered: _Answered | None = None
 
     @property
     def waiting(self) -> list[HeldAsk]:
-        """What the person has yet to answer."""
-        return list(self._waiting.values())
+        """What the person has yet to answer, one entry for each line the agent sent."""
+        entries: dict[str, list[HeldAsk]] = {}
+        for held in self._waiting.values():
+            entries.setdefault(held.ask.id, []).append(held.ask)
+        return [_entry(asks) for asks in entries.values()]
 
     # ── While the turn runs ──────────────────────────────────────────────
 
-    async def hold(self, ask: HeldAsk, key: str) -> None:
-        """Keep *ask* for the end; one that waits already is not listed twice."""
-        if key in self._waiting:
+    async def hold(
+        self, ask: HeldAsk, key: CallKey, files: Mapping[str, str] | None = None
+    ) -> None:
+        """Keep *ask* for the end. One that waits already is not listed twice (also when it is a
+        part of another line: two answers to it could say two things) and keeps its id, under
+        which the window has what the person chose. One whose *files* changed since is another
+        question: it shows another change, and a yes to the first is none to it."""
+        files = dict(files or {})
+        before = self._waiting.get(key)
+        if before is not None and before.files == files:
             return
         if ask.kind == "plan":  # the newest plan is the one to review
-            self._waiting = {k: a for k, a in self._waiting.items() if a.kind != "plan"}
-        if any(other.id == ask.id for other in self._waiting.values()):
-            # Some models give the calls of each answer the same ids again, and a helper's
-            # are passed on as they are. The person answers by the id.
-            ask = ask.model_copy(update={"id": f"{ask.id}/{key[:12]}"})
-        self._waiting[key] = ask
+            self._waiting = {k: h for k, h in self._waiting.items() if h.ask.kind != "plan"}
+        line = not_now()
+        ident = line.entry if line is not None and line.entry else str(uuid.uuid4())
+        ask = ask.model_copy(update={"id": ident})
+        if line is not None:
+            line.entry = ask.id
+        turns = (e for e in reversed(self._session.event_log.all_events) if isinstance(e, UserTurn))
+        self._waiting[key] = _Held(ask, files, next((e.turn_id for e in turns), None))
         await self._write()
 
-    async def said(self, key: str) -> Approver | bool | None:
-        """Who allowed the call with *key*, False when it was refused, None when nobody said
-        anything. A yes is used up by this."""
+    async def said(
+        self, key: CallKey, files: Mapping[str, str] | None = None
+    ) -> Approver | Literal["no", "changed"] | None:
+        """Who allowed the call with *key*, None when nobody said anything. A yes is used up
+        by this, also when its *files* are others by now, but not by a call that would not run
+        now."""
         if self._answered is None:
             return None
-        if key in self._answered.refused:
-            return False
-        by = self._answered.allowed.pop(key, None)
-        if by is not None:
-            await self._write()  # before the call runs: a restart must not allow it again
-        return by
+        if self.refuses(key):
+            return "no"
+        if not_now() is not None:
+            yes = self._answered.allowed.get(key)
+            if yes is None:
+                return None
+            return yes.by if yes.files == (files or {}) else "changed"
+        yes = self._answered.allowed.pop(key, None)
+        if yes is None:
+            return None
+        await self._write()  # before the call runs: a restart must not allow it again
+        return yes.by if yes.files == (files or {}) else "changed"
+
+    def refuses(self, key: CallKey) -> bool:
+        """Whether the person said no to this call, in the answer that the turn reads."""
+        return self._answered is not None and key.anywhere in self._answered.refused
+
+    @property
+    def has_refused(self) -> bool:
+        return self._answered is not None and bool(self._answered.refused)
+
+    def allowed_at(self, key: CallKey) -> str | None:
+        """Where else the same call may be made once."""
+        allowed = self._answered.allowed if self._answered is not None else {}
+        return next((k.place for k in allowed if k.call == key.call and k.place), None)
+
+    async def wrote(
+        self, used: CallKey, before: Mapping[str, str], after: Mapping[str, str]
+    ) -> None:
+        """The call that *used* its yes changed its files. The person allowed the others of the
+        same list beside it: those were shown for the file as it was before all of them."""
+        if self._answered is None or before == after:
+            return
+        changed = False
+        for key, yes in self._answered.allowed.items():
+            now = {
+                name: after.get(name, mark) if before.get(name) == mark else mark
+                for name, mark in yes.files.items()
+            }
+            if key[2:] == used[2:] and now != yes.files:  # the folder, and whether it is a copy
+                self._answered.allowed[key] = replace(yes, files=now)
+                changed = True
+        if changed:
+            await self._write()
 
     async def turn_ended(self) -> None:
         """The answer lapses with the turn that read it; what waits now goes into the chat."""
@@ -188,12 +333,37 @@ class HeldAsks:
                 AsksWaiting(session_id=self._session.id, asks=self.waiting, seq=1)
             )
 
+    def waiting_calls(self) -> list[HeldAsk]:
+        """Each waiting call as held (each asking part of a line on its own)."""
+        return [held.ask for held in self._waiting.values()]
+
+    def has_waiting_key(self, key: CallKey) -> bool:
+        """Whether a call with fingerprint *key* already waits."""
+        return key in self._waiting
+
+    def is_answered(self, key: CallKey) -> bool:
+        """Whether the person already answered a call with fingerprint *key* for this turn."""
+        if self._answered is None:
+            return False
+        return key in self._answered.allowed or self.refuses(key)
+
+    async def keep(self, ids: Collection[str]) -> bool:
+        """Keep waiting entries with id in *ids* (and any plan); drop the rest (TD-5593)."""
+        kept = {k: h for k, h in self._waiting.items() if h.ask.kind == "plan" or h.ask.id in ids}
+        if len(kept) == len(self._waiting):
+            return False
+        self._waiting = kept
+        await self._write()
+        return True
+
     # ── The answer ───────────────────────────────────────────────────────
 
     def answer(self, msg: AnswerHeldAsks, by: Approver) -> str | tuple[HeldAsks, Told]:
         """An error frame, or the list as it is after *msg* and what the chat and the agent
         are told. Nothing changes until :meth:`take`."""
-        by_id = {ask.id: key for key, ask in self._waiting.items()}
+        by_id: dict[str, list[CallKey]] = {}
+        for key, held in self._waiting.items():
+            by_id.setdefault(held.ask.id, []).append(key)
         named = [*msg.allow, *msg.deny, *msg.answers]
         unknown = next((i for i in named if i not in by_id), None)
         if unknown is not None:
@@ -203,7 +373,8 @@ class HeldAsks:
         told = Told()
         after = HeldAsks(self._session)
         after.save = self.save
-        after._waiting = {k: a for k, a in self._waiting.items() if a.id not in named}
+        after._waiting = {k: h for k, h in self._waiting.items() if h.ask.id not in named}
+        after._elsewhere = self._elsewhere
         earlier = self._answered
         answered = _Answered(
             told.message,
@@ -211,9 +382,10 @@ class HeldAsks:
             set(earlier.refused) if earlier is not None else set(),
         )
         after._answered = answered
-        for ident in named:
-            key = by_id[ident]
-            ask = self._waiting[key]
+        for key in (key for each in named for key in by_id[each]):
+            held = self._waiting[key]
+            ask = held.ask
+            ident = ask.id
             yes = ident in msg.allow
             if ask.kind == "question":
                 if yes:
@@ -230,10 +402,10 @@ class HeldAsks:
                 told.plan(ask, yes)
                 continue
             if yes:
-                answered.allowed[key] = by
-                answered.refused.discard(key)
+                answered.allowed[key] = _Yes(by, held.files)
+                answered.refused.discard(key.anywhere)
             else:
-                answered.refused.add(key)
+                answered.refused.add(key.anywhere)
                 answered.allowed.pop(key, None)
             told.call(ask, yes)
         return after, told
@@ -247,7 +419,24 @@ class HeldAsks:
         """The list as it is, for :meth:`take` when the answer could not be sent."""
         kept = HeldAsks(self._session)
         kept._waiting, kept._answered = dict(self._waiting), self._answered
+        kept._elsewhere = self._elsewhere
         return kept
+
+    async def follow_branch(self, reset: ConversationReset) -> None:
+        """The person edited a message, or went to another version of it: what waits since a
+        message that isn't in the chat now is off the list, until they go back to it."""
+        from .branch_log import branch_events
+
+        events = self._session.event_log.all_events
+        here = {e.turn_id for e in branch_events([*events, reset]) if isinstance(e, UserTurn)}
+        gone = {e.turn_id for e in events if isinstance(e, UserTurn)} - here
+        everything = [*self._elsewhere, *self._waiting.items()]
+        self._waiting = {k: h for k, h in everything if h.turn not in gone}
+        self._elsewhere = [(k, h) for k, h in everything if h.turn in gone]
+        if self._answered is not None and not self._session.message_queued(self._answered.message):
+            self._answered = None
+        await self._write()
+        await self.tell()
 
     def _refuse(self, code: str, why: str) -> str:
         return build_error(code, why, session_id=self._session.id, in_reply_to="answer_held_asks")
@@ -259,16 +448,20 @@ class HeldAsks:
             return
         answered = self._answered
         row: dict[str, Any] | None = None
-        if self._waiting or answered is not None:
+        if self._waiting or self._elsewhere or answered is not None:
             row = {
                 "v": VERSION,
-                "waiting": [{"key": k, **a.model_dump()} for k, a in self._waiting.items()],
+                "waiting": _rows(self._waiting.items()),
+                "elsewhere": _rows(self._elsewhere),
             }
             if answered is not None:
                 row["answered"] = {
                     "message": answered.message,
-                    "allowed": {k: [by.kind, by.name] for k, by in answered.allowed.items()},
-                    "refused": sorted(answered.refused),
+                    "allowed": {
+                        _text(k): [yes.by.kind, yes.by.name, yes.files]
+                        for k, yes in answered.allowed.items()
+                    },
+                    "refused": sorted(map(_text, answered.refused)),
                 }
         try:
             await self.save(row)
@@ -283,27 +476,63 @@ class HeldAsks:
         if not isinstance(row, dict) or row.get("v") != VERSION:
             return
         try:
-            waiting = {
-                str(item["key"]): HeldAsk.model_validate(
-                    {name: value for name, value in item.items() if name != "key"}
-                )
-                for item in row["waiting"]
-            }
+            waiting, elsewhere = dict(_held(row["waiting"])), _held(row["elsewhere"])
             answered = None
             if (said := row.get("answered")) is not None:
                 allowed = {
-                    str(key): Approver(kind, name)
-                    for key, (kind, name) in said["allowed"].items()
+                    _key(key): _Yes(Approver(kind, name), dict(files))
+                    for key, (kind, name, files) in said["allowed"].items()
                     if kind in APPROVER_KINDS
                 }
-                answered = _Answered(str(said["message"]), allowed, {*map(str, said["refused"])})
+                answered = _Answered(str(said["message"]), allowed, {*map(_key, said["refused"])})
         except (AttributeError, KeyError, TypeError, ValueError, ValidationError) as e:
             log.warning(
                 "what waited for the end is unreadable",
                 extra={"extra_fields": {"session_id": self._session.id, "error": str(e)}},
             )
             return
-        self._waiting, self._answered = waiting, answered
+        self._waiting, self._elsewhere, self._answered = waiting, elsewhere, answered
+
+
+def _rows(asks: Iterable[tuple[CallKey, _Held]]) -> list[dict[str, Any]]:
+    return [
+        {"key": _text(key), "ask": held.ask.model_dump(), "files": held.files, "turn": held.turn}
+        for key, held in asks
+    ]
+
+
+def _held(rows: list[dict[str, Any]]) -> list[tuple[CallKey, _Held]]:
+    return [
+        (
+            _key(row["key"]),
+            _Held(HeldAsk.model_validate(row["ask"]), dict(row["files"]), row["turn"]),
+        )
+        for row in rows
+    ]
+
+
+def _entry(asks: Sequence[HeldAsk]) -> HeldAsk:
+    """What one answer is for: a call, or the parts of a line below each other, and of what is
+    said about each the gravest. It has the name of the first: a number of parts would read as
+    so many more questions."""
+    first, *more = asks
+    if not more:
+        return first
+    parts = [str(ask.arguments["command"]) for ask in asks]
+    boxes = [ask.sandbox for ask in asks if ask.sandbox is not None]
+    return first.model_copy(
+        update={
+            "reason": "; ".join(dict.fromkeys(ask.reason for ask in asks if ask.reason)),
+            "decision_class": max(ask.decision_class for ask in asks),
+            "arguments": {**first.arguments, "command": "\n".join(parts)},
+            "parts": parts,
+            "sandbox": min(boxes, key=_how_closed, default=None),
+        }
+    )
+
+
+def _how_closed(box: ApprovalSandbox) -> tuple[bool, int]:
+    return not box.outside, ("none", "partial", "full").index(box.level)
 
 
 class Told:
@@ -356,11 +585,17 @@ class Told:
 
     def _note(self) -> str:
         parts = [ANSWER_NOTE_PREFIX]
-        if self._allowed:
+        if now := [ask for ask in self._allowed if not ask.ahead]:
             parts.append(
-                "Each of these calls may be made once now, exactly as it was made before. "
+                "Each of these calls may be made once now, exactly as it stands here. "
                 "With other arguments it asks again.\n"
-                + "\n".join(f"- {_as_called(ask)}" for ask in self._allowed)
+                + "\n".join(f"- {_as_called(ask)}" for ask in now)
+            )
+        if later := [ask for ask in self._allowed if ask.ahead]:
+            parts.append(
+                "The user allowed these ahead. Each may be made once in this turn, exactly as it "
+                "stands here, but only when what it rests on is really done, not before.\n"
+                + "\n".join(f"- {_as_called(ask)}" for ask in later)
             )
         if self.refused:
             parts.append(
@@ -392,9 +627,9 @@ def _named(asks: Sequence[HeldAsk]) -> str:
 
 
 def _as_called(ask: HeldAsk) -> str:
-    who = ""
+    who = f" (on {ask.place}, and only there)" if ask.place else ""
     if ask.worker is not None:
-        who = " (by a worker in its own copy)" if ask.worker.worktree_branch else " (by a worker)"
+        who += " (by a worker in its own copy)" if ask.worker.worktree_branch else " (by a worker)"
     said = json.dumps(ask.arguments, ensure_ascii=False)
     if len(said) > _ARGUMENT_CHARS:
         return f"{ask.tool_name}: {ask.summary} (the same arguments as in the call){who}"
@@ -406,6 +641,7 @@ async def hold_question(session: Session, tool_call_id: str, questions: Sequence
     first, more = questions[0].question, len(questions) - 1
     ask = HeldAsk(
         id=tool_call_id,
+        tool_call_id=tool_call_id,
         kind="question",
         tool_name="ask_user",
         summary=f"{first} (+{more} more)" if more else first,
@@ -419,6 +655,7 @@ async def hold_plan(session: Session, tool_call_id: str, plan: str) -> None:
     """Keep the plan of an ``exit_plan_mode`` call for the end."""
     ask = HeldAsk(
         id=tool_call_id,
+        tool_call_id=tool_call_id,
         kind="plan",
         tool_name="exit_plan_mode",
         summary="Review the plan",
@@ -456,6 +693,6 @@ async def deliver(session: Session, after: HeldAsks, told: Told, by: Approver) -
         await pin_plan(session, approved)
     if session.approval_recorder is not None:  # a yes goes in when its call runs
         for ask in told.refused:
-            said = decision_for(ask.id, ("denied", by), False, None, False, time.time())
+            said = decision_for(ask.tool_call_id, ("denied", by), False, None, False, time.time())
             session.approval_recorder(said)
     await session.asks.tell()

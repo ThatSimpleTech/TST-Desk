@@ -84,7 +84,7 @@ export const PHONE_PERMISSIONS: PhonePermissionCopy[] = [
 			"Scheduled jobs keep running after the phone is removed.",
 			'A job set to "Work freely" asks nothing, also when a phone starts it.',
 			'A phone that changes such a job\'s text or folder puts it back to asking, unless "Skip approvals" is on for phones.',
-			'A job that the agent proposed asks once a phone has saved the proposal or changed its text or folder. A phone can\'t switch that off, unless "Skip approvals" is on for phones.',
+			'A job that the agent proposed asks until you let it run without approval prompts. A phone can\'t, and one whose text or folder it changes asks again, unless "Skip approvals" is on for phones.',
 			"Phones can always pause or delete jobs without this permission.",
 		],
 		advice: "Leave off unless scheduling work remotely.",

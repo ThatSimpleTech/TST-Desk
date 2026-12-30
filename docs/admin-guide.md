@@ -52,7 +52,7 @@ release made after they are merged. On 0.5.13 a deployed `policy.yaml` is not re
   a Secret Service running (GNOME Keyring, KWallet or the desktop's equivalent). Without it the
   app still starts and runs a keyless local model; saving a key fails with "install
   libsecret-tools" ([linux.md §2](linux.md#2-keychain)).
-- **Linux: the shell sandbox** uses bubblewrap (`bwrap`), on x86_64 and aarch64 only
+- **Linux: the closed-off space for commands** uses bubblewrap (`bwrap`), on x86_64 and aarch64 only
   ([configuration.md §4.13](configuration.md#413-sandbox--run-shell-commands-under-bubblewrap-td-5138)).
   It is off by default.
 - **Linux: desktop computer use** works on an X11 session only. A Wayland session is refused
@@ -404,7 +404,7 @@ again when the daemon starts.
 ### Doctor
 
 **Run doctor** (the stethoscope button in the window, or the command palette) checks the daemon,
-keys, providers, the policy file, the audit chain, TLS, the sandbox and more. Each failed row
+keys, providers, the policy file, the audit chain, TLS, the closed-off space and more. Each failed row
 says how to fix it.
 
 ### The audit log
@@ -469,13 +469,13 @@ it.
 - [ ] **Limit folders:** `allow: workspace_roots: [...]`.
 - [ ] **Make every shell command ask:** `lock: shell.read_only.enabled: false` (by default 16
       read-only commands run without asking).
-- [ ] **Linux: sandbox shell commands by default:** `lock: sandbox.default: require`. Every
+- [ ] **Linux: commands in the closed-off space by default:** `lock: sandbox.default: require`. Every
       interactive shell command runs under bubblewrap unless the workspace says otherwise, and
-      one the sandbox only partly holds is refused. It does not bind a workspace: a workspace's
-      own `.tst/config.yaml` can still turn the sandbox off, exclude commands or turn on
+      one the closed-off space only partly holds is refused. It does not bind a workspace: a workspace's
+      own `.tst/config.yaml` can still turn the closed-off space off, exclude commands or turn on
       auto-run, once the person trusts that file (excluded commands run on the host and ask as
-      usual). Off Linux, `on` and `require` refuse every sandboxed command, so this stops
-      interactive shell commands there unless a workspace turns the sandbox off.
+      usual). Off Linux, `on` and `require` refuse every command that would run in it, so this stops
+      interactive shell commands there unless a workspace turns the closed-off space off.
 - [ ] **Decide how updates arrive:** `updates: automatic: false` if you roll out releases
       yourself, and `channel_pin: "<line>"` to stay on one release line.
 - [ ] **Stop the background price refresh** if no background calls are wanted:
@@ -491,7 +491,7 @@ it.
 - [ ] **Windows:** know that any local Administrator can read `port.json`'s token
       ([windows.md §3](windows.md#3-file-permissions)).
 
-The policy file stops changes made through TST Desk. It is not a sandbox against a person who
+The policy file stops changes made through TST Desk. It is no wall against a person who
 can run other software as themselves.
 
 ---

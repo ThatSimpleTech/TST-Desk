@@ -157,6 +157,7 @@ class Opts:
     long_flag: frozenset[str] = frozenset()
     operands: int = 0
     numeric: bool = False  # `nice -10`
+    dash: bool = False  # `env -` is `env -i`
 
 
 # Wrappers taken off before an ``auto`` rule is matched: they change how long
@@ -180,7 +181,11 @@ _ALLOW_WRAPPERS: dict[str, Opts] = {
 _DENY_WRAPPERS: dict[str, Opts] = {
     **_ALLOW_WRAPPERS,
     "time": Opts(short_value="fo", long_value=frozenset({"format", "output"})),
-    "env": Opts(short_value="uCS", long_value=frozenset({"unset", "chdir", "split-string"})),
+    "env": Opts(
+        short_value="aCPSu",
+        long_value=frozenset({"argv0", "chdir", "split-string", "unset"}),
+        dash=True,
+    ),
     "sudo": Opts(
         short_value="CDghpRrTtUu",
         long_value=frozenset(
@@ -190,7 +195,7 @@ _DENY_WRAPPERS: dict[str, Opts] = {
     ),
     "doas": Opts(short_value="Cu"),
     "xargs": Opts(
-        short_value="aEdILnPs",
+        short_value="aEdIJLnPRSs",
         long_value=frozenset(
             {"arg-file", "delimiter", "eof", "max-args", "max-chars", "max-lines"}
             | {"max-procs", "process-slot-var", "replace"}
@@ -217,14 +222,22 @@ _DENY_WRAPPERS: dict[str, Opts] = {
 _LINE_RUNNERS: dict[str, Opts] = {
     "watch": Opts(short_value="nq", long_value=frozenset({"interval", "equexit"})),
     "parallel": Opts(
-        short_value="aCdEIjLnNPsS",
+        short_value="aCdEIjJLnNPsS",
         long_value=frozenset(
             {"arg-file", "arg-sep", "colsep", "delay", "delimiter", "joblog", "jobs", "load"}
             | {"max-args", "max-procs", "memfree", "replace", "results", "retries", "sshlogin"}
             | {"tagstring", "timeout", "tmpdir", "wd", "workdir"}
+            | {"basefile", "bf", "block", "env", "halt", "header", "limit", "memsuspend", "nice"}
+            | {"profile", "recend", "recstart", "return", "rpl", "slf", "sshloginfile", "termseq"}
+            | {"trc"}
         ),
     ),
 }
+#: What stands for the names that ``xargs`` and ``parallel`` put behind a command.
+_NAMES = "{}"
+#: With these the names stand where the command itself says.
+_XARGS_PLACED = re.compile(r"-(?:[A-Za-z0-9]*[IJi]|-replace)")
+_MAX_LINES = 64
 #: ``$(which git) push`` runs git.
 _LOOKED_UP = re.compile(
     r"(?:\$\(|`)\s*(?:which|command\s+-v|type\s+-p)\s+([\w./+-]+)(?:\s+2>\s*/dev/null)?\s*[)`]"
@@ -237,7 +250,7 @@ def _skip_options(words: list[str], k: int, opts: Opts, *, strict: bool) -> int 
     Strict: None on any option it does not know, or when no command follows.
     """
     j = k + 1
-    while j < len(words) and words[j].startswith("-") and words[j] != "-":
+    while j < len(words) and words[j].startswith("-") and (words[j] != "-" or opts.dash):
         word = words[j]
         if word == "--":
             j += 1
@@ -340,8 +353,9 @@ def given_commands(words: list[str], *, found: Sequence[str] = ()) -> list[str]:
     if name in _LINE_RUNNERS:
         at = _skip_options(words, k, _LINE_RUNNERS[name], strict=False) or len(words)
         given = list(itertools.takewhile(lambda word: not word.startswith(":::"), words[at:]))
-        # `parallel ::: 'git push' 'ls'` runs each of them.
-        return [" ".join(given)] if given else [w for w in words[at:] if w[:3] != ":::"]
+        if name == "parallel":
+            return _in_parallel(" ".join(given), words[at + len(given) :])
+        return [" ".join(given)] if given else []
     if name == "find":
         return [line for command in _executed(rest) for line in _for_each(command, found)]
     if name == "git" and past_git_options(rest)[:1] == ["submodule"]:
@@ -349,6 +363,25 @@ def given_commands(words: list[str], *, found: Sequence[str] = ()) -> list[str]:
         given = past_git_options(each[1:]) if each[:1] == ["foreach"] else []
         return [given[0] if len(given) == 1 else shlex.join(given)] if given else []
     return []
+
+
+def _in_parallel(line: str, behind: list[str]) -> list[str]:
+    """What ``parallel LINE ::: a b`` runs: the line with each name in its place, or at its
+    end. Names that come by a pipe or from a file are not known: ``{}`` stands for them."""
+    groups: list[list[str]] = []
+    for word in behind:
+        if word.startswith(":::"):
+            groups.append([])
+        elif groups:
+            groups[-1].append(word)
+    known = groups if all(groups) and not any(w.startswith("::::") for w in behind) else []
+    if not line:  # `parallel ::: 'git push' 'ls'` runs each of them
+        return [word for group in groups for word in group]
+    lines = [line, line if _NAMES in line else f"{line} {_NAMES}"]
+    for names in itertools.islice(itertools.product(*known), _MAX_LINES) if known else ():
+        given = shlex.join(names)
+        lines.append(line.replace(_NAMES, given) if _NAMES in line else f"{line} {given}")
+    return lines
 
 
 def _executed(args: list[str]) -> Iterator[list[str]]:
@@ -400,23 +433,31 @@ def deny_readings(words: list[str], *, braces: bool = True) -> list[str]:
     its program named without its folder (``/usr/bin/curl`` → ``curl``),
     a git command also without git's own options (``git -C . push`` →
     ``git push``), and all of it again after bash's brace expansion
-    (``{curl,x}``)."""
+    (``{curl,x}``). What ``xargs`` runs is read with names behind it, too
+    (``xargs rm`` → ``rm {}``)."""
     starts = [0]
+    named_from = len(words)
     while starts[-1] < len(words):
-        nxt = _peel_once(words, starts[-1])
+        k = starts[-1]
+        nxt = _peel_once(words, k)
         if nxt is None:
             break
+        if basename(words[k]) == "xargs" and not any(map(_XARGS_PLACED.match, words[k + 1 : nxt])):
+            named_from = min(named_from, nxt)
         starts.append(nxt)
     # A long run of assignments would cost a join per word; the first few
     # readings and the fully peeled one are what rules can name.
     starts = starts[:_MAX_PEELS] + starts[-1:]
     readings: list[str] = []
     for k in starts:
-        readings.append(" ".join(words[k:]))
+        own = [" ".join(words[k:])]
         if k < len(words) and (name := program_name(words[k])) != words[k]:
-            readings.append(" ".join([name, *words[k + 1 :]]))
+            own.append(" ".join([name, *words[k + 1 :]]))
         if k < len(words) and name == "git" and (rest := past_git_options(words[k + 1 :])):
-            readings.append(" ".join([name, *rest]))
+            own.append(" ".join([name, *rest]))
+        readings += own
+        if named_from <= k < len(words):
+            readings += [f"{text} {_NAMES}" for text in own]
     if braces:
         expanded = [x for w in words for x in (brace_words(w) or [w])]
         if expanded != words:

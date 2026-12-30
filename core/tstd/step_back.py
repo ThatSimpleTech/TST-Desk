@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, NamedTuple
 from .file_rewind_log import RewindError
 from .logging import get_logger
 from .undo_plan import UndoFile, UndoPlan, plan_undo, put_back
+from .undo_steps import OWN
 from .undo_store import PutBack
-from .undo_words import OWN
 
 if TYPE_CHECKING:
     from .session import Session
@@ -44,7 +44,7 @@ async def step_back(session: Session, calls: Collection[str]) -> SteppedBack:
     try:
         plan = await plan_undo(anchor, session.id, undo.seq)
         mine = [f for f in plan.files if f.lost is None and not f.asks and not _still_runs(f)]
-        back = await put_back(anchor, session.id, undo.seq, mine) if mine else None
+        back = await put_back(anchor, session.id, undo.seq, plan, mine) if mine else None
     except RewindError as e:
         extra = {"extra_fields": {"session_id": session.id, "error": e.message}}
         log.warning("goal step undo failed", extra=extra)

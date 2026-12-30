@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from tests.spaces import spaces_end as spaces_end
 from tests.test_shell_sandbox import needs_bwrap
 from tstd import shell_sandbox
 from tstd.boundary_config import BoundaryConfig, BoundarySection
@@ -107,7 +108,7 @@ class TestThroughTheSandbox:
             session, _fetch(f"http://allowed.test:{upstream.port}/x"), tool_call_id="call-7"
         )
         assert "BODY from-outside" in out, out
-        assert "network only to the hosts on boundary.network" in out
+        assert "network only to the listed websites" in out
         [d] = upstream.decisions
         assert (d.verdict, d.host, d.tool_call_id, d.session_id) == (
             "allow",
@@ -121,7 +122,8 @@ class TestThroughTheSandbox:
     ) -> None:
         session = _session(tmp_path, [f"allowed.test:{upstream.port}"])
         out = await run_shell(session, _fetch("http://elsewhere.test/"), tool_call_id="call-8")
-        assert "STATUS 403" in out and "boundary.network" in out, out
+        assert "STATUS 403" in out, out
+        assert "did not let it reach elsewhere.test: not on the list of websites" in out, out
         assert [d.verdict for d in upstream.decisions] == ["deny"]
 
     async def test_without_the_proxy_variables_there_is_no_route_out(
@@ -146,11 +148,11 @@ class TestThroughTheSandbox:
         assert out.count("NO ROUTE") == 3, out
         assert upstream.decisions == []
 
-    async def test_the_grant_ends_with_the_command(
-        self, tmp_path: Path, upstream: Upstream
-    ) -> None:
+    async def test_the_grant_ends_with_the_space(self, tmp_path: Path, upstream: Upstream) -> None:
         session = _session(tmp_path, [f"allowed.test:{upstream.port}"])
         await run_shell(session, "true")
+        assert upstream.proxy.live_grants() == 1
+        await session.close_space()
         for _ in range(50):
             if upstream.proxy.live_grants() == 0:
                 break
@@ -164,7 +166,7 @@ class TestThroughTheSandbox:
         out = await run_shell(session, "env | grep -c 127.0.0.1:3128 || true")
         assert "── stdout ──\n0\n" in out, out
         assert upstream.proxy.live_grants() == 0
-        assert "no network or host sockets" in out
+        assert "settings and hooks; no network" in out
 
     async def test_no_hosts_listed_means_no_network(
         self, tmp_path: Path, upstream: Upstream

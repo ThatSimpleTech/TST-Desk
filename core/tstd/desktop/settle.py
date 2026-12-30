@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any, Protocol
 
@@ -89,6 +90,15 @@ def window_identity(window: Mapping[str, Any]) -> dict[str, str]:
         app = process if isinstance(process, str) else ""
     title = window.get("title")
     return {"app": app, "title": title if isinstance(title, str) else ""}
+
+
+def window_name(window: Mapping[str, Any]) -> str:
+    """The window as a person would name it, and the same one while its counter or the mark
+    of an unsaved file changes: "(3) Inbox" is "Inbox (mail)"."""
+    seen = window_identity(window)
+    title = re.sub(r"^[\W\d_]+", "", seen["title"]).strip()
+    app = f"({seen['app']})" if seen["app"] else ""
+    return " ".join(part for part in (title, app) if part)
 
 
 def _as_object(raw: str) -> dict[str, Any]:

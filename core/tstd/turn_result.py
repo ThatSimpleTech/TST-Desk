@@ -54,8 +54,8 @@ from .restore_diff import DiffText, diff_of, is_name_only
 from .result_files import by_person, place_in, result_files, said_in
 from .sent_files import SendError, SentFiles, safe_file_name
 from .turn_card import file_name
+from .undo_steps import OWN
 from .undo_store import Change, PointGone, UndoStore
-from .undo_words import OWN
 from .work_checks import changed_files, took_effect
 from .work_points import WorkPoints, ignored_by_git
 

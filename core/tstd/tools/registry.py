@@ -740,6 +740,15 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                         "enum": ["kill", "background"],
                         "description": "kill: end it then instead",
                     },
+                    "outside": {
+                        "type": "boolean",
+                        "description": "Run it on the computer, not in the closed-off space",
+                    },
+                    "ask_ahead": {
+                        "type": "boolean",
+                        "description": "Doesn't run it: asks the user now for the yes that a later "
+                        "step will need. Only where calls wait for the end of the turn",
+                    },
                 },
                 "required": ["command"],
             },

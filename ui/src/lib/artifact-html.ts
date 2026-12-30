@@ -11,7 +11,7 @@
 import { htmlPreviewSrcdoc } from "./artifacts";
 
 /** Shown above an HTML preview. */
-export const STATIC_PREVIEW_NOTE = "Sandboxed interactive preview. Network access is disabled.";
+export const STATIC_PREVIEW_NOTE = "Closed-off interactive preview. Network access is disabled.";
 
 const META_REFRESH_RE = /<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi;
 const BASE_TAG_RE = /<base\b[^>]*>/gi;

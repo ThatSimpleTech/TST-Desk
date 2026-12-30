@@ -178,6 +178,7 @@ async def test_a_quit_waits_for_the_disk_as_little_with_many_chats(
 
         def counted(rows: list[dict[str, object]]) -> None:
             writes.append(len(rows))
+            time.sleep(0.2)  # a busy disk: what comes meanwhile shares the next write
             write(rows)
 
         monkeypatch.setattr(daemon._session_store, "_persist_sync", counted)

@@ -169,7 +169,7 @@ class TurnRules:
         # one loop.review_rounds allows, ends it, once the reply says how
         # the work compares with the goal.
         if self.steps.gave_up_on_goal:
-            return "end"
+            return await self.todo.at_held_end(messages, response_id)
         return await self.todo.at_turn_end(messages, response_id)
 
     def ending(self) -> TurnEnding | None:

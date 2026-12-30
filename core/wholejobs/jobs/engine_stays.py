@@ -47,7 +47,7 @@ def _step(number: int, *, cut: bool = False) -> tuple[Answer, ...]:
         call("fs_write", path=name, content=f"{number}\n"),
         call("shell", command=check),
         *([again] if cut else []),
-        *ending(step, check, f"Step {number} is done."),
+        *ending(step, check, f"Wrote {name}."),
     )
 
 
@@ -103,7 +103,7 @@ async def work_outlives_the_app(j: Job) -> None:
     await j.start()
     await window.come_back()
     equal((await window.end())["failed"], False, "how the turn ended, with nobody there")
-    holds(window.answer(), "Step 1 is done.", "the answer")
+    holds(window.answer(), "Wrote 1.txt.", "the answer")
     equal(window.all("turn_resumed"), [], "the restarts in the middle of it")
     equal(_ran(j), ["1"], "how often the command ran")
 
@@ -216,7 +216,7 @@ async def _update(j: Job, window: Window, number: int, moment: str | float) -> N
     await window.come_back()
     if moment == "step":
         await window.approve()
-    await window.sees(f"Step {number} is done.")
+    await window.sees(f"Wrote {number}.txt.")
     if asked:
         await window.write(f"More {number}?")
     await window.sees(f"And {number}.")

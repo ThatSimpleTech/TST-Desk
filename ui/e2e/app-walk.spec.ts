@@ -397,7 +397,7 @@ test("plans read-only and reviews the plan on a phone's width", async () => {
 
 	// `/plan <task>` plans that task; Reject keeps plan mode on.
 	await composer.fill("/plan Add a farewell");
-	await send.click();
+	await sendAfterTurn(send);
 	await expect(card).toBeVisible();
 	await expect(chip).toHaveAttribute("aria-pressed", "true");
 	await card.getByRole("textbox", { name: "Note for the agent" }).fill("Not yet");
@@ -405,7 +405,7 @@ test("plans read-only and reviews the plan on a phone's width", async () => {
 	await expect(card).toHaveCount(0);
 	await expect(chip).toHaveAttribute("aria-pressed", "true");
 	await composer.fill("/plan off");
-	await send.click();
+	await sendAfterTurn(send);
 	await expect(chip).toHaveAttribute("aria-pressed", "false");
 
 	await page.setViewportSize({ width: 1280, height: 800 });
@@ -713,6 +713,14 @@ async function saveWalkSecret(dialog: Locator): Promise<void> {
 	await dialog.getByRole("button", { name: "Remove WALK_TOKEN from walk", exact: true }).click();
 	await confirmRow(dialog, "Remove WALK_TOKEN from walk?");
 	await expect(dialog.getByText("env WALK_TOKEN")).toHaveCount(0);
+}
+
+/** Send stands where Stop stood while the turn ran: a press for Stop on its way
+ *  there sends nothing for the time of a double press (TD-5611). */
+async function sendAfterTurn(send: Locator): Promise<void> {
+	await expect(send).toBeVisible();
+	await page.waitForTimeout(550);
+	await send.click();
 }
 
 /** A destructive row action asks first and arms after 400 ms (INTERACT-12). */

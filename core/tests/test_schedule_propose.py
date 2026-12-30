@@ -336,7 +336,7 @@ async def test_only_the_persons_save_creates_the_job_and_the_daemon_marks_it(
         [job] = list_jobs(daemon.data_dir)
         assert (job.origin, job.origin_session_id) == ("agent", sess.id)
         assert Path(job.workspace) == Path(sess.project_path)
-        assert job.allow_skip_all is True
+        assert job.allow_skip_all is False, "nobody ticked that it follows the switch"
         assert sess.schedule_proposals == {}
         decisions = [
             e for e in sess.event_log.all_events if isinstance(e, ScheduleProposalDecision)
@@ -348,15 +348,32 @@ async def test_only_the_persons_save_creates_the_job_and_the_daemon_marks_it(
         assert len(list_jobs(daemon.data_dir)) == 1
         # The window learns who wrote it, and a pause does not launder the origin.
         [entry] = listed["jobs"]
-        assert (entry["origin"], entry["allow_skip_all"]) == ("agent", True)
+        assert (entry["origin"], entry["allow_skip_all"]) == ("agent", False)
         await _ask(ws, {"type": "save_job", "id": job.id, "paused": True}, "job_list")
         [paused] = list_jobs(daemon.data_dir)
         assert paused.paused and (paused.origin, paused.origin_session_id) == ("agent", sess.id)
-        # The person can still opt out of skip-all for a specific job.
-        unticked = {"type": "save_job", "id": job.id, "allow_skip_all": False}
-        await _ask(ws, unticked, "job_list")
-        [restricted] = list_jobs(daemon.data_dir)
-        assert not restricted.allow_skip_all and restricted.origin == "agent"
+        # The person can let the job follow the switch, and take that back.
+        for ticked in (True, False):
+            tick = {"type": "save_job", "id": job.id, "allow_skip_all": ticked}
+            await _ask(ws, tick, "job_list")
+            [now] = list_jobs(daemon.data_dir)
+            assert (now.allow_skip_all, now.origin) == (ticked, "agent")
+    finally:
+        await _stop(task, ws)
+
+
+@pytest.mark.parametrize("ticked", [True, False])
+async def test_the_persons_tick_on_the_card_is_saved_with_the_job(
+    tmp_path: Path, ticked: bool
+) -> None:
+    """The card has it, empty, while the switch for all chats is on."""
+    from tests.test_add_model import _ask, _stop
+
+    daemon, task, ws, sess, proposal_id = await _proposing_daemon(tmp_path)
+    try:
+        await _ask(ws, _save(sess, proposal_id, allow_skip_all=ticked), "job_list")
+        [job] = list_jobs(daemon.data_dir)
+        assert (job.origin, job.allow_skip_all) == ("agent", ticked)
     finally:
         await _stop(task, ws)
 
@@ -364,8 +381,8 @@ async def test_only_the_persons_save_creates_the_job_and_the_daemon_marks_it(
 async def test_a_proposal_saved_on_a_phone_gets_no_tick_that_the_phone_may_not_give(
     tmp_path: Path,
 ) -> None:
-    """A new job of the agent's follows the switch for all chats. That is the person's tick
-    (TD-5586), and saving the proposal gives it without a word."""
+    """That a job of the agent's follows the switch for all chats is the person's tick
+    (TD-5586)."""
     from tests.test_add_model import _ask, _stop
     from tests.test_mcp_peer import _pair
 
@@ -386,7 +403,7 @@ async def test_a_proposal_saved_on_a_phone_gets_no_tick_that_the_phone_may_not_g
         again = await sess_dispatcher_call(daemon, sess)("schedule_propose", ASK)
         assert again.status == "success", again.output
         [second] = list(sess.schedule_proposals)
-        await _ask(phone, _save(sess, second), "job_list")
+        await _ask(phone, _save(sess, second, allow_skip_all=True), "job_list")
         [made] = [j for j in list_jobs(daemon.data_dir) if j.id != job.id]
         assert (made.origin, made.allow_skip_all) == ("agent", True)
         # A job of the phone's own is the person's: it has no tick, and follows the switch

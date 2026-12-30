@@ -83,6 +83,7 @@ _OTHER_QUESTIONS = {
     "loop._watches_repeats": "whether the progress guard watches and warns on repeated calls",
     "scheduler.proposals._refuse_unattended": "whether somebody is there to answer a proposal",
     "session.__init__": "sets both",
+    "todo_loop._waiting_for_person": "whether a person is asked at the end of this turn",
     "tools.ask_user.ask_user": "whether somebody is there to answer",
     "tools.delegate._child_loop": "sets both",
     "tools.exit_plan.exit_plan_mode": "whether somebody is there to read a plan",

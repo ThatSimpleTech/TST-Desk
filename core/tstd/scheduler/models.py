@@ -303,8 +303,8 @@ class Job(BaseModel):
     running: CutRun | None = None
     # TD-5263: who wrote the job. ``agent`` is one the person saved from the
     # agent's proposal card; the daemon sets it, never a client. Such a job
-    # does not run under skip-all unless ``allow_skip_all`` is set: its
-    # asks park for the person instead. Old rows are the person's own.
+    # does not run under skip-all unless the person set ``allow_skip_all``: its
+    # asks park for them instead. Old rows are the person's own, and those run under it.
     origin: Literal["user", "agent"] = "user"
     origin_session_id: str | None = None
     allow_skip_all: bool = True

@@ -97,6 +97,19 @@ class AlertCardTest {
     }
 
     @Test
+    fun aCallWithItsArgumentsHasApproveAndDoesNotPopUp() {
+        assertEquals("one line as before", 1.5, rowsOf(listOf(309f), smallerSide = 412), 0.0)
+        val rows = rowsOf(listOf(206f, 20f, 250f), smallerSide = 412)
+        assertEquals("each line begins a row", 4.0, rows, 0.0)
+        val text = "Use send message of Slack\nchannel: general\ntext: Hello"
+        val card = alertCard(question().copy(text = text), null, rows, sdk = 35)
+        assertTrue(card.has(AlertButton.APPROVE))
+        assertEquals(text, card.whole)
+        // A pop-up would show the first line alone above the buttons.
+        assertEquals(NoticeKind.NEEDS_YOU_LONG, card.kind)
+    }
+
+    @Test
     fun noTwoButtonsShareAnAddress() {
         val alerts = listOf(
             question("a1"),

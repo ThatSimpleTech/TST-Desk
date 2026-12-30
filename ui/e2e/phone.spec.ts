@@ -36,14 +36,19 @@ async function tappable(target: Locator): Promise<boolean> {
 const back = (page: Page): Promise<boolean> =>
 	page.evaluate(() => (window as unknown as { __tstDeskOnBack: () => boolean }).__tstDeskOnBack());
 
-/** Every test shares one engine, and the walk through Settings leaves its approvals off. */
+/**
+ * Every test shares one engine, and the walk through Settings leaves its approvals off and,
+ * where it can work, the closed-off space on (TD-5592). In there a command doesn't ask.
+ */
 async function askAgain(page: Page): Promise<void> {
 	await page.keyboard.press("ControlOrMeta+,");
 	const settings = page.getByRole("dialog", { name: "Settings" });
 	await settings.getByRole("combobox", { name: "Settings page" }).selectOption({ label: "Policy" });
-	const skip = settings.getByRole("switch", { name: "Dangerously skip permissions" });
-	if ((await skip.getAttribute("aria-checked")) === "true") await skip.click();
-	await expect(skip).toHaveAttribute("aria-checked", "false");
+	for (const name of ["Dangerously skip permissions", "Run commands in a closed-off space"]) {
+		const unasked = settings.getByRole("switch", { name });
+		if ((await unasked.getAttribute("aria-checked")) === "true") await unasked.click();
+		await expect(unasked).toHaveAttribute("aria-checked", "false");
+	}
 	await page.keyboard.press("Escape");
 	await expect(settings).toHaveCount(0);
 }

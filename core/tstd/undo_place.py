@@ -106,6 +106,10 @@ class Place:
         """Give *by* the name *name*, over what may lie there."""
         os.replace(self.at(by), self.at(name), src_dir_fd=self.fd, dst_dir_fd=self.fd)
 
+    def move(self, name: bytes, into: Place, to: bytes) -> None:
+        """Give *name* the name *to* in another folder, over what may lie there."""
+        os.replace(self.at(name), into.at(to), src_dir_fd=self.fd, dst_dir_fd=into.fd)
+
     def set_mode(self, name: bytes, mode: int) -> None:
         """The rights of a file or folder, never of what a link leads to."""
         if self.fd is not None and _NAMES_BY_FD:

@@ -603,16 +603,16 @@ def test_restore_refuses_names_windows_would_reparse(
     rel: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(git_restore, "_NT", True)
-    with pytest.raises(GitRawError):
-        git_restore._parent(tmp_path, rel)
+    with pytest.raises(GitRawError), git_restore._place(tmp_path, rel):
+        pass
 
 
 @pytest.mark.parametrize(
     "rel", ["../evil.txt", "a/../../evil.txt", ".git/config", "sub/.GIT/hooks/x"]
 )
 def test_restore_refuses_names_that_leave_the_tree(rel: str, tmp_path: Path) -> None:
-    with pytest.raises(GitRawError):
-        git_restore._parent(tmp_path, rel)
+    with pytest.raises(GitRawError), git_restore._place(tmp_path, rel):
+        pass
 
 
 async def test_validator_keeps_its_watermark_when_drivers_cannot_be_switched_off(

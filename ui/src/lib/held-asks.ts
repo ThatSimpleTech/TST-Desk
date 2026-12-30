@@ -32,7 +32,18 @@ export function newChoice(ask: HeldAsk, later = false): Choice {
 
 /** What of it the card shows: another call under the same id has no answer yet. */
 export function shownOf(ask: HeldAsk): unknown {
-	return [ask.kind, ask.tool_name, ask.summary, ask.arguments, ask.diff ?? null, ask.questions, ask.plan, ask.worker?.id ?? null];
+	return [
+		ask.kind,
+		ask.tool_name,
+		ask.summary,
+		ask.arguments,
+		ask.diff ?? null,
+		ask.questions,
+		ask.plan,
+		ask.worker?.id ?? null,
+		ask.ahead ?? false,
+		ask.parts ?? [],
+	];
 }
 
 export function isQuestion(ask: HeldAsk): boolean {
@@ -57,6 +68,12 @@ export function isOpen(choice: Choice): boolean {
 /** The person has done something with it. */
 export function isTouched(choice: Choice): boolean {
 	return choice.said || choice.drafts.some(isAnswered);
+}
+
+/** What the row's answer is for. An alert names the first command of several, but here a yes
+ *  is given, for all that stand below it. */
+export function rowName(ask: HeldAsk): string {
+	return ask.parts?.length ? "Run these commands" : ask.summary;
 }
 
 /** The two answers to something that is no question. */

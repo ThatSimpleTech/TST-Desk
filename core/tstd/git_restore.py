@@ -19,7 +19,8 @@ Paths the commit does not have are removed first, so a file and a folder
 can swap places either way. Unlike ``checkout-index -f``, nothing that
 is not the caller's to remove goes: a folder in the way is removed only
 once it is empty, and a file where a folder must go is an error. Both
-are content no checkpoint holds.
+are content no checkpoint holds. So is a file somebody saved since the
+caller looked at it: with *seen*, it stays and is named (TD-5585).
 """
 
 from __future__ import annotations
@@ -31,12 +32,15 @@ import os
 import re
 import secrets
 import stat
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .git_eol import checkout_eol, eol_config, path_attributes
 from .git_raw import GitRawError, checked_git, read_blobs, repo_top, temp_index
+from .undo_back import Changed, check_still, put_in, take_out
+from .undo_place import Place, reach
+from .undo_scan import stamp_of
 
 _CHUNK = 256
 _LITERAL = "--literal-pathspecs"
@@ -51,6 +55,20 @@ class RestoreResult:
     restored: tuple[str, ...]
     pointers: tuple[str, ...]
     removed: tuple[str, ...] = ()
+    #: Left as they are: somebody changed them since the caller looked.
+    changed: tuple[str, ...] = ()
+
+
+#: A file as :func:`stamp_at` saw it: None when there was none, "" when nobody looked.
+_Seen = str | None
+
+
+def stamp_at(top: Path, rel: str) -> _Seen:
+    """What tells whether the file at *rel* was saved since."""
+    try:
+        return stamp_of(os.lstat(top / rel))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
 
 
 def lfs_pointer(data: bytes) -> tuple[str, int] | None:
@@ -109,75 +127,106 @@ def _checked_parts(rel: str) -> tuple[str, ...]:
     return parts
 
 
-def _remove(top: Path, rel: str) -> bool:
+def _remove(top: Path, rel: str, seen: _Seen = "") -> bool:
     """Remove the file or link at *rel*, then the folders that left empty.
 
     Only real folders are walked, so a link in the way never leads out
     of the tree; a folder at *rel* itself is left (a submodule, say).
     """
     parts = _checked_parts(rel)
-    folders = [top]
-    for part in parts[:-1]:
-        folder = folders[-1] / part
-        try:
-            st = os.lstat(folder)
-        except FileNotFoundError:
-            return False
-        if not stat.S_ISDIR(st.st_mode):
-            return False
-        folders.append(folder)
-    target = folders[-1] / parts[-1]
     try:
-        st = os.lstat(target)
-    except FileNotFoundError:
+        with _folder(top, parts[:-1]) as place:
+            name = os.fsencode(parts[-1])
+            st = place.lstat(name)
+            if st is None or stat.S_ISDIR(st.st_mode):
+                return False
+            check_still(place, name, seen)
+            aside = take_out(place, name, seen, place)
+            if aside is not None:
+                place.unlink(aside)
+    except (FileNotFoundError, NotADirectoryError):
         return False
-    if stat.S_ISDIR(st.st_mode):
-        return False
-    os.unlink(target)
-    for folder in reversed(folders[1:]):
+    for n in range(len(parts) - 1, 0, -1):
         try:
-            os.rmdir(folder)
+            with _folder(top, parts[: n - 1]) as place:
+                place.rmdir(os.fsencode(parts[n - 1]))
         except OSError:
             break  # not empty: it holds something else
     return True
 
 
-def _parent(top: Path, rel: str) -> Path:
-    """The folder *rel* goes in, made as needed; never through a symlink."""
+@contextlib.contextmanager
+def _folder(top: Path, parts: Sequence[str], *, make: bool = False) -> Iterator[Place]:
+    """The folder *parts* of *top*, held open; never through a link."""
+    here = reach(os.fsencode(top.resolve()))
+    at = top
+    try:
+        for part in parts:
+            at = at / part
+            raw = os.fsencode(part)
+            if make and here.lstat(raw) is None:
+                with contextlib.suppress(FileExistsError):
+                    here.mkdir(raw)
+            try:
+                deeper = here.folder(raw)
+            except NotADirectoryError as e:
+                raise NotADirectoryError(e.errno, e.strerror, str(at)) from None
+            here.close()
+            here = deeper
+        yield here
+    finally:
+        here.close()
+
+
+@contextlib.contextmanager
+def _place(top: Path, rel: str) -> Iterator[tuple[Place, str]]:
+    """Where to write *rel*: its folder is made as needed, and never reached through a link."""
     parts = _checked_parts(rel)
-    folder = top
-    for part in parts[:-1]:
-        folder = folder / part
+    with contextlib.ExitStack() as stack:
         try:
-            st = os.lstat(folder)
-        except FileNotFoundError:
-            os.mkdir(folder)
-            continue
-        if not stat.S_ISDIR(st.st_mode):
-            raise GitRawError(f"cannot restore '{rel}': '{folder}' is not a folder")
-    return folder
-
-
-def _replace(target: Path, fill: Callable[[Path], None]) -> None:
-    """Fill a fresh sibling, then rename it over *target* (a link is replaced, not followed)."""
-    if target.is_dir() and not target.is_symlink():
+            folder = stack.enter_context(_folder(top, parts[:-1], make=True))
+        except NotADirectoryError as e:
+            raise GitRawError(f"cannot restore '{rel}': '{e.filename}' is not a folder") from None
         try:
-            os.rmdir(target)  # an empty folder holds nothing to lose
-        except OSError:
+            yield folder, parts[-1]
+        except _InTheWay:
             raise GitRawError(
-                f"cannot restore '{target}': a folder that is not empty is in the way"
+                f"cannot restore '{top / rel}': a folder that is not empty is in the way"
             ) from None
-    tmp = target.with_name(f".{target.name}.tstd-{secrets.token_hex(4)}")
+
+
+class _InTheWay(Exception):
+    """A folder that is not empty lies where a file must go."""
+
+
+def _replace(place: Place, name: str, fill: Callable[[Path], None], seen: _Seen) -> None:
+    """Fill a fresh sibling, then rename it over *name* (a link is replaced, not followed)."""
+    raw = os.fsencode(name)
+    st = place.lstat(raw)
+    if st is not None and stat.S_ISDIR(st.st_mode):
+        try:
+            place.rmdir(raw)  # an empty folder holds nothing to lose
+            seen = None
+        except OSError:
+            raise _InTheWay from None
+    tmp_name = os.fsencode(f".{name}.tstd-{secrets.token_hex(4)}")
+    tmp = Path(os.fsdecode(place.path(tmp_name)))
     try:
         fill(tmp)
-        os.replace(tmp, target)
+        if seen == "":
+            place.replace(raw, tmp_name)
+            return
+        check_still(place, raw, seen)
+        put_in(place, raw, tmp_name, seen)
+        with contextlib.suppress(FileNotFoundError):  # what lay there, exchanged for it
+            place.unlink(tmp_name)
     except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(tmp)
+            place.unlink(tmp_name)
         raise
 
 
-def _write_bytes(target: Path, data: bytes, executable: bool) -> None:
+def _write_bytes(place: Place, name: str, data: bytes, executable: bool, seen: _Seen) -> None:
     def fill(tmp: Path) -> None:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
@@ -185,10 +234,12 @@ def _write_bytes(target: Path, data: bytes, executable: bool) -> None:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
 
-    _replace(target, fill)
+    _replace(place, name, fill, seen)
 
 
-def _copy_verified(target: Path, source: Path, oid: str, size: int, executable: bool) -> bool:
+def _copy_verified(
+    place: Place, name: str, source: Path, oid: str, size: int, executable: bool, seen: _Seen
+) -> bool:
     """Copy an LFS object if it is a plain file whose size and SHA-256 match the pointer."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
@@ -215,7 +266,7 @@ def _copy_verified(target: Path, source: Path, oid: str, size: int, executable: 
                 raise _Mismatch
 
         try:
-            _replace(target, fill)
+            _replace(place, name, fill, seen)
         except _Mismatch:
             return False
     return True
@@ -225,11 +276,11 @@ class _Mismatch(Exception):
     """The local LFS object is not the one the pointer names."""
 
 
-def _write_link(target: Path, text: bytes, symlinks: bool) -> None:
+def _write_link(place: Place, name: str, text: bytes, symlinks: bool, seen: _Seen) -> None:
     if not symlinks:
-        _write_bytes(target, text, executable=False)  # as git does with core.symlinks=false
+        _write_bytes(place, name, text, False, seen)  # as git does with core.symlinks=false
         return
-    _replace(target, lambda tmp: os.symlink(os.fsdecode(text), tmp))
+    _replace(place, name, lambda tmp: os.symlink(os.fsdecode(text), tmp), seen)
 
 
 async def restore_blobs(
@@ -239,12 +290,15 @@ async def restore_blobs(
     *,
     remove: Sequence[str] = (),
     env: Mapping[str, str],
+    seen: Mapping[str, str | None] | None = None,
 ) -> RestoreResult:
     """Write each of *paths* (repository-relative) as *treeish* has it.
 
     Each of *remove* (paths *treeish* does not have) is removed first, as
     :func:`_remove` does. A path in *paths* that *treeish* does not have
-    is an error, raised before anything on disk changes.
+    is an error, raised before anything on disk changes. *seen* has the
+    :func:`stamp_at` of each path when the caller decided: what was saved
+    since stays.
     """
     if not paths and not remove:
         return RestoreResult((), ())
@@ -271,30 +325,48 @@ async def restore_blobs(
     lfs = any(a.get("filter") == "lfs" for a in attrs.values())
     store = await _lfs_store(top, env) if lfs else None
 
+    def write_one(rel: str, mode: str, data: bytes, place: Place, name: str, stamp: _Seen) -> bool:
+        """Whether only the pointer to an object of git-lfs could be written."""
+        if mode == "120000":
+            _write_link(place, name, data, symlinks, stamp)
+            return False
+        executable = mode == "100755"
+        attr = attrs.get(rel, {})
+        pointer = lfs_pointer(data) if attr.get("filter") == "lfs" else None
+        if pointer is not None and store is not None:
+            lfs_oid, size = pointer
+            source = store / lfs_oid[:2] / lfs_oid[2:4] / lfs_oid
+            if _copy_verified(place, name, source, lfs_oid, size, executable, stamp):
+                return False
+            _write_bytes(place, name, data, executable, stamp)
+            return True
+        _write_bytes(place, name, checkout_eol(data, attr, cfg), executable, stamp)
+        return False
+
     def write_all() -> RestoreResult:
         restored: list[str] = []
         pointers: list[str] = []
-        removed = [rel for rel in gone if _remove(top, rel)]
+        removed: list[str] = []
+        changed: list[str] = []
+        known = seen or {}
+        for rel in gone:
+            try:
+                if _remove(top, rel, known.get(rel, "")):
+                    removed.append(rel)
+            except Changed:
+                changed.append(rel)
         for rel, (mode, oid) in entries.items():
             if mode == "160000":
                 continue  # a submodule commit; checkout-index skips it too
-            target = _parent(top, rel) / PurePosixPath(rel).name
-            data = blobs[oid]
-            if mode == "120000":
-                _write_link(target, data, symlinks)
-                restored.append(rel)
+            stamp = known.get(rel, "")
+            try:
+                with _place(top, rel) as (place, name):
+                    if write_one(rel, mode, blobs[oid], place, name, stamp):
+                        pointers.append(rel)
+            except Changed:
+                changed.append(rel)
                 continue
-            executable = mode == "100755"
-            pointer = lfs_pointer(data) if attrs.get(rel, {}).get("filter") == "lfs" else None
-            if pointer is not None and store is not None:
-                lfs_oid, size = pointer
-                source = store / lfs_oid[:2] / lfs_oid[2:4] / lfs_oid
-                if not _copy_verified(target, source, lfs_oid, size, executable):
-                    _write_bytes(target, data, executable)
-                    pointers.append(rel)
-            else:
-                _write_bytes(target, checkout_eol(data, attrs.get(rel, {}), cfg), executable)
             restored.append(rel)
-        return RestoreResult(tuple(restored), tuple(pointers), tuple(removed))
+        return RestoreResult(tuple(restored), tuple(pointers), tuple(removed), tuple(changed))
 
     return await asyncio.to_thread(write_all)

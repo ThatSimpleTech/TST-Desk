@@ -47,6 +47,7 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "attachment_extracted",
   "conversation_history",
   "folder_trust_local",
+  "server_reached", // TD-5592
   "session_job_source",
   "autonomy_start",
   "replay_done",
@@ -80,6 +81,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "shell_output",
   "tool_progress", // TD-5105
   "approval_request",
+  "approval_answered", // TD-5611
   "question_request",
   "question_answered",
   "plan_review", // TD-5123
@@ -162,6 +164,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "data_backup_plan", // TD-5399
   "data_backup_done", // TD-5399
   "undo_size", // TD-5585
+  "server_reached", // TD-5592
   "usage_exported", // TD-1706
   "audit_rows", // TD-5421
   "audit_exported", // TD-5421

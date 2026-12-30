@@ -41,6 +41,7 @@ const BY_THE_WINDOW: readonly MessageType[] = [
 	"list_pins",
 	"list_policy_rules",
 	"list_sessions",
+	"reach_server",
 	"read_artifact_chunk",
 	"search_sessions",
 	"stop_read_aloud",

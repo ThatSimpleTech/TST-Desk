@@ -17,6 +17,7 @@ from tests.machine_helpers import eventually, recv_until
 from tests.test_worktree import git, make_repo
 from tstd.app_goal import own_words
 from tstd.approval_record import ApprovalDecision
+from tstd.asks_note import asks_for_needed
 from tstd.autonomy.classifier import DecisionClass
 from tstd.goal_end import asks_for_goal, says_go_on
 from tstd.held_asks import ANSWER_NOTE_PREFIX, GO_ON, call_key
@@ -63,6 +64,8 @@ class Scripted(MockProvider):
         self.read.append("\n".join(texts))
         if asks_for_goal(texts[-1]):
             step: Says = say("Goal: met")  # the question at the end of a job
+        elif asks_for_needed(texts[-1]):
+            step = say("Waiting.")  # the one waiting note before the user is asked
         else:
             steps = self.helper if "HELPER" in texts[0] else self.steps
             step = next(steps, say("Done."))
@@ -268,16 +271,18 @@ async def test_a_refusal_is_never_gone_round(tmp_path: Path, folder: Path) -> No
         await ended(chat)
         assert not (folder / "no.txt").exists()
         held = [a.arguments.get("command") for a in listed(chat)]
-        assert held[0] == "touch no.txt" and "bash -c 'touch no.txt'" in held
-        assert "sh -c 'touch no.txt'" in held, "the helper's own way waits too"
+        assert held[0] == "touch no.txt"
+        assert "bash -c 'touch no.txt'" not in held, "joined the held touch entry"
+        assert "sh -c 'touch no.txt'" not in held, "helper's wrapper joined the held touch entry"
         # Twice, with and without `background`: each is a call of its own, listed once.
         assert held.count("touch no.txt") == 2
         assert codes(chat).count("ask_held") == 8, "each was tried"
         await answer(d, chat, deny=[a.id for a in listed(chat)])
         await ended(chat, 2)
         assert not (folder / "no.txt").exists()
-        assert codes(chat).count("approval_denied") == 8
-        assert cards(chat) == [] and listed(chat) == [], "a no is not asked about again"
+        assert codes(chat).count("approval_denied") == 6
+        assert [a.arguments.get("command") for a in listed(chat)] == ["bash -c 'touch no.txt'"]
+        assert cards(chat) == [], "a no never raises an inline card"
 
 
 def _workers(chat: Session) -> list[WorkerResult]:
@@ -294,7 +299,12 @@ async def test_nor_by_a_helper_in_the_background(tmp_path: Path) -> None:
     """It works in a copy of its own: a yes to it makes the file there, not in the project."""
     repo = make_repo(tmp_path / "repo")
     start = call("delegate", task="HELPER: make no.txt", background=True)
-    helper = (run("touch no.txt"), run("sh -c 'touch no.txt'"), say("That is all."))
+    helper = (
+        run("touch no.txt"),
+        run("sh -c 'touch no.txt'"),
+        run("touch other.txt"),
+        say("That is all."),
+    )
     model = Scripted(start, say("It waits."), helper=helper * 2)
     async with at_end(tmp_path / "data", repo, model) as (d, chat):
         chat.worktree_folder = tmp_path / "copies"
@@ -302,18 +312,22 @@ async def test_nor_by_a_helper_in_the_background(tmp_path: Path) -> None:
         await chat.add_user_message("Make no.txt.")
         await ended(chat)
         first, second = listed(chat)
+        assert [a.arguments.get("command") for a in (first, second)] == [
+            "touch no.txt",
+            "touch other.txt",
+        ]
         assert first.worker is not None and first.worker.worktree_branch
         assert first.id != second.id, "though its model gave both calls one id"
-        assert [_shell_of(w) for w in _workers(chat)] == [["error", "error"]]
+        assert [_shell_of(w) for w in _workers(chat)] == [["error", "error", "error"]]
 
         model.steps = iter([run("touch no.txt"), start, say("I left the rest.")])
         await answer(d, chat, allow=[first.id], deny=[second.id])
         await ended(chat, 2)
-        # The agent's own call, the start of the helper, and the helper's two.
-        assert codes(chat)[3:] == ["ask_held", None, None, "approval_denied"]
+        # The agent's own call, the start of the helper, and the helper's three.
+        assert codes(chat)[4:] == ["ask_held", None, None, "ask_held", "approval_denied"]
         assert not (repo / "no.txt").exists()
         done = _workers(chat)[-1]
-        assert _shell_of(done) == ["success", "error"]
+        assert _shell_of(done) == ["success", "error", "error"]
         assert git(repo, "show", "--name-only", "--format=", str(done.branch)).split() == ["no.txt"]
 
 
@@ -483,7 +497,7 @@ async def test_a_no_can_be_said_while_the_agent_works(tmp_path: Path, folder: Pa
         model.steps = iter([run("sleep 1"), run("touch one.txt"), say("Done.")])
         chat.permissions = "free"  # the sleep runs; then the choice is the old one again
         await chat.add_user_message("Something else.")
-        await eventually(lambda: len(model.read) >= 3, within=20)
+        await eventually(lambda: len(model.read) >= 4, within=20)
         chat.permissions = "at_end"
         await answer(d, chat, allow=[listed(chat)[0].id])
         go.set()

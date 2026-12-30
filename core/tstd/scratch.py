@@ -14,7 +14,7 @@ chat delegates to shares it, in the worker's own worktree when it has one.
 of ``*`` in ``.tst/scratch/`` keeps the folder out of git status (and, in a
 git repo, the workspace map) without touching the person's own ignore files.
 
-Leaf module: nothing from ``tstd`` is imported.
+Leaf module: nothing from ``tstd`` is imported when it is loaded.
 """
 
 from __future__ import annotations
@@ -43,7 +43,11 @@ def ensure_scratch(folder: Path) -> bool:
     workspace = base.parent.parent
     if not workspace.is_dir():
         return False
+    from .held_folder import leads_out
+
     try:
+        if leads_out(folder, workspace) or leads_out(base / ".gitignore", workspace):
+            return False
         folder.mkdir(parents=True, exist_ok=True)
         ignore = base / ".gitignore"
         if not ignore.exists():

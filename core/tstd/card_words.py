@@ -13,6 +13,7 @@ from collections.abc import Sequence
 
 from .goal_end import is_form
 from .late import late_re as re
+from .named_secrets import without_named_secrets
 from .sentences import ASKS, CLOSES, ENDS, sentences
 
 #: About so many letters of several sentences stand on the card. One alone is never cut.
@@ -50,7 +51,8 @@ def one_sentence(words: str | None) -> str:
     Nothing of it is dropped as far as it fits. Else the first sentence stands there with those
     that fit beside it, or the first that asks, which the person has to answer.
     """
-    text = " ".join((words or "").replace("`", "").replace("**", "").split())
+    text = without_named_secrets(words or "").replace("`", "").replace("**", "")
+    text = " ".join(text.split())
     if not text or is_form(text):
         return ""
     found = sentences(text, for_card=True)

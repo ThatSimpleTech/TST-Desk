@@ -35,6 +35,7 @@ from .tools.typed_text import mask_typed_json
 from .turn_card import with_cards
 from .turn_seal import began_before, ends_by_cancel
 from .valid_text import valid_json, valid_json_text
+from .yes_seal import YesSeal
 
 log = get_logger("tstd.session_persist")
 
@@ -386,6 +387,7 @@ class SessionPersist:
         log_max_events: int | None = None,
     ) -> None:
         self._root = data_dir / "sessions"
+        self._yes_seal = YesSeal(data_dir)
         # Zero/None is a missing cap, not "keep forever".
         if log_max_events is None or log_max_events < 1:
             log_max_events = DEFAULT_LOG_MAX_EVENTS
@@ -652,16 +654,14 @@ class SessionPersist:
                     row["parts"] = json.loads(file.read_text(encoding="utf-8"))
         return rows
 
-    def queue_begins(self, session_id: str) -> bool:
-        """Whether a queued message begins by itself after a restart (TD-5603). Only a look:
-        what is damaged is found, kept and told by :meth:`load_queue`."""
+    def queued_rows(self, session_id: str) -> list[dict[str, Any]]:
+        """The queued messages, without their pictures. Only a look: what is damaged is
+        found, kept and told by :meth:`load_queue`."""
         try:
             raw = valid_json((self.dir_for(session_id) / _QUEUED).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return False
-        return isinstance(raw, list) and any(
-            isinstance(row, dict) and row.get("came_in_hold") is True for row in raw
-        )
+            return []
+        return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
 
     def save_turn(self, session_id: str, row: dict[str, Any] | None) -> None:
         """Replace the file that says where the open turn stands; None removes it (TD-5587).
@@ -693,6 +693,8 @@ class SessionPersist:
         Raises:
             OSError: The file could not be written or removed.
         """
+        if row is not None:
+            row = self._yes_seal.seal(session_id, row)
         self._save_row(session_id, _ASKS, row)
 
     def save_jobs(self, session_id: str, row: dict[str, Any] | None) -> None:
@@ -725,8 +727,9 @@ class SessionPersist:
 
     def load_asks(self, session_id: str) -> object:
         """What waits for the person at the end; None when nothing does, the file cannot be
-        read, or it is not as it was written: the agent asks again when it needs it."""
-        return self._load_row(session_id, _ASKS)
+        read, or it is not as the app wrote it: the agent asks again when it needs it."""
+        row = self._load_row(session_id, _ASKS)
+        return self._yes_seal.judged(session_id, row) if isinstance(row, dict) else None
 
     def load_jobs(self, session_id: str) -> object:
         """Which processes a crash left; None when TST Desk ended them itself, or the file is

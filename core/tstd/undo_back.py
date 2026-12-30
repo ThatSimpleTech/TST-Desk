@@ -8,19 +8,26 @@ was, and what lies behind it is not the project's.
 
 Nothing that isn't meant is taken away: a folder goes only when it is empty,
 and a file that changed since it was last looked at stays (:class:`Changed`).
+That holds up to the moment itself: what lay there is moved aside, not written
+over, and goes a moment later, when it still is what the last look had found.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import secrets
 import stat
+import time
+from collections import deque
 from collections.abc import Callable
 from functools import partial
+from typing import NamedTuple
 
-from .undo_place import WINDOWS, Place, reach, split
+from .undo_place import WINDOWS, Place, look_at, reach, split
 from .undo_scan import HALF, UNSURE, stamp_of
+from .undo_swap import move_where_nothing_is, swap
 
 #: Writes a content to a path where nothing is yet; says whether it could.
 Fill = Callable[[bytes], bool]
@@ -40,7 +47,8 @@ def still(stamp: str, st: os.stat_result) -> bool:
     return was[:2] == now[:2] and was[3:] == now[3:]
 
 
-def _check(place: Place, name: bytes, stamp: str | None) -> os.stat_result | None:
+def check_still(place: Place, name: bytes, stamp: str | None) -> os.stat_result | None:
+    """What lies at *name*; Changed when it isn't the file with *stamp* (None: nothing)."""
     st = place.lstat(name)
     if st is None:
         if stamp is not None:
@@ -51,6 +59,82 @@ def _check(place: Place, name: bytes, stamp: str | None) -> os.stat_result | Non
     if stamp is None or (stamp and not still(stamp, st)):
         raise Changed
     return st
+
+
+def _is_known(stamp: str | None, st: os.stat_result | None) -> bool:
+    """Whether this is what the last look had found; an empty stamp stands for no telling."""
+    return st is None or (stamp is not None and (not stamp or still(stamp, st)))
+
+
+def put_in(place: Place, name: bytes, half: bytes, stamp: str | None) -> bool:
+    """Give *half* the name *name*, unless somebody saved a file there since the check.
+    Whether *half* is now the name of what lay there."""
+    try:
+        if stamp is None:
+            if not move_where_nothing_is(place.fd, half, place.fd, name):
+                place.replace(name, half)
+            return False
+        ours = place.lstat(half)
+        if not swap(place.fd, name, half):  # not on this disk: the check just before counts
+            place.replace(name, half)
+            return False
+    except (FileExistsError, FileNotFoundError):
+        raise Changed from None
+    if not _is_known(stamp, place.lstat(half)):
+        _swap_back(place, name, half, ours)
+        raise Changed
+    return True
+
+
+def _swap_back(place: Place, name: bytes, half: bytes, ours: os.stat_result | None) -> None:
+    """What *half* names lies at *name* again; *ours* is what lies there now, or did."""
+    try:
+        swap(place.fd, name, half)
+        back = place.lstat(half)
+        if ours is not None and back is not None and back.st_ino != ours.st_ino:
+            swap(place.fd, name, half)  # saved once more meanwhile: that one stays
+    except FileNotFoundError:
+        place.replace(name, half)
+
+
+def _put_again(frm: Place, aside: bytes, place: Place, name: bytes) -> None:
+    """What was moved aside has its name again, unless a newer one has it."""
+    try:
+        if not move_where_nothing_is(frm.fd, aside, place.fd, name):
+            frm.move(aside, place, name)
+    except FileExistsError:  # saved once more meanwhile: that one stays
+        frm.unlink(aside)
+
+
+def take_out(place: Place, name: bytes, stamp: str | None, into: Place) -> bytes | None:
+    """Move the file at *name* aside, to a new name in the folder *into*, unless somebody
+    saved another one there since the check. That name; None when nothing was there."""
+    aside = HALF + secrets.token_hex(6).encode()
+    try:
+        place.move(name, into, aside)
+    except FileNotFoundError:
+        return None
+    if not _is_known(stamp, into.lstat(aside)):
+        _put_again(into, aside, place, name)
+        raise Changed
+    return aside
+
+
+class _Old(NamedTuple):
+    """A file that was there, moved aside until nobody can be writing into it any more."""
+
+    path: bytes
+    aside: bytes  # its path until then
+    stamp: str
+    #: Whether another one has its name now.
+    replaced: bool
+    size: int
+    at: float
+
+
+#: A program that had just opened the file may write into it for a moment longer.
+_MOMENT = 0.005
+_MOST_OLD, _MOST_BYTES = 64, 64 << 20
 
 
 class Hands:
@@ -65,6 +149,8 @@ class Hands:
         self.top = top
         self.mode_of = mode_of
         self._opened: dict[bytes, int] = {}
+        self._old: deque[_Old] = deque()
+        self._late: list[bytes] = []
 
     def _open_up(self, rel: bytes, st: os.stat_result, set_mode: Callable[[int], None]) -> None:
         mode = stat.S_IMODE(st.st_mode)
@@ -95,6 +181,40 @@ class Hands:
             here = deeper
         return here
 
+    def _hold(self, path: bytes, aside: bytes, stamp: str, replaced: bool) -> None:
+        """Let go of what lay at *path* only in a moment: see :meth:`look_again`."""
+        st = look_at(self.top, aside)
+        if st is None:
+            return
+        at = time.monotonic()
+        self._old.append(_Old(path, aside, stamp, replaced, st.st_size, at))
+        while len(self._old) > _MOST_OLD or sum(o.size for o in self._old) > _MOST_BYTES:
+            self._let_go(self._old.popleft())
+
+    def look_again(self) -> list[bytes]:
+        """Delete what was moved aside. What somebody was still writing into has its name
+        again; those are returned."""
+        if self._old and (left := self._old[-1].at + _MOMENT - time.monotonic()) > 0:
+            time.sleep(left)
+        while self._old:
+            self._let_go(self._old.popleft())
+        late, self._late = self._late, []
+        return late
+
+    def _let_go(self, old: _Old) -> None:
+        (folder, name), (aside_in, aside) = split(old.path), split(old.aside)
+        with contextlib.suppress(OSError), self.folder(aside_in) as held:
+            if _is_known(old.stamp, held.lstat(aside)):
+                held.unlink(aside)
+                return
+            self._late.append(old.path)
+            if old.replaced:
+                _swap_back(held, name, aside, held.lstat(name))
+                held.unlink(aside)
+                return
+            with self.folder(folder, make=True) as place:
+                _put_again(held, aside, place, name)
+
     def done(self) -> None:
         """Shut again what was opened up, the deepest first."""
         for path, mode in sorted(self._opened.items(), reverse=True):
@@ -117,14 +237,25 @@ class Hands:
                 return
             raise Changed from None
         with place:
-            st = _check(place, name, stamp)
+            st = check_still(place, name, stamp)
             if st is None:
                 return
             if stat.S_ISDIR(st.st_mode):
                 raise InTheWay("a folder is in the way")
             if WINDOWS and not st.st_mode & stat.S_IWRITE:  # Windows keeps a read-only file
                 place.set_mode(name, stat.S_IWRITE)
-            place.unlink(name)
+            with self.folder(b"") as top:
+                try:
+                    aside = take_out(place, name, stamp, top)
+                except OSError as e:
+                    if e.errno != errno.EXDEV:
+                        raise
+                    aside = take_out(place, name, stamp, place)  # another disk
+                    if aside is not None:
+                        place.unlink(aside)
+                    return
+                if aside is not None:
+                    self._hold(path, aside, stamp or "", False)
 
     def remove_folder(self, path: bytes) -> bool:
         """Take the folder at *path* away if it is empty."""
@@ -149,7 +280,7 @@ class Hands:
         """Give a file its older rights, if it still is the one with *stamp*."""
         folder, name = split(path)
         with self.folder(folder) as place:
-            st = _check(place, name, stamp)
+            st = check_still(place, name, stamp)
             if st is None or not stat.S_ISREG(st.st_mode):
                 raise Changed
             place.set_mode(name, mode)
@@ -173,6 +304,7 @@ class Hands:
         """Have *fill* write the file at *path*, if what lies there still has *stamp*."""
         folder, name = split(path)
         half = HALF + secrets.token_hex(6).encode()
+        old = False
         with self.folder(folder, make=True) as place:
             try:
                 if not fill(place.path(half)):
@@ -180,18 +312,22 @@ class Hands:
                 made = place.lstat(half)
                 if mode is not None and made is not None and stat.S_ISREG(made.st_mode):
                     place.set_mode(half, mode)
-                st = _check(place, name, stamp)
+                st = check_still(place, name, stamp)
                 if st is not None and stat.S_ISDIR(st.st_mode):
                     try:
                         place.rmdir(name)
                     except OSError:
                         raise InTheWay("a folder that isn't empty is in the way") from None
+                    stamp = None
                 elif st is not None and WINDOWS and not st.st_mode & stat.S_IWRITE:
                     place.set_mode(name, stat.S_IWRITE)
-                place.replace(name, half)
+                old = put_in(place, name, half, stamp)
             finally:
-                with contextlib.suppress(OSError):
-                    place.unlink(half)
+                if not old:
+                    with contextlib.suppress(OSError):
+                        place.unlink(half)
+            if old:
+                self._hold(path, folder + b"/" + half if folder else half, stamp or "", True)
         return True
 
 

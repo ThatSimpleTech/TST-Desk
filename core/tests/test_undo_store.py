@@ -135,8 +135,9 @@ def test_the_persons_words_stay_when_steps_are_taken_out(project: Project) -> No
     assert project.changes(start, end) == {"notes.md": ("changed", "unsure")}
     assert project.changed(start, end)[0].parts == ("this", "hand")
     steps = project.store.steps(start, end, "notes.md")
-    assert [s.by for s in steps] == ["this", "hand"] and all(s.whole for s in steps)
-    assert steps[0].after == steps[1].before and b"mine" in steps[1].after
+    assert [s.by for s in steps] == ["this", "hand"]
+    assert all(s.before is not None and s.after is not None for s in steps)
+    assert steps[0].after == steps[1].before and b"mine" in (steps[1].after or b"")
 
     lines[1] = "line 1\n"
     done = project.store.put_back("A", 9, start, [], merged={"notes.md": "".join(lines).encode()})

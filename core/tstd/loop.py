@@ -235,6 +235,7 @@ from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
 from .tools.pictures import with_compact_pictures
 from .tools.results import ToolResult as DispatchResult
+from .tools.shell_offer import shell_offered
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
 from .turn_card import NO_REPLY, goal_answer, make_card
@@ -522,7 +523,9 @@ def _cap_violation(
         return f"spend cap exceeded: ${tracker.session_cost():.4f} >= ${caps.spend_usd:.2f}"
     elapsed_hours = (time.time() - session_start) / 3600.0
     if caps.wall_clock_hours is not None and elapsed_hours >= caps.wall_clock_hours:
-        return f"wall-clock cap exceeded: {elapsed_hours:.2f}h >= {caps.wall_clock_hours}h"
+        # An unattended run may have been cut since it began (autonomy/kept.py).
+        took = f"{elapsed_hours:.2f}h" + (" at work" if session.autonomy else "")
+        return f"wall-clock cap exceeded: {took} >= {caps.wall_clock_hours}h"
     if caps.max_iterations is not None and iterations >= caps.max_iterations:
         return f"iteration cap exceeded: {iterations} >= {caps.max_iterations}"
     return None
@@ -657,6 +660,7 @@ async def _emit_turn_complete(
     session.reasoning_echo.end_turn()
     # TD-5593: what waited for the end, in the chat before the turn's end is.
     await session.asks.turn_ended()
+    await session.rest_space()
     if not failed and error_code is None:
         ending = waits_for_answer(ending, session.asks.need())
     duration = time.time() - turn_start
@@ -2642,6 +2646,12 @@ async def agent_loop(
             tool_dispatcher.workspace = Path(session.workspace_path)
         if tool_dispatcher.approval_handler is None:
             tool_dispatcher.approval_handler = session.request_approval
+        if tool_dispatcher.answers is None:
+            tool_dispatcher.answers = session.asks
+        if tool_dispatcher.asks_at_end_fn is None:
+            tool_dispatcher.asks_at_end_fn = lambda: session.asks_at_end
+        if tool_dispatcher.held_asks_fn is None:
+            tool_dispatcher.held_asks_fn = lambda: session.asks
         # TD-5118: the turn's ``tst run`` rules join the policy gate.
         if tool_dispatcher.run_permissions_fn is None:
             tool_dispatcher.run_permissions_fn = lambda: session.run_permissions
@@ -2772,17 +2782,20 @@ async def agent_loop(
         if router.turn_count < router.lead_turns and session.router_count_hook is not None:
             await session.router_count_hook(router.turn_count)
 
-    async def sit_out(wait: Awaitable[float], *, step: int = 0) -> None:
+    async def sit_out(wait: Awaitable[float], *, step: int = 0, held: bool = False) -> None:
         """Let *wait* for the turn's model server end (server_wait.py), then go
-        on with what the chat is set to now and what the person wrote."""
+        on with what the chat is set to now and what the person wrote. *held*: it waits for
+        an update of TST Desk instead (TD-5603)."""
         nonlocal config, _session_start
         waited = await wait
         session.steer_arrived.clear()
         runtime = session.delegate_runtime
-        if not session.autonomy:
+        if held or not session.autonomy:
             # The clock cap is for work. An autonomous run's charter still
-            # counts every hour, and ends the run with its wake-up.
+            # counts the hours without a server, and ends the run with its wake-up.
             _session_start += waited
+            if session.autonomy:
+                session.autonomy_started = _session_start
             if runtime is not None:
                 runtime.session_start = _session_start
         # The person may have switched the model or mended a setting.
@@ -3547,7 +3560,7 @@ async def agent_loop(
             counted = (_iterations, router.turn_count, turn_step)
             await stands.at("call", n=len(messages))
             if session.stays_between_steps:  # TD-5603: TST Desk is about to restart
-                await sit_out(session.wait_between_steps(), step=turn_step)
+                await sit_out(session.wait_between_steps(), step=turn_step, held=True)
                 continue
             # 2a. Determine active tier via router
             tier = router.record_turn_start()
@@ -3584,7 +3597,7 @@ async def agent_loop(
                 config.loop.review,
             )
             tool_definitions = steps.offered(
-                offered_tools(turn_tool_definitions, tier, config.consult)
+                offered_tools(shell_offered(turn_tool_definitions, session), tier, config.consult)
             )
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
             if (

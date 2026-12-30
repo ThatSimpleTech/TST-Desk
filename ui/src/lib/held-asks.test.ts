@@ -92,6 +92,26 @@ describe("the list at the end", () => {
 		]);
 	});
 
+	it("says of a step that is asked ahead that it runs later, and of no other", () => {
+		const later = "Runs later, when the steps before it are done.";
+		waits(PUBLISH, { ...PUBLISH, id: "tc-3", ahead: true });
+		expect(rows().map((row) => words(row).split(later).length - 1)).toEqual([0, 1]);
+	});
+
+	it("shows the commands of one line below each other, for one answer", () => {
+		const parts = ["npm publish", "git push \\\n  origin main", "rm -rf dist"];
+		waits({ ...PUBLISH, arguments: { command: parts.join("\n") }, parts }, WRITE);
+		expect(rows()).toHaveLength(2);
+		const names = rows().map((row) => words(row.querySelector('[data-part~="approval-title"]')!));
+		expect(names).toEqual(["Run these commands · dangerous", WRITE.summary]);
+		expect(rows()[0].querySelector('[role="group"]')!.getAttribute("aria-label")).toBe("Your answer to: Run these commands");
+		expect([...rows()[0].querySelectorAll("pre")].map((box) => box.textContent)).toEqual(parts);
+		expect(words(target.querySelector('[data-part~="card-title"]')!)).toBe("2 things wait for your answer");
+		press("No", rows()[0]);
+		press("Allow 1, refuse 1, go on");
+		expect(connection.sent).toMatchObject([{ allow: ["tc-2"], deny: ["tc-1"] }]);
+	});
+
 	it("says on the button what a No changes", () => {
 		waits(PUBLISH, WRITE);
 		press("No", rows()[0]);
@@ -156,11 +176,11 @@ describe("the list at the end", () => {
 
 	it("says which helper asks and what the command would run in, as an approval card does", () => {
 		const worker = { id: "w1", parent_call_id: "d1", via: "delegate", kind: "worker", label: "Ship it", worktree_branch: "tst/w1" } as const;
-		const sandbox = { level: "none", backend: "bwrap", outside: true, line: "Runs on your computer, outside the sandbox." } as const;
+		const sandbox = { level: "none", backend: "bwrap", outside: true, line: "Runs on your computer, outside the closed-off space." } as const;
 		waits({ ...PUBLISH, worker: { ...worker }, sandbox: { ...sandbox } });
 		expect(words(rows()[0])).toContain("A worker is asking, on: Ship it. It works in a copy of its own (tst/w1)");
 		expect(target.querySelector('[data-part="approval-sandbox"]')?.getAttribute("data-state")).toBe("weak");
-		expect(words(rows()[0])).toContain("Runs on your computer, outside the sandbox.");
+		expect(words(rows()[0])).toContain("Runs on your computer, outside the closed-off space.");
 	});
 
 	it("is the chat's own, and stands beside the chat only", () => {

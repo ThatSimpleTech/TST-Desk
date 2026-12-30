@@ -359,6 +359,18 @@ async def grok_loop(
         started = True
         await emit_mode()
 
+    ended: set[str] = set()
+    renamed: dict[str, str] = {}
+
+    def call_id(of: dict[str, Any], *, begins: bool = True) -> str:
+        """The id of Grok's call. One that Grok uses again gets a new id, so a late yes to the
+        first call is none to the second (TD-5593)."""
+        sent = str(of.get("toolCallId") or of.get("tool_call_id") or "")
+        if begins and sent in ended:
+            ended.discard(sent)
+            renamed[sent] = f"{sent}-{uuid.uuid4().hex[:8]}"
+        return renamed.get(sent, sent) or (str(uuid.uuid4()) if begins else "unknown")
+
     async def on_update(params: dict[str, Any]) -> None:
         nonlocal after_tool, current_model, current_mode, current_modes
         update = params.get("update") if isinstance(params.get("update"), dict) else params
@@ -390,9 +402,7 @@ async def grok_loop(
                 )
             return
         if kind == "tool_call":
-            tool_call_id = str(
-                update.get("toolCallId") or update.get("tool_call_id") or uuid.uuid4()
-            )
+            tool_call_id = call_id(update)
             name = _tool_name(update)
             arguments = _tool_input(update)
             session.record_touched(_locations(update))
@@ -414,13 +424,14 @@ async def grok_loop(
             after_tool = True
             return
         if kind == "tool_call_update":
-            tool_call_id = str(update.get("toolCallId") or update.get("tool_call_id") or "unknown")
+            tool_call_id = call_id(update, begins=False)
             status = str(update.get("status") or "completed")
             output, diff = _tool_output(update)
             session.record_touched(_locations(update))
             await _maybe_preview_paths(session, _locations(update))
             await _maybe_preview_text(session, output)
             if status in {"completed", "failed"}:
+                ended.add(str(update.get("toolCallId") or update.get("tool_call_id") or ""))
                 await session.event_log.add(
                     ToolResult(
                         session_id=session.id,
@@ -484,9 +495,7 @@ async def grok_loop(
         tool_call = params.get("toolCall") or params.get("tool_call") or {}
         if not isinstance(tool_call, dict):
             tool_call = {}
-        tool_call_id = str(
-            tool_call.get("toolCallId") or tool_call.get("tool_call_id") or uuid.uuid4()
-        )
+        tool_call_id = call_id(tool_call)
         name = _tool_name(tool_call)
         arguments = _tool_input(tool_call)
         raw_options = params.get("options")
@@ -609,12 +618,12 @@ async def grok_loop(
                 if not prompt_text.startswith("/"):
                     prompt_text = with_restored_note(prompt_text, put_back)
                 try:
-                    ended, result = await run_prompt(prompt_text, prompt_images, files)
+                    prompt_end, result = await run_prompt(prompt_text, prompt_images, files)
                 finally:
                     covered.over()
-                if ended == "cancelled":
+                if prompt_end == "cancelled":
                     break
-                if ended == "stopped":
+                if prompt_end == "stopped":
                     await session.event_log.add(
                         TurnComplete(
                             session_id=session.id,
@@ -630,7 +639,7 @@ async def grok_loop(
                     session.acknowledge_stop_turn()
                     await session.close_cu_session()
                     continue
-                if ended == "followup":
+                if prompt_end == "followup":
                     # Do not emit turn_complete: the next queued message is
                     # the interruption and must start a new prompt. The
                     # interrupted turn's computer-use episode is over.

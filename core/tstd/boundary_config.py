@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .attachments import AttachmentLimits
 from .config import ConfigError
+from .held_folder import leads_out, write_own
 from .host_memory import MIN_SHELL_MEMORY_MB, shell_memory_cap_mb
 from .shell_sandbox import SandboxSection
 
@@ -288,7 +289,7 @@ DEFAULT_CONFIG_TEMPLATE = """\
 #   # only this folder and a private /tmp, no network, ~/.ssh, ~/.aws and
 #   # the keyrings unreadable (TD-5138).
 #   enabled: false
-#   auto_allow: false  # inside the sandbox, a command that would ask runs
+#   auto_allow: false  # in the closed-off space, a command that would ask runs
 #   exclude: []        # globs ("docker *"); these run outside, asking as usual
 #   hidden_paths: []   # more paths to make unreadable inside
 
@@ -310,10 +311,9 @@ def scaffold_workspace_config(workspace: str | Path) -> Path | None:
     scaffolding never overwrites a user's file.
     """
     path = workspace_config_path(workspace)
-    if path.exists():
+    if path.exists() or leads_out(path, Path(workspace)):
         return None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(DEFAULT_CONFIG_TEMPLATE, encoding="utf-8")
+    write_own(path, Path(workspace), DEFAULT_CONFIG_TEMPLATE)
     return path
 
 

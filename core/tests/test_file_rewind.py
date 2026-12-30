@@ -10,10 +10,12 @@ own bookkeeping.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.test_checkpoint import _git, make_repo
+from tstd import file_rewind
 from tstd.autonomy import Checkpointer
 from tstd.autonomy.checkpoint import DecisionClass, session_branch
 from tstd.autonomy.checkpoint_message import Trailers, agent_message, parse_trailers
@@ -221,6 +223,36 @@ class TestHandEdits:
 
 
 class TestRefusals:
+    async def test_a_save_while_the_restore_is_at_work_stays(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Between the plan made again and the writing (W2A-9)."""
+        repo = make_repo(tmp_path)
+        agent = Agent(repo)
+        turn = agent.turn()
+        for name in ("a.txt", "new.txt", "other.txt"):
+            await agent.write(name, "agent\n")
+        plan = await plan_rewind(repo, SID, turn)
+        real = file_rewind.restore_blobs
+
+        async def then_saved(*args: Any, **more: Any) -> Any:
+            for name in ("a.txt", "new.txt"):
+                (repo / name).write_text("saved just now\n")
+            return await real(*args, **more)
+
+        monkeypatch.setattr(file_rewind, "restore_blobs", then_saved)
+        done = await apply_rewind(
+            *(repo, SID, turn),
+            turn_id="t",
+            plan_id=plan.plan_id,
+            include_hand_edited=[],
+            log_seq=99,
+        )
+        assert _read(repo, "a.txt") == _read(repo, "new.txt") == "saved just now\n"
+        assert _read(repo, "other.txt") is None and done.removed == ("other.txt",)
+        assert set(done.changed) == {"a.txt", "new.txt"}
+        assert not [p.name for p in repo.iterdir() if "tstd-" in p.name]
+
     async def test_not_a_git_repository(self, tmp_path: Path) -> None:
         with pytest.raises(RewindError) as caught:
             await plan_rewind(tmp_path, SID, 1)

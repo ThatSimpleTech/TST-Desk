@@ -172,6 +172,11 @@ def _row(ident: str, text: str) -> dict[str, Any]:
     return {"id": ident, "display": text, "provider": text, "images_dropped": 0}
 
 
+def _held(ident: str, text: str) -> dict[str, Any]:
+    """One that waits for Send: a message between two turns begins by itself (TD-5587)."""
+    return {**_row(ident, text), "held": True}
+
+
 async def _restored(tmp_path: Path, rows: list[dict[str, Any]], events: list[Any]) -> Daemon:
     data_dir = tmp_path / "data"
     workspace = tmp_path / "ws"
@@ -200,7 +205,7 @@ async def test_a_message_whose_turn_started_is_not_held_again(tmp_path: Path) ->
         UserTurn(session_id=SID, turn_id="q-ran", content="ran", seq=1),
         TurnComplete(session_id=SID, tokens=1, cost=0, tier="brain", duration=1, seq=2),
     ]
-    daemon = await _restored(tmp_path, [_row("q-ran", "ran"), _row("q-wait", "wait")], events)
+    daemon = await _restored(tmp_path, [_row("q-ran", "ran"), _held("q-wait", "wait")], events)
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None
@@ -213,7 +218,7 @@ async def test_a_message_whose_turn_started_is_not_held_again(tmp_path: Path) ->
 
 
 async def test_remove_queued_drops_it_for_good(tmp_path: Path) -> None:
-    daemon = await _restored(tmp_path, [_row("q-1", "first"), _row("q-2", "second")], [])
+    daemon = await _restored(tmp_path, [_held("q-1", "first"), _held("q-2", "second")], [])
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None
@@ -231,7 +236,7 @@ async def test_remove_queued_drops_it_for_good(tmp_path: Path) -> None:
 
 
 async def test_send_queued_waits_out_a_drain_hold(tmp_path: Path) -> None:
-    daemon = await _restored(tmp_path, [_row("q-1", "first")], [])
+    daemon = await _restored(tmp_path, [_held("q-1", "first")], [])
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None

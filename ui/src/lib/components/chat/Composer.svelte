@@ -500,7 +500,7 @@
 	 *  press for the other (TD-5611). What is typed, pasted or attached changes
 	 *  neither of them. */
 	const stops = $derived(running && !disabled && held === null);
-	const press = new LatePress(() => [stops, session.sessionId, stops ? "" : value]);
+	const press = new LatePress();
 	let was = untrack(() => stops);
 	$effect.pre(() => {
 		if (stops !== was) press.changed();

@@ -342,6 +342,10 @@ class ChromeTab:
         ]
         return {"url": str(info.get("url") or ""), "title": str(info.get("title") or "")}
 
+    async def current_url(self) -> str:
+        page = self._page
+        return "" if page is None or page.gone else (await self._where(page))["url"]
+
     async def navigate(self, url: str, read_access: str | None = None) -> dict[str, Any]:
         place = await asyncio.to_thread(place_of, local_address(url), read_access)
         async with self._using(START_WITHIN_S + LOAD_WITHIN_S + OP_WITHIN_S, True) as page:

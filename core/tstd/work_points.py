@@ -41,6 +41,7 @@ from .check_commands import read_line
 from .data_writes import write_off_loop
 from .file_changes import WRITES, FileChanges
 from .git_safe import git_command
+from .held_folder import held
 from .job_checks import HELPERS, helpers_files
 from .logging import get_logger
 from .scratch import SCRATCH_PARTS
@@ -182,10 +183,11 @@ class WorkPoints:
         """Write the files *paths* as they were at a point into the empty *folder*. Whether
         any of them lies there."""
         number, project = _read(at)
+        top = Path(project)
 
         def write(store: UndoStore) -> bool:
             # All of them, whatever came of the one before.
-            return any([_put(store, number, path, folder) for path in paths])
+            return any([_put(store, number, path, folder, top) for path in paths])
 
         return await self._ask(project, write, False)
 
@@ -451,12 +453,12 @@ def _suffix(file: str) -> str:
     return os.path.splitext(file)[1].lower()
 
 
-def _put(store: UndoStore, point: int, path: str, folder: Path) -> bool:
+def _put(store: UndoStore, point: int, path: str, folder: Path, top: Path) -> bool:
     target = folder / path
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        return store.lay_out(point, path, target)
-    except OSError as e:  # no room, or two names that this disk takes for one
+        with held(target.parent, top, make=True) as parent:
+            return store.lay_out(point, path, parent / target.name)
+    except OSError as e:  # no room, a link out, or two names that this disk takes for one
         log.info("no older file", extra={"extra_fields": {"error": type(e).__name__}})
         return False
 

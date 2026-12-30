@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..autonomy import DecisionClass
 from ..browser.backend import is_browser_tool
+from ..call_ids import own_ids_of
 from ..clip_text import one_line
 from ..config import (
     DEFAULT_CHILD_MAX_ITERATIONS,
@@ -129,6 +130,7 @@ from .dispatch import ToolDispatcher
 from .pictures import with_compact_pictures
 from .registry import Tool, ToolRegistry
 from .results import HandlerFailed, HandlerOutput, HandlerRefusal
+from .shell_offer import shell_offered
 from .typed_text import mask_typed_json
 
 # The child's kinds, tools and cap live in ``delegate_child``; they are
@@ -667,10 +669,13 @@ async def _child_loop(
     # read-only list (TD-5103) comes from it too.
     child.config = parent.config
     child.policy = parent.policy
+    child.permissions = parent.permissions
     # TD-5471: a site the person allowed in this chat is allowed for its workers.
     child.browser_sites = parent.browser_sites
     child.trust_store = parent.trust_store
     child.sandbox_defaults = parent.sandbox_defaults
+    child.space_websites = parent.space_websites
+    child.space_of = parent if worktree is None else None
     child.config_view = parent.config_view
     # TD-5134: the parent's hooks, whose runs land on the parent's audited log.
     child.hooks = parent.hooks
@@ -771,7 +776,7 @@ async def _child_loop(
     ]
 
     provider = await _provider_for(runtime.provider_factory, worker_cfg)
-    tool_defs = child_registry.to_provider_definitions()
+    tool_defs = shell_offered(child_registry.to_provider_definitions(), child) or []
     # TD-5195: children run at the session's effort when their tier takes it.
     router = parent.router
     extra_body = worker_cfg.extra_body
@@ -816,7 +821,7 @@ async def _child_loop(
             runtime.session_start = max(runtime.session_start, began + waited)
         return True
 
-    calls = 0
+    calls, used_ids = 0, set[str]()
     while calls < child_max:
         calls += 1
         if parent.cancel_requested or parent.stop_turn_requested:
@@ -887,6 +892,7 @@ async def _child_loop(
             await progress(cost)
 
         tool_calls = resp.message.tool_calls or []
+        own_ids_of(tool_calls, used_ids)
         content = content_as_text(resp.message.content)
         if content.strip():
             # A reply that goes on from a cut one makes one report with it.
@@ -1125,8 +1131,12 @@ def _child_dispatcher(
     child_dispatcher.ask_everything_fn = parent_dispatcher.ask_everything_fn
     child_dispatcher.autonomy_fn = parent_dispatcher.autonomy_fn
     child_dispatcher.run_permissions_fn = parent_dispatcher.run_permissions_fn
+    child_dispatcher.asks_at_end_fn = parent_dispatcher.asks_at_end_fn
+    child_dispatcher.held_asks_fn = parent_dispatcher.held_asks_fn
     child_dispatcher.on_refused = parent_dispatcher.on_refused
     child_dispatcher.browser_page = parent_dispatcher.browser_page
+    child_dispatcher.lands_on = parent_dispatcher.lands_on
+    child_dispatcher.answers = parent_dispatcher.answers
     # A named worker's rules sit beside the parent's (TD-5133); they can
     # only tighten, and a generic child has none.
     child_dispatcher.worker_rules = (

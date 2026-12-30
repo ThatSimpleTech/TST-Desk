@@ -12,8 +12,10 @@ import asyncio
 import contextlib
 import weakref
 from collections.abc import Awaitable, Callable, Iterable
+from functools import partial
 from typing import Any, Protocol
 
+from ..asked_about import About
 from ..protocol import ToolProgress
 from ..tools.dispatch import ToolDispatcher
 from ..tools.registry import Tool, ToolRegistry
@@ -32,6 +34,8 @@ class McpClient(Protocol):
     #: Advertised tools the transport refuses (TD-5136).
     excluded: list[ExcludedTool]
     on_tools_changed: Callable[[], None] | None
+    #: Which server it is: another one may get the same name (TD-5593).
+    server_mark: str
 
     @property
     def startup_seconds(self) -> float: ...
@@ -112,6 +116,10 @@ def _handler(client: McpClient, remote_name: str) -> Callable[..., Awaitable[str
     return call
 
 
+async def _lands_on(client: McpClient, arguments: dict[str, Any], session: object) -> About:
+    return About(server=client.server_mark)
+
+
 def register_server_tools(
     registry: ToolRegistry,
     dispatcher: ToolDispatcher,
@@ -142,6 +150,7 @@ def register_server_tools(
             )
         )
         dispatcher.register_handler(local, _handler(client, remote.name))
+        dispatcher.lands_on[local] = partial(_lands_on, client)
         names.add(local)
     return names
 

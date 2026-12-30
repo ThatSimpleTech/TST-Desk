@@ -23,6 +23,7 @@ from ..browser.panel_and_chrome import PanelAndChrome
 from ..clip_text import one_line
 from ..no_page import say_no_page
 from ..screen.frames import persist_screen_frame, save_for_model
+from .browser_reach import net_is_off, reached
 from .results import HandlerOutput, HandlerRefusal, ToolImage
 
 NOT_HERE = "browser_check needs the agent's own Chrome, and another browser was chosen here."
@@ -31,6 +32,7 @@ IN_PANEL = (
     "The open page is in the side panel, where browser_check can't look at it. Give its address."
 )
 STOPPED = "Stopped while the page was looked at. The page was closed."
+NET_OFF = "The network is off in this run: the page got nothing but the files of its folder."
 #: How much of a step is said again; the agent wrote it.
 _LABEL_CHARS = 100
 _NUMBER = re.compile(r"\s*-?\d+(\.\d+)?\s*")
@@ -62,8 +64,16 @@ async def browser_check(
     if chrome is None:
         raise HandlerRefusal("unsupported", NOT_HERE)
     chat = str(getattr(session, "id", ""))
+    # TD-5592: with the net off, a browser of its own that reaches nothing. The classifier
+    # lets such a run open a file of the project only.
+    shut = net_is_off(session)
+    if shut:
+        chrome = chrome.without_net()
+    moved = ""
     try:
-        if isinstance(driver, PanelAndChrome):
+        if open:
+            open, moved = await reached(session, open)
+        if isinstance(driver, PanelAndChrome) and not shut:
             # A helper's page is a part of its chat, which the person stops as one.
             await driver.refuse_when_stopped(getattr(session, "parent_id", None) or chat)
             if not open and not driver.is_in_chrome(chat):
@@ -82,8 +92,9 @@ async def browser_check(
         raise HandlerRefusal(exc.code, exc.message) from exc
     except TurnAborted as exc:
         raise HandlerRefusal("stopped", STOPPED) from exc
-    if isinstance(driver, PanelAndChrome):
+    if isinstance(driver, PanelAndChrome) and not shut:
         driver.goes_to(chat, chrome=True)
+    check.notes += [note for note in (moved, NET_OFF if shut else "") if note]
     pictures = [
         (p, await _saved(session, p, tool_call_id)) for s in check.sizes for p in s.pictures
     ]

@@ -160,6 +160,11 @@
   "get_undo_size": {
     "type": "get_undo_size"
   },
+  "reach_server": {
+    "type": "reach_server",
+    "session_id": "sess-1",
+    "port": 5173
+  },
   "free_up_undo": {
     "type": "free_up_undo"
   },
@@ -338,6 +343,14 @@
   "set_awake_on_battery": {
     "type": "set_awake_on_battery",
     "enabled": true
+  },
+  "set_closed_space": {
+    "type": "set_closed_space",
+    "enabled": true,
+    "websites": [
+      "pypi.org",
+      "registry.npmjs.org"
+    ]
   },
   "set_voice": {
     "type": "set_voice",
@@ -1414,6 +1427,13 @@
     "undo_point": 41,
     "undoes": null
   },
+  "server_reached": {
+    "type": "server_reached",
+    "seq": 1,
+    "session_id": "sess-1",
+    "port": 5173,
+    "at": 40123
+  },
   "undo_size": {
     "type": "undo_size",
     "seq": 1,
@@ -2023,6 +2043,13 @@
     "worker_id": null,
     "parent_call_id": null
   },
+  "approval_answered": {
+    "type": "approval_answered",
+    "seq": 10,
+    "session_id": "sess-1",
+    "tool_call_id": "tc-2",
+    "outcome": "approved"
+  },
   "asks_waiting": {
     "type": "asks_waiting",
     "seq": 12,
@@ -2030,6 +2057,8 @@
     "asks": [
       {
         "id": "tc-1",
+        "tool_call_id": "",
+        "place": "",
         "kind": "call",
         "tool_name": "shell",
         "summary": "Run `npm publish`",
@@ -2042,10 +2071,14 @@
         "sandbox": null,
         "worker": null,
         "questions": [],
-        "plan": ""
+        "plan": "",
+        "ahead": false,
+        "parts": []
       },
       {
         "id": "tc-q",
+        "tool_call_id": "",
+        "place": "",
         "kind": "question",
         "tool_name": "ask_user",
         "summary": "Which database?",
@@ -2072,7 +2105,9 @@
             "multi_select": false
           }
         ],
-        "plan": ""
+        "plan": "",
+        "ahead": false,
+        "parts": []
       }
     ]
   },
@@ -3805,6 +3840,12 @@
     "load_global_memory": false,
     "coworker_enabled": true,
     "awake_on_battery": false,
+    "closed_space": false,
+    "closed_space_websites": [
+      "pypi.org",
+      "registry.npmjs.org"
+    ],
+    "closed_space_missing": "This works on Linux only so far.",
     "cu_glow": true,
     "cu_agent_cursor": true,
     "cu_show_on_real_display": false,

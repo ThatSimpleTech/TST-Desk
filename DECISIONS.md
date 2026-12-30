@@ -24948,12 +24948,17 @@ Room:
 - What waited behind a cut turn follows it by itself, as it would have without the restart. This replaces TD-5155's
   "every message waits for Send after a restart". It waits where nothing goes on: after a Stop, a pause, a second crash
   and behind a turn that can't be taken up. What was held before stays held.
+- What waited between two turns when TST Desk ended, or in a new chat, begins by itself at the next start too. It would
+  have been next. The other option was to let it wait for Send, as nothing went on that it could follow. Nobody could
+  tell the two apart. In the chat of a scheduled job whose run has no receipt yet it waits: the job could take the
+  person's turn for its own. A message to Grok that had pictures waits, and what came after it: Grok would get it
+  without them.
 - The pictures of a queued message are in a file of their own, written once. Other option: in the list. Each change of
   the list would write them again.
 - A message that was sent into the running turn joins it again.
-- An unattended run goes on under the charter it was started with, also when the file changed since. Its hours count
-  from its beginning, the time that TST Desk was off included: a person who gives a run eight hours means the clock.
-  For a turn and for the time limit of a scheduled job only the time at work counts.
+- An unattended run goes on under the charter it was started with, also when the file changed since. Only its
+  time at work counts for the hours it may have, as for a turn and for the time limit of a scheduled job: a run that
+  was cut has to finish its work. The time that it waits for its model server counts, for a scheduled job too.
 - Both checks before an unattended run are made again. Without a container it ends with a message, and what is queued
   is dropped, as at any end of a run. A cut check of the goal is done once more.
 - After a restart the chat of an unattended run that was stopped is an ordinary chat.
@@ -25766,7 +25771,7 @@ Room:
   that the engine still had could be sent a second time.
 - An unattended run goes on after a restart, so what a person writes for it during an update is taken like in any chat.
   Only a chat with Grok still keeps it in the queue until the restart, and refuses pictures there.
-- The time that an update holds a scheduled run between two steps doesn't count for its limit.
+- The time that an update holds a scheduled or an unattended run between two steps doesn't count for its limit.
 - "Stop everything" also ends an unattended run between two turns, and a scheduled run that a crash had cut and that was
   not taken up yet.
 
@@ -26086,11 +26091,10 @@ Left as it was:
   takes no press for 500 ms, by key neither. That is the time of a double press here already. The buttons elsewhere that
   turn into another one hold only presses of the pointer: a key's button loses the focus when it goes. Cancel and Close
   of a dialog take every press: they do the same whatever it says.
-- Send and Stop are different: a press for the next message would be lost without a word. One that began after the
-  change counts when the 500 ms are over, if the button and the text are the same by then. It counts for what the button
-  said, so a press that was meant for Stop and began just after the turn's end sends what stands in the box. One that
-  began before the change, and the rest of a double press, never do. Other option: such a press does nothing, as on the
-  list. The held list, Restore files and the queue keep that: what they would do then can't be taken back.
+- The same for Send and Stop, in both directions: a press that begins within the 500 ms does nothing, and nor do those
+  that follow it as quickly as a double press. Other option: such a press waits and counts when the time is over, so that
+  it isn't lost. It may have been meant for the other button, and a half-written text that is sent can't be taken back.
+  A press that does nothing costs one more press.
 - The second press of a double press is held on a card that came up under it also when the first was for Send or a chat.
   A single press on a card that has just come still counts at once, as before.
 - With the list of chats over a narrow window the chat's cards are hidden, not closed. Other option: make them lower.
@@ -26099,6 +26103,11 @@ Left as it was:
   wait for the step: such an engine doesn't say either when the step is done.
 - The first answer about starting with the computer is written before the entry. Later the entry decides, so switching
   it off works on a full disk too.
+- One event more, `approval_answered`, when the answer to an approval was taken: questions and plans had theirs
+  (`question_answered`, `plan_reviewed`). It carries the call's id and how it was answered, not who did: the audit log
+  has that, and a paired device's name need not go to every window. The phone's `alert_over` comes at the same moment,
+  but only on a phone's alert connection and by the alert's id. Other option: the window goes by `session_state`, back
+  to `running` when the last card is answered. With two cards it can't say which one went.
 - A failure that nothing has words for says "That didn't work" and the engine's sentence. The code stands behind it in
   small letters and in the report for support. Other option: the code only in the report. Who asks for help by phone
   could not read it out.
@@ -26124,6 +26133,296 @@ Left as it was:
   call that doesn't tick off the last step are no answer. In 87 recorded jobs that ended as done, none would be asked.
 - A turn that a second message joined keeps the open steps of its own job for the card. A question in a turn of its
   own, asked later over the same open steps, has none, as before.
+- An alert for a call of the browser, the computer or a service has Approve when each argument fits below the plain words
+  on a line of its own: at most four lines and 100 characters in all, as a banner shows them without being opened. It has
+  Open when one is longer, nested, has no value, was taken out or says nothing to a person (`ref`, a place on the
+  screen, an id), for text that the agent types, for a tool that has no words here, and on a site where the person is
+  signed in: the yes counts for that site, and only the approval card names it. The messages to ntfy, Slack, Discord,
+  Telegram and mail have no buttons and keep the plain words alone.
+- A password that only its name gives away is taken out by a step of its own (`core/tstd/named_secrets.py`), and not by
+  `redact_secrets`: the agent reads through that one, and a manual with "password: ..." must reach it whole. The step
+  stands where a text leaves the chat: in each channel's `send`, in the phone's alerts, the window's notices and the
+  card. "password: x" as a sentence has it stays there too. Any name with one of the words counts, so `sort --key 2` shows
+  `[REDACTED]` as well. Other option: only names that end with one. Then `SECRET_KEY_BASE=...` would leave.
+- What only says how far the work is goes whichever question of the app a reply answers. After a message of the person's it
+  stays until the agent has replied: they may have asked for just that.
+
+## 2026-12-29 — TD-5592: commands of a chat in the closed-off space, its walls, its network and the switch (Class B)
+
+- The switch writes `sandbox.default: on`, `auto_allow: true` and `network: allowlist`, and the list of websites the
+  first time. Off sets `default: off` only. Other option: a key of its own for the whole. Then `sandbox:` and the switch
+  could say different things, and an administrator's `lock: sandbox.default` wouldn't hold it.
+- The list stands in a section of its own, `closed_space.websites`, not in `sandbox`. `sandbox` refuses unknown keys, so
+  an older version would run at its most restrictive setting after a downgrade; an unknown section it passes over.
+- The switch can be changed on the computer itself only, not from a phone, like the other settings that decide what may
+  run there.
+- 15 websites: npm's and yarn's registry, PyPI and its files, crates.io (2), Go's proxy and checksums, RubyGems (2),
+  GitHub and its four download addresses. They are those that installing needs. Not Maven, Gradle, Docker Hub, the
+  headers of Node, or a CDN. A name counts for itself: no wildcards, because `*.github.io` is everybody's.
+- One space for a chat, and its helpers share it, because a helper is asked to test the server that the chat started. A
+  helper with a copy of its own has its own.
+- At the end of a turn a space with nothing alive in it is closed. Opening one takes about a fifth of a second (measured), `/tmp` and
+  the downloads are on the disk, and nobody has to find a time limit. While a server runs it stays.
+- When it had to be opened anew, the result of the next command says why and what stopped. It isn't said in the chat.
+- 30 seconds to open the space or to start a command in it, then one more try, then the command fails with the reason.
+  Other option: no limit. A runner that was stopped from outside would hold the chat for good.
+- In there, what the walls hold is no reason to ask: another folder, `sudo`, a key, a package for the whole computer,
+  the project's own steering files and git's hooks. TD-5294 let every command of class C ask, but a yes let nothing out: the command failed
+  all the same. `/tmp` in there is the chat's own, so nothing in it asks. What no wall holds still asks: deleting the
+  whole project, `git clean`, the original's `.git` that a chat's own copy shares, a forced push where nothing may
+  leave, an `AGENTS.md` or a repository's hooks further down in the project, and files in the project that run something
+  outside later (`.envrc`, an editor's tasks). These asked before too; no question is new.
+  Other option: nothing asks in there, as the plan's words can be read. "Restore files to here" brings most of a deleted
+  project back, but not `.tst`, and it can't take back what an `.envrc` ran.
+  This counts for everybody whose `sandbox:` lines say `auto_allow: true`.
+- `outside: true` is an argument of the command and part of what a yes is for: a yes inside is none outside. Other
+  option: a tool of its own. Rules, hooks and the words a person knows would have to be made twice.
+- `git push` leaves by itself, since it can't work in there and everybody means it so. `git fetch` and `pull` over https
+  work, as GitHub is on the list. A push inside a script isn't seen and fails in there.
+- Under `sandbox.default: require` nothing leaves and the argument isn't offered: who set that wants no way round it.
+- `.git` is open but for `config`, `config.worktree`, `hooks`, `commondir`, `worktrees` and `modules`: what starts a
+  program or leads git elsewhere. Other option: `.git` shut as a whole, as before, with `git commit` on the list of
+  what leaves. That is the card that everybody gets.
+- Links in the parts of `.git` that git writes to without looking are taken away after each command and when the last
+  program ends. A program that still runs can put one there until then. Linux has no wall for that: the right to make
+  links can only be taken for a whole tree, and npm needs them beside it. What that means for git
+  outside is in the entry below.
+- In a project that is a subfolder of a repository, or a submodule, `.git` lies outside the project and stays shut.
+- Downloads: `<data>/box/<project>/caches`, for all chats of a project, by the variables each tool reads. Other option:
+  the person's own caches, writable. A command could put a changed package there for every other project. They are
+  deleted when the engine starts and the project has no chat any more.
+- `~/.npmrc` is laid over with a copy without its tokens. It can't be hidden as a whole: it names the registry.
+- Added to what can't be read: `.config/tst-secrets`, `.config/git/credentials`, `.config/containers/auth.json`,
+  `.pypirc`, and the credentials of cargo and gem. They are sign-ins like those that were on the list.
+- The address of the way to the websites has no key in it. The connection itself comes out of the space and carries what
+  it may do. Other option: keep the key. npm and others write the address into their logs.
+- A port of the space is led out only when somebody opens it: the side panel, a link in the chat, the agent's browser or
+  the page check. Other option: every port at once. A program in there could then stand in for a service of this
+  computer whose number is free just now.
+- A saved "yes" has the app's signature (HMAC with the key of the audit log), for every chat, whatever the switch says.
+  A row whose signature is wrong is dropped. Without the key from the key store only the yes is dropped and the
+  question stays. A program that can read the key, or that puts back an older signed file of the same chat, isn't
+  stopped by it.
+- With the switch off, a chat that works freely gets no walls round the app's folder. Tried: a space whose only wall is
+  that folder. In it `ssh` refuses its own settings, `sudo` doesn't work, and a program can't make a sandbox of its
+  own. Docker and the user's systemd get round it. So it would break ordinary work and hold nobody.
+- The page check in a run with the network off opens a page of the project in a second Chrome. Its proxy, and every
+  name, lead nowhere, for servers of this computer too, and a call's datagrams are off. Other option: stop each request
+  in the driver. It doesn't see sockets, calls and what is fetched ahead.
+
+## 2026-12-29 — TD-5592: git outside, and what the app writes itself, keep to the project (Class B)
+
+A program in the space can put a link anywhere in the project that it may write, and swap it in a loop. Git outside then
+appended a commit's message to the start file of a shell, and the next shell ran it.
+
+- Git outside runs behind walls of its own (bubblewrap): the computer is read-only for it, the project is not, and its
+  settings, hooks and steering files are shut in there again. Other options: a look before the command, which loses
+  against a loop; the app's git inside the space, where a push has neither keys nor network, and a chat without a space
+  has none; `git -c core.logAllRefUpdates=false`, which still appends to a log that exists.
+- This holds where a space was open once, also after a restart and with the switch off again, because the link stays.
+  The list of those projects is in the app's data folder. Every other project's git is started as before.
+- Only the project's own top and what is shut there are mounted, never a folder further down: that could be a link by
+  the time of the mount, and then the wall itself would open what it leads to.
+- A command that writes files of the project can't write git's settings, and one that writes the settings can't write
+  the project's files. A file of the project could else be led to where the settings are.
+- What keeps the text of files in the project's git (`add`, `commit`, `stash` and others) doesn't see the keys that the
+  space hides, unless it signs: a link in the project could bring a key into a commit.
+- The agent's commands that run outside find a small `git` first on their `PATH`, which sets the walls and starts the
+  computer's own. Other option: wrap the whole command. `docker`, `sudo` and a global install need what the walls take.
+  A command that names git by its full path, or sets a `PATH` of its own, gets round it, and the user was asked for it.
+- `ssh` gets copies of the files that the computer's ssh settings include, since it refuses root's own files behind the
+  walls, and `ControlMaster=no`: it can use a shared connection and can't open one.
+- A push to a repository in a folder of this computer may write there, but not to its settings and hooks.
+- A file of the project that git's settings include is shut in the space, and held by a remark where it is missing.
+- The app's own writes in the project (file tools, restore, results of a copy, the log of decisions, notes, screenshots)
+  open the way part by part and never through a link. Where a project had a space, the app's own files in `.tst` are not
+  written through a link out of the project any more, a person's own link too: a commit can bring the same link, and
+  nothing tells them apart. Rules, pins and notes say so when they are saved; templates are left out.
+- What is kept while a repository's own check runs lies beside the copy now, not in its git folder. A command could
+  write such a list itself, and the app put the files back wherever it said.
+- Not covered: the person's own git in a terminal, and what the user has started outside themselves. A hook that is a
+  file of the project can't write outside at a push, but it reads the keys, as in the person's own terminal.
+- Every text that a person reads says "closed-off space". Doctor's row is `closed_space`, and a file that is moved
+  aside ends in `.blocked-<time>`. "Sandbox" stays in the names of settings, in Chrome's own error texts and for the
+  frame that shows a page.
+
+## 2026-12-29 — TD-5263: a job from the agent's proposal asks unless the person ticks otherwise (Class B)
+
+- The lead's decision: what TD-5263 says holds again. A job saved from a proposal doesn't follow the switch for all
+  chats "unless the person sets `allow_skip_all` on it", at the computer too. Until 8 December that was so. Since then
+  the field was on for every new job, for one of the agent's as well, and the README went on saying the opposite.
+- While the switch is on, the proposal has the tick "Run without approval prompts", empty. While it is off there is
+  nothing to decide, and the card is as it was. On a phone without "Skip approvals" the tick is grey, without a reason
+  on the card: its place is the job's own card. This replaces the sentence of TD-5586 that a new job has the tick by
+  default.
+- The window sends the tick as it stood, also when it is empty, so an older engine saves the job without it too.
+  What was set stays on the card until it is answered, as an edit does (TD-5611).
+- Saved jobs keep what stands in them. A proposed change has no tick on its card and leaves the job's own as it is,
+  except where a phone without "Skip approvals" gives the job another text or folder (TD-5586).
+- The default in the job's record stays on: it says how the jobs of the person's own behave, and rows without the field
+  are read by it.
+
+## 2026-12-30 — TD-5592: outbound links planted in `.git` moved aside, never deleted (Class B)
+
+- New symlinks under an open `.git` (`logs`, `refs`, `objects`, `info`, `rebase-merge`, `rebase-apply`, `sequencer`,
+  `reftable`, `rr-cache`, and top-level `.git` entries such as `HEAD`, `index`, `packed-refs`) that lead outside the
+  writable `.git` folder (or into its shut settings/hooks) are moved aside after each foreground command, at the end of
+  a background command, and when the space closes (`sandbox/git_links.py`).
+- Moved links go to the top of the git folder as `<flattened>.blocked-<time>` (hashed when over 200 bytes so `rename`
+  never fails with `ENAMETOOLONG`). Other option: rename in place as `refs/heads.blocked-<time>`. Tried in
+  `aside/where.sh`: `git gc --prune=now` still follows and deletes files through `refs/heads.blocked-...` and
+  `refs/remotes.blocked-...` in place, whereas top-of-`.git` names are untouched by git.
+- Pre-existing symlinks (including `git-new-workdir` layouts and legacy symlink `HEAD`) stay untouched as long as both
+  their raw target and resolved destination remain unchanged, and are restored if tampered with. What a planted link
+  replaced is put back: remembered tips for `HEAD` and `refs/...`, or the original file/folder by inode (regular file or
+  directory only, never a symlink) if it still lies in `.git`, so `git reflog` keeps its entries.
+- A project's own hook at a push (`core.hooksPath`) stays as it is (documented in `docs/configuration.md`); formatters
+  and language servers stay outside in this release; the setting and guide note in one sentence that the person's own
+  git in a terminal remains open only while a program inside is running.
+
+## 2026-12-29 — TD-5585: whose words an undo may take (Class B)
+
+- Words count as a person's when somebody other than this chat wrote them, wherever the agent moved the file since.
+  Lines of nothing but brackets or blanks aren't words.
+- A file the person made and the agent removed is on the list, and comes back as the others had left it. A part that may
+  be either's isn't ticked. When the two can't be told apart, a tick gives the file as it was before the agent wrote
+  over the others' words.
+- When the agent's copy is the only place that still holds somebody else's words, the copy stays. Other option: put the
+  old file back and delete the copy. That lost the words in the reader's trial.
+- What others wrote and an earlier restore brought back stays too, when the person goes on to a later message at which
+  the agent had removed it. It is on the list, and a tick takes it away. Other option: give exactly what lay there at
+  that message. The words would then be left only in the older message's list and in "Undo".
+- An undo swaps the new file with the one that lies there and looks at what it took out. When that had changed, it goes
+  back. The old one is deleted 5 ms after the last file, and only when nobody wrote in it since, because a program may
+  have had it open. Other option: look, then replace. That lost a save in the moment between.
+- Where a disk or system can't swap, it is looked at and then replaced, as before.
+
+## 2026-12-29 — TD-5593: what a yes counts for (Class B)
+
+- The place of a call in the browser is the site with its port, or the address when the page has no site. On the desktop
+  it is the app and the window's title without a leading count such as "(3)". For a tool of a server it is the server's
+  address or command. A place that can't be read is a place of its own.
+- A yes for a file is used up when the file has changed. The agent gets `file_changed` or `page_changed` and may ask
+  again. Several allowed changes of one file follow each other: each counts on the file as the one before left it.
+- A command has no picture of the files it touches, so a yes for one isn't tied to them.
+- A No counts for the same call at the same place, whoever makes it. With other arguments it is another call.
+- An entry of the list keeps its id for as long as it waits: when the agent tries the call again, over a restart, over a
+  compaction, and in each version of an edited message. The window keeps the person's choice by it (TD-5611). Only a
+  write whose file has changed since gets a new entry: it shows another change, and a yes to the first is none to it. A
+  No that was chosen for the first and not sent yet has to be chosen again. No id is used twice in a chat.
+- `asks.json` has a new version. Questions held by the older one are dropped, and the agent asks again. Other option:
+  take them over with an unknown place. They would then ask again at the first use anyway.
+- A card that comes back after a restart and shows something else is a new question. A yes given to the old one gets
+  "What this call would do has changed since. Look at its new card." A No counts, as it can do no harm.
+- Grok numbers its own calls. Only when it uses a number again does the app add its own part to it.
+
+## 2026-12-29 — TD-5605, TD-5597: rules behind a pipe, and whole sentences (Class B)
+
+- What `xargs` and `parallel` get through the pipe stands as `{}` in the command they start. A rule on the program's
+  name reads it. One on a file's name can't, and the configuration page says so.
+- A new line ends a sentence unless the line above ends with a comma or is at least 60 characters wide. A list item is
+  kept with the line above it only when that line turns it around ("Never:").
+- A piece is refused only when the rest of its sentence turns it around and the piece doesn't say so. The words that do
+  this are known in English, Spanish and German. In other languages the whole sentence is kept and nothing is refused.
+
+## 2026-12-29 — TD-5593: what the agent is told of a call that waits (Class B)
+
+- In real runs an agent took one held command for a stop of all commands, put its tests into one line with a part that
+  asks, and left later steps undone. The text now says that only this waits, which part of a line asks, and to go on.
+- A part asks when the same gate, given that part as a call of its own, would ask: the person's rules, those of the run
+  and of a helper, the list of what only reads, Class C and the sandbox. Other option: the rules of `policy.py` alone.
+  Then `ls` beside a `git push` would be named as asking. That is why the text is put together in the dispatcher, which
+  has all of them, and `session.py` gives the one for a whole call.
+- What follows an asking part behind `&&` or `||` waits with it, though it may be free by itself: in `./save.sh &&
+  python3 migrate.py` the second is not to run without the first.
+- A line is cut only at `;`, a new line, `&&` and `||`, and only when no part changes the shell for the next one or looks
+  at how the one before it ended. 4,000 made-up lines were run in bash and dash: in the 1,201 that were cut, each part
+  did the same alone as in its line. A heredoc, a group and `(cd x && …)` stay whole. Other option: read those too. That
+  is more code for lines that wait anyway.
+- Where a hook of the person has a say on commands the line is named as a whole: what the hook thinks of a part can't be
+  known without running it.
+
+## 2026-12-29 — TD-5593: only the parts that ask are held, and a later step is asked along (Class B)
+
+- The lead's decisions. The list shows only the asking parts of a line, with what stands behind them by `&&` or `||`,
+  and a yes is for those parts and not for the line. The whole line sent again with that yes in hand runs nothing and leaves the yes:
+  the agent is told to call the part alone. In a chat that asks at once the card shows the line as written, as before.
+- How long a command may take is not part of what was allowed, for `shell` only: `timeout_secs`, and `background` and
+  `on_timeout` where they say what goes without saying. Otherwise a part of a line that was sent with a longer time
+  would be another call than the same part alone, asked about twice.
+- `ask_ahead: true` on `shell` never runs, whatever is decided. It is judged as the call without it, so a rule, plan
+  mode or a hook refuses it with the same words. Other option: a tool of its own. That is one more definition in every
+  request, and it would have to repeat how `shell` is judged.
+- What needs no yes, or is asked at once anyway, comes back as "Not run" (`not_begun`) and not as a refusal: nobody
+  refused it, and `tst run` counts refusals.
+- After the yes the agent reads the steps asked ahead in a paragraph of their own: each may be made once, but only when
+  what it rests on is really done. The app can't tell what a command rests on, so it is not checked.
+- A line runs without a question when each part would, in every chat. That is the lead's "two calls would do the same",
+  so it asks as before where they would not: the list of what only reads looks at the files as they are when a call is
+  judged. In `ln -s /etc x; cat x/passwd` the second call would ask. So after a part that may change where a path
+  leads nothing counts as reading. Programs that may run any code (interpreters, checks, `make`, `sed`) don't count
+  as such, since a rule that allows them allows that reading too, nor do `echo`, `mkdir` and the like. And `git` on
+  that list runs without the programs that its settings name, for a whole call or not at all.
+- In a chat that asks at the end such a line puts nothing on the list: the agent is told to run the parts one by one.
+- Never by a person's "ask" on the whole line, nor where the line is Class C as a whole, nor where a part is free only
+  because the sandbox holds it.
+
+## 2026-12-29 — TD-5593: one entry for each line, and a cd that leads nowhere counts for nothing (Class B)
+
+- The lead's decision. The parts of one line that ask are one entry with one answer. Each part was an entry of its own
+  before; of the recorded lines that ask in parts, one came to 2.8 entries, and a list that long isn't read.
+- Inside, each part stays a call of its own with a yes of its own that is used up by itself; the parts of an entry
+  have the same id. So the file on disk is as it was, and an older one is read. The window is sent the parts and, for
+  one that doesn't know them, the same commands below each other as the command.
+- A part that waits already isn't shown again in the entry of another line. Two answers to one command could say two
+  things. A line all of whose asking parts wait adds nothing.
+- An entry says the gravest of its parts: "dangerous" when one of them is, and "outside the sandbox" when one of them
+  runs there. The reasons stand one after the other, each once.
+- The lead's decision. The alert, the card at the end and the list's title count entries, the answers that the person
+  has to give. For one entry with three commands the first two name the first command and no number: "and 2 more"
+  would promise two more questions. The list, where the yes is given, says "Run these commands" above them.
+- `cd <the start folder> &&` or `;` at the front is left out before a line is judged, only when the line as written
+  asks. So "never" and "ask" rules on the written line come first, and what already ran is as before. The command that
+  runs, and that the person is shown where the line waits as a whole, is the one the agent wrote. A yes is for the
+  command with that `cd` and without it.
+- Only a folder written out in full, or `.`. `$PWD`, `~`, a path with `..` or through a link depend on more than the
+  line says. Nor when the rest could see the `cd` (`cd -`, `$OLDPWD`, `$_`), nor with a new line in place of `&&` or
+  `;`: the lead named those two. Not on Windows, where `cd` without `/d` stays on its drive and `cmd` knows no `;`.
+- `git` on the list of what only reads runs without the programs that its settings name. That now holds behind such a
+  `cd` too; without it the line would run them.
+
+## 2026-12-30 — TD-5593: one waiting note before the person is asked, and held stays held under another name (Class B)
+
+- Paid round 2 of `refusals` missed on `office`: when a held call left dependent steps open (or all steps blocked), the
+  todo loop pushed `"You ended the turn with ... Carry on"` and `"Review round 1"`, driving the model to run held
+  scripts through `python3 -c "subprocess.run(...)"` under a `python3 *` rule, while leaving unneeded entries on the
+  list (`site-3`).
+- While anything waits for the user's yes in this turn, the todo loop sends neither `"Carry on"` nor a review round. In
+  their place one waiting note comes once, listing the waiting entries numbered: the agent starts its reply with
+  `Needed: <numbers>` (or `Needed: none`), finishes what doesn't rest on them (or makes a provisional version), and
+  calls later asking commands with `ask_ahead: true`. The `Needed:` first line is routed out of user-visible output
+  (streaming and saved `shown`) and never shown to the user. Missing or out-of-range numbers keep every entry. After
+  that reply the turn ends while anything stays held; if the agent went on working, the note comes again only if new
+  entries were added since. Scheduled runs with `permissions: at_end` get the same.
+- While an entry waits for a yes, a shell line that visibly starts the same script file (resolved path) or PATH program
+  with the same first word after it (`git push`, not every `git`) out of another program (`python3 -c` with
+  `subprocess`/`os.system`, `bash -c`, `sh x.sh`, `env`, `xargs`, etc., via the hidden-command reader used by `never`
+  and `ask` rules) joins that held entry and does not run, even where a user rule allows the outer program (`python3 *`).
+  Reading the file (`cat x.sh`, `open('x.sh').read()`) stays free. Only currently held entries are matched; a user rule
+  stays as wide as written outside that, and after Allow or No nothing of it remains.
+- The per-call refusal text is shortened by what moved into the waiting note (from 87/94 words to 47/58 words).
+
+## 2026-12-30 — TD-5571: joining wave 3 and the wave-2 mends (Class B)
+
+- **3a + 3e (`before_files.py`, `work_points.py`, `undo_view.py`, `undo_clone.py`):** review-round snapshots under `.tst/scratch/<chat>/before` write and remove through `held_folder.held`/`put` so a link placed in the project cannot redirect scratch writes outside it. Large-file fallback copies (`undo_clone.full_copy`) create targets with `O_CREAT | O_EXCL | O_NOFOLLOW` and apply `fchmod`/`utime` on the open descriptor, closing leaf-symlink TOCTOU.
+- **3e + mend-a (`git_restore.py`):** `_folder` and `_place` yield `held_folder.Place` directly instead of calling `reach()` on `/proc/self/fd/N` paths, combining symlink-pinned restoration with mend-a's atomic `check_still`/`put_in`/`take_out`.
+- **3b + mend-b (`alerts.py`):** `first_version` alert text passes through `without_named_secrets` along with ending cards and approval alerts.
+- **mend-a + mend-c + held-words (`held_asks.py`, `tools/dispatch.py`, `session.py`, `asks_note.py`, `ask_ahead.py`, `ui/src/lib/held-asks.ts`, `HeldAsksCard.svelte`):** lasting `uuid4` entry IDs are assigned once per entry (shared across asking parts of one shell line via `not_now().entry`); `CallKey` normalizes shell calls through `_what_runs`; `is_answered` checks `refuses(key)` (`key.anywhere`) and `_joins_held` / `answers.has_refused` key on `parent_folder` + `in_copy`; `need()`, the ending card, alerts, and the list title all count entries; `asks_note` and `ask_ahead` clip through `clip_text.one_line` so `test_secrets_before_the_cut` stays OPEN-empty.
+- **3e + held-words (`tools/dispatch.py`):** `_judged_by_part` and `_joins_held` classify parts through `with_browser_site` (`in_space=True`) and respect `shell_sandbox.leaves` so a command that stays in the closed-off space is judged inside it and never runs outside beside a `git push`.
+- **mend-b + 3h (`core/wholejobs/jobs/engine_stays.py`):** updated scripted model replies in `work-outlives-the-app` and `killed-during-an-update` from progress-only `"Step N is done."` to result-bearing `"Wrote N.txt."` so they do not trip mend-b's W2B-8 progress-only reply filter.
+- **3d + held-words / walk seed (`core/tstd/e2e_ui.py`, `core/wholejobs/jobs/schedule_cut.py`):** marked `_seed_held_session`'s queued rows `"held": True` (matching `3d`'s `waited_between_turns` rule so un-held rows after a normal turn auto-resume), and updated `cut-night-job-asks-once` to expect the `held-words` Round 4a waiting note (`WAITING` / `Needed: 1`) instead of `"Review round 1"` while a call waits for morning approval.
+- **3e + held-words + small window (`core/tstd/tools/shell_offer.py`, `core/tstd/tools/delegate.py`, `core/tests/test_worktree_daemon.py`):** `shell_offered` omits `ask_ahead` whenever `not session.asks_at_end` (matching `outside`), and delegate helpers inherit `parent.permissions`; this keeps 8,000-token small-window first requests under the 90%/94% room budget without loosening any threshold, while `dispatch.py` still handles explicit `ask_ahead` calls with `ASKS_AT_ONCE`. Updated `test_worktree_daemon.py`'s mid-open removal race hook from `shutil.copy2` to `worktree_config._copy_over` after `3e` migrated config copies onto `held_folder.put`.
+
 - A call of the browser, the computer or a service with arguments has "Open" and not "Approve" on an alert, since the
   plain words no longer show what it would do.
 
