@@ -6,6 +6,8 @@
 // the UI does not invent a file tree.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { projects } from "./projects.svelte.js";
+import { claimInline } from "./inline-errors";
 import { artifactPreviewKind, isSentFile, isWorkspaceArtifact, type ArtifactPreviewKind } from "./artifacts";
 import { hostCommandError, readTextFileCommand } from "./host-read";
 import { isBridged } from "./bridged-id";
@@ -177,6 +179,7 @@ function reduce(event: DaemonEventUnion): void {
 		if (event.session_id != null && event.session_id !== artifacts.sessionId) return;
 		artifacts.loading = false;
 		artifacts.error = event.message;
+		if (projects.surface === "artifacts") claimInline(event);
 	}
 }
 

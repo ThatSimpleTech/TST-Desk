@@ -13,6 +13,7 @@
 
 import { forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 import { sessionMachineUp } from "./machines.svelte.js";
 import { answerMessage, declineMessage, questionFromEvent, type Draft, type PendingQuestion } from "./question";
 
@@ -56,6 +57,7 @@ onDaemonEvent((event) => {
     if (card !== undefined) {
       card.sent = false;
       card.notice = event.message;
+      claimInline(event);
     }
   }
 });

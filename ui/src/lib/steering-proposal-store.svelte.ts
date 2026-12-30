@@ -20,6 +20,7 @@ import {
 } from "./steering-proposal";
 import { forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 
 export const pending = $state<PendingSteeringProposal[]>([]);
 
@@ -69,11 +70,15 @@ onDaemonEvent((event) => {
       if (card !== undefined) {
         card.open = false;
         card.notice = event.message;
+        claimInline(event);
       }
       return;
     }
     // A stale file already swapped the card for a fresh one.
-    if (event.code !== "steering_proposal_stale") setNotice(target, event.message);
+    if (event.code !== "steering_proposal_stale") {
+      setNotice(target, event.message);
+      if (indexOf(target) !== -1) claimInline(event);
+    }
   }
 });
 

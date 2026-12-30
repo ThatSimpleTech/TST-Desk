@@ -16,6 +16,7 @@
 	} from '../rewind-store.svelte.js';
 	import { hasWork, restoredSummary, restoreLabel } from '../rewind';
 	import { coversProject } from '../restore-groups';
+	import { FreshPress } from '../fresh-press';
 	import DiffPreview from './DiffPreview.svelte';
 	import RestoreChoices from './RestoreChoices.svelte';
 
@@ -25,6 +26,13 @@
 	);
 	let resending = $derived(rewind.resend !== null);
 	let title = $derived(rewind.undo === null ? 'Restore files to here' : 'Undo this restore');
+
+	// Restore stands where Cancel stood while the files were looked up (TD-5611).
+	const press = new FreshPress();
+	$effect.pre(() => {
+		void rewind.phase;
+		press.changed();
+	});
 
 	function undoResult(): void {
 		const result = rewind.result;
@@ -50,7 +58,7 @@
 		use:modal={{ onclose: closeRestore }}
 		onkeydown={onKeydown}
 	>
-		<div class="card" data-part="restore dialog">
+		<div class="card" data-part="restore dialog" {@attach press.watch}>
 			<h2 class="title" data-part="restore-title dialog-title title">{title}</h2>
 			<p class="body" data-part="restore-body">
 				{#if rewind.undo !== null}

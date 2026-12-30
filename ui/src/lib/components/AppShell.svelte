@@ -130,10 +130,9 @@
 	import { rowTitleFull } from '../rail-activity';
 
 	// TD-3701: one AppShell. Below 640px the CSS hides rail + inspector;
-	// showRail / rightPane.open reveal them again. The inspector starts
+	// projects.listOut / rightPane.open reveal them again. The inspector starts
 	// collapsed on desktop too so the chat pane stays uncluttered until opened.
 	let narrow = $state(false);
-	let showRail = $state(false);
 
 	// Retro (TD-5567): a window of that time has the name of what is open in its
 	// title bar. The other looks have no title bar to put it in. Drawn by the
@@ -149,26 +148,26 @@
 	// TD-5171: on a phone one panel shows at a time, full width. The list
 	// opens expanded, and picking a session or a surface goes back to it.
 	function toggleRail(): void {
-		showRail = !showRail;
-		if (!showRail) return;
+		projects.listOut = !projects.listOut;
+		if (!projects.listOut) return;
 		setRightPaneOpen(false);
 		if (sessions.collapsed) toggleCollapsed();
 	}
 
 	/** The list was asked to go, or did what it was opened for. */
 	function closeRail(): void {
-		showRail = false;
+		projects.listOut = false;
 	}
 
 	function toggleInspector(): void {
 		toggleRightPane();
-		if (narrow && rightPane.open) showRail = false;
+		if (narrow && rightPane.open) projects.listOut = false;
 	}
 
 	$effect(() => {
 		void session.sessionId;
 		void projects.surface;
-		showRail = false;
+		projects.listOut = false;
 	});
 
 	// Global shortcuts (TD-1609): Esc peels layers (menu → palette → modal →
@@ -350,7 +349,7 @@
 		// TD-5535: what Android's Back closes once no dialog or menu is open.
 		const offBack = installBack([
 			{ open: () => narrow && rightPane.open, close: () => setRightPaneOpen(false) },
-			{ open: () => narrow && showRail, close: () => (showRail = false) },
+			{ open: () => narrow && projects.listOut, close: () => (projects.listOut = false) },
 			pageStep,
 			{ open: () => projects.surface !== 'home', close: showHome },
 		]);
@@ -362,7 +361,7 @@
 			const next = mq.matches;
 			if (next !== narrow) {
 				narrow = next;
-				showRail = false;
+				projects.listOut = false;
 				if (next) {
 					restoreRightPane = rightPane.open;
 					setRightPaneOpen(false);
@@ -547,8 +546,8 @@
 		type="button"
 		title="Sessions"
 		aria-label="Show sessions"
-		aria-pressed={showRail}
-		data-state={showRail ? 'on' : undefined}
+		aria-pressed={projects.listOut}
+		data-state={projects.listOut ? 'on' : undefined}
 		onclick={toggleRail}><Icon name="panel-left" size={16} /></button
 	>
 {/snippet}
@@ -627,10 +626,10 @@
 <div
 	class="shell-body"
 	data-part="shell-body"
-	class:shell-show-rail={showRail}
+	class:shell-show-rail={projects.listOut}
 	class:shell-show-inspector={narrow && rightPane.open}
 	class:shell-hide-inspector={!narrow && !rightPane.open}
-	data-state={states({ 'rail-over': showRail, 'side-over': narrow && rightPane.open, 'side-hidden': !narrow && !rightPane.open })}
+	data-state={states({ 'rail-over': projects.listOut, 'side-over': narrow && rightPane.open, 'side-hidden': !narrow && !rightPane.open })}
 >
 	<!-- Session rail (TD-1701): collapsible session list at the left edge. -->
 	<SessionRail onclose={narrow ? closeRail : undefined} />
@@ -1064,6 +1063,13 @@
 
 		.shell-body:not(.shell-show-inspector) :global(.splitpane .right),
 		.shell-body:not(.shell-show-inspector) :global(.splitpane .divider) {
+			display: none;
+		}
+
+		/* The list of chats has the window to itself: the cards of the chat behind
+		   it come back with that chat. A request for a yes leaves one line, which
+		   leads to it (ApprovalBar.svelte, TD-5611). */
+		.shell-body.shell-show-rail ~ :global(:is([data-part~='bar'], [data-part~='bar-folded']):not([data-part~='approval-strip'])) {
 			display: none;
 		}
 

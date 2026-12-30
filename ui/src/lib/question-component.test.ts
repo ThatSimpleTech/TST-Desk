@@ -43,6 +43,8 @@ let target: HTMLElement;
 let component: ReturnType<typeof mount> | null = null;
 
 beforeEach(() => {
+  // What the last test set on a card with the same id (TD-5611).
+  localStorage.clear();
   connection.sent.length = 0;
   connection.up = true;
   bindQuestions(null);

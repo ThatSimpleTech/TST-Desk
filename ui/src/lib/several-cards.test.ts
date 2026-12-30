@@ -7,6 +7,7 @@
 // keys only where they work. Classic shows every card whole, as before there
 // were looks.
 
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, tick, unmount } from "svelte";
 
@@ -81,6 +82,8 @@ async function press(target: HTMLElement): Promise<void> {
 }
 
 beforeEach(() => {
+  // What the last test typed on a card with the same id (TD-5611).
+  localStorage.clear();
   for (const bind of [bindApprovals, bindQuestions, bindPlanReviews, bindSteeringProposal, bindScheduleProposal, bindMemoryProposal]) {
     bind(null);
     bind("s1");
@@ -459,6 +462,22 @@ describe.each<LookId>(["modern", "retro"])("one kind of card open at a time in %
     expect(connection.sent).toHaveLength(1);
   });
 
+  it("is one line while the list of chats lies over the window, and Review puts that away (TD-5611)", async () => {
+    open("classic");
+    come(approval("a"));
+    projects.listOut = true;
+    flushSync();
+    expect(part("approval-approve")).toHaveLength(0);
+    part("approval-strip-review")[0].click();
+    flushSync();
+    await tick();
+    expect(projects.listOut).toBe(false);
+    expect(part("approval-approve")).toHaveLength(1);
+    // The other cards go with the chat that they belong to.
+    const shell = readFileSync("src/lib/components/AppShell.svelte", "utf8");
+    expect(shell).toMatch(/shell-show-rail ~ :global\(:is\(\[data-part~='bar'\], \[data-part~='bar-folded'\]\):not\(\[data-part~='approval-strip'\]\)\) \{\s*display: none/);
+  });
+
   it("Review on another page brings the requests, whichever card was open", async () => {
     open(look);
     come(approval("a"), plan);
@@ -579,6 +598,29 @@ describe.each<LookId>(["modern", "retro"])("a double press in %s", (look) => {
  *  comes up under the finger was not read (W-DBL). */
 describe.each<LookId>(["classic", "modern", "retro"])("a double press on a request in %s", (look) => {
   beforeEach(() => void (now += 60_000));
+
+  it("answers nothing on a card that came up under it: the first press was for Send, or for a chat (TD-5611)", () => {
+    open(look);
+    const send = page.appendChild(document.createElement("button"));
+    tap(send);
+    come(approval("a"));
+    now += 180;
+    tap(part("approval-approve")[0], { clientX: 304 });
+    expect(connection.sent).toEqual([]);
+    now += 510;
+    tap(part("approval-approve")[0]);
+    expect(connection.sent).toHaveLength(1);
+  });
+
+  it("a press on another spot right after Send still answers", () => {
+    open(look);
+    const send = page.appendChild(document.createElement("button"));
+    tap(send);
+    come(approval("a"));
+    now += 180;
+    tap(part("approval-approve")[0], { clientX: 120 });
+    expect(connection.sent).toHaveLength(1);
+  });
 
   const approved = (): unknown[] => connection.sent.map((msg) => (msg as { tool_call_id: string }).tool_call_id);
 

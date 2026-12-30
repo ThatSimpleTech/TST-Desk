@@ -87,7 +87,7 @@ export type WorkInput = Pick<
 export interface Asked {
 	count: number;
 	/** The first of them: with one alone, the card on the screen. */
-	card: { kind: "call"; name: string; arguments: Record<string, unknown> } | { kind: "question" | "plan" };
+	card: { kind: "call"; name: string; arguments: Record<string, unknown> } | { kind: "question" } | { kind: "plan" };
 }
 
 /** Several cards wait: one line can't name them all. */

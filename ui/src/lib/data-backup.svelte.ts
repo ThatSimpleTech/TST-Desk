@@ -13,7 +13,8 @@ export const dataBackup = $state<{
 	error: string | null;
 }>({ writtenBy: null, plan: null, busy: false, result: null, error: null });
 
-export function reduceDataBackup(event: DaemonEventUnion): void {
+/** True when *event* is a refusal that this panel now shows. */
+export function reduceDataBackup(event: DaemonEventUnion): boolean {
 	if (event.type === "setup_state") dataBackup.writtenBy = event.data_written_by ?? null;
 	if (event.type === "data_backup_plan") dataBackup.plan = event;
 	if (event.type === "data_backup_done") {
@@ -26,7 +27,9 @@ export function reduceDataBackup(event: DaemonEventUnion): void {
 	) {
 		dataBackup.busy = false;
 		dataBackup.error = event.message;
+		return true;
 	}
+	return false;
 }
 
 /** Ask what the backup would take: where, how big, how much room. */

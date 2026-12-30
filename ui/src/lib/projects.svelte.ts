@@ -12,10 +12,14 @@ export const projects = $state({
 	surface: "home" as RailSurface,
 	/** Workspace path of the open project home; null is the list. */
 	selectedPath: null as string | null,
+	/** On a narrow window: the list of chats is pulled out, over the page. */
+	listOut: false,
 });
 
+/** The chat itself is what the person wants to see. */
 export function showHome(): void {
 	projects.surface = "home";
+	projects.listOut = false;
 }
 
 /** Open the project list. Clears any selected home so Projects is the list. */
@@ -45,7 +49,13 @@ export function selectProject(path: string): void {
 	projects.surface = "projects";
 }
 
+/** The page of the project in *path* is on the screen. */
+export function projectInView(path: string | null): boolean {
+	return path !== null && projects.surface === "projects" && projects.selectedPath === path;
+}
+
 export function resetProjects(): void {
 	projects.surface = "home";
+	projects.listOut = false;
 	projects.selectedPath = null;
 }

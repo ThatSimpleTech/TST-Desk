@@ -16,6 +16,7 @@ import {
 } from "./schedule-proposal";
 import { forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 
 export const pending = $state<PendingScheduleProposal[]>([]);
 
@@ -58,6 +59,7 @@ onDaemonEvent((event) => {
     lastSent = null;
     if (card === undefined) return;
     card.notice = event.message;
+    claimInline(event);
     if (event.code === "proposal_not_found") card.open = false;
   }
 });

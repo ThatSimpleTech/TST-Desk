@@ -596,6 +596,15 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 			body: `${message} The text is back in the composer; add any attachments again.`,
 		};
 	}
+	if (code === "no_pending_approval" || code === "no_pending_question" || code === "no_pending_plan") {
+		// TD-5611: two windows, or the phone beside one, and the other was
+		// quicker. The daemon's message names its own ids.
+		return {
+			severity: "toast",
+			title: "Already answered",
+			body: "Another window or your phone was quicker, or the agent stopped waiting for it.",
+		};
+	}
 	if (code === "queued_not_found") {
 		// TD-5155: Send or Remove on a held message another window (or a
 		// second click) already settled. Nothing is lost; the row goes with

@@ -11,6 +11,7 @@
 
 import { forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 import { sessionMachineUp } from "./machines.svelte.js";
 import { approveMessage, planFromEvent, rejectMessage, type PendingPlan } from "./plan-review";
 import type { ReviewPlan } from "./protocol";
@@ -55,6 +56,7 @@ onDaemonEvent((event) => {
     if (card !== undefined) {
       card.sent = false;
       card.notice = event.message;
+      claimInline(event);
     }
   }
 });

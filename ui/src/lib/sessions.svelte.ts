@@ -485,12 +485,13 @@ export function setFilter(value: string): void {
 	searchContent(value);
 }
 
-/** Click a row: attach the window to that session, with the cursor in the
- *  message box. No-op when unknown; nothing is attached again when it is
- *  the open one — the chat store's own switch no-ops the same id too. */
+/** Click a row: show that session, from whatever page the window is on, with the
+ *  cursor in the message box. No-op when unknown; nothing is attached again when
+ *  it is the open one — the chat store's own switch no-ops the same id too. */
 export function selectRow(sessionId: string): void {
 	const row = sessions.rows.find((r) => r.sessionId === sessionId);
 	if (row === undefined) return;
+	showHome();
 	focusComposer();
 	if (row.sessionId === chat.sessionId) return;
 	snapshotBoundActivity();
@@ -505,7 +506,6 @@ export function openFirstWaiting(): void {
 	const id = firstWaitingId(shelf, sessionOrderAcross(shelf, machines.list), chat.sessionId);
 	if (id === null) return;
 	selectRow(id);
-	showHome();
 }
 
 /** Stamp the leaving session's turn evidence onto its row so the rail

@@ -12,6 +12,7 @@
 	// only and without buttons, saying it waits for the next step, until the
 	// daemon hands it to the turn and it moves into the transcript.
 	import { showQueue, waitingLabel, type QueuedMessage } from "../../chat-queue";
+	import { FreshPress } from "../../fresh-press";
 	import Icon from "../Icon.svelte";
 
 	let {
@@ -27,10 +28,19 @@
 		onedit: (id: string, text: string) => void;
 		onremove: (id: string) => void;
 	} = $props();
+
+	// The next row moves up to where the first one was: a press for that one's
+	// buttons is no press for these (TD-5611).
+	const press = new FreshPress();
+	const first = $derived(queued[0]?.id);
+	$effect.pre(() => {
+		void first;
+		press.changed();
+	});
 </script>
 
 {#if showQueue(queued)}
-	<div class="queue" data-part="queue" role="list" aria-label="Queued messages">
+	<div class="queue" data-part="queue" role="list" aria-label="Queued messages" {@attach press.watch}>
 		{#each queued as row (row.id)}
 			{#if row.waiting}
 				<div class="row waiting" data-part="queue-row row" data-state="waiting" role="listitem" aria-label="Sent message">

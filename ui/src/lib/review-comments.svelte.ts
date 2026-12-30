@@ -18,6 +18,8 @@
 // here: the Files pane reads them, and their status, from the timeline.
 
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { rightPane } from "./right-pane.svelte.js";
+import { claimInline } from "./inline-errors";
 import { isBridged } from "./bridged-id";
 import { toWire, type DraftComment } from "./review-comments";
 
@@ -73,6 +75,7 @@ onDaemonEvent((event) => {
     review.waiting.splice(0, review.waiting.length, ...kept);
     review.drafts.splice(0, 0, ...back);
     review.notice = event.message;
+    if (rightPane.open && rightPane.tab === "files") claimInline(event);
   }
 });
 

@@ -9,6 +9,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { ANSWERS_KEY_PREFIX, forgetAnswers, keepAnswer, keptAnswer, keptCards, markOf } from "./card-answers";
 import { isReplaying } from "./chat-opening.svelte.js";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 import { FreshPress } from "./fresh-press";
 import { answerMessage, canGo, isOpen, newChoice, shownOf, type Choice } from "./held-asks";
 import { sessionMachineUp } from "./machines.svelte.js";
@@ -31,7 +32,7 @@ const choices = new SvelteMap<string, Choice>();
 export const heldChoices: ReadonlyMap<string, Choice> = choices;
 
 /** Of the card's buttons: the list can change while a finger is on its way. */
-export const heldPress = new FreshPress();
+export const heldPress = new FreshPress(true);
 
 /** What went out with the answer that is on its way. */
 let answering: ReadonlySet<string> = new Set();
@@ -55,6 +56,7 @@ onDaemonEvent((event) => {
 		held.sent = false;
 		held.notice = event.code === "no_held_ask" ? ANSWERED_ELSEWHERE : event.message;
 		answering = new Set();
+		claimInline(event);
 	}
 });
 
