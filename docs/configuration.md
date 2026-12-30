@@ -1417,13 +1417,15 @@ These lines are between the agent and the app (TD-5607). Once the app has asked,
 nor the first line that answers a question about a step is in the chat, in a chat opened again, in a copied reply or
 one read aloud, in the search, a notice, a mail, Telegram or the report of a scheduled job. The same goes for a reply
 that begins with `Goal: met` or `Goal: not met`, alone on the first line and with the report below it. The app still reads only the end of
-the reply, and any other line about a goal above the last one stays part of the report. Both stand in the
-reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end and
-has changed nothing since. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
+the reply, and any other line about a goal above the last one stays part of the report. A line behind a sentence or in
+a code block is no answer, and neither is a bare "Goal: met" in a turn where the app has not asked (TD-5612). Both stand in the
+reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end, says that the goal is met and
+has changed nothing since: a reply no longer than the report goes, and of a longer one the lines that tell of the checks. When it needs
+you, waits or is not finished, what stands above the line is shown. Out of every reply to that question go the lines that say
+nothing but how far the work is ("Step 2 of 2 is done and the goal is reached"), in a job of one step too. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
 corrected report below that line. The chat keeps the first one and shows the new one under "This replaces the
 reply above:", and only the new one is sent on. What the agent did after its report is folded below it, under
-"From the last check". What the agent says of its steps in its own words, anywhere else, is not taken out: it is
-asked not to.
+"From the last check". What the agent says of its steps before the app has asked is not taken out.
 
 - `Goal: met`, also as "Goal met", "The goal is met", "Goal: achieved", "completed" or "done", and
   "Objetivo: cumplido": the turn may end, an approved plan it carried out is closed, and so are the items the app

@@ -22,7 +22,7 @@ from tests.test_work_points import Job, Ran, _puts, _run, _write, data, posix, r
 from tests.undo_chat import attach_undo
 from tstd.mock import Script
 from tstd.no_page import say_no_page
-from tstd.protocol import AssistantDelta, TaskListItem, UserTurn
+from tstd.protocol import AssistantDelta, AssistantReasoning, TaskListItem, UserTurn
 from tstd.todo_loop import TurnTodoLoop
 from tstd.todo_notes import NOTE_PREFIX, PUNCH_LIST_ASK
 from tstd.undo_store import close_all
@@ -82,6 +82,26 @@ async def test_the_closing_words_are_the_report(chat: Chat, before: list[Script]
     assert shown.strip() == "The total is right now, and the tests pass."
     asks = [note for note in chat.said().split(NOTE_PREFIX) if "Before you end, compare" in note]
     assert ["The user has had no reply yet." in note for note in asks] == [not before]
+
+
+REPORT = "The total is right now: 119 euros."
+STEP_TALK = "Step 1 of 1 is done and the goal is reached, so nothing is missing."
+
+
+@posix
+@pytest.mark.parametrize("beside", [True, False], ids=["beside the tick", "in the last reply"])
+async def test_no_talk_of_steps_and_goal_stands_in_the_chat(chat: Chat, beside: bool) -> None:
+    """The person has read the report beside the tick, or reads it with the answer to the app's
+    question. How far the work is, is for the app either way (TD-5612)."""
+    said = [replace(DONE, narration=REPORT), say(f"{STEP_TALK}\n\nGoal: met")]
+    if not beside:
+        said = [DONE, say(f"{REPORT}\n\n{STEP_TALK}\n\nGoal: met")]
+    ended = await chat.send("Fix the total.", _begin(), write(), shell(TEST), *said)
+    assert (ended.outcome, chat.kinds()) == ("checked", ["goal_set", "compared"])
+    log = chat.session.event_log.all_events
+    assert "".join(e.delta for e in log if isinstance(e, AssistantDelta)).strip() == REPORT
+    thought = "".join(e.delta for e in log if isinstance(e, AssistantReasoning) and e.for_app)
+    assert STEP_TALK in thought
 
 
 @posix

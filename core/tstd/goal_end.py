@@ -87,8 +87,7 @@ FORMS = (
 #: What to say of a change: the user reads the chat, or only the report that is sent on.
 _IN_THE_CHAT = (
     'If you changed something since, or your last reply was wrong, write the line "New reply:", in '
-    "English whatever language you write in, and below it what the user should read instead of it. "
-    "Only what stands below it is for the user."
+    "English whatever language you write in, and below it what the user should read instead of it."
 )
 _SENT_ON = (
     'If you correct something, write the line "New reply:", below it the whole report as it should '
@@ -112,13 +111,14 @@ def _answer(sent_on: bool, *, replied: bool = True) -> str:
         stands += _SENT_ON if sent_on else _IN_THE_CHAT
         whole = ", and with nothing changed that line is your whole reply"
     return (
-        f"{stands} Weigh the goal and the steps in your thinking, "
-        "or in lines above the last one. How the goal stands goes on a line of its own, at the "
-        "end, in English, which only TST Desk reads. When nothing is missing it is the first line "
-        f"below{whole}. What is still missing goes on the second. What the user must decide, "
-        "give or do goes on the third, also when something cannot be done from here. What only "
-        "waits for something that comes by itself goes on the fourth. End your reply with one of "
-        f"these lines:\n{FORMS}"
+        f"{stands} Weigh the goal and the steps in your thinking, not in your reply. How the goal "
+        "stands goes on a line of its own, at the end, in English, which only TST Desk reads. When "
+        f"nothing is missing it is the first line below{whole}. What is still missing goes on the "
+        "second. What the user must decide, give or do goes on the third, also when something "
+        "cannot be done from here. What only waits for something that comes by itself goes on the "
+        "fourth. What the user needs to know for one of these three goes above that line: what "
+        "you found, what works already, what each choice means. End your reply with one of these "
+        f"lines:\n{FORMS}"
     )
 
 
@@ -659,18 +659,13 @@ _PARTIAL = re.compile(
 )
 
 
-def _belongs(line: str) -> int | None:
-    """Where in *line*, which stands directly above a goal line, that one begins: a rule or an
-    empty line belongs to it, and so does an older answer, "Goal: not met, the photo"."""
+def _belongs(line: str) -> bool:
+    """Whether *line*, which stands directly above a goal line, belongs to it: a rule or an
+    empty line does, and so does an older answer, "Goal: not met, the photo"."""
     if not re.search(r"[\w`~|]", line):
-        return 0
-    for said in _SAID.finditer(line):
-        inline = re.search(r"\w", line[: said.start()]) is not None
-        if inline and re.match(r"[*_`]*\s+\w", said["rest"]):
-            continue
-        if not said["met"] or _adds_nothing(said["rest"]):
-            return said.start()
-    return None
+        return True
+    said = _SAID.match(line)
+    return said is not None and (not said["met"] or _adds_nothing(said["rest"]))
 
 
 def _with_lines_above(reply: str, start: int) -> int:
@@ -680,21 +675,21 @@ def _with_lines_above(reply: str, start: int) -> int:
         above = reply.rfind("\n", 0, end) + 1
         if not end or reply.find("\n", end, start) < 0:
             return start if end else 0
-        at = _belongs(reply[above:end])
-        if at is None:
+        if not _belongs(reply[above:end]):
             return start
-        start = above + at
-        if at:
-            return start
+        start = above
     return start
 
 
 def goal_span(reply: str) -> tuple[int, int, str] | None:
     """What of *reply* is the line that :func:`read_goal` reads (TD-5607): where it begins and
     ends, with the marks and the older answers above it that belong to it, and the words
-    behind "met" that are for the person: "Goal: met, but the form sends no mail yet"."""
+    behind "met" that are for the person: "Goal: met, but the form sends no mail yet".
+
+    The app asks for a line of its own. One behind a sentence, or in a code block, belongs to
+    the text it stands in (TD-5612)."""
     line = _goal_line(reply)
-    if line is None:
+    if line is None or not _alone(reply, line.start()):
         return None
     words = ""
     if line["met"] and not _adds_nothing(line["rest"]) and not is_form(line["rest"]):
@@ -702,13 +697,14 @@ def goal_span(reply: str) -> tuple[int, int, str] | None:
             return None  # "Goal: met by Ana in minute 80" is a line of the report
         words = _LEAD.sub("", line["rest"]).strip()
         words = words[:1].upper() + words[1:]
-    start = line.start()
-    fences = list(_FENCE.finditer(reply[:start]))
-    if len(fences) % 2:  # it stands in a code block: that goes when nothing else is in it
-        if re.search(r"\w", reply[fences[-1].end() : start]):
-            return _with_lines_above(reply, start), line.end(), words
-        start = fences[-1].start()
-    return _with_lines_above(reply, start), len(reply), words
+    return _with_lines_above(reply, line.start()), len(reply), words
+
+
+def _alone(reply: str, at: int) -> bool:
+    """Whether what begins at *at* begins a line of *reply* itself, not of a code block."""
+    if re.search(r"\w", reply[reply.rfind("\n", 0, at) + 1 : at]):
+        return False
+    return len(_FENCE.findall(reply[:at])) % 2 == 0
 
 
 def is_goal_alone(line: str) -> bool:
@@ -744,7 +740,7 @@ def goal_line_begins(reply: str) -> int | None:
 def partial_goal_line(reply: str) -> int | None:
     """Where the goal line begins that the end of *reply* cut off, or None."""
     line = _PARTIAL.search(reply)
-    if line is None or "?" in line.group():
+    if line is None or "?" in line.group() or not _alone(reply, line.start()):
         return None
     return _with_lines_above(reply, line.start())
 

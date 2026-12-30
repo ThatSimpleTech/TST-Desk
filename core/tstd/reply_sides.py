@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from .file_changes import WRITES
 from .goal_end import asks_for_goal, says_nothing_new
 from .held_asks import HELD_CODE
+from .progress_talk import split_progress
 from .promise import says_next
 from .protocol import (
     AssistantDelta,
@@ -47,7 +48,7 @@ if TYPE_CHECKING:
 #: The ``todo_loop`` kinds that ask about the whole work at the job's end.
 _LAST_CHECK = frozenset({"review_started", "compared"})
 #: What of it is kept with the turn, for a log that was shortened meanwhile.
-_PLACE = ("goal", "noted", "changed", "made", "news", "replied")
+_PLACE = ("goal", "noted", "spoken", "at_end", "here", "changed", "made", "news", "replied")
 #: Where in ``TurnFile.place`` that stands.
 PLACE_KEY = "reply_sides"
 #: The app's own words in an older version's notes, which a reply may hold again.
@@ -98,7 +99,10 @@ class ReplySides:
         self._start()
 
     def _start(self) -> None:
+        self.here = False  # it asked for the goal line in this turn
+        self.at_end = False  # its last question was one of those, and the person wrote nothing
         self.noted = False  # it asked at the job's end, and nobody has spoken since
+        self.spoken = False  # the same, and somebody has
         self.report = 0  # how many letters the report has: the last reply without calls
         self.changed = False  # a file changed since it asked
         self.made = False  # a file changed in this turn
@@ -109,13 +113,16 @@ class ReplySides:
         self._changing: dict[str, str] = {}  # the calls that may be changing a file
         self._open = True  # the list has a step to tick off, or none is known yet
         self.replied = False  # the agent's last response made no call
+        self.beside_tick = 0  # how long the report was that stood beside the last tick
 
     def take(self, event: DaemonEvent) -> None:
         """The chat's next event."""
         self._read(event)
         if _someone_spoke(event):
             self._said()
-            self.noted, self.news = False, True
+            self.spoken, self.noted, self.news = self.spoken or self.noted, False, True
+            if isinstance(event, UserTurn):  # what they ask may be how far the work is
+                self.spoken = self.at_end = False
 
     def _read(self, event: DaemonEvent) -> None:
         if isinstance(event, AssistantModel | AssistantDelta):
@@ -149,7 +156,7 @@ class ReplySides:
         elif isinstance(event, AssistantModel):
             if event.response_id != self._saying and not event.continues:
                 self._said()
-                self._beside = ""
+                self._beside, self.beside_tick = "", 0
         elif isinstance(event, UserTurn):
             self._said()
             if event.steer is None:
@@ -159,11 +166,16 @@ class ReplySides:
         elif isinstance(event, TodoLoop):
             self._said()
             if event.kind in _LAST_CHECK:
-                # The tick of a job of one step asks beside its calls (TD-5594): no report
-                # stands then, and the answer is it.
-                self.noted, self.changed, self.goal = self.replied, False, True
+                # The tick of a job of one step asks beside its calls (TD-5594). No report
+                # stands then, and the answer is it, unless one stood beside the tick.
+                if not self.replied and self.beside_tick:
+                    self.replied, self.report = True, self.beside_tick
+                self.noted, self.changed = self.replied, False
             elif event.kind == "sent_back" or event.asks_goal:
-                self.noted, self.goal = False, True
+                self.noted = False
+            else:
+                return
+            self.spoken, self.goal, self.here, self.at_end = False, True, True, True
 
     def _said(self) -> None:
         if self._saying is not None:
@@ -179,6 +191,8 @@ class ReplySides:
         beside, self._beside = self._beside, ""
         if self._open and event.items and not still and beside and not says_next(beside):
             self.news = False
+            # Words that only tell of the checks are no report.
+            self.beside_tick = len(beside) if split_progress(beside, checks=True)[0] else 0
         self._open = still
 
     def asked(self, *, step: bool) -> Asked:
@@ -188,6 +202,9 @@ class ReplySides:
             step=step,
             goal=self.goal,
             last_check=self.noted and self.report > 0,
+            spoken=self.spoken and self.report > 0,
+            at_end=self.at_end,
+            earlier=self.goal and not self.here,
             changed=self.changed,
             made=self.made,
             news=self.news,
@@ -197,7 +214,8 @@ class ReplySides:
     def place(self) -> dict[str, bool | int]:
         """It as ``turn.json`` keeps it."""
         report = self.report if self._saying is None else self._length()
-        return {**{name: getattr(self, name) for name in _PLACE}, "report": report}
+        flags = {name: getattr(self, name) for name in _PLACE}
+        return {**flags, "report": report, "beside_tick": self.beside_tick}
 
     def put_back(self, place: object) -> None:
         """What the turn had kept at that point of the log, which may have lost the events
@@ -206,8 +224,9 @@ class ReplySides:
             return
         for name in _PLACE:
             setattr(self, name, getattr(self, name) or place.get(name) is True)
-        report = place.get("report")
-        self.report = self.report or (report if isinstance(report, int) else 0)
+        for name in ("report", "beside_tick"):
+            length = place.get(name)
+            setattr(self, name, getattr(self, name) or (length if isinstance(length, int) else 0))
 
 
 # ── A reply that streams ─────────────────────────────────────────────────
@@ -302,7 +321,7 @@ def sorting_of(
     step = steps is not None and steps.waits_for_answer()
     asked = sides_of(session).asked(step=step)
     if todo is not None and todo.line_asked:
-        asked = replace(asked, goal=True)
+        asked = replace(asked, goal=True, earlier=False)
     before = session.cut_reply
     if not author.continues:
         quiet = QuietReply(asked)

@@ -13,7 +13,7 @@ from collections.abc import Sequence
 
 from .goal_end import is_form
 from .late import late_re as re
-from .quiet_reply import ASKS, CLOSES, ENDS, sentences
+from .sentences import ASKS, CLOSES, ENDS, sentences
 
 #: About so many letters of several sentences stand on the card. One alone is never cut.
 ONE_LINE_CHARS = 160
