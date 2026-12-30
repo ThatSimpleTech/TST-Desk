@@ -175,6 +175,11 @@ class TurnPlace:
         return self._keep is not None and not self._over and self.file.kind == "chat"
 
     @property
+    def stands(self) -> bool:
+        """Whether a restart goes on from the step the turn is at now: the file says it."""
+        return self.kept and bool(self._written)
+
+    @property
     def leaves(self) -> bool:
         """TST Desk is stopping, and the turn goes on after it."""
         return self.kept and self._session.cancel_reason == SHUTDOWN_REASON

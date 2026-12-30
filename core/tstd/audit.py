@@ -459,9 +459,10 @@ class AuditStore(KeepingStore):
                 if done is None:
                     raise
 
-    def close(self) -> None:
-        """Try the kept ops once, briefly; what cannot be written is lost and noted (round 8)."""
-        self._close_keeping()
+    def close(self, *, until: float | None = None) -> None:
+        """Try the kept ops once, briefly; what cannot be written is lost and noted (round 8).
+        After *until* SQLite's log stays beside the file (``sqlite_close.py``)."""
+        self._close_keeping(until)
 
     # ── Appends ────────────────────────────────────────────────────────
     # One row per completed fact. Nothing is ever updated: a tool call is

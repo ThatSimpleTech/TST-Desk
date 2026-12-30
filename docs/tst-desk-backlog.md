@@ -19044,7 +19044,8 @@ The messages and the computer's side are the engine's half of this story.
 
 Quit stopped the agents or stopped nobody: there was no "finish first". A crash of the window took the engine and its
 work along, and an update cut off whatever ran. This story is the outer app's half; the engine's half (`--outlive`,
-`engine_version`, `stop_work`, `between_steps`) follows. With an engine that doesn't have it, the app behaves as before.
+`engine_version`, `stop_work`, `between_steps`) has its own entry at the end. With an engine that doesn't have it, the
+app behaves as before.
 
 - [x] Quit while agents work has three answers: **Keep working** closes the windows and quits when they are done,
       **Stop everything and quit** ends them, **Cancel** changes nothing. It names the scheduled jobs that won't run
@@ -19070,6 +19071,34 @@ work along, and an update cut off whatever ran. This story is the outer app's ha
 - [ ] Tried on macOS and Windows, and at a real login
 
 **Size:** 13 · **Depends on:** TD-5583, TD-5605 · **Status:** In review
+
+### TD-5603 — Agents go on when the window is gone (the engine)
+
+The outer app could ask for it, but the engine didn't know how: it ended with its app, an update refused messages until
+every turn was over, and "Stop everything" was a plain quit after which the turns went on at the next start. A quit
+could also take so long on a busy disk that the engine was killed in the middle of it.
+
+- [x] With `--outlive` the engine goes on without the app that started it while a chat or a job is at work, or while a
+      window or `tst` on this computer is connected. Then it ends by itself, within a second or two
+- [x] A turn that a restart left open goes on first, and the engine ends after it
+- [x] An update waits between two steps: no new step begins, and what runs is waited for. A chat takes messages
+      meanwhile, and their turns begin after the restart by themselves, or at once when it doesn't come
+- [x] A turn that waits can still be stopped, and takes up what the person writes for it
+- [x] Chats whose turns don't go on after a restart (Grok, unattended) take plain words meanwhile. These wait in the
+      queue and begin by themselves
+- [x] A quit no longer begins an answer in its last second that would be cut and paid for twice
+- [x] **Stop everything and quit** and the new `tst stop` end each turn as Stop does. Nothing goes on after the next
+      start, also not in chats that the engine had not opened yet. A message that waited behind a turn waits for Send
+- [x] A quit no longer waits for the disk once for each chat and twice for each database, but only while the disk is
+      quick: with one that takes 0.6 s for each wait it was killed after 5 s, and now ends after 1 to 2 s. The limit is
+      the same
+- [x] Killed at any moment of an update or a quit, no message, no answer and no point of undo is lost, and no step is
+      done twice
+- [ ] After the restart the window shows a message that waits behind a turn (now it is seen when its own turn begins)
+- [ ] The packaged app doesn't bring the `tst` command, so `tst stop` runs from a source checkout only
+- [ ] Tried on macOS and Windows
+
+**Size:** 8 · **Depends on:** TD-5587, TD-5605 · **Status:** In review
 
 ### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 

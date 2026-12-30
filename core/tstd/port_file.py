@@ -74,7 +74,9 @@ def release_port_file(data_dir: Path, *, pid: int | None = None) -> bool:
     return True
 
 
-def write_port_file(data_dir: Path, port: int, token: str, pid: int | None = None) -> Path:
+def write_port_file(
+    data_dir: Path, port: int, token: str, pid: int | None = None, *, outlive: bool = False
+) -> Path:
     """Write the port, token, and PID with restricted permissions.
 
     A file already at the path is a previous daemon (or a crash). It is
@@ -90,6 +92,8 @@ def write_port_file(data_dir: Path, port: int, token: str, pid: int | None = Non
         port: The port the WebSocket server is listening on.
         token: The auth token clients must present.
         pid: The daemon's process ID. Defaults to the current process.
+        outlive: Say that this engine goes on with its work when the app
+            that started it is gone (``--outlive``, TD-5603).
 
     Returns:
         The path to the written port file.
@@ -105,8 +109,15 @@ def write_port_file(data_dir: Path, port: int, token: str, pid: int | None = Non
                 }
             },
         )
+    said: dict[str, object] = {
+        "port": port,
+        "token": token,
+        "pid": pid if pid is not None else os.getpid(),
+    }
+    if outlive:
+        said["outlive"] = True
     content = json.dumps(
-        {"port": port, "token": token, "pid": pid if pid is not None else os.getpid()},
+        said,
         indent=2,
     )
     tmp_file = data_dir / f".{PORT_FILE_NAME}.{os.getpid()}.tmp"

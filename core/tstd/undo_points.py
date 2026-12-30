@@ -115,7 +115,7 @@ class Points:
     def _let_go(self) -> None:
         index, self._index, held, self._held = self._index, None, self._held, None
         if index is not None:
-            index.close()
+            index.close(until=self.room.closes_until)
         if held is not None:
             self.room.let_go(self._pack, self.key)
 

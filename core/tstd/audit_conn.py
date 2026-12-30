@@ -9,7 +9,9 @@ import stat
 import time
 from pathlib import Path
 
+from .data_version import read_only
 from .logging import redact_secrets
+from .sqlite_look import from_a_copy, has_log
 
 #: How long a running audit store waits on a lock once open and migrated
 #: (TD-5420, review round 10). Opening and migrating wait sqlite3's usual
@@ -93,6 +95,8 @@ def open_read_only(path: Path) -> sqlite3.Connection:
     if not is_regular(path):
         # A FIFO would block the open; a directory holds no database (round 7).
         raise sqlite3.DatabaseError("unable to open database file: not a regular file")
+    if read_only() is not None and has_log(path):
+        return from_a_copy(path)  # not even a file beside it there (TD-5603)
     wal = path.with_name(path.name + "-wal").exists()
     uri = path.as_uri() + ("?mode=ro" if wal else "?mode=ro&immutable=1")
     conn = sqlite3.connect(uri, uri=True, timeout=5)
