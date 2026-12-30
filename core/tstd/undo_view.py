@@ -6,6 +6,7 @@ import hashlib
 import os
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Literal
 
 from .own_files import without_own_lines
@@ -194,6 +195,16 @@ class View:
     def read(self, point: int, path: str) -> bytes | None:
         self.chat_of(point)
         return self.content_at(point, _named(path))
+
+    def lay_out(self, point: int, path: str, target: Path) -> bool:
+        self.chat_of(point)
+        state = as_file(self.index.at(point, _named(path)))
+        if state is not None and state.obj[:1] == BIG:
+            return self.held.big.copy_out(int(state.obj[1:]), target)
+        content = self.content(state) if state is not None and state.obj[:1] == SMALL else None
+        if content is not None:
+            target.write_bytes(content)
+        return content is not None
 
     def look(self, point: int, path: str) -> Kept | None:
         self.chat_of(point)

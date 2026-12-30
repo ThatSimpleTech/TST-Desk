@@ -25508,6 +25508,37 @@ Room:
   away and ring for it a second later.
 - A stop of the engine is no end of a question that is asked again after it, so the phone isn't told of one.
 
+## 2026-12-29 — TD-5600: what a review round asks, and what it sees (Class B)
+
+- All kinds of work are judged as a whole first, in one text. Other option: a text for each kind. The app would have to
+  know the kind, and one job often has several.
+- "A fault that nobody would ever see is named, not mended" is in the review text and nowhere else: no rule in the app
+  looks for it. The rounds stay as many as they were, and nothing ends a turn for want of progress.
+- The later rounds' own text has a field, `ReviewTexts.review_again`, and is the same as the first round's until a test
+  on works with a known mistake says otherwise. It is chosen once a round has looked at the whole. A round that began
+  because the goal was not met is no such look.
+- The older files are copies from the undo store in `.tst/scratch/<chat>/before/`. Other option: give the agent a tool
+  that reads the store. It would cost words in every request, and a copy goes with every program it already has.
+- Left out of the copies: what git ignores, files whose content the app never shows a model (`.env`), and files that
+  the person or another chat changed since. Those last are named, so that nobody copies an older one over their work.
+- At most 20 files are named, in 600 characters. The copies hold every file that qualifies.
+- A review doesn't make the goal smaller: request and quality stay, and new sentences are added to the check, within its
+  600 characters. It is our rule and not the owner's, for the quality too. The person's word is above it: anything they
+  wrote since the goal was set, also an answer to a question, lets the agent write another one. An agent that finds the
+  goal wrong or out of reach has a way: it says so and asks ("Goal: needs the user, ...").
+- The first version is named when the first look at the whole begins, not at the end: that is when a person can already
+  open it. That is round 1, or round 2 when round 1 went after what the agent itself called missing. Up to three files,
+  the first of these that there is: what the goal or the list names; a page, document, picture or program that the reply
+  names; the page or document that changed last; source code that the reply names.
+- A program is a file that installs or runs software when it is opened (the table that asks before one is sent), or one
+  without an ending that the system may run. A script counts as source code, and so does every other kind of file.
+- A name in the reply counts only when it means exactly one file that the job made or changed. A name in a code block, in
+  a longer command or in a longer name doesn't count. Other option: take the likeliest of several. A wrong file under
+  "Open" is worse than the last one changed.
+- A turn that the app began, because a command in the background ended, goes on with the job of the person's message: it
+  names no first version again, and its words are not the person's.
+- `review: basic` stays as it was, so that the two can be compared.
+
 ## 2026-12-29 — TD-5602: long commands go on, and the agent waits for them (Class B)
 
 - The default of `on_timeout` is `background`. Other option: a longer time limit. Any limit is wrong for some build, and

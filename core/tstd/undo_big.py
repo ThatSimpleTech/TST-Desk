@@ -252,6 +252,18 @@ class BigFiles:
                 return None
             return self._file(row[0]).read_bytes()
 
+    def copy_out(self, number: int, target: Path) -> bool:
+        """A copy of this content at *target*, where nothing is yet, that shares nothing with
+        the kept file. False when it is lost."""
+        with self.pack.lock:
+            row = self._row(number)
+            if row is None or self.why_lost(number) is not None:
+                return False
+            source = os.fsencode(self._file(row[0]))
+            if clone(source, os.fsencode(target)):
+                return True
+            return full_copy(source, target, os.stat(source), lambda: False) is not None
+
     def put(self, number: int, target: bytes) -> bool:
         """Make *target* (which isn't there yet) this content; False when it is lost.
 

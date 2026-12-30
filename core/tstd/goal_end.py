@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Literal
 from .held_asks import is_answer
 from .late import late_re as re
 from .protocol import GoalCheck, TaskListItem
-from .todo_notes import NOTE_PREFIX, unless_twice
+from .todo_notes import MADE_UP, NOTE_PREFIX, unless_twice
 from .verdict import SIGNS
 
 if TYPE_CHECKING:
@@ -85,20 +85,21 @@ FORMS = (
 
 #: What to say of a change: the user reads the chat, or only the report that is sent on.
 _IN_THE_CHAT = (
-    'If you changed something since, or your last reply was wrong, write the line "New reply:", in '
-    "English whatever language you write in, and below it what the user should read instead of it. "
-    "Only what stands below it is for the user."
+    "If you changed something since, or your last reply was wrong or does not name "
+    f'{MADE_UP}, write the line "New reply:", in English whatever language you write in, and below '
+    "it what the user should read instead of it. Only what stands below it is for the user."
 )
 _SENT_ON = (
-    'If you correct something, write the line "New reply:", below it the whole report as it should '
-    "be read, and then the last line."
+    f'If you correct something, or it does not name {MADE_UP}, write the line "New reply:", below '
+    "it the whole report as it should be read, and then the last line."
 )
 
 
 #: The same where no reply stands: the tick of a job of one step asks (TD-5594).
 _NO_REPLY_YET = (
     "The user has had no reply yet. So your next one begins with what they should read, unless you "
-    "said it beside your last call: what you made or found, and what does not work or is missing."
+    f"said it beside your last call: what you made or found, {MADE_UP}, and what does not work or "
+    "is missing."
 )
 
 

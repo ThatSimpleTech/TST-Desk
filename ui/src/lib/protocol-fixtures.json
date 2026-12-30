@@ -3117,7 +3117,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_advice": {
     "type": "todo_loop",
@@ -3135,7 +3136,8 @@
     "about": null,
     "asks_goal": false,
     "model": "planner-large",
-    "advice": "The parser reads the year twice. Drop the second read, then run the tests."
+    "advice": "The parser reads the year twice. Drop the second read, then run the tests.",
+    "result": []
   },
   "todo_loop_older_asked": {
     "type": "todo_loop",
@@ -3153,7 +3155,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_compared": {
     "type": "todo_loop",
@@ -3171,7 +3174,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_goal_changed": {
     "type": "todo_loop",
@@ -3193,7 +3197,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_goal_by_app": {
     "type": "todo_loop",
@@ -3215,7 +3220,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "goal_check": {
     "type": "goal_check",

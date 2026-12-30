@@ -399,6 +399,26 @@ async def test_a_revived_session_keeps_its_list(tmp_path: Path) -> None:
         await _stop(daemon)
 
 
+async def test_opening_a_chat_takes_a_reviews_older_files_away(tmp_path: Path) -> None:
+    """A crash in the middle of a review leaves them (TD-5600)."""
+    from tests.test_queued_restart import SID
+    from tstd.before_files import FOLDER
+    from tstd.scratch import scratch_dir
+
+    data_dir, workspace = tmp_path / "data", tmp_path / "ws"
+    data_dir.mkdir()
+    folder = scratch_dir(workspace, SID) / FOLDER
+    folder.mkdir(parents=True)
+    (folder / "index.html").write_text("older")
+    await _seed(data_dir, workspace, [], [TaskList(session_id=SID, items=_items(PLAN), seq=1)])
+    daemon = await _revive(data_dir, cap=50)
+    try:
+        assert daemon.session_registry.get(SID) is not None
+        assert folder.parent.exists() and not folder.exists()
+    finally:
+        await _stop(daemon)
+
+
 async def test_a_list_the_log_window_lost_is_logged_again() -> None:
     session = Session("/tmp/ws")
     await keep_task_list_visible(session)

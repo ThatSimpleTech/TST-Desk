@@ -79,6 +79,7 @@ from .autonomy.charter_io import read_charter_document, write_charter_document
 from .autonomy.runner import first_prompt, notify_autonomy_stop
 from .autonomy.start import run_autonomy_start
 from .background_checks import background_checks_on
+from .before_files import drop_before
 from .boundary_config import (
     boundary_from_mapping,
     save_spend_cap,
@@ -8070,6 +8071,8 @@ class Daemon:
             await close_calls(sess, lost)
         if goes_on:
             sess.run_last_turn(resumed=True)
+        else:
+            await drop_before(sess)
         sess.follow_turn(follow)
         if waited and not goes_on and self._ends_work is None:
             # TD-5602: the chat waited for a command, which the restart ended.

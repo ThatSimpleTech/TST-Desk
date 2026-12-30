@@ -178,6 +178,17 @@ class WorkPoints:
         number, folder = _read(at)
         return await self._ask(folder, lambda store: store.read(number, path), None)
 
+    async def lay_out(self, at: str, paths: Sequence[str], folder: Path) -> bool:
+        """Write the files *paths* as they were at a point into the empty *folder*. Whether
+        any of them lies there."""
+        number, project = _read(at)
+
+        def write(store: UndoStore) -> bool:
+            # All of them, whatever came of the one before.
+            return any([_put(store, number, path, folder) for path in paths])
+
+        return await self._ask(project, write, False)
+
     async def left_out(self, at: str) -> list[str]:
         """What no look goes into."""
         number, folder = _read(at)
@@ -199,7 +210,7 @@ class Ran(NamedTuple):
 #: What a restart keeps of :class:`JobPoints`.
 _PLACE = (
     *("job", "round", "round_passed", "tried", "unseen", "named", "failed"),
-    *("passed", "looked", "seen", "edited_at"),
+    *("passed", "looked", "seen", "edited_at", "this_look", "last_look"),
 )
 
 
@@ -217,6 +228,9 @@ class JobPoints(WorkPoints):
         self.round: str | None = None
         #: A check had passed on the work as it was when the round began.
         self.round_passed = False
+        #: When the last round began that looks at the whole, and the one before it.
+        self.this_look: str | None = None
+        self.last_look: str | None = None
         # The agent did something in the round that can make a difference; it wrote where no
         # look goes; the files its calls named, and those on which the last edit failed.
         self.tried = self.unseen = False
@@ -325,11 +339,21 @@ class JobPoints(WorkPoints):
 
     # ── A round ──────────────────────────────────────────────────────────
 
-    async def begin_round(self, *, passed: bool) -> None:
-        """A review round begins. *passed*: a check has, on the work as it is."""
+    async def begin_round(self, *, passed: bool, whole: bool = True) -> None:
+        """A review round begins. *passed*: a check has, on the work as it is. *whole*: the
+        round looks at the whole, and not only at what the agent said is missing."""
         self.round, self.round_passed = await self.take(), passed
+        if whole:
+            self.last_look, self.this_look = self.this_look, self.round
         self.tried = self.unseen = False
         self.named, self.failed = [], []
+
+    async def since_last_look(self) -> list[Change]:
+        """What the job changed between the last two rounds that look at the whole; nothing
+        when there was no such round before, or nobody can tell."""
+        changes = await self.changed(self.last_look, self.this_look)
+        ours = set(await self._of_the_work(changes)) if changes else set[str]()
+        return [change for change in changes or () if change.path in ours]
 
     async def round_changed(self) -> bool | None:
         """Whether the round changed the work, by how it is now. None when nobody can tell."""
@@ -348,15 +372,31 @@ class JobPoints(WorkPoints):
             return True
         return self.tried and bool(await self._of_the_work(changes))
 
+    async def changed_since(self, seq: int, now: str | None) -> list[str]:
+        """The files that the chat's calls changed from the person's message *seq* to the point
+        *now*, also those that git ignores. None of them when nobody can tell."""
+        undo = self._session.undo
+        anchor = await undo.anchor(seq) if undo is not None and not undo.closed and now else None
+        if undo is None or anchor is None or not now:
+            return []
+        folder = _read(now)[1]
+        if anchor.store is not undo.store_at(Folder(folder)):  # the chat has moved to another copy
+            return []
+        return self._own(await self.changed(f"{anchor.point}@{folder}", now) or ())
+
+    def _own(self, changes: Sequence[Change]) -> list[str]:
+        """The files among *changes* that this chat's calls changed, as far as anybody knows."""
+        others = ("hand", "other_chat", "running") if self.calls_are_booked else ()
+        return [change.path for change in changes if change.by not in others]
+
     async def _of_the_work(self, changes: Sequence[Change]) -> list[str]:
         """The files among *changes* that count."""
-        if self.calls_are_booked:
-            others = ("hand", "other_chat", "running")
-            changes = [change for change in changes if change.by not in others]
-        paths = [change.path for change in changes]
+        paths = self._own(changes)
         unnamed = [path for path in paths if not _below(path, self.named)]
         folder = self._session.workspace_path
-        ignored = await asyncio.to_thread(_ignored, unnamed, folder) if unnamed else frozenset()
+        ignored = (
+            await asyncio.to_thread(ignored_by_git, unnamed, folder) if unnamed else frozenset()
+        )
         return [path for path in paths if path not in ignored]
 
     # ── A job of one step ────────────────────────────────────────────────
@@ -392,7 +432,7 @@ class JobPoints(WorkPoints):
         if not changes:
             return changes is not None
         paths = [change.path for change in changes]
-        ignored = await asyncio.to_thread(_ignored, paths, self._session.workspace_path)
+        ignored = await asyncio.to_thread(ignored_by_git, paths, self._session.workspace_path)
         return ignored.issuperset(paths)
 
 
@@ -409,6 +449,16 @@ def _read(point: str) -> tuple[int, str]:
 
 def _suffix(file: str) -> str:
     return os.path.splitext(file)[1].lower()
+
+
+def _put(store: UndoStore, point: int, path: str, folder: Path) -> bool:
+    target = folder / path
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return store.lay_out(point, path, target)
+    except OSError as e:  # no room, or two names that this disk takes for one
+        log.info("no older file", extra={"extra_fields": {"error": type(e).__name__}})
+        return False
 
 
 def _below(path: str, places: Iterable[str]) -> bool:
@@ -448,7 +498,7 @@ def _any_look(ran: Sequence[Ran], root: Path, since: float) -> bool:
     return False
 
 
-def _ignored(paths: Sequence[str], folder: str) -> frozenset[str]:
+def ignored_by_git(paths: Sequence[str], folder: str) -> frozenset[str]:
     """Those of *paths* that git is told to ignore."""
     from .tools.shell import sanitized_env
 
@@ -466,4 +516,4 @@ def _ignored(paths: Sequence[str], folder: str) -> frozenset[str]:
     return frozenset(names[name] for name in done.stdout.split(b"\0") if name in names)
 
 
-__all__ = ["LOOKED_AT", "SLOW_LOOK_S", "JobPoints", "Ran", "WorkPoints"]
+__all__ = ["LOOKED_AT", "SLOW_LOOK_S", "JobPoints", "Ran", "WorkPoints", "ignored_by_git"]
