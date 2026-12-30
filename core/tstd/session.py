@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import contextlib
+import math
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Sequence
@@ -855,6 +856,8 @@ class Session:
         # took and the clock cap has not been given back yet (turn_wait.py).
         self.agent_wait: AgentWait | None = None
         self.waited_secs = 0.0
+        # When the model was last asked (Unix seconds): its call knows nothing of later.
+        self.model_asked_at = math.inf
         # TD-5585: the points of the project at this chat's messages and calls.
         # None without a data folder to keep them in, as in a bare loop: then its changes are
         # counted by its calls (TD-5594).

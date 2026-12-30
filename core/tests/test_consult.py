@@ -29,6 +29,7 @@ from tstd.protocol import ToolResult as ToolResultEvent
 from tstd.provider import ChatCompletionRequest
 from tstd.router import TierRouter
 from tstd.session import Session
+from tstd.small_window import JOB_TOOLS
 from tstd.tools import create_registry
 from tstd.tools.consult import ANSWER_TOKEN_CAP, CONSULT_TOOL, handle_consult
 from tstd.tools.delegate import run_worker_child, worker_child_registry
@@ -672,7 +673,7 @@ async def test_delegate_child_without_worker_consult_is_not_offered_it(tmp_path:
     await run_worker_child(parent=parent, task="x", kind="research")
 
     assert _offered(mock, "test-worker") == [
-        {"fs_read", "fs_list", "fs_grep", "web_search", "web_fetch", "shell"}
+        {"fs_read", "fs_list", "fs_grep", "web_search", "web_fetch", "shell", *JOB_TOOLS}
     ]
 
 

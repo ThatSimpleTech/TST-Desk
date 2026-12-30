@@ -6127,13 +6127,16 @@ class ShellJobs(DaemonEvent):
     jobs: list[ShellJobInfo] = Field(default_factory=list, max_length=64)
 
 
-#: @always job_id, command, until, why
+#: @always job_id, command, file, until, why
 class TurnWaitsFor(BaseModel):
-    """What a turn waits for (TD-5602): a background command, a time, or the first of both."""
+    """What a turn waits for (TD-5602): a background command, a file, a time, or the first
+    of them."""
 
-    #: The background command, as `shell_jobs` lists it; null when it waits for a time.
+    #: The background command, as `shell_jobs` lists it; null without one.
     job_id: str | None = None
     command: str | None = Field(default=None, max_length=500)
+    #: The file's path in the project, or the whole one outside of it; null without one.
+    file: str | None = Field(default=None, max_length=500)
     #: Unix seconds; null without a time.
     until: float | None = None
     #: What the agent says it waits for.
@@ -6141,15 +6144,16 @@ class TurnWaitsFor(BaseModel):
 
 
 #: What woke the agent. ``stop``: the turn was stopped while it waited.
-TurnWokenBy = Literal["job", "time", "message", "go_on", "stop"]
+TurnWokenBy = Literal["job", "file", "time", "message", "go_on", "stop"]
 
 
 #: @always waiting, woken_by
 #: @guide The running turn waits, or was woken (TD-5602). `waiting` is what it waits for:
-#: a background command (`job_id`, `command`), a time (`until`, Unix seconds) or both, and
-#: `why` in the agent's words; no model call runs meanwhile, and `end_wait` ends it early.
-#: `waiting` null says that the agent goes on, and `woken_by` what woke it: `job` (the
-#: command ended), `time`, `message` (the person wrote), `go_on` (`end_wait`) or `stop`.
+#: a background command (`job_id`, `command`), a `file`, a time (`until`, Unix seconds) or
+#: the first of them, and `why` in the agent's words; no model call runs meanwhile, and
+#: `end_wait` ends it early. `waiting` null says that the agent goes on, and `woken_by`
+#: what woke it: `job` (the command ended), `file` (it is there, or has changed), `time`,
+#: `message` (the person wrote), `go_on` (`end_wait`) or `stop`.
 #: Also logged with `job` when a turn that did not wait hears of a command that ended. The
 #: newest one is the truth; a `turn_complete` after it ends the wait too.
 class TurnWait(DaemonEvent):

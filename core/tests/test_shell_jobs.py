@@ -443,7 +443,7 @@ async def test_a_session_that_ended_keeps_no_command(session: Session) -> None:
 def test_the_tool_says_beforehand_what_becomes_of_a_long_command() -> None:
     shell = create_registry().require("shell").parameters["properties"]
     assert "goes on as a background job" in shell["timeout_secs"]["description"]
-    assert shell["on_timeout"]["description"] == "kill ends it after timeout_secs instead"
+    assert shell["on_timeout"]["description"] == "kill: end it then instead"
 
 
 async def test_a_bad_on_timeout_is_refused(session: Session) -> None:

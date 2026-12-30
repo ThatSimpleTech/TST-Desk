@@ -108,7 +108,8 @@ _STEERING_RULES_DIR_PARTS = (".tst", "rules")
 _MEMORY_DIR_PARTS = (".tst", "memory")
 # The shipped read tools (TD-5141). The rule also requires no provenance,
 # so a plugin or MCP tool that borrows one of these names is not covered.
-_BUILTIN_READ_TOOLS = frozenset({"fs_read", "fs_list", "fs_grep"})
+# ``wait_for`` reads only when it waits for a file: it looks whether it is there (TD-5602).
+_BUILTIN_READ_TOOLS = frozenset({"fs_read", "fs_list", "fs_grep", "wait_for"})
 # The language-server tools (TD-5139): each reads one in-workspace file and
 # asks the user's own configured server, a local child process, about it.
 LSP_READ_TOOLS = frozenset({"lsp_definition", "lsp_references", "lsp_symbols"})
@@ -1322,7 +1323,8 @@ def _rule_shell_job(req: DecisionRequest, _boundary: Boundary) -> bool:
     The job was started by a ``shell`` call that was classified like any
     other: reading it reads the daemon's buffer, waiting does nothing, and
     stopping it kills only the process group that call started. No path, host or
-    write. Only the builtins match: an MCP or plugin tool of the name carries provenance.
+    write: a wait for a file is a read (:func:`_rule_builtin_read`). Only the builtins
+    match: an MCP or plugin tool of the name carries provenance.
     """
     return (
         req.tool_name in ("shell_job_output", "wait_for", "shell_job_stop")

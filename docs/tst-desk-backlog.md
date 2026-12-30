@@ -19344,6 +19344,9 @@ so it asked again and again, or ended its turn with a promise that nothing kept.
       already. The limit of eight is for those that the agent starts there itself. `on_timeout: "kill"` still ends it
 - [x] The agent waits with `wait_for`, for a command, for a time or for the first of the two. The turn stays open and
       makes no model call. The chat says "Waiting for job-1" or "Until 14:20", with **Go on now** and **Stop**
+- [x] It also waits for a file: until the file is there and no longer grows, or, if it is there already, until it
+      changes. Alone or with a command or a time, and the answer says which came first. Without a reason from the
+      agent the chat says "Waiting for sales.csv". A file that the agent may not read is refused as `fs_read` does it
 - [x] A message ends the wait and joins the turn, also one that was in the queue. **Go on now** ends it and leaves the
       command running. **Stop** ends the turn and the command it waited for
 - [x] A restart goes on waiting until the same time. The command does not outlive it, and the agent reads that at once

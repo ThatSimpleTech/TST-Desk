@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The agent waits for a background command or a time, and goes on by itself
+	// The agent waits for a background command, a file or a time, and goes on by itself
 	// (TD-5602). Go on now ends the wait and leaves the command running.
 	import type { TurnWaitsFor } from "../../protocol";
 	import { goOnNow } from "../../chat-store.svelte.js";

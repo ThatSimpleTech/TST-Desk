@@ -34,7 +34,7 @@ PURPOSES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("search the web, read a page as text", ("web_search", "web_fetch")),
     ("open and check a web page or your own work, click and type", ("browser_*",)),
     ("give the user a file, show a report or a table", ("send_file", "show_artifact")),
-    ("read, stop or await a background command, wait for a time", JOB_TOOLS),
+    ("read, stop or await a background command, a file or a time", JOB_TOOLS),
     ("search earlier chats", ("session_search",)),
     (
         "give work to helpers, follow and stop them",

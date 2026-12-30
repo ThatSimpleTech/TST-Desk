@@ -727,18 +727,18 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                     },
                     "timeout_secs": {
                         "type": "integer",
-                        "description": "After this many seconds it goes on as a background job",
+                        "description": "Seconds until it goes on as a background job",
                         "default": 120,
                     },
                     "background": {
                         "type": "boolean",
                         "description": "Run as a background job (dev server, watch, tail); "
-                        "returns a job id for shell_job_output, wait_for and shell_job_stop",
+                        "returns a job id",
                     },
                     "on_timeout": {
                         "type": "string",
                         "enum": ["kill", "background"],
-                        "description": "kill ends it after timeout_secs instead",
+                        "description": "kill: end it then instead",
                     },
                 },
                 "required": ["command"],

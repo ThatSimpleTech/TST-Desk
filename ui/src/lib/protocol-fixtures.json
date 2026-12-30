@@ -5496,6 +5496,7 @@
     "waiting": {
       "job_id": "job_id",
       "command": "command",
+      "file": "file",
       "until": 1.0,
       "why": "why"
     },
