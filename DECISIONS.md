@@ -25508,6 +25508,50 @@ Room:
   away and ring for it a second later.
 - A stop of the engine is no end of a question that is asked again after it, so the phone isn't told of one.
 
+## 2026-12-29 — TD-5602: long commands go on, and the agent waits for them (Class B)
+
+- The default of `on_timeout` is `background`. Other option: a longer time limit. Any limit is wrong for some build, and
+  a command that hangs is seen in the chat's list, where the person or the agent stops it.
+- `wait_for` is a call that takes long and not an end of the turn. The list, the goal and the review stay as they are,
+  and nothing has to be taken up again. A restart in the middle of a wait is no crash of the turn.
+- Stop while the agent waits also ends the command it waits for, because that is what the chat shows as running. The
+  other commands go on.
+- What the app writes to the agent about a command is a message of its own kind (`from_app`). It is not taken for the
+  person's words: not by the goal, the search, or the rules that the person gave. The chat shows one sentence of it.
+- The app starts a turn by itself only when the last one ended by itself. After Stop, a failure or a cap the next step
+  is the person's, and the news waits for their message. After a restart only a chat that waited for the command is
+  woken.
+- The agent reads the last 20 lines or 2,000 characters of a command that ended, and the rest with `shell_job_output`.
+- The time spent waiting does not count toward `caps.wall_clock_hours`, except in an unattended run, whose hours are
+  the person's limit for the whole of it.
+- What a chat waits for at the end of a turn are the commands named in the agent's sentence, or else those that outlived
+  their time or were waited for before. A server that was started in the background is neither.
+- The card "Waiting" says what for also when nothing will wake the chat. Its button then reads "It's finished, go on":
+  "Go on now", as on a wait that runs, sounded as if the work went on by itself later. "Write to me when it is
+  finished." is left for an agent that named nothing. If the person stops the command that would have woken the chat,
+  the button is there too.
+- The button sends "Continue", as before. That is true in the chat, and the engine reads it as a go-ahead for the
+  steps that wait. It doesn't know "It's finished, go on" as one.
+- A turn that ends "Waiting" and that a command will wake rings nowhere: not in the window, not on the phone, not by
+  Slack, ntfy, Discord, Telegram or mail. Nobody has to act. The woken turn rings when it ends.
+- A chat that a command will wake reads "Waiting" in the list, without a mark. It is at work for the question before a
+  quit.
+- An update (TD-5603) waits for a command that the chat or its open turn waits for, since a restart would end it. It does
+  not wait for a turn that waits only for a time: that one stands through the restart and waits until the same time.
+- "Stop everything and quit" lets go of the command that a chat waits for. The next start wakes nobody; the agent hears
+  with the next message that the command is lost.
+- Between the end of a command and the turn it starts, the chat counts as at work, so an engine without its app does not
+  quit in between. A chat that cannot be woken (its folder is gone) waits no more.
+- A file counts as written when two looks in a row, 2 seconds apart, found it as it was. No system says so from outside,
+  and a writer that pauses longer than that wakes the agent too early; it can wait again, for the change.
+- The agent waits for what it cannot know yet: a file that came or changed after the model was asked for the call is
+  news. Otherwise one that comes while a slow model still writes "wait for it" would be taken for an old one, and the
+  wait would never end.
+- A wait for a file is judged as `fs_read` of it: the project's wall, the rules for `fs_read`, the words of the card and
+  of a refusal. A rule for `wait_for` holds besides, and the stricter one counts. A yes holds for the whole wait, also
+  after a restart.
+- `why` is no longer required, since the name of a file says enough. The tool's text asks for it in the other waits.
+
 ## 2026-12-29 — TD-5603: agents go on when the window is gone, the outer app (Class B)
 
 - Whose engine it is, a lock on `window.lock` says. Other option: the window's process id in a file. The system gives
@@ -25758,7 +25802,7 @@ Left as it was:
 - "Not run: npm run deploy" stands below the card as it did: it is the only place that says so.
 - What the card leaves out stands in the Plan pane: failed checks, files changed since and work left from before are
   below the list there. While a turn runs they are hidden, because they are about the turn before.
-- "Go on now" is only on the last message of a chat, and it sends "Continue".
+- The button on the card "Waiting" is only on the last message of a chat, and it sends "Continue".
 
 ## 2026-12-29 — TD-5607: nothing below the card, and an answer about the goal above a report (Class B)
 

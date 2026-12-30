@@ -6,7 +6,7 @@
 // behind it, a failed check or a file changed since, stands in the Plan pane.
 
 import type { ChatMessage, TurnEnding } from "./chat-message";
-import type { CardState, TaskListItem, TurnCard, TurnComplete, TurnNeed, TurnOutcome } from "./protocol";
+import type { CardState, ShellJobInfo, TaskListItem, TurnCard, TurnComplete, TurnNeed, TurnOutcome } from "./protocol";
 
 const TITLES: Record<CardState, string> = {
   needs_you: "Needs you",
@@ -70,6 +70,12 @@ export function belowTitle(card: TurnCard): string {
 export function cardLine(card: TurnCard): string {
   const below = belowTitle(card);
   return below === "" ? cardTitle(card.state) : `${cardTitle(card.state)}: ${below}`;
+}
+
+/** Whether the agent goes on by itself after this card: a command that it waits
+ *  for still runs (TD-5602). Once that was stopped, nothing wakes it. */
+export function goesOnByItself(card: TurnCard | null, jobs: readonly ShellJobInfo[]): boolean {
+  return card?.wakes === true && jobs.some((job) => job.awaited === true && job.status === "running");
 }
 
 /** Whether the Plan pane has more about it than the card says. */

@@ -40,6 +40,8 @@ def message_for(event: DaemonEvent) -> str | None:
         if event.failed:
             detail = event.error_code or "The turn did not finish"
             return f"Turn failed: {detail}"
+        if event.card is not None and event.card.wakes:
+            return None  # a command goes on from here, and the turn that it wakes tells (TD-5602)
         # A job says how it ended in the words of its card (TD-5607), and no more: what
         # never ran (TD-5579) stands in the Plan pane.
         return card_line_of(event) or "Turn complete: The agent finished a turn"

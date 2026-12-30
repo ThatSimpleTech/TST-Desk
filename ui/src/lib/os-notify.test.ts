@@ -202,6 +202,13 @@ describe("noticeFor", () => {
 		expect(card("done", "One part was left out.")?.body).toBe("One part was left out.");
 	});
 
+	it("says nothing at an end that a command goes on from: the turn that it wakes does (TD-5602)", () => {
+		const card = { state: "waiting", line: "The build is running.", more: 0, wakes: true };
+		expect(ended({ outcome: "needs_you", needs: NEEDS, card })).toBeNull();
+		const alone = { title: "Waiting", body: "The build is running." };
+		expect(ended({ outcome: "needs_you", needs: NEEDS, card: { ...card, wakes: false } })).toMatchObject(alone);
+	});
+
 	it("has the title alone from an engine that makes no card", () => {
 		expect(ended({ outcome: "checked" })).toMatchObject({ title: "Done", body: "The agent finished the job" });
 		expect(ended({ outcome: "unchecked" })?.title).toBe("Done, not checked");

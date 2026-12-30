@@ -24,6 +24,7 @@ import { ws } from "./connection-status.svelte.js";
 import { createAnnouncer, endedLine } from "./reply-announce";
 import { resetRightPane, rightPane } from "./right-pane.svelte.js";
 import { session } from "./session-status.svelte.js";
+import { resetShellJobs, shellJobs } from "./shell-jobs-store.svelte.js";
 import { resetTaskLists, taskLists, workGoals } from "./task-list-store.svelte.js";
 import { jobEnded, leftGroups } from "./turn-ending";
 
@@ -100,6 +101,7 @@ afterEach(() => {
   shown.messages = [];
   shown.sessionId = session.sessionId = null;
   resetTaskLists();
+  resetShellJobs();
 });
 
 describe("the card at the end of a chat", () => {
@@ -114,7 +116,7 @@ describe("the card at the end of a chat", () => {
     expect(row?.dataset.state).toBe(state);
     expect(words(row?.querySelector(".title"))).toBe(title);
     expect(words(row?.querySelector(".line"))).toBe(line);
-    expect(words(row)).toBe(state === "waiting" ? `${title} ${line} Go on now` : `${title} ${line}`);
+    expect(words(row)).toBe(state === "waiting" ? `${title} ${line} It's finished, go on` : `${title} ${line}`);
     expect(row?.getAttribute("aria-label")).toBe("How the job ended");
   });
 
@@ -145,18 +147,29 @@ describe("the card at the end of a chat", () => {
   it("goes on when the person says so, and only the newest card offers it", () => {
     const waits = ended({ outcome: "needs_you", card: card("waiting", "The bank's list comes on Friday.") });
     show(waits);
-    button("Go on now")!.click();
+    button("It's finished, go on")!.click();
     expect(wire.sent).toEqual([expect.objectContaining({ type: "user_message", content: "Continue" })]);
     shown.messages = [...shown.messages, { ...shown.messages[0], id: "later" }];
     flushSync();
-    expect(button("Go on now")).toBeUndefined();
+    expect(button("It's finished, go on")).toBeUndefined();
+  });
+
+  it("offers nothing where a command wakes the agent, until that was stopped (TD-5602)", () => {
+    const wakes = { ...card("waiting", "The build is running."), wakes: true };
+    const job = { job_id: "job-1", command: "make", exit_code: null, started_at: 1, ended_at: null };
+    shellJobs.bySession["s1"] = [{ ...job, status: "running", awaited: true }];
+    const row = show(ended({ outcome: "needs_you", needs: NEEDS, card: wakes }));
+    expect(words(row)).toBe("Waiting The build is running.");
+    shellJobs.bySession["s1"] = [{ ...job, status: "stopped", awaited: true }];
+    flushSync();
+    expect(button("It's finished, go on")).toBeDefined();
   });
 
   it("waits with the button while the engine cannot be reached", () => {
     show(ended({ outcome: "needs_you", card: card("waiting", "It comes on Friday.") }));
     ws.state = "disconnected";
     flushSync();
-    expect(button("Go on now")?.disabled).toBe(true);
+    expect(button("It's finished, go on")?.disabled).toBe(true);
   });
 
   it("is absent from a plain answer, also when a step from before is open", () => {

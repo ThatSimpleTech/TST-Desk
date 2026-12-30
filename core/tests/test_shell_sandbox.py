@@ -556,7 +556,10 @@ class TestRealSandbox:
         ws.mkdir()
         # A survivor would write late.txt into the (bound) workspace.
         out = await run_shell(
-            _session(ws, ON), "{ sleep 2; touch late.txt; } & sleep 30; wait", timeout_secs=1
+            _session(ws, ON),
+            "{ sleep 2; touch late.txt; } & sleep 30; wait",
+            timeout_secs=1,
+            on_timeout="kill",
         )
         assert "timed out" in out
         await asyncio.sleep(3)

@@ -816,7 +816,7 @@ class SessionIndex:
                 if live.turn_id is None:
                     live.turn_id = turn_id
                     ops.state_changed = True
-            if event.content.strip():
+            if event.content.strip() and not event.from_app:
                 ops.rows.append((event.seq, live.turn, turn_id, "user", None, event.content))
         elif isinstance(event, ConversationReset):
             if event.user_turns is not None:

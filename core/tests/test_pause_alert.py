@@ -46,9 +46,11 @@ from tstd.protocol import (
     QuestionRequest,
     TodoLoop,
     TodoLoopKind,
+    TurnCard,
     TurnComplete,
     TurnNeed,
     TurnOutcome,
+    UserTurn,
 )
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.session import Session
@@ -324,6 +326,30 @@ async def test_a_chat_that_used_up_its_rounds_is_mailed_when_it_needs_the_person
     await _settle()
     text = "Not finished: A test still fails, so it may not work."
     assert sent == [("email", text)]
+    await _close(daemon, session)
+
+
+async def test_an_end_that_a_command_goes_on_from_is_told_when_the_woken_turn_ends(
+    tmp_path: Path, sent: Sent
+) -> None:
+    """TD-5602: on every channel, also by mail once the rounds are used up."""
+    daemon, session = await _open(tmp_path, *WEBHOOKS, "email")
+    card = TurnCard(state="waiting", line="The build is running.", wakes=True)
+    waits = _ended(session, "needs_you").model_copy(update={"card": card})
+    await session.event_log.add(_loop(session, "review_limit"))
+    await session.event_log.add(waits)
+    await _settle()
+    assert sent == []
+
+    await session.event_log.add(
+        UserTurn(session_id=session.id, turn_id="t2", content="It ended.", from_app=True, seq=1)
+    )
+    await session.event_log.add(_loop(session, "review_limit"))
+    alone = card.model_copy(update={"wakes": False})
+    await session.event_log.add(waits.model_copy(update={"card": alone}))
+    await _settle()
+    assert sorted(name for name, _ in sent) == sorted([*WEBHOOKS, "email"])
+    assert {text for _, text in sent} == {"Waiting: The build is running."}
     await _close(daemon, session)
 
 

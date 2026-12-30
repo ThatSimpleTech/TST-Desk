@@ -192,8 +192,8 @@
 	const whole = (line: string): string | undefined => (look.current === "classic" ? undefined : line);
 	const NO_ANSWER_YET = "No response yet — the model may be slow or unreachable.";
 	const stepLine = $derived(
-		// A turn that waits for its server has a card, which says it better.
-		status !== null && status.live && chat.serverWait === null && !showTaskStrip(tasks, true)
+		// A turn that waits has a card, which says it better.
+		status !== null && status.live && chat.serverWait === null && chat.agentWait === null && !showTaskStrip(tasks, true)
 			? status.line
 			: null,
 	);
@@ -208,6 +208,7 @@
 			live: showCancel(chat.turnState),
 			stalled: chat.turnStalled,
 			serverWait: chat.serverWait !== null,
+			agentWait: chat.agentWait,
 			error: chat.lastTurnError,
 			card: chat.lastTurnCard,
 			undelivered,
@@ -268,6 +269,7 @@
 				messages={chat.messages}
 				turnLive={showCancel(chat.turnState)}
 				serverWait={chat.serverWait}
+				agentWait={chat.agentWait}
 				onretry={retryLastUserMessage}
 			/>
 		{/if}

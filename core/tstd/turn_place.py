@@ -93,7 +93,7 @@ class TurnFile:
     asks: list[str] = field(default_factory=list)
     #: Calls that wait for the turn's end, exactly as the model sent them.
     held: list[dict[str, Any]] = field(default_factory=list)
-    #: What a parked turn waits for.
+    #: What a parked turn waits for (``turn_wait.AgentWait.row``).
     wait_for: dict[str, Any] | None = None
     #: ``step`` and ``count``: how often a crash cut the turn at one step.
     cuts: dict[str, Any] = field(default_factory=dict)
@@ -508,10 +508,13 @@ def _same_call(name: str, arguments: Mapping[str, Any]) -> str:
 
 def was_working(stood: TurnFile, events: Sequence[DaemonEvent], *, waited: bool) -> bool:
     """Whether a crash cut work off. Not when TST Desk was stopped, and not when the turn
-    only waited: for the person (a card, a pause) or, *waited*, for its model server."""
+    only waited: for the person (a card, a pause), with ``wait_for`` (TD-5602) or, *waited*,
+    for its model server."""
     states = [e for e in events if isinstance(e, SessionStateEvent)]
     last = states[-1] if states else None
     if waited or stood.waiting is not None or (last is not None and last.state == "paused"):
+        return False
+    if stood.wait_for is not None:
         return False
     if last is not None and last.reason == SHUTDOWN_REASON:
         return False

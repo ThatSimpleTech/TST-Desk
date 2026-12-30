@@ -37,13 +37,13 @@ module holds the words and how the answer is read.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from .held_asks import is_answer
 from .late import late_re as re
-from .protocol import TaskListItem
+from .protocol import GoalCheck, TaskListItem
 from .todo_notes import NOTE_PREFIX, unless_twice
 from .verdict import SIGNS
 
@@ -208,7 +208,7 @@ _BLOCKED = (
 
 #: The reason on an item the app adds for a need the list did not hold.
 NEEDS_USER_NOTE = "The agent said it needs you for this"
-#: The same for what comes without the user (TD-5607): nothing in the app wakes the agent then.
+#: The same for what comes without the user (TD-5607), when nothing in the app wakes the agent.
 WRITE_WHEN_READY = "Write to me when it is finished."
 #: Why the ending names a file that a change was to write.
 NEVER_MADE = "This change came back unrun and was never made"
@@ -217,6 +217,8 @@ NO_ANSWER = "The agent did not say whether the goal is met"
 #: What goes on the list when the reply does not say what is missing.
 STILL_MISSING = "Finish what is still missing from the goal"
 AN_ANSWER = "An answer from the user"
+#: And one that says only that it waits.
+COMES_BY_ITSELF = "Something that comes by itself"
 
 #: What the model says of older work that the user's message does not ask for.
 NOT_ASKED_FOR = "Not asked for"
@@ -257,6 +259,12 @@ def ask_user_once(what: str, older: Sequence[TaskListItem]) -> str:
 def not_met_beside(what: str, older: Sequence[TaskListItem]) -> str:
     """The question after the first "Goal: not met, *what*" while *older* are open."""
     return NOT_MET_BESIDE_OLDER.format(what=what or "you did not say what", older=_names(older))
+
+
+def waiting_words(goal: GoalCheck | None, items: Iterable[TaskListItem]) -> str:
+    """All that the agent says it waits for."""
+    steps = [item.waits_for or "" for item in items if item.status == "blocked"]
+    return " ".join([*steps, goal.reason or "" if goal is not None and goal.waits else ""])
 
 
 def _gives(older: Sequence[TaskListItem]) -> str:
@@ -443,18 +451,22 @@ def older_question(older: Sequence[TaskListItem], plan: str, *, unclear: str | N
     )
 
 
-def promise_question(unrun: str = "") -> str:
+def promise_question(unrun: str = "", running: Sequence[str] = ()) -> str:
     """After a turn that changed nothing and only said what comes next, or whose *unrun*
-    commands came back for want of a goal."""
+    commands came back for want of a goal. *running* are the background commands that go on
+    after the turn (TD-5602)."""
     if unrun:
         return (
             f"{NOTE_PREFIX} Not run, because no goal is written: {unrun}. If the user's message "
             "asks for what this does, write the goal with task_list and run it. If your answer "
             "stands without it, say so in one line."
         )
+    after = "Nothing runs after a turn ends."
+    if running:
+        after = f"If it has to wait for {' or '.join(running)}, call wait_for now."
     return (
         f"{NOTE_PREFIX} You ended the turn by saying what you will do next, and nothing changed in "
-        "it. Nothing runs after a turn ends. If the user's message asks for that work, do it now "
+        f"it. {after} If the user's message asks for that work, do it now "
         "with tools. If it asked only for an answer, an explanation or a plan, or said not to "
         f"change anything, reply with only this line:\n{NOTHING_NOW}"
     )

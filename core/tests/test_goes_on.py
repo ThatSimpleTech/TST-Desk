@@ -1015,6 +1015,6 @@ def test_every_tool_of_our_own_is_decided() -> None:
         *("github_list_issues", "github_list_pulls", "github_list_repos", "github_pull_checks"),
         *("consult", "delegate_output", "delegate_stop", "load_skill", "lsp_definition"),
         *("lsp_references", "lsp_symbols", "schedule_list", "session_search", "show_artifact"),
-        *("shell_job_output", "shell_job_stop", "task_list", "tool_search"),
+        *("shell_job_output", "shell_job_stop", "task_list", "tool_search", "wait_for"),
         *("web_fetch", "web_search"),
     }

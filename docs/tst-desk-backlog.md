@@ -19040,6 +19040,45 @@ The messages and the computer's side are the engine's half of this story.
 
 **Size:** 8 · **Depends on:** TD-5441, TD-5507 · **Status:** In review
 
+### TD-5602 — Long commands go on, and the agent waits for them and is woken
+
+A build that took longer than its two minutes was killed, and the work with it. A server or a build in the background
+was not allowed in a scheduled job, in an unattended run or in a helper. No agent was told when such a command ended,
+so it asked again and again, or ended its turn with a promise that nothing kept.
+
+- [x] A command that reaches its time limit goes on in the background, in every kind of chat and also when eight run
+      already. The limit of eight is for those that the agent starts there itself. `on_timeout: "kill"` still ends it
+- [x] The agent waits with `wait_for`, for a command, for a time or for the first of the two. The turn stays open and
+      makes no model call. The chat says "Waiting for job-1" or "Until 14:20", with **Go on now** and **Stop**
+- [x] It also waits for a file: until the file is there and no longer grows, or, if it is there already, until it
+      changes. Alone or with a command or a time, and the answer says which came first. Without a reason from the
+      agent the chat says "Waiting for sales.csv". A file that the agent may not read is refused as `fs_read` does it
+- [x] A message ends the wait and joins the turn, also one that was in the queue. **Go on now** ends it and leaves the
+      command running. **Stop** ends the turn and the command it waited for
+- [x] A restart goes on waiting until the same time. The command does not outlive it, and the agent reads that at once
+- [x] A command that ends while the agent does something else is told before its next step, with the exit code and the
+      last lines. When the turn is over, the app starts one, and the chat shows one quiet line for it. Not after Stop,
+      a failed turn or a cap, and not for a command that the person or the agent stopped
+- [x] The card "Waiting" says for what, or "Write to me when it is finished." when the agent named nothing. When
+      nothing will wake the agent, it has the button "It's finished, go on"
+- [x] A chat that a command will wake has no button and no mark, and is not under "Needs attention". No notice, alert
+      or mail tells of that end; the woken turn is told when it ends
+- [x] Quitting asks first when a chat waits for a command. A server that nobody waits for doesn't count
+- [x] A scheduled run, `tst run`, an unattended run and a helper leave no command running when they end
+- [x] After a crash the next start ends the commands that were left, by process id and start time, so that none of
+      them holds a port
+- [x] An update waits for a command that the chat or its turn waits for, and not for a turn that waits for a time;
+      "Stop everything" wakes nobody after the next start
+- [x] A model with a small window gets `wait_for` with the other two tools for background commands, once one runs
+- [x] Whole jobs: a command that outlives its time and is waited for, the same with the engine killed and with a quit
+      in between, Stop while it waits, a command that ends while the person writes, a turn that ends waiting, and a
+      scheduled run that starts a server
+
+**Still open:** a background command does not outlive a restart of the engine itself. After a crash, a command whose
+first process is gone while its children live on is not found. In a container the kill is still the plain one.
+
+**Size:** 13 · **Depends on:** TD-5137, TD-5574, TD-5587, TD-5603, TD-5607 · **Status:** In review
+
 ### TD-5603 — Agents go on when the window is gone (the outer app)
 
 Quit stopped the agents or stopped nobody: there was no "finish first". A crash of the window took the engine and its
@@ -19223,7 +19262,7 @@ else. The app still asks and still reads the answers, and the to-do loop decides
 - [x] The agent is asked to weigh the goal in its thinking, to say what works, what doesn't and what it needs, and to
       put a new report below "New reply:"
 - [x] A blocked step has `ask` (what the person must decide, give or do) or `waits_for`, a sentence that the ending
-      says. Nothing wakes the agent for what comes by itself, so its card has "Go on now"
+      says. Nothing wakes the agent for what comes by itself, so its card has a button to go on (TD-5602)
 - [x] A restart at any moment from the report to the turn's end keeps the report. An older log opens as before
 - [x] The banner of a paused chat and the card of a run that stopped don't say how the work got on
 - [x] The card is a title and at most one plain sentence: "Needs you", "Not finished", "Waiting", "Done, not checked"

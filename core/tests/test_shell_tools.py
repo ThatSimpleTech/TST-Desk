@@ -363,7 +363,10 @@ class TestTimeoutAndGroupKill:
         dispatcher = make_shell_dispatcher(tmp_path)
         start = asyncio.get_running_loop().time()
         result = await dispatcher.dispatch(
-            "c1", "shell", {"command": _escape_probe(tmp_path), "timeout_secs": 1}, session
+            "c1",
+            "shell",
+            {"command": _escape_probe(tmp_path), "timeout_secs": 1, "on_timeout": "kill"},
+            session,
         )
         elapsed = asyncio.get_running_loop().time() - start
         assert result.status == "success"

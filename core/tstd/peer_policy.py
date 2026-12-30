@@ -114,6 +114,8 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         "fork_from",
         # TD-5530: the failed last turn again, as it stands.
         "retry_turn",
+        # TD-5602: the agent goes on without what it waits for.
+        "end_wait",
         "set_branch",
         # TD-5154: /compact, "Summarize from here" and the gauge's button.
         # Like fork_from it rewrites only that session's model context.

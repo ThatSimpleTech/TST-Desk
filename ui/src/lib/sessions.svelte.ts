@@ -34,6 +34,8 @@ import {
 import { isChatUnheard } from "./chat-opening.svelte.js";
 import { chat, selectSession as selectChatSession, sendUserMessage } from "./chat-store.svelte.js";
 import { forgetChat } from "./message-outbox";
+import { shellJobsFor } from "./shell-jobs-store.svelte.js";
+import { goesOnByItself } from "./turn-ending";
 import {
 	focusSession,
 	openWorkspace,
@@ -514,7 +516,7 @@ export function snapshotBoundActivity(): void {
 	if (chat.sessionId === null || rowKnowsBetter()) return;
 	const row = sessions.rows.find((r) => r.sessionId === chat.sessionId);
 	if (row === undefined) return;
-	row.busy = showCancel(chat.turnState) || chat.awaitingFirstToken;
+	row.busy = showCancel(chat.turnState) || chat.awaitingFirstToken || chatGoesOn();
 	row.waitingForServer = chat.serverWait != null;
 	if (chat.turnState === "awaiting_approval") row.state = "awaiting_approval";
 }
@@ -580,7 +582,13 @@ export function boundTurn(): BoundTurn {
 		awaitingFirstToken: chat.awaitingFirstToken,
 		waitingForServer: chat.serverWait != null,
 		reviewing: chat.reviewRunning,
+		goesOn: chatGoesOn(),
 	};
+}
+
+/** The open chat's turn is over, and a command it waits for wakes the agent (TD-5602). */
+function chatGoesOn(): boolean {
+	return goesOnByItself(chat.lastTurnCard, shellJobsFor(chat.sessionId));
 }
 
 /** New-session action: a fresh session in the attached session's workspace.

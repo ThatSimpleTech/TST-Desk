@@ -125,11 +125,13 @@ def test_the_kinds(event: DaemonEvent, kind: str, title: str) -> None:
     assert (said.kind, said.title, said.can_approve, said.can_deny) == (kind, title, False, False)
 
 
-def test_a_stop_and_a_second_try_ring_nobody() -> None:
+def test_a_stop_a_second_try_and_an_end_that_goes_on_ring_nobody() -> None:
     for event in (
         _turn(failed=True, error_code="stopped"),
         _wait(2),
         SessionState(session_id="s1", state="running", seq=1),
+        # TD-5602: a command wakes the chat, and the turn that begins then rings.
+        _turn(outcome="needs_you", card=TurnCard(state="waiting", line="The build.", wakes=True)),
     ):
         assert alert_for(event) is None
         assert message_for(event) is None

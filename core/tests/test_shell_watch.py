@@ -518,9 +518,10 @@ def test_a_long_loop_in_a_function_is_soon_left_alone(tmp_path: Path, programs: 
 
 @needs_bash
 async def test_a_command_that_was_stopped_says_what_had_ended(session: Session) -> None:
-    output = await run_shell(session, "npm test 1; sleep 30", timeout_secs=1)
+    killed = {"timeout_secs": 1, "on_timeout": "kill"}
+    output = await run_shell(session, "npm test 1; sleep 30", **killed)
     assert "exit code 1 from: npm test 1" in output
-    output = await run_shell(session, "npm test 1 | (cat; sleep 30)", timeout_secs=1)
+    output = await run_shell(session, "npm test 1 | (cat; sleep 30)", **killed)
     assert "from:" not in output
     assert not _left_behind(session)
 

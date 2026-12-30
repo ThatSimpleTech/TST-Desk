@@ -34,7 +34,8 @@ from tstd.session import Session, SessionRegistry
 from tstd.shell_jobs import MAX_RUNNING_JOBS, JobOutput, lost_jobs_after_restart
 from tstd.shell_read_only import READ_ONLY_ENTRIES
 from tstd.tools import ToolDispatcher, build_decision_request, create_registry
-from tstd.tools.delegate import RESEARCH_CHILD_TOOLS, WORKER_CHILD_TOOLS
+from tstd.tools.delegate import worker_child_registry
+from tstd.tools.delegate_child import DELEGATE_KINDS
 from tstd.tools.handlers import register_builtin_handlers
 from tstd.tools.results import HandlerRefusal
 from tstd.tools.shell import run_shell
@@ -155,34 +156,30 @@ async def test_listing_without_a_job_id(session: Session) -> None:
     assert listing == "job-1: running — sleep 30"
 
 
-async def test_a_child_and_an_unattended_run_cannot_start_jobs(session: Session) -> None:
-    session.delegate_depth = 1
-    with pytest.raises(HandlerRefusal) as refused:
-        await run_shell(session, "sleep 30", background=True)
-    assert refused.value.code == "shell_job_refused"
-    session.delegate_depth = 0
-    session.autonomy = True
-    with pytest.raises(HandlerRefusal):
-        await run_shell(session, "sleep 30", background=True)
-    assert session.shell_jobs.list() == []
+def _is(session: Session, who: str) -> None:
+    """Make *session* one that nobody watches."""
+    if who == "delegated task":
+        session.delegate_depth = 1
+    elif who == "scheduled run":
+        session.scheduled_run = True
+    else:  # ``tst run --on-ask deny-and-continue``
+        session.run_permissions = RunPermissions(on_ask="deny_and_continue")
 
 
-async def test_a_scheduled_turn_cannot_start_jobs(session: Session) -> None:
-    """A scheduled job's turn returns with nobody left to read or stop a job."""
-    session.scheduled_run = True
-    with pytest.raises(HandlerRefusal) as refused:
-        await run_shell(session, "sleep 30", background=True)
-    assert refused.value.code == "shell_job_refused"
-    assert session.shell_jobs.list() == []
+_UNWATCHED = {
+    "delegated task": "It stops when you hand in your report.",
+    "scheduled run": "It stops when this run ends.",
+    "tst run": "It stops when this run ends.",
+}
 
 
-async def test_a_deny_and_continue_run_cannot_start_jobs(session: Session) -> None:
-    """``tst run --on-ask deny-and-continue`` is unattended like an autonomy run."""
-    session.run_permissions = RunPermissions(on_ask="deny_and_continue")
-    with pytest.raises(HandlerRefusal) as refused:
-        await run_shell(session, "sleep 30", background=True)
-    assert refused.value.code == "shell_job_refused"
-    assert session.shell_jobs.list() == []
+@posix_only
+@pytest.mark.parametrize("who", list(_UNWATCHED))
+async def test_every_kind_of_session_may_start_jobs(session: Session, who: str) -> None:
+    """TD-5602: what still runs is stopped at its end (tests/test_turn_wait.py)."""
+    _is(session, who)
+    result = await run_shell(session, "sleep 30", background=True)
+    assert result.endswith(_UNWATCHED[who]) and session.shell_jobs.running == 1
 
 
 @posix_only
@@ -206,15 +203,18 @@ def test_the_buffer_drops_old_text_and_says_how_much() -> None:
     assert out.unread == 3
 
 
-def test_the_tools_are_offered_to_the_main_loop_only() -> None:
+def test_the_tools_are_offered_with_shell() -> None:
     registry = create_registry()
     shell = registry.require("shell").parameters["properties"]
     assert shell["background"]["type"] == "boolean"
     assert shell["on_timeout"]["enum"] == ["kill", "background"]
     names = {d.function.name for d in registry.to_provider_definitions()}
-    assert {"shell_job_output", "shell_job_stop"} <= names
-    for child in (WORKER_CHILD_TOOLS, RESEARCH_CHILD_TOOLS):
-        assert "shell_job_output" not in child and "shell_job_stop" not in child
+    ours = {"shell_job_output", "wait_for", "shell_job_stop"}
+    assert ours <= names
+    for kind in DELEGATE_KINDS:
+        assert ours <= {tool.name for tool in worker_child_registry(registry, kind).list_tools()}
+    reader = worker_child_registry(registry, names=("fs_read",))
+    assert [tool.name for tool in reader.list_tools()] == ["fs_read"]
 
 
 # ── AC1: classification ─────────────────────────────────────────────────
@@ -390,13 +390,12 @@ def test_a_restart_marks_running_jobs_lost() -> None:
 
 
 @posix_only
-async def test_a_timeout_can_move_the_command_to_the_background(session: Session) -> None:
+async def test_a_timeout_moves_the_command_to_the_background(session: Session) -> None:
     ws = Path(session.workspace_path)
     result = await run_shell(
         session,
         "echo before; echo $$ > pid.txt; while [ ! -f go ]; do sleep 0.05; done; echo after",
         timeout_secs=1,
-        on_timeout="background",
     )
     assert "moved to background job job-1" in result
     assert "before" in result
@@ -414,43 +413,37 @@ async def test_a_timeout_can_move_the_command_to_the_background(session: Session
 
 
 @posix_only
-async def test_the_default_timeout_still_kills(session: Session) -> None:
+async def test_a_timeout_kills_when_asked_to(session: Session) -> None:
     ws = Path(session.workspace_path)
-    result = await run_shell(session, "echo $$ > pid.txt; sleep 60", timeout_secs=1)
-    assert "timed out after 1s" in result
+    command = "echo $$ > pid.txt; sleep 60"
+    result = await run_shell(session, command, timeout_secs=1, on_timeout="kill")
+    assert "timed out after 1s" in result and "process group killed" in result
     pid = int((ws / "pid.txt").read_text())
     await _until(lambda: not _alive(pid))
     assert session.shell_jobs.list() == []
 
 
 @posix_only
-async def test_a_timeout_in_a_child_is_killed_not_moved(session: Session) -> None:
-    session.delegate_depth = 1
-    result = await run_shell(session, "sleep 60", timeout_secs=1, on_timeout="background")
-    assert "timed out after 1s" in result
-    assert session.shell_jobs.list() == []
+@pytest.mark.parametrize("who", list(_UNWATCHED))
+async def test_a_timeout_moves_it_whoever_ran_it(session: Session, who: str) -> None:
+    _is(session, who)
+    result = await run_shell(session, "echo a; sleep 60", timeout_secs=1)
+    assert "still running after 1s" in result and "\na" in result
+    assert "shell_job_stop job_id=job-1 ends it" in result
+    assert session.shell_jobs.running == 1
 
 
-@pytest.mark.parametrize("who", ["unattended run", "delegated task"])
-async def test_a_wish_to_keep_it_that_is_not_followed_is_told(session: Session, who: str) -> None:
-    """TD-5579: the command was killed, and nothing said that the wish was ignored."""
-    if who == "unattended run":
-        session.scheduled_run = True
-    else:
-        session.delegate_depth = 1
-    result = await run_shell(session, "echo a; sleep 60", timeout_secs=1, on_timeout="background")
-    assert "timed out after 1s" in result and "process group killed" in result
-    assert "was not followed: a" in result and who in result
-    # Only where it was asked for.
+@posix_only
+async def test_a_session_that_ended_keeps_no_command(session: Session) -> None:
+    await session.shell_jobs.stop_all()
     result = await run_shell(session, "sleep 60", timeout_secs=1)
-    assert "not followed" not in result
+    assert "timed out after 1s" in result and session.shell_jobs.list() == []
 
 
-def test_the_tool_says_beforehand_who_cannot_keep_a_command() -> None:
-    tool = create_registry().get("shell")
-    assert tool is not None
-    told = tool.parameters["properties"]["on_timeout"]["description"]
-    assert "unattended run" in told and "delegated task" in told
+def test_the_tool_says_beforehand_what_becomes_of_a_long_command() -> None:
+    shell = create_registry().require("shell").parameters["properties"]
+    assert "goes on as a background job" in shell["timeout_secs"]["description"]
+    assert shell["on_timeout"]["description"] == "kill: end it then instead"
 
 
 async def test_a_bad_on_timeout_is_refused(session: Session) -> None:
