@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import json
 import re
 import subprocess
@@ -77,6 +78,9 @@ from tstd.local_servers import scan_local_servers
 from tstd.notify.discord import send as discord_send
 from tstd.notify.ntfy import send as ntfy_send
 from tstd.notify.slack import send as slack_send
+from tstd.notify.telegram import BotError as TelegramError
+from tstd.notify.telegram import bot_at as telegram_bot_at
+from tstd.notify.telegram import call as telegram_call
 from tstd.notify.telegram import send as telegram_send
 from tstd.provider import ChatCompletionRequest, ChatMessage, ProviderClient, RetryConfig
 from tstd.speech import transcribe
@@ -378,7 +382,9 @@ _OUTBOUND_CAPABLE = {
         "discord incoming webhook; destination host is notify.discord.host from config"
     ),
     "notify/telegram.py": (
-        "telegram sendMessage; destination host is notify.telegram.host from config"
+        "telegram sendMessage, and for the buttons getUpdates, answerCallbackQuery, "
+        "editMessageText and getWebhookInfo (TD-5599); destination host is "
+        "notify.telegram.host from config for each"
     ),
     "notify/email.py": ("SMTP report delivery; destination host is notify.email.host from config"),
     "speech.py": ("hold-to-talk transcriptions; destination is speech.base_url from config"),
@@ -797,6 +803,26 @@ async def test_telegram_destination_traces_to_config(
     )
     assert recorder.origins() == {"http://127.0.0.1:64112"}
     assert {str(u) for u in recorder.urls} == {"http://127.0.0.1:64112/botTOKEN/sendMessage"}
+
+
+async def test_the_other_telegram_calls_go_to_the_same_host_or_nowhere(
+    recorder: TransportRecorder,
+) -> None:
+    """What sends the buttons and fetches the presses is held to the same setting."""
+    config = _config(LOCAL_ENDPOINT, "sentinel-model")
+    config.notify = NotifyConfig(
+        telegram=TelegramNotifyConfig(enabled=True, host="127.0.0.1", timeout_seconds=1)
+    )
+    bot = telegram_bot_at(config, "http://127.0.0.1:64112/botTOKEN/sendMessage?chat_id=1")
+    assert bot is not None
+    for method in ("sendMessage", "getUpdates", "editMessageText"):
+        with contextlib.suppress(TelegramError):
+            await telegram_call(bot, method)
+    assert recorder.origins() == {"http://127.0.0.1:64112"}
+    elsewhere = "https://somewhere-else.invalid/botTOKEN/sendMessage?chat_id=1"
+    assert telegram_bot_at(config, elsewhere) is None
+    config.notify.telegram.enabled = False
+    assert telegram_bot_at(config, "http://127.0.0.1:64112/botTOKEN/sendMessage?chat_id=1") is None
 
 
 async def test_moving_the_telegram_host_moves_the_destination(

@@ -367,7 +367,7 @@ class PhoneAlerts:
                 self._end(alert, "over", "The chat was deleted.")
 
     def _end(self, kept: _Kept | None, how: How, text: str) -> None:
-        if kept is not None and self._elsewhere is not None:
+        if kept is not None and kept.said.tool_call_id is not None and self._elsewhere is not None:
             with _on_its_own():
                 self._elsewhere.over(kept.id, text)
         if kept is None or not kept.sent:

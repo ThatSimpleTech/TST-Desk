@@ -34,6 +34,7 @@ from tests.test_goes_on import _daemon as _engine
 from tests.test_server_wait import _call, _say
 from tstd import daemon as daemon_module
 from tstd import plan_review, questions
+from tstd.alerts import AlertText
 from tstd.approval_record import TST_DESK, ApprovalDecision, Approver
 from tstd.autonomy import DecisionClass
 from tstd.autonomy.runner import DOD_MET
@@ -78,6 +79,25 @@ class Line:
         return [frame["type"] for frame in self.got]
 
 
+class Chat:
+    """Another place where questions stand with buttons, as Telegram (``Elsewhere``)."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, str]] = []
+        self.ends: list[tuple[str, str]] = []
+        self.breaks = False
+
+    def asks(self, alert_id: str, session_id: str, said: AlertText, event: DaemonEvent) -> None:
+        self.asked.append((alert_id, said.text))
+        if self.breaks:
+            raise RuntimeError("no such chat")
+
+    def over(self, alert_id: str, text: str) -> None:
+        self.ends.append((alert_id, text))
+        if self.breaks:
+            raise RuntimeError("no such chat")
+
+
 class Desk:
     """The keeper with stand-in connections and a chat of its own."""
 
@@ -85,7 +105,14 @@ class Desk:
         self.clock = Clock()
         self.known: set[str] = set()
         self.name: str | None = None
-        self.alerts = PhoneAlerts(self._deliver, self._begins, lambda _chat: self.name, self.clock)
+        self.elsewhere = Chat()
+        self.alerts = PhoneAlerts(
+            self._deliver,
+            self._begins,
+            lambda _chat: self.name,
+            self.clock,
+            elsewhere=self.elsewhere,
+        )
         self.chat = Session(str(workspace))
         self.chat.approval_over = self.alerts.approval_over
 
@@ -604,6 +631,7 @@ def test_who_ended_it_is_said_in_words() -> None:
             ("denied", Approver("phone", "Pixel")),
             ("denied", Approver("paired_computer", "Studio")),
             ("approved", Approver("remote_token")),
+            ("denied", Approver("telegram")),
         )
     ] == [
         "Approved on the computer.",
@@ -612,6 +640,7 @@ def test_who_ended_it_is_said_in_words() -> None:
         "Denied on Pixel.",
         "Denied on Studio.",
         "Approved on another device.",
+        "Denied in Telegram.",
     ]
 
 
@@ -662,6 +691,30 @@ async def test_every_end_of_an_approval_reaches_the_phone(
     overs = [frame for frame in line.got if frame["type"] == "alert_over"]
     assert [(over["how"], over["text"]) for over in overs] == [(how, text)]
     assert overs[0]["id"] == line.got[1]["id"]
+    assert desk.elsewhere.ends == [(overs[0]["id"], text)]
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+async def test_the_other_place_hears_of_each_question_and_its_end_without_a_phone(
+    desk: Desk, breaks: bool
+) -> None:
+    """And a fault there keeps nothing from the phones, nor from the chat."""
+    desk.elsewhere.breaks = breaks
+    await desk.says(desk.ended())  # no question: that is the channel's own plain text
+    await desk.says(desk.asks())
+    await desk.says(desk.wonders())
+    ids = [alert_id for alert_id, _ in desk.elsewhere.asked]
+    assert [text for _, text in desk.elsewhere.asked] == ["npm publish", "Which branch?"]
+    line = await desk.dial()
+    assert {alert["id"] for alert in line.got[0]["alerts"]} >= set(ids)
+    desk.alerts.approval_over(desk.chat.id, "c1", ("approved", COMPUTER), False)
+    await asyncio.sleep(0)
+    assert line.got[-1]["text"] == "Approved on the computer."
+    desk.alerts.forget(desk.chat.id)
+    assert desk.elsewhere.ends == [
+        (ids[0], "Approved on the computer."),
+        (ids[1], "The chat was deleted."),
+    ]
 
 
 @pytest.mark.parametrize("card", ["a tool", "Grok's own tool", "a file from outside"])

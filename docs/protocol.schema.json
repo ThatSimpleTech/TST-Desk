@@ -18363,7 +18363,7 @@
      "default": null
     },
     "approver_kind": {
-     "description": "The approver's device kind: window, os_notification, cli, phone, paired_computer, remote_token, tst_desk.",
+     "description": "The approver's device kind: window, os_notification, cli, phone, paired_computer, remote_token, tst_desk, telegram.",
      "anyOf": [
       {
        "type": "string"

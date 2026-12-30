@@ -877,6 +877,26 @@ no buttons. `tstd/phone_alerts.py` keeps the alerts, in memory only:
   it has its first list.
 - `chat_name` is what the chats' list calls the chat, for the small line beside the app's name.
 
+The same questions go to Telegram when it is set up (`tstd/telegram_alerts.py`), for people without
+the phone app. `phone_alerts.py` tells it when one is asked and when it is over, and the rule for the
+buttons is the one above.
+
+- A button carries its verb, this data folder's own mark and the alert's id. The id is made from the
+  chat, the call and the text, so a press belongs to exactly the call that was shown.
+- Presses are fetched (`getUpdates`, held for 30 seconds each time) from the first message with
+  buttons until the last one has lost them, and once more after that. Nothing listens otherwise.
+- A press counts when it can't have waited more than 10 seconds for somebody to listen. Telegram
+  doesn't say when a button was pressed, so after a restart, a lost connection or the computer's
+  sleep the first look is only to sort out what had been lying there. Such a press is told as late,
+  and pressing again counts.
+- Which messages still have buttons is kept in `telegram-alerts.json`. After a restart a question
+  that is still open keeps its message, and one that isn't loses its buttons.
+- With two engines on one bot Telegram ends one of the two requests (409). Each asks again after a
+  few seconds. A press for the other engine is left unconfirmed for up to 15 seconds, so that it
+  gets there.
+- Without a private chat, with a webhook on the bot, or with remote attach pinned off by policy, the
+  alert is the channel's plain text.
+
 ### Sequence numbers and replay
 
 Every `DaemonEvent` carries a `seq`. Session-scoped events take theirs from the session's event

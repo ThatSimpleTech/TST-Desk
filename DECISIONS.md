@@ -26126,3 +26126,26 @@ Left as it was:
   own, asked later over the same open steps, has none, as before.
 - A call of the browser, the computer or a service with arguments has "Open" and not "Approve" on an alert, since the
   plain words no longer show what it would do.
+
+## 2026-12-30 — TD-5599: Approve, Deny and Open in Telegram (Class B)
+
+- Telegram buttons are offered to everybody who enabled `notify.telegram` with a private chat (numeric `chat_id`), not
+  gated to iOS — TST Desk cannot tell which phone reads the Telegram account. The settings help states plainly that on
+  Android Telegram's own alerts pass through Google while TST Desk's phone app does not, and the guide warns that whoever
+  holds that Telegram account can answer with no fingerprint.
+- Buttons carry `verb:tag:alert_id`, where `tag` is this data directory's own random mark (kept in `telegram-alerts.json`)
+  and `alert_id` hashes the chat, the call, the title and the shown text (`phone_alerts._id_of`). A press therefore binds
+  to the exact call and text shown, and two engines sharing one bot leave each other's presses unconfirmed for up to 15 s
+  (with a 5 s pause before polling again) so the other computer can claim its own.
+- Because Telegram's `callback_query` carries no timestamp for when a button was pressed, any press fetched when the
+  engine has not heard from Telegram within 10 s (after a restart, a lost connection, or the computer's sleep) is treated
+  as late: it does nothing and appends a note asking to press again if the question is still open. Other option: accept
+  queued presses on reconnect. A stale tap from hours earlier would then approve a command nobody remembers.
+- Long-polling (`getUpdates`, 30 s hold) runs only while at least one Telegram message still has buttons, plus one short
+  check after the last message loses them. A bot with a webhook receives plain-text alerts instead of removing the user's
+  webhook; if a webhook is set later, the first 409 conflict removes the buttons and tells the user to answer in TST Desk.
+- `PhoneAlerts` forwards only question alerts (`tool_call_id is not None`) and their ends to `Elsewhere`
+  (`TelegramAlerts`), isolated so a Telegram failure never affects paired phones or chats. Non-question alerts stay on
+  `notify.telegram.send`.
+- Audit schema v13 recreates the `approvals` table to add `'telegram'` to the `approver_kind` CHECK constraint while
+  copying all existing rows in id order so the hash chain stays intact.
