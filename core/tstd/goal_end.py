@@ -102,6 +102,13 @@ _NO_REPLY_YET = (
 )
 
 
+#: To a job that is done and of which the person has read nothing: only the answer is missing.
+ANSWER_ASK = (
+    f"{NOTE_PREFIX} The work is done, but the user has had no reply yet. Write it now, and nothing "
+    "else: what you made or found, and what does not work or is missing."
+)
+
+
 def _answer(sent_on: bool, *, replied: bool = True) -> str:
     """How each question wants its answer. A model may send back what follows the colon, so
     nothing but the lines themselves stands there, here and in every note below."""

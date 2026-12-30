@@ -152,6 +152,7 @@ from .protocol import (
     RuleActivated,
     SteeringReloaded,
     TierState,
+    TurnCard,
     TurnComplete,
     TurnFailure,
     TurnRetried,
@@ -233,7 +234,7 @@ from .tools.pictures import with_compact_pictures
 from .tools.results import ToolResult as DispatchResult
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
-from .turn_card import goal_answer, make_card
+from .turn_card import NO_REPLY, goal_answer, make_card
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending, waits_for_answer
@@ -582,6 +583,22 @@ def _provider_failure(
     )
 
 
+def _card(session: Session, ending: TurnEnding | None) -> TurnCard | None:
+    """The card of *ending*, with what the chat knows of it."""
+    if ending is None:
+        return None
+    sides = session.reply_sides
+    return make_card(
+        ending.outcome,
+        ending.needs,
+        ending.before,
+        goal_answer(session.event_log.all_events),
+        session.task_list,
+        held=session.asks.waiting,
+        answered=sides is None or sides.answered,
+    )
+
+
 async def _emit_turn_complete(
     session: Session,
     tier: TierName,
@@ -617,17 +634,7 @@ async def _emit_turn_complete(
     if not failed and error_code is None:
         ending = waits_for_answer(ending, session.asks.need())
     duration = time.time() - turn_start
-    card = None
-    if ending is not None:
-        goal = goal_answer(session.event_log.all_events)
-        card = make_card(
-            ending.outcome,
-            ending.needs,
-            ending.before,
-            goal,
-            session.task_list,
-            held=session.asks.waiting,
-        )
+    card = _card(session, ending)
     await session.event_log.add(
         TurnComplete(
             session_id=session.id,
@@ -685,6 +692,9 @@ async def _end_of_turn(
         session.snapshot_branches()
         return "sealed"
     if todo_end == "retry":
+        return "goes_on"
+    card = _card(session, turn_ending(todo, steps, stop_check))
+    if card is not None and card.line == NO_REPLY and await todo.ask_for_answer(messages):
         return "goes_on"
     checked = await stop_check.at_turn_end(messages)
     if checked == "retry":

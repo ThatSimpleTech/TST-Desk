@@ -67,6 +67,7 @@ CHANGED_MORE = "Files were changed after the last test."
 NO_RESULT = "The last test did not say whether it is right."
 NO_WORD = "Something may be missing, so please look it over."
 NO_TEST = "No test shows yet that it is right."
+NO_REPLY = "The agent wrote no answer."
 DROPPED = "One part was left out."
 DROPPED_MORE = "Some parts were left out."
 
@@ -105,6 +106,8 @@ def make_card(
     goal: GoalCheck | None = None,
     items: Iterable[TaskListItem] = (),
     held: Sequence[HeldAsk] = (),
+    *,
+    answered: bool = True,
 ) -> TurnCard | None:
     """The card of an ending; None for a turn that was no job and leaves nothing to say.
 
@@ -113,6 +116,7 @@ def make_card(
     them at the end: the card then counts what they can press on that list and nothing else.
     Most blocked steps wait for that same yes, and nothing tells for certain which don't
     (W2C-3). They stand in the Plan pane, and what is still asked then is on the next card.
+    *answered*: the person has read a reply of the agent's in this turn.
     """
     if held:
         first, *more = [said for ask in held for said in _held_questions(ask)]
@@ -157,7 +161,10 @@ def make_card(
     if not outcome:
         return None
     if outcome != "checked":
-        return TurnCard(state="unchecked", line=_why_not_checked(needs))
+        line = _why_not_checked(needs) if answered else NO_REPLY
+        return TurnCard(state="unchecked", line=line)
+    if not answered:
+        return TurnCard(state="done", line=NO_REPLY)
     if any(map(_failed, before)):
         return TurnCard(state="done", line=OLDER_CHECK_FAILED)
     dropped = of("dropped")

@@ -48,7 +48,10 @@ if TYPE_CHECKING:
 #: The ``todo_loop`` kinds that ask about the whole work at the job's end.
 _LAST_CHECK = frozenset({"review_started", "compared"})
 #: What of it is kept with the turn, for a log that was shortened meanwhile.
-_PLACE = ("goal", "noted", "spoken", "at_end", "here", "changed", "made", "news", "replied")
+_PLACE = (
+    *("goal", "noted", "spoken", "at_end", "here", "changed", "made", "news", "replied"),
+    "told",
+)
 #: Where in ``TurnFile.place`` that stands.
 PLACE_KEY = "reply_sides"
 #: The app's own words in an older version's notes, which a reply may hold again.
@@ -114,6 +117,7 @@ class ReplySides:
         self._open = True  # the list has a step to tick off, or none is known yet
         self.replied = False  # the agent's last response made no call
         self.beside_tick = 0  # how long the report was that stood beside the last tick
+        self.told = False  # the person has read an answer in this turn (:attr:`answered`)
 
     def take(self, event: DaemonEvent) -> None:
         """The chat's next event."""
@@ -177,7 +181,14 @@ class ReplySides:
                 return
             self.spoken, self.goal, self.here, self.at_end = False, True, True, True
 
+    @property
+    def answered(self) -> bool:
+        """Whether the person has read a reply in this turn, or a report beside the last tick.
+        Words beside other calls, or that only say what comes next, are none (W2B-8)."""
+        return self.told or (self._saying is not None and not says_next("".join(self._words)))
+
     def _said(self) -> None:
+        self.told = self.answered
         if self._saying is not None:
             self._saying, self.report, self.news = None, self._length(), False
 
@@ -193,6 +204,7 @@ class ReplySides:
             self.news = False
             # Words that only tell of the checks are no report.
             self.beside_tick = len(beside) if split_progress(beside, checks=True)[0] else 0
+            self.told = self.told or self.beside_tick > 0
         self._open = still
 
     def asked(self, *, step: bool) -> Asked:
@@ -215,7 +227,8 @@ class ReplySides:
         """It as ``turn.json`` keeps it."""
         report = self.report if self._saying is None else self._length()
         flags = {name: getattr(self, name) for name in _PLACE}
-        return {**flags, "report": report, "beside_tick": self.beside_tick}
+        so_far = {"told": self.answered, "report": report, "beside_tick": self.beside_tick}
+        return {**flags, **so_far}
 
     def put_back(self, place: object) -> None:
         """What the turn had kept at that point of the log, which may have lost the events

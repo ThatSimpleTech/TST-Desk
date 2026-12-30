@@ -463,6 +463,21 @@ def test_the_card_counts_what_the_person_can_press(
     assert (card.line, card.more) == ("May the agent run mv old.txt archive/?", more)
 
 
+@pytest.mark.parametrize(
+    ("outcome", "asks", "wanted"),
+    [
+        ("checked", [], "Done | The agent wrote no answer."),
+        ("unchecked", [], "Done, not checked | The agent wrote no answer."),
+        ("needs_you", [MOVE], "Needs you | May the agent run mv old.txt archive/?"),
+    ],
+)
+def test_a_job_without_an_answer_says_so_when_it_is_done(
+    outcome: str, asks: list[HeldAsk], wanted: str
+) -> None:
+    """Never "Done" over an empty reply (TD-5612). What the person must do comes first."""
+    assert said(make_card(outcome, [], [], held=asks, answered=False)) == wanted
+
+
 def test_steps_that_need_the_same_thing_ask_for_one() -> None:
     blocked: dict[str, Any] = {"status": "blocked", "ask": "Which rate should I take?"}
     items = [TaskListItem.model_validate({"content": name, **blocked}) for name in ("A", "B")]

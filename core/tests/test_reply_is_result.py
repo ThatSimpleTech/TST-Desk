@@ -493,6 +493,7 @@ def test_a_restart_before_the_question_keeps_what_it_asks_after(called: bool) ->
         before.take(event)
     after.put_back(json.loads(json.dumps(before.place())))
     for sides in (before, after):
+        assert sides.answered is not called  # so nobody is asked for the answer again
         sides.take(asks)
         assert sides.asked(step=False).last_check is not called
 

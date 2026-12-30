@@ -20,11 +20,13 @@ from tests.test_ending_table import TEST, project
 from tests.test_shell_tools import _python
 from tests.test_work_points import Job, Ran, _puts, _run, _write, data, posix, root
 from tests.undo_chat import attach_undo
+from tstd.goal_end import ANSWER_ASK
 from tstd.mock import Script
 from tstd.no_page import say_no_page
-from tstd.protocol import AssistantDelta, AssistantReasoning, TaskListItem, UserTurn
+from tstd.protocol import AssistantDelta, AssistantReasoning, TaskListItem, TurnCard, UserTurn
 from tstd.todo_loop import TurnTodoLoop
 from tstd.todo_notes import NOTE_PREFIX, PUNCH_LIST_ASK
+from tstd.turn_card import NO_REPLY
 from tstd.undo_store import close_all
 
 __all__ = ["data", "project", "root", "told"]
@@ -34,6 +36,7 @@ pytestmark = pytest.mark.goal_gate
 STEP = "Fix the total"
 MET = say("The total is right now.\n\nGoal: met")
 DONE = listed((STEP, "done"))
+BARE = say("Goal: met")
 
 
 @pytest.fixture
@@ -389,6 +392,41 @@ def test_what_one_check_proves_is_one_step() -> None:
 
     for text in (PUNCH_LIST_ASK, PUNCH_NO_GOAL, *PUNCH_LIST_DESCRIPTIONS.values()):
         assert "What one check proves is one step." in text
+
+
+def test_the_list_tool_promises_a_job_of_one_step_no_rounds() -> None:
+    from tstd.tools.task_list import task_list_description
+
+    told = task_list_description("enforce", "punch_list")
+    assert "a list of one item whose check passed only that once" in told
+    assert "others in review rounds until one finds nothing" in told
+
+
+@posix
+@pytest.mark.parametrize("before", [[], ["I will look at the plan first."]], ids=["", "a start"])
+@pytest.mark.parametrize("answers", [True, False], ids=["it answers", "it never does"])
+async def test_a_job_does_not_end_without_an_answer(
+    chat: Chat, before: list[str], answers: bool
+) -> None:
+    """The app asks for the answer alone, once. The card says it when none comes (TD-5612)."""
+    begin = replace(_begin(), narration="".join(before))
+    said = [say(REPORT)] if answers else []
+    ended = await chat.send("Fix the total.", begin, write(), shell(TEST), DONE, BARE, *said)
+    assert (ended.outcome, chat.said().count(ANSWER_ASK)) == ("checked", 1)
+    assert ended.card == TurnCard(state="done", line=None if answers else NO_REPLY)
+    log = chat.session.event_log.all_events
+    shown = "".join(e.delta for e in log if isinstance(e, AssistantDelta))
+    assert shown.replace("".join(before), "").strip() == (REPORT if answers else "")
+
+
+@posix
+@pytest.mark.parametrize("reply", ["", "Goal: met", "I will write it now."])
+async def test_an_answer_that_never_comes_ends_the_job_all_the_same(chat: Chat, reply: str) -> None:
+    script = [_begin(), write(), shell(TEST), DONE, BARE, *[say(reply) for _ in range(3)]]
+    ended = await chat.send("Fix the total.", *script)
+    assert (ended.outcome, ended.failed) == ("checked", False)
+    assert ended.card == TurnCard(state="done", line=NO_REPLY)
+    assert chat.said().count(ANSWER_ASK) <= 1
 
 
 @posix
