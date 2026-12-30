@@ -22,6 +22,17 @@ from urllib.parse import urlsplit
 
 from .. import cu_gate, shell_sandbox
 from ..after_write import WRITE_TOOLS, run_after_write
+from ..ask_ahead import (
+    ALLOWED_ALREADY,
+    ASK_AHEAD,
+    ASKS_AT_ONCE,
+    NO_YES_NEEDED,
+    ONE_BY_ONE,
+    allowed_alone,
+    asked_ahead,
+    asking_not_now,
+    refused_part,
+)
 from ..autonomy import (
     AmbiguousClassifier,
     Checkpointer,
@@ -34,21 +45,24 @@ from ..autonomy.classifier import NETWORK_OFF
 from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
-from ..held_asks import HELD_CODE, held
+from ..held_asks import HELD_CODE, REFUSED, held
 from ..hooks import after_tool, before_tool, hook_runner
 from ..late import jsonschema
 from ..logging import get_logger, redact_secrets
 from ..memory_commit import MemoryCommitter
 from ..plan_mode import PLAN_MODE_REFUSED, planning_refusal
 from ..policy import (
+    EACH_PART_RUNS,
     FREE_REASON,
     SKIP_ALL_REASON,
     ApprovalOutcome,
+    LineJudged,
+    PartJudged,
     PolicyConfig,
     PolicyDecision,
     PolicyRule,
     format_summary,
-    parts_that_ask,
+    judge_line,
     resolve_explained,
     with_run_rules,
     with_worker_rules,
@@ -58,6 +72,7 @@ from ..protocol import DecisionLogged as DecisionLoggedEvent
 from ..sandbox import current_status
 from ..scratch import refusal_hint
 from ..session import Session
+from ..turn_seal import NOT_BEGUN_CODE
 from .aliases import resolve_call, unknown_arguments, unknown_tool
 from .arguments import RAW, raw_problem
 from .boundary import PathGuard, RefusalError, windows_unsafe_reason
@@ -361,6 +376,8 @@ class ToolDispatcher:
         # TD-4101: live read of the session's autonomy bit. What such a run
         # is refused for want of a person is kept for its end (TD-5593).
         self.autonomy_fn: Callable[[], bool] | None = None
+        # TD-5593: whether what asks waits for the end of the turn.
+        self.asks_at_end_fn: Callable[[], bool] | None = None
         self.on_refused: Callable[[str], None] | None = None
         # TD-5118: live read of the ``tst run`` rules of the turn in
         # flight, judged beside the workspace policy. A delegate child
@@ -509,6 +526,12 @@ class ToolDispatcher:
                 output=validation_error,
                 error_code="invalid_arguments",
             )
+
+        # TD-5593: such a call is judged as one without it, and then doesn't run.
+        ahead = False
+        if name == "shell" and tool.provenance is None and ASK_AHEAD in arguments:
+            ahead = bool(arguments[ASK_AHEAD])
+            arguments = {k: v for k, v in arguments.items() if k != ASK_AHEAD}
 
         # CU-01 / CU-07: computer use switched off, or stopped, runs nothing,
         # capture included, whatever the model still asks for.
@@ -704,6 +727,15 @@ class ToolDispatcher:
         decision = self._sandbox_promotion(
             tool_call_id, name, arguments, gate_class, decision, session
         )
+        line: LineJudged | None = None
+        reads = classification.allowed_by
+        if decision.effect == "ask":
+            line = await self._judged_by_part(
+                tool_call_id, tool, arguments, gate_class, decision, session
+            )
+            if line is not None and line.free == "together":
+                # Two calls would do the same without a question.
+                reads, decision = line.reads, PolicyDecision("auto", EACH_PART_RUNS, None)
         if (
             decision.effect == "auto"
             and self.ask_everything_fn is not None
@@ -778,11 +810,26 @@ class ToolDispatcher:
                     error_code="hook_blocked",
                     decision_class=decision_class,
                 )
+        if effect == "ask" and self.approval_handler is None:
+            raise UnclassifiedToolCall(
+                f"tool '{name}' requires approval but no approval handler is attached"
+            )
+        at_end = self.asks_at_end_fn is not None and self.asks_at_end_fn()
+        by_part = line is not None and bool(line.asks or line.free or line.refused)
+        if ahead or (effect == "ask" and at_end and by_part):
+            whole = PartJudged(gate_class, PolicyDecision(effect, effect_reason, decision.rule))
+            return await self._ask_not_now(
+                tool_call_id,
+                tool,
+                arguments,
+                whole,
+                line if at_end else None,
+                session,
+                ahead=ahead,
+                decision_class=decision_class,
+            )
         if effect == "ask":
-            if self.approval_handler is None:
-                raise UnclassifiedToolCall(
-                    f"tool '{name}' requires approval but no approval handler is attached"
-                )
+            assert self.approval_handler is not None
             # TD-5471: a signed-in site's card names the site, and its yes
             # covers the site for the rest of the chat.
             site = request.signed_in_site
@@ -823,16 +870,11 @@ class ToolDispatcher:
                         }
                     },
                 )
-                parts = (
-                    await self._parts_that_ask(tool_call_id, tool, arguments, session)
-                    if approval.held
-                    else []
-                )
                 return ToolResult(
                     tool_call_id=tool_call_id,
                     name=name,
                     status="error",
-                    output=held(parts) if parts else approval.message,
+                    output=approval.message,
                     error_code=HELD_CODE if approval.held else "approval_denied",
                     decision_class=decision_class,
                 )
@@ -858,7 +900,7 @@ class ToolDispatcher:
 
         # What let the call run without asking, for the audit (TD-5103):
         # the read-only list, only when no policy rule or approval decided.
-        allowed_by = classification.allowed_by if effect == "auto" and decision.rule is None else ()
+        allowed_by = reads if effect == "auto" and decision.rule is None else ()
 
         # 3.25 Diff snapshot (TD-604).  A successful mutation reports the
         # change it made: snapshot the canonical write targets before the
@@ -1235,11 +1277,17 @@ class ToolDispatcher:
         own = self.policy if self.policy is not None else PolicyConfig()
         return with_worker_rules(with_run_rules(own, run_permissions), self.worker_rules)
 
-    async def _parts_that_ask(
-        self, tool_call_id: str, tool: Tool, arguments: dict[str, Any], session: Any
-    ) -> list[str]:
-        """What the agent is told of a held shell line (TD-5593): the parts that ask, each judged
-        as :meth:`dispatch` would judge it as a call of its own. Empty: the line as a whole."""
+    async def _judged_by_part(
+        self,
+        tool_call_id: str,
+        tool: Tool,
+        arguments: dict[str, Any],
+        gate_class: DecisionClass,
+        decision: PolicyDecision,
+        session: Any,
+    ) -> LineJudged | None:
+        """A shell line that asks, each part of it judged as a call of its own (TD-5593). None:
+        only the line as a whole counts."""
         command, hooks = arguments.get("command"), hook_runner(session)
         if (
             tool.name != "shell"
@@ -1249,25 +1297,103 @@ class ToolDispatcher:
             # What a hook would say of a part nobody knows without running it.
             or (hooks and any(hook.matches(tool.name) for hook in hooks.active("before_tool")))
         ):
-            return []
+            return None
         run_permissions = self.run_permissions_fn() if self.run_permissions_fn is not None else None
         rules = self._rules(run_permissions)
 
-        async def asks(part: str) -> bool:
+        def sandboxed(text: str) -> bool:
+            if not isinstance(session, Session) or session.contained:
+                return False
+            section = session.boundary_config.sandbox
+            return shell_sandbox.applies(section, text, autonomy=False)
+
+        async def judge(part: str) -> PartJudged:
             assert self.classifier is not None  # the whole line was classified
             await asyncio.sleep(0)  # a line may have hundreds
             alone = {**arguments, "command": part}
             found = await self.classifier.classify(build_decision_request(tool, alone))
-            gate_class = found.decision_class or DecisionClass.B
-            decision = resolve_explained(rules, tool, alone, gate_class, self.workspace)
-            decision = self._sandbox_promotion(
-                tool_call_id, tool.name, alone, gate_class, decision, session
+            part_class = found.decision_class or DecisionClass.B
+            said = resolve_explained(rules, tool, alone, part_class, self.workspace)
+            asks = said.effect == "ask"
+            said = self._sandbox_promotion(
+                tool_call_id, tool.name, alone, part_class, said, session
             )
             if isinstance(session, Session):  # nothing of this call runs
                 session.bwrap_promised.discard(tool_call_id)
-            return found.refused or decision.effect != "auto"
+            if found.refused:
+                said = PolicyDecision("never", found.reason, None)
+            reads = found.allowed_by if said.effect == "auto" and said.rule is None else ()
+            promised = asks and said.effect == "auto"
+            only_reads = bool(found.allowed_by)
+            return PartJudged(part_class, said, only_reads, reads, sandboxed(part), promised)
 
-        return await parts_that_ask(command, asks)
+        whole = PartJudged(gate_class, decision, sandboxed=sandboxed(command))
+        return await judge_line(command, whole, judge)
+
+    async def _ask_not_now(
+        self,
+        tool_call_id: str,
+        tool: Tool,
+        arguments: dict[str, Any],
+        whole: PartJudged,
+        line: LineJudged | None,
+        session: Any,
+        *,
+        ahead: bool,
+        decision_class: DecisionClass | None,
+    ) -> ToolResult:
+        """Ask about a call that doesn't run now, whatever the answer was: a shell line of which
+        only some parts ask, each asked about for itself, or one called to ask *ahead*."""
+
+        def unrun(text: str, code: str = NOT_BEGUN_CODE) -> ToolResult:
+            return ToolResult(
+                tool_call_id=tool_call_id,
+                name=tool.name,
+                status="error",
+                output=text,
+                error_code=code,
+                decision_class=decision_class,
+            )
+
+        if isinstance(session, Session):
+            session.bwrap_promised.discard(tool_call_id)
+        if whole.decision.effect == "auto":
+            return unrun(NO_YES_NEEDED)
+        if line is not None and line.refused is not None:
+            return unrun(f"Refused by policy: {line.refused.reason}", "policy_denied")
+        if line is not None and line.free:
+            return unrun(NO_YES_NEEDED if ahead else ONE_BY_ONE)
+        assert self.approval_handler is not None  # looked at before
+        by_part = line is not None and bool(line.asks)
+        asks = line.asks if line is not None and line.asks else {arguments["command"]: whole}
+        waits: list[str] = []
+        allowed: list[str] = []
+        for part, judged in asks.items():
+            alone = {**arguments, "command": part}
+            with asking_not_now(ahead):
+                said = await self.approval_handler(
+                    tool_call_id,
+                    tool,
+                    alone,
+                    judged.decision_class,
+                    format_summary(tool, alone, self.workspace),
+                    judged.decision.reason,
+                )
+            if said.message == ASKS_AT_ONCE:
+                return unrun(ASKS_AT_ONCE)
+            if not (said.held or said.approved):
+                text = refused_part(part) if by_part and said.message == REFUSED else said.message
+                return unrun(text, "approval_denied")
+            (waits if said.held else allowed).append(part)
+        if not waits:
+            return unrun(ALLOWED_ALREADY if ahead else allowed_alone(allowed))
+        log.info(
+            "approval held for the end",
+            extra={"extra_fields": {"tool_call_id": tool_call_id, "ahead": ahead}},
+        )
+        others = bool(allowed) or (line is not None and bool(line.others))
+        shown = waits if by_part else ()
+        return unrun(asked_ahead(shown, others) if ahead else held(shown, others), HELD_CODE)
 
     async def dispatch_many(
         self,

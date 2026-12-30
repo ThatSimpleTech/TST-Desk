@@ -1,17 +1,18 @@
 """Where a shell line can be cut so that each part runs by itself (TD-5593).
 
-When some parts of a line ask and others don't, the agent is told which ask and runs the others
-without them. For that a part must do the same alone as it does in the line, so the line is cut
-only at ``;``, new lines, ``&&`` and ``||``. A part with a pipe or a ``$( … )`` stays in one piece.
-A line is not cut at all where one part changes the shell that the next one runs in (``cd x &&``,
-a variable, ``set -e``), or looks at how the one before it ended (``$?``), nor with a group, a loop,
-a heredoc or a program left running in it. Nothing here allows or refuses a command.
+When some parts of a line ask and others don't, only those wait for the person, and the agent runs
+the others without them. When none asks, the line asks nobody. For both a part must do the same
+alone as it does in the line, so the line is cut only at ``;``, new lines, ``&&`` and ``||``. A part
+with a pipe or a ``$( … )`` stays in one piece. A line is not cut at all where one part changes the
+shell that the next one runs in (``cd x &&``, a variable, ``set -e``), or looks at how the one
+before it ended (``$?``), nor with a group, a loop, a heredoc or a program left running in it.
+Nothing here allows or refuses a command.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .policy_shell import host_dialects
 from .policy_shell_scan import Dialect, Scanner, Seg
@@ -48,6 +49,8 @@ class LinePart:
     text: str
     #: It and what follows it behind ``&&`` and ``||``: that hangs on how this part ends.
     onward: str
+    #: What it starts, in a pipe and in a ``$( … )`` as well; "" for what can't be told.
+    programs: frozenset[str] = field(default_factory=frozenset, compare=False)
 
 
 def cut_line(command: str, dialects: tuple[Dialect, ...] | None = None) -> list[list[LinePart]]:
@@ -88,8 +91,18 @@ def _cut(command: str, dialect: Dialect) -> list[list[LinePart]]:
             return []
     if _joint(command[end:]) != ";":
         return []
+    posix = dialect == "posix"
+    starts = [(seg.words[0][0], _program(seg, posix)) for seg in own if seg.words]
+    unread = {"" for seg in scanner.segs if seg.foreign}
     return [
-        [LinePart(command[a:b].strip(), command[a : chain[-1][1]].strip()) for a, b in chain]
+        [
+            LinePart(
+                command[a:b].strip(),
+                command[a : chain[-1][1]].strip(),
+                frozenset({name for at, name in starts if a <= at < b} | unread),
+            )
+            for a, b in chain
+        ]
         for chain in chains
     ]
 
@@ -97,6 +110,12 @@ def _cut(command: str, dialect: Dialect) -> list[list[LinePart]]:
 def _joint(gap: str) -> str:
     """The sign between two parts; ``;`` for a new line and for nothing."""
     return _NO_SIGN.sub("", gap).strip("\n") or ";"
+
+
+def _program(seg: Seg, posix: bool) -> str:
+    words = [unquote(word, posix) for word in seg.raw_words()]
+    at = peel_all(words)
+    return program_name(words[at]) if at < len(words) else ""
 
 
 def _stands_alone(seg: Seg, posix: bool) -> bool:

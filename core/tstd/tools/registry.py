@@ -741,6 +741,11 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                         "description": "At the timeout: kill (default) or keep it as a job. "
                         "An unattended run and a delegated task cannot keep one: it is killed",
                     },
+                    "ask_ahead": {
+                        "type": "boolean",
+                        "description": "Doesn't run it: asks the user now for the yes that a later "
+                        "step will need. Only where calls wait for the end of the turn",
+                    },
                 },
                 "required": ["command"],
             },

@@ -5038,7 +5038,8 @@ class HeldAsk(BaseModel):
     ``kind``: ``call`` is a tool call that would have asked, ``import`` a file from outside
     the project that its instructions name, ``question`` an ``ask_user`` call with its
     ``questions``, ``plan`` a finished ``plan``. ``arguments``, ``diff``, ``sandbox`` and
-    ``worker`` are as on ``approval_request``.
+    ``worker`` are as on ``approval_request``. ``ahead``: the agent asks for a later step, which
+    runs after a yes only when the steps before it are done.
     """
 
     id: str
@@ -5053,6 +5054,7 @@ class HeldAsk(BaseModel):
     worker: ApprovalWorker | None = None
     questions: list[Question] = Field(default_factory=list)
     plan: str = ""
+    ahead: bool = False
 
     @field_validator("summary")
     @classmethod
@@ -5065,8 +5067,9 @@ class HeldAsk(BaseModel):
 #: the end and the person has yet to answer (TD-5593): the whole list, sent before the
 #: `turn_complete` of a turn that changed it, when some of it is answered, and when a chat
 #: is opened that has one. An empty list means nothing waits. Each held call got a
-#: `tool_result` with `error_code` `ask_held` when it was made; nothing of it ran.
-#: `answer_held_asks` answers it.
+#: `tool_result` with `error_code` `ask_held` when it was made; nothing of it ran. Of a
+#: `shell` line each part that asks is an entry of its own, and one with `ahead` is a later
+#: step that the agent asked for with `ask_ahead`. `answer_held_asks` answers it.
 class AsksWaiting(DaemonEvent):
     """What the person is asked at the end, once (TD-5593)."""
 

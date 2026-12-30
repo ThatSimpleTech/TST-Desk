@@ -28,6 +28,7 @@ from .approval_record import (
     Approver,
     decision_for,
 )
+from .ask_ahead import ASKS_AT_ONCE, not_now
 from .autonomy.charter import Charter
 from .autonomy.classifier import DecisionClass
 from .autonomy.judgment import JudgmentBackend
@@ -1635,7 +1636,7 @@ class Session:
             return None
         if isinstance(said, bool):
             return ApprovalOutcome(False, REFUSED)
-        if self.approval_recorder is not None:
+        if self.approval_recorder is not None and not_now() is None:
             self.approval_recorder(
                 decision_for(tool_call_id, ("approved", said), True, None, False, time.time())
             )
@@ -1691,9 +1692,12 @@ class Session:
                 diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
                 sandbox=self._approval_sandbox(tool.name, arguments),
                 worker=worker,
+                ahead=(later := not_now()) is not None and later.ahead,
             )
             await self.asks.hold(held, key)
             return ApprovalOutcome(False, HELD, unattended=True, held=True)
+        if not_now() is not None:
+            return ApprovalOutcome(False, ASKS_AT_ONCE)
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
         record = PendingApproval(
             future=fut,

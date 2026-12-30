@@ -3325,7 +3325,8 @@ export interface ChatPermissionsChanged extends DaemonEvent {
  *  `kind`: `call` is a tool call that would have asked, `import` a file from outside the
  *  project that its instructions name, `question` an `ask_user` call with its `questions`,
  *  `plan` a finished `plan`. `arguments`, `diff`, `sandbox` and `worker` are as on
- *  `approval_request`. */
+ *  `approval_request`. `ahead`: the agent asks for a later step, which runs after a yes
+ *  only when the steps before it are done. */
 export interface HeldAsk {
   id: string;
   kind: "call" | "import" | "question" | "plan";
@@ -3339,6 +3340,7 @@ export interface HeldAsk {
   worker?: ApprovalWorker | null;
   questions: Question[];
   plan: string;
+  ahead?: boolean;
 }
 
 /** What the person is asked at the end, once (TD-5593). */

@@ -77,6 +77,7 @@
 	{/if}
 	{#if workerLine(ask)}<p class="hint" data-part="approval-who hint" title={ask.worker?.task ?? ''}>{workerLine(ask)}</p>{/if}
 	{#if ask.reason}<p class="hint" data-part="approval-reason hint">{ask.reason}</p>{/if}
+	{#if ask.ahead}<p class="hint" data-part="hint">Runs later, when the steps before it are done.</p>{/if}
 	{#if ask.sandbox}
 		<p
 			class={ask.sandbox.level === 'full' ? 'hint' : 'warn'}

@@ -25872,7 +25872,28 @@ Left as it was:
   is more code for lines that wait anyway.
 - Where a hook of the person has a say on commands the line is named as a whole: what the hook thinks of a part can't be
   known without running it.
-- "In separate calls": a line of two free parts can still ask, when one is free by a rule and the other by the list of
-  what only reads.
-- The person is asked about the line as the agent wrote it, as before. After the yes it runs whole, with the parts that
-  ran already.
+
+## 2026-12-29 — TD-5593: only the parts that ask are held, and a later step is asked along (Class B)
+
+- The lead's decisions. The list shows the asking parts of a line, each for itself with what stands behind it by `&&` or
+  `||`, and a yes is for that part. The whole line sent again with that yes in hand runs nothing and leaves the yes:
+  the agent is told to call the part alone. In a chat that asks at once the card shows the line as written, as before.
+- How long a command may take is not part of what was allowed, for `shell` only: `timeout_secs`, and `background` and
+  `on_timeout` where they say what goes without saying. Otherwise a part of a line that was sent with a longer time
+  would be another call than the same part alone, asked about twice.
+- `ask_ahead: true` on `shell` never runs, whatever is decided. It is judged as the call without it, so a rule, plan
+  mode or a hook refuses it with the same words. Other option: a tool of its own. That is one more definition in every
+  request, and it would have to repeat how `shell` is judged.
+- What needs no yes, or is asked at once anyway, comes back as "Not run" (`not_begun`) and not as a refusal: nobody
+  refused it, and `tst run` counts refusals.
+- After the yes the agent reads the steps asked ahead in a paragraph of their own: each may be made once, but only when
+  what it rests on is really done. The app can't tell what a command rests on, so it is not checked.
+- A line runs without a question when each part would, in every chat. That is the lead's "two calls would do the same",
+  so it asks as before where they would not: the list of what only reads looks at the files as they are when a call is
+  judged. In `ln -s /etc x; cat x/passwd` the second call would ask. So after a part that may change where a path
+  leads nothing counts as reading. Programs that may run any code (interpreters, checks, `make`, `sed`) don't count
+  as such, since a rule that allows them allows that reading too, nor do `echo`, `mkdir` and the like. And `git` on
+  that list runs without the programs that its settings name, for a whole call or not at all.
+- In a chat that asks at the end such a line puts nothing on the list: the agent is told to run the parts one by one.
+- Never by a person's "ask" on the whole line, nor where the line is Class C as a whole, nor where a part is free only
+  because the sandbox holds it.

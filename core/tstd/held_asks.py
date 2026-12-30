@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from .approval_record import APPROVER_KINDS, Approver, decision_for
+from .ask_ahead import ASK_AHEAD, named, not_now
 from .logging import get_logger
 from .protocol import (
     AnswerHeldAsks,
@@ -49,23 +50,23 @@ VERSION = 1
 HELD_CODE = "ask_held"
 
 
-def held(parts: Sequence[str] = ()) -> str:
+def held(parts: Sequence[str] = (), others: bool = True) -> str:
     """What the agent reads of a call that waits, a helper as well. *parts*: those of a shell
-    line that ask, when its others don't."""
+    line that ask. *others*: the line has some that don't."""
     first = "Nothing ran: this call waits for the user's yes, asked at the end of this turn."
     if parts:
-        names = [f"`{part}`" for part in parts]
-        named = " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names)
-        wait, them = ("wait", "them") if names[1:] else ("waits", "it")
+        wait, them = ("wait", "them") if parts[1:] else ("waits", "it")
         first = (
-            f"Nothing ran: {named} {wait} for the user's yes, asked at the end of this "
-            f"turn. Run the others now without {them}, in separate calls."
+            f"Nothing ran: {named(parts)} {wait} for the user's yes, asked at the end of this turn."
         )
+        if others:
+            first += f" Run the others now without {them}."
     return (
         f"{first} Only this waits: other commands and tools still run. Don't try it again in this "
-        "turn, nor under another name. Go on with every later step as far as you can with what is "
-        "there, and say in your reply what is provisional. Send, publish or delete nothing that "
-        "rests on what is missing. Mark a step as blocked only if it can't go on."
+        "turn, nor under another name. Go on with the later steps; mark one as blocked only if it "
+        f"can't go on. A later command that needs a yes too, call now with `{ASK_AHEAD}: true`: it "
+        "won't run. Send, publish or delete nothing that rests on what is missing, and say in your "
+        "reply what is provisional."
     )
 
 
@@ -117,9 +118,21 @@ def answers_in(message: str) -> list[str] | None:
 def call_key(tool: str, arguments: Mapping[str, Any], *, in_copy: bool = False) -> str:
     """The fingerprint of a call: equal only for the same tool with the same arguments, and
     for a helper that works *in_copy*, not in the project itself, only for such a helper."""
+    if tool == "shell":
+        arguments = _what_runs(arguments)
     call = [tool, arguments, "copy"] if in_copy else [tool, arguments]
     said = json.dumps(call, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _what_runs(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """The arguments of a shell call that say what it does. How long it may take isn't one, so a
+    part of a line is the same command when the agent calls it by itself."""
+    usual = {"background": False, "on_timeout": "kill"}
+    said = {k: v for k, v in arguments.items() if k not in ("timeout_secs", ASK_AHEAD)}
+    if isinstance(command := said.get("command"), str):
+        said["command"] = command.strip()
+    return {k: v for k, v in said.items() if k not in usual or v != usual[k]}
 
 
 @dataclass
@@ -165,11 +178,13 @@ class HeldAsks:
 
     async def said(self, key: str) -> Approver | bool | None:
         """Who allowed the call with *key*, False when it was refused, None when nobody said
-        anything. A yes is used up by this."""
+        anything. A yes is used up by this, but not by a call that would not run now."""
         if self._answered is None:
             return None
         if key in self._answered.refused:
             return False
+        if not_now() is not None:
+            return self._answered.allowed.get(key)
         by = self._answered.allowed.pop(key, None)
         if by is not None:
             await self._write()  # before the call runs: a restart must not allow it again
@@ -374,11 +389,17 @@ class Told:
 
     def _note(self) -> str:
         parts = [ANSWER_NOTE_PREFIX]
-        if self._allowed:
+        if now := [ask for ask in self._allowed if not ask.ahead]:
             parts.append(
-                "Each of these calls may be made once now, exactly as it was made before. "
+                "Each of these calls may be made once now, exactly as it stands here. "
                 "With other arguments it asks again.\n"
-                + "\n".join(f"- {_as_called(ask)}" for ask in self._allowed)
+                + "\n".join(f"- {_as_called(ask)}" for ask in now)
+            )
+        if later := [ask for ask in self._allowed if ask.ahead]:
+            parts.append(
+                "The user allowed these ahead. Each may be made once in this turn, exactly as it "
+                "stands here, but only when what it rests on is really done, not before.\n"
+                + "\n".join(f"- {_as_called(ask)}" for ask in later)
             )
         if self.refused:
             parts.append(

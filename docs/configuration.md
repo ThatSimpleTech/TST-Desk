@@ -5177,6 +5177,13 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
 - An `auto` rule applies only when every command matches an `auto` rule. With `npm test*`
   allowed, `npm test; curl x`, `npm test && rm -rf y`, `npm test | sh` and `npm test $(curl x)`
   all ask, because `curl x`, `rm -rf y`, `sh` and the substitution have no rule.
+- A line also runs when each part of it, cut at `;`, `&&`, `||` and newlines, would run without
+  a question in a call of its own, one by a rule and another because it only reads (TD-5593):
+  with `npm test*` allowed, `npm test && cat log.txt` doesn't ask. It asks as before when an
+  `ask` rule means the whole line, when the line can't be taken apart safely (see "Ask me once,
+  at the end" below), and where a call of its own would not be the same: something is read
+  after a command that may have moved it (`ln -s …; cat …`), or `git` reads in one line with a
+  command that does more than read (by itself it runs without the programs its settings name).
 - A `never` or `ask` rule refuses or asks when it matches any one of the commands, or the whole
   line. The refusal names the command: ``policy rule `shell: curl *` → never (on `curl x`)``.
 - `timeout`, `nice`, `nohup`, `time` and `stdbuf` are taken off the front before an `auto` rule
@@ -5286,12 +5293,20 @@ or change, with Allow or No, and each question and plan. One button answers all 
 lets the agent go on.
 
 - A yes is for that call only: the same tool with the same arguments, once, and until the end
-  of the turn that reads the answer. Any other call asks again.
-- Only the call that asks waits. When a command line has several parts and only some of them
-  ask, the agent is told which, and runs the others without them. It goes on with later steps
-  as far as it can and says in its reply what is provisional. A line that can't be taken apart
-  safely waits as a whole: one with `cd x &&`, a variable set before, a group, a loop or a
-  program left running. A pipe or a `$( … )` stays in one piece.
+  of the turn that reads the answer. Any other call asks again. Only the time a command may take
+  can be another one.
+- Only the call that asks waits. When a command line has several parts, the list shows those
+  that ask, each for itself, and the agent runs the others without them. What stands behind an
+  asking part with `&&` or `||` waits with it. A yes is for the part, so the others don't run
+  again because of it. The agent goes on with later steps as far as it can and says in its
+  reply what is provisional.
+- A line that can't be taken apart safely waits as a whole: one with `cd x &&`, a variable set
+  before, a group, a loop or a program left running, and each line where a hook has a say on
+  commands. A pipe or a `$( … )` stays in one piece.
+- A later step that will need a yes too can be asked along: the agent calls `shell` with
+  `ask_ahead: true`. Such a call never runs. It puts the command on the list, which says "Runs
+  later, when the steps before it are done.", so that one answer is enough for both. Where the
+  command needs no yes, or the chat asks at once, the agent is told so, and nothing is asked.
 - After a No the agent is told to leave the step, and the same call is refused for the rest of
   that turn without being asked about again.
 - A question the agent asks meanwhile gets its own likeliest answer first; yours, on the list,

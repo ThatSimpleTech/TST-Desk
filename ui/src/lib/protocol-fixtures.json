@@ -1944,7 +1944,8 @@
         "sandbox": null,
         "worker": null,
         "questions": [],
-        "plan": ""
+        "plan": "",
+        "ahead": false
       },
       {
         "id": "tc-q",
@@ -1974,7 +1975,8 @@
             "multi_select": false
           }
         ],
-        "plan": ""
+        "plan": "",
+        "ahead": false
       }
     ]
   },

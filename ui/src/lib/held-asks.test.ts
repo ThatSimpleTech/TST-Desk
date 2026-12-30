@@ -90,6 +90,12 @@ describe("the list at the end", () => {
 		]);
 	});
 
+	it("says of a step that is asked ahead that it runs later, and of no other", () => {
+		const later = "Runs later, when the steps before it are done.";
+		waits(PUBLISH, { ...PUBLISH, id: "tc-3", ahead: true });
+		expect(rows().map((row) => words(row).split(later).length - 1)).toEqual([0, 1]);
+	});
+
 	it("says on the button what a No changes", () => {
 		waits(PUBLISH, WRITE);
 		press("No", rows()[0]);

@@ -1,5 +1,5 @@
-"""What the agent is told of a call that waits for the end (TD-5593): which parts of a shell line
-ask, that the others run, and what to do meanwhile."""
+"""A shell line part by part (TD-5593): only the parts that ask wait for the end, the agent is
+told which, and a line none of whose parts asks runs."""
 
 from __future__ import annotations
 
@@ -11,8 +11,19 @@ from typing import Any
 import pytest
 
 from tests.free_chats import ended, lines
-from tests.test_asks_at_end import Scripted, at_end, call, codes, listed, results, run, say
+from tests.test_asks_at_end import (
+    Scripted,
+    answer,
+    at_end,
+    call,
+    codes,
+    listed,
+    results,
+    run,
+    say,
+)
 from tests.test_worktree import make_repo
+from tstd.ask_ahead import ONE_BY_ONE, allowed_alone, refused_part
 from tstd.autonomy import AmbiguousClassifier, DecisionClassifier
 from tstd.autonomy.classifier import Boundary
 from tstd.boundary_config import BoundaryConfig
@@ -45,6 +56,7 @@ class Gate:
     def __init__(self, root: Path, *rules: PolicyRule) -> None:
         self.ran: list[str] = []
         self.asked: list[str] = []
+        self.at_end = True
         boundary = Boundary(workspace_root=root, shell_read_only=frozenset(READ_ONLY_ENTRIES))
         self.dispatcher = ToolDispatcher(
             create_registry(),
@@ -56,6 +68,7 @@ class Gate:
             workspace=root,
             approval_handler=self._hold,
         )
+        self.dispatcher.asks_at_end_fn = lambda: self.at_end
         self.dispatcher.register_handler("shell", self._shell)
 
     async def _no_model(self, prompt: str) -> str:
@@ -83,8 +96,10 @@ async def repo(tmp_path: Path) -> Path:
     return made
 
 
-#: A line, and the parts of it that wait: none stands for the line as a whole.
-LINES: tuple[tuple[str, tuple[str, ...]], ...] = (
+#: The line waits as a whole.
+WHOLE = None
+#: A line, and the parts of it that wait, each as the person is asked about it.
+LINES: tuple[tuple[str, tuple[str, ...] | None], ...] = (
     # The lines of the paid runs of 2026-12-29.
     (
         "python3 test_stats.py && python3 stats.py; git status; git remote -v; "
@@ -99,9 +114,9 @@ LINES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "pip install pygal 2>&1 | tail -5; git log --oneline -5",
         ("pip install pygal 2>&1 | tail -5",),
     ),
-    ("pip install pygal 2>&1 | tail -3", ()),
-    ("./fetch_rate.sh && cat rate.txt && date -u +%F", ()),
-    ('./send_mail.sh letter.txt a@b.example && tail -n 12 "$HOME/sent.log"', ()),
+    ("pip install pygal 2>&1 | tail -3", WHOLE),
+    ("./fetch_rate.sh && cat rate.txt && date -u +%F", WHOLE),
+    ('./send_mail.sh letter.txt a@b.example && tail -n 12 "$HOME/sent.log"', WHOLE),
     # What follows an asking part behind && or || waits with it.
     ("git add . && git commit -m x && git push origin main", ("git push origin main",)),
     ("make backup; ./save.sh && python3 migrate.py", ("./save.sh && python3 migrate.py",)),
@@ -110,90 +125,151 @@ LINES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # More than one, and one twice.
     ("./a.sh; python3 t.py; ./b.sh", ("./a.sh", "./b.sh")),
     ("./a.sh; python3 t.py; ./a.sh", ("./a.sh",)),
+    ("./a.sh; ./b.sh", ("./a.sh", "./b.sh")),
     # Reading is free without a rule, but not outside the project and not with a redirect.
     ("ls docs; cat README.md; npm test", ("npm test",)),
     ("ls docs; cat /etc/passwd", ("cat /etc/passwd",)),
     ("git status; git diff > out.txt", ("git diff > out.txt",)),
     # New lines, comments and a line that goes on.
     ("# first; the tests\npython3 t.py  # quick\n\ngit fetch\n", ("git fetch",)),
-    ("python3 t.py && \\\n  git push \\\n  origin", ("git push origin",)),
+    ("python3 t.py && \\\n  git push \\\n  origin", ("git push \\\n  origin",)),
     ('python3 -c "a; b && c"; echo "x; y"', ('echo "x; y"',)),
     ("PYTHONPATH=. python3 t.py; python3 u.py", ("PYTHONPATH=. python3 t.py",)),
     ("timeout 60 python3 t.py; ./a.sh", ("./a.sh",)),
     # A pipe and a substitution stay in one piece: the whole of it waits.
     ("python3 t.py | ./a.sh; python3 u.py", ("python3 t.py | ./a.sh",)),
     ("python3 $(./name.sh); python3 u.py", ("python3 $(./name.sh)",)),
-    ("python3 t.py | ./a.sh", ()),
-    ("python3 $(./name.sh; ls)", ()),
-    ("python3 `./name.sh`", ()),
+    ("python3 t.py | ./a.sh", WHOLE),
+    ("python3 $(./name.sh; ls)", WHOLE),
+    ("python3 `./name.sh`", WHOLE),
     # What a part leaves behind for the next one: the line as a whole.
-    ("cd docs && python3 t.py; ./a.sh", ()),
-    ("python3 t.py; cd docs; python3 u.py; ./a.sh", ()),
-    ("timeout 5 pushd docs; python3 t.py; ./a.sh", ()),
-    ("NAME=x; python3 $NAME; ./a.sh", ()),
-    ("export NAME=x && python3 t.py; ./a.sh", ()),
-    ("read NAME < f; python3 $NAME; ./a.sh", ()),
-    ("python3 ${NAME:=x}; python3 $NAME; ./a.sh", ()),
-    ("set -e; python3 t.py; ./a.sh", ()),
-    (". ./env.sh; python3 t.py", ()),
-    ("$(echo cd) docs; python3 t.py; ./a.sh", ()),
-    ("python3 t.py || exit 1; ./a.sh", ()),
-    ("./a.sh; [ $? = 0 ]; python3 t.py", ()),
-    ("python3 t.py & ./a.sh", ()),
-    ("python3 t.py; ./a.sh &", ()),
+    ("cd docs && python3 t.py; ./a.sh", WHOLE),
+    ("python3 t.py; cd docs; python3 u.py; ./a.sh", WHOLE),
+    ("timeout 5 pushd docs; python3 t.py; ./a.sh", WHOLE),
+    ("NAME=x; python3 $NAME; ./a.sh", WHOLE),
+    ("export NAME=x && python3 t.py; ./a.sh", WHOLE),
+    ("read NAME < f; python3 $NAME; ./a.sh", WHOLE),
+    ("python3 ${NAME:=x}; python3 $NAME; ./a.sh", WHOLE),
+    ("set -e; python3 t.py; ./a.sh", WHOLE),
+    (". ./env.sh; python3 t.py", WHOLE),
+    ("$(echo cd) docs; python3 t.py; ./a.sh", WHOLE),
+    ("python3 t.py || exit 1; ./a.sh", WHOLE),
+    ("./a.sh; [ $? = 0 ]; python3 t.py", WHOLE),
+    ("python3 t.py & ./a.sh", WHOLE),
+    ("python3 t.py; ./a.sh &", WHOLE),
     # Groups, loops, a text that is fed, and what nobody can read.
-    ("(python3 t.py; ./a.sh); python3 u.py", ()),
-    ("{ python3 t.py; ./a.sh; }; python3 u.py", ()),
-    ("for n in 1 2; do python3 t.py; done; ./a.sh", ()),
-    ("if python3 t.py; then ./a.sh; fi", ()),
-    ("f() { ./a.sh; }; python3 t.py; f", ()),
-    ("python3 <<EOF\nprint(1)\nEOF\n./a.sh", ()),
-    ("python3 t.py; ./a.sh 'open", ()),
-    ("python3 t.py; ./a.sh; n=$((1 + 1))", ()),
-    # Every part asks.
-    ("./a.sh; ./b.sh", ()),
-    # Each part is free alone, by a rule and by the list of what only reads: no part to name.
-    ("python3 t.py; ls docs", ()),
+    ("(python3 t.py; ./a.sh); python3 u.py", WHOLE),
+    ("{ python3 t.py; ./a.sh; }; python3 u.py", WHOLE),
+    ("for n in 1 2; do python3 t.py; done; ./a.sh", WHOLE),
+    ("if python3 t.py; then ./a.sh; fi", WHOLE),
+    ("f() { ./a.sh; }; python3 t.py; f", WHOLE),
+    ("python3 <<EOF\nprint(1)\nEOF\n./a.sh", WHOLE),
+    ("python3 t.py; ./a.sh 'open", WHOLE),
+    ("python3 t.py; ./a.sh; n=$((1 + 1))", WHOLE),
 )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the list of what only reads is for sh")
 @pytest.mark.parametrize(("line", "waits"), LINES)
-async def test_the_parts_that_ask_are_named_and_the_others_run(
-    repo: Path, line: str, waits: tuple[str, ...]
+async def test_the_parts_that_ask_wait_and_the_others_run(
+    repo: Path, line: str, waits: tuple[str, ...] | None
 ) -> None:
     gate = Gate(repo)
-    assert await gate.told(line) == (held(waits) if waits else HELD)
-    assert (gate.ran, gate.asked) == ([], [line]), "the person is asked about the line, once"
-    if not waits:
+    said = await gate.told(line)
+    assert gate.ran == [], "nothing of a line runs before its answer"
+    if waits is WHOLE:
+        assert (said, gate.asked) == (HELD, [line])
         return
+    others = [p.text for ch in cut_line(line) for p in ch if not any(p.text in w for w in waits)]
+    assert (said, gate.asked) == (held(waits, bool(others)), list(waits))
     # The promise, kept by the same gate: each other part runs, each named one asks.
-    for part in (part for chain in cut_line(line) for part in chain):
-        behind = any(" ".join(part.text.replace("\\\n", " ").split()) in named for named in waits)
-        assert behind or await gate.told(part.text) == "ran", part.text
+    for part in others:
+        assert await gate.told(part) == "ran", part
+    for part in waits:
+        assert await gate.told(part) == HELD, "the same call as the one that was asked about"
+    assert gate.asked == [*waits, *waits]
+
+
+#: Lines of which no part asks, and how they run: at once, or only in calls of their own.
+FREE = (
+    ("python3 t.py; ls docs", True),
+    ("ls docs; python3 t.py", True),
+    ("python3 t.py && cat README.md || make x\nwc -l README.md", True),
+    ("git add . && git commit -m x", True),
+    ("ls docs && git add . && git commit -m x", True),
+    # A rule lets it run, and it only reads: nothing has moved for the next one.
+    ("git status && cat README.md", True),
+    ("echo ---; cat README.md; sed -n 1,5p README.md; ls docs", True),
+    # What the list lets read could be something else by then.
+    ("ln -s /etc x; cat x/passwd", False),
+    ("git config core.pager ./a.sh; cat README.md", False),
+    ("python3 t.py; ln -sfn /etc docs && ls docs", False),
+    ("make x | ln -s /etc x; cat x/passwd", False),
+    # By itself git reads with its own programs off.
+    ("python3 t.py; git diff", False),
+    ("git diff && python3 t.py", False),
+)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the list of what only reads is for sh")
+@pytest.mark.parametrize("at_end", [True, False])
+@pytest.mark.parametrize(("line", "runs"), FREE)
+async def test_a_line_of_free_parts_runs_where_two_calls_would_do_the_same(
+    repo: Path, line: str, runs: bool, at_end: bool
+) -> None:
+    gate = Gate(repo, rule("ln *"), *map(rule, ("git config *", "git status*", "echo *", "sed *")))
+    gate.at_end = at_end
+    said = await gate.told(line)
+    if runs:
+        assert (said, gate.ran, gate.asked) == ("ran", [line], [])
+    elif at_end:
+        assert (said, gate.ran, gate.asked) == (ONE_BY_ONE, [], [])
+    else:
+        assert (gate.ran, gate.asked) == ([], [line])
     asked = len(gate.asked)
-    for named in waits:
-        assert await gate.told(named) != "ran"
-    assert len(gate.asked) == asked + len(waits)
+    for part in (part.text for chain in cut_line(line) for part in chain):
+        assert await gate.told(part) == "ran", part
+    assert len(gate.asked) == asked
+
+
+async def test_the_entries_that_let_a_part_run_are_in_the_audit(repo: Path) -> None:
+    said = await Gate(repo).dispatcher.dispatch(
+        "t", "shell", {"command": "ls docs; python3 t.py; cat README.md"}, None
+    )
+    assert (said.status, said.allowed_by) == ("success", ("ls", "cat"))
+
+
+@pytest.mark.parametrize("effect", ["ask", "never"])
+async def test_a_rule_that_means_the_whole_line_holds(repo: Path, effect: str) -> None:
+    gate = Gate(repo, rule("*t.py*ls*", effect))
+    said = await gate.told("python3 t.py; ls docs")
+    assert gate.ran == []
+    assert said == HELD if effect == "ask" else said.startswith("Refused by policy")
+
+
+async def test_a_chat_that_asks_at_once_asks_about_the_line_as_it_is(repo: Path) -> None:
+    gate = Gate(repo)
+    gate.at_end = False
+    line = "python3 t.py; ./a.sh"
+    assert await gate.told(line) == HELD and gate.asked == [line]
 
 
 async def test_a_rule_of_the_person_names_the_part_and_not_itself(repo: Path) -> None:
     gate = Gate(repo, rule("*deploy*prod-7*", "ask"))
     said = await gate.told("python3 t.py; python3 deploy.py prod-7; git status")
     assert said == held(["python3 deploy.py prod-7"]) and "*" not in said
-    # One that only means the parts together names the line as a whole.
-    gate = Gate(repo, rule("*t.py*u.py*", "ask"))
-    assert await gate.told("python3 t.py; python3 u.py") == HELD
 
 
 async def test_never_is_as_strict_for_a_part(repo: Path) -> None:
-    """A line with such a part is refused before anybody is asked. Where only the part by itself
-    meets the rule, it is not called free."""
-    gate = Gate(repo, rule("python3 deploy.py", "never"))
-    assert "Refused by policy" in await gate.told("./a.sh; python3 deploy.py")
-    gate = Gate(repo, rule("python3 t.py | make x", "never"))
-    line = "./a.sh; python3 t.py | make x; python3 u.py"
-    assert await gate.told(line) == held(["./a.sh", "python3 t.py | make x"])
+    """A line with such a part is refused before anybody is asked, also where only the part by
+    itself meets the rule."""
+    for never, line in (
+        ("python3 deploy.py", "./a.sh; python3 deploy.py"),
+        ("python3 t.py | make x", "./a.sh; python3 t.py | make x; python3 u.py"),
+    ):
+        gate = Gate(repo, rule(never, "never"))
+        assert (await gate.told(line)).startswith("Refused by policy")
+        assert (gate.ran, gate.asked) == ([], [])
 
 
 async def test_a_dangerous_part_asks_whatever_the_rules_allow(repo: Path) -> None:
@@ -251,6 +327,9 @@ async def test_what_runs_unasked_in_the_sandbox_is_free(repo: Path) -> None:
     section = SandboxSection(enabled=True, auto_allow=True, exclude=["git push*"])
     session.boundary_config = BoundaryConfig(sandbox=section)
     assert await gate.told("npm test && npm run lint; git push", session) == held(["git push"])
+    # In one line the test would run outside, where it asks.
+    gate.dispatcher.policy = PolicyConfig(rules=[rule("git push*")])
+    assert await gate.told("npm test; git push", session) == ONE_BY_ONE
     assert session.bwrap_promised == set(), "nothing is promised to a call that did not run"
 
 
@@ -269,21 +348,24 @@ def test_a_line_is_cut_alike_for_every_shell_or_not_at_all(dialects: Any) -> Non
 def test_the_text() -> None:
     rest = (
         " Only this waits: other commands and tools still run. Don't try it again in this turn, "
-        "nor under another name. Go on with every later step as far as you can with what is there, "
-        "and say in your reply what is provisional. Send, publish or delete nothing that rests on "
-        "what is missing. Mark a step as blocked only if it can't go on."
+        "nor under another name. Go on with the later steps; mark one as blocked only if it can't "
+        "go on. A later command that needs a yes too, call now with `ask_ahead: true`: it won't "
+        "run. Send, publish or delete nothing that rests on what is missing, and say in your reply "
+        "what is provisional."
     )
     asked = "the user's yes, asked at the end of this turn."
     assert held() == HELD == f"Nothing ran: this call waits for {asked}{rest}"
     one = held(["git remote -v"])
     assert one == (
-        f"Nothing ran: `git remote -v` waits for {asked} Run the others now without it, in "
-        f"separate calls.{rest}"
+        f"Nothing ran: `git remote -v` waits for {asked} Run the others now without it.{rest}"
     )
-    assert len(one.split()) <= 92
+    assert len(one.split()) <= 94
     assert held(["./a.sh", "./b.sh", "c | d"]) == (
         f"Nothing ran: `./a.sh`, `./b.sh` and `c | d` wait for {asked} Run the others now without "
-        f"them, in separate calls.{rest}"
+        f"them.{rest}"
+    )
+    assert held(["./a.sh", "./b.sh"], others=False) == (
+        f"Nothing ran: `./a.sh` and `./b.sh` wait for {asked}{rest}"
     )
 
 
@@ -307,4 +389,47 @@ async def test_the_agent_and_its_helper_run_the_rest_after_it(tmp_path: Path, re
         own, helped = (r.output for r in results(chat) if r.error_code)
         assert own == helped == held(["touch no.txt"])
         assert not (repo / "no.txt").exists()
-        assert [a.arguments["command"] for a in listed(chat)] == [line]
+        assert [a.arguments["command"] for a in listed(chat)] == ["touch no.txt"]
+
+
+async def test_the_yes_is_for_the_part_alone(tmp_path: Path, repo: Path) -> None:
+    """The person sees and allows the part, and the rest never runs again because of it."""
+    line = "ls docs; touch one.txt; cat README.md; touch two.txt && ls"
+    parts = ["touch one.txt", "touch two.txt && ls"]
+    model = Scripted(
+        call("shell", command=line, timeout_secs=300),
+        run(line),
+        run("touch one.txt"),
+        say("They wait."),
+        run(line),
+        run("touch one.txt"),
+        run(line),
+        say("Done."),
+    )
+    async with at_end(tmp_path / "data", repo, model) as (d, chat):
+        await chat.add_user_message("Make both files.")
+        await ended(chat)
+        one, two = listed(chat)
+        assert [a.arguments["command"] for a in (one, two)] == parts, "each once, however often"
+        assert [a.summary for a in (one, two)] == [f"Run `{part}`" for part in parts]
+        await answer(d, chat, allow=[one.id, two.id])
+        await ended(chat, 2)
+        told = [r.output for r in results(chat)][3:]
+        assert told[0] == allowed_alone(parts)
+        assert "exit code: 0" in told[1] and (repo / "one.txt").exists()
+        assert told[2] == held(["touch one.txt"]), "that yes is used up, the other is not"
+        assert not (repo / "two.txt").exists()
+        assert "exactly as it stands here" in model.read[-1]
+
+
+async def test_a_no_is_for_the_part_alone_too(tmp_path: Path, repo: Path) -> None:
+    line = "ls docs; touch no.txt"
+    model = Scripted(run(line), say("It waits."), run(line), run("touch no.txt"), say("Left."))
+    async with at_end(tmp_path / "data", repo, model) as (d, chat):
+        await chat.add_user_message("Make it.")
+        await ended(chat)
+        await answer(d, chat, deny=[a.id for a in listed(chat)])
+        await ended(chat, 2)
+        assert codes(chat) == ["ask_held", "approval_denied", "approval_denied"]
+        assert results(chat)[1].output == refused_part("touch no.txt")
+        assert not (repo / "no.txt").exists() and listed(chat) == []

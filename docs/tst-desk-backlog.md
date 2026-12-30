@@ -18857,6 +18857,13 @@ until somebody pressed Resume. Who left a chat alone found it waiting at the fir
 - [x] The agent is told that only this call waits, and which parts of a command line ask: it runs the others without
       them. It goes on with later steps as far as they can be prepared, says what is provisional, and sends, publishes
       or deletes nothing that rests on what is missing. A line that can't be cut safely waits as a whole
+- [x] The list shows only the parts of a line that ask, each for itself with what stands behind it. The yes is for that
+      part, so the checks of the same line don't run again because of it. The same line sent again adds nothing
+- [x] The agent asks for a later step along with the one that waits now (`ask_ahead`), so that one answer does for both.
+      Such a call never runs. The list says "Runs later, when the steps before it are done.", and after the yes the
+      agent is told that it has to wait for those
+- [x] A line whose parts would each run without a question runs without one, in every chat, where two calls would do the
+      same. The person's "ask" and "never" rules on the whole line hold
 - [x] A limit the person typed for money, time or calls holds in a chat that works freely: for its own calls, its
       helpers, the advice of a stronger model and the pages that are read for it
 - [x] On the phone the list is the same, and who may press Approve may answer it
