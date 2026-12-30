@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::oneshot;
 
-use crate::daemon::DaemonHandle;
+use crate::daemon::{AtStake, DaemonHandle};
 use crate::host::Host;
 use crate::{background, quit_question};
 
@@ -93,15 +93,13 @@ pub(super) async fn restart<I: Install>(update: &I, now: bool) -> Result<(), Str
         return Ok(());
     }
     let daemon = update.app().daemon();
-    let go = if daemon.stops_between_steps() {
-        if daemon.work_at_stake().await.is_some_and(|n| n > 0) {
-            wait_for_the_step(update, daemon);
-            return Ok(());
-        }
-        true
-    } else {
-        quit_question::may_update(update.app()).await
-    };
+    let work = daemon.work_at_stake().await;
+    if daemon.stops_between_steps() && matches!(work, AtStake::Agents(1..)) {
+        wait_for_the_step(update, daemon);
+        return Ok(());
+    }
+    // An engine that doesn't answer doesn't say either when its step is done.
+    let go = quit_question::may_update(update.app(), work).await;
     let installed = if go { install(update).await } else { Ok(()) };
     if !go || installed.is_err() {
         update.wait().set(State::NotAsked);

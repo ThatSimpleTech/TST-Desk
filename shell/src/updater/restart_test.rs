@@ -110,6 +110,23 @@ async fn an_update_waits_for_the_step_and_asks_nothing() {
     quits(&update).await;
 }
 
+/// The engine of either kind says nothing for three seconds (TD-5611).
+#[tokio::test]
+async fn an_update_asks_when_the_engine_says_nothing() {
+    for version in [V, "-"] {
+        for (answer, installed) in [("Keep working", 0), ("Stop and update", 1)] {
+            let folder = Folder::new();
+            let update = update(&folder, version, answer).await;
+            folder.write("silent", "");
+            restart(&update, false).await.unwrap();
+            assert_eq!(update.app.asked.lock().unwrap().len(), 1, "{version}");
+            assert_eq!(update.installed(), installed, "{version} {answer}");
+            assert!(!update.wait.is_on(), "it waits for an engine that is silent");
+            quits(&update).await;
+        }
+    }
+}
+
 /// A double click on "Restart to update": the second press was one on
 /// "Restart now", which stood there by then.
 #[tokio::test]

@@ -12,7 +12,7 @@ use super::replace::VERSION;
 use super::stand_in::{
     connected, crashed_window, last, quit, send_a_message, states, until, Folder, ENGINE,
 };
-use super::{pid_is_alive, spawn_daemon_with};
+use super::{pid_is_alive, spawn_daemon_with, AtStake};
 
 #[tokio::test]
 async fn the_next_window_finds_the_running_engine_and_looks_after_it() {
@@ -25,7 +25,7 @@ async fn the_next_window_finds_the_running_engine_and_looks_after_it() {
     until("connected", || connected(&told) == 1).await;
     assert_eq!(window.child_pid(), Some(pid));
     assert_eq!(last(&told)["shared"], false);
-    assert_eq!(window.work_at_stake().await, Some(2));
+    assert_eq!(window.work_at_stake().await, AtStake::Agents(2));
     assert_eq!(folder.heard("start").len(), 1, "a second engine");
 
     quit(&window).await;
@@ -145,7 +145,7 @@ async fn the_engine_that_is_being_greeted_is_asked_what_it_does() {
     let _left = folder.engine(VERSION, Some(crashed_window()), true).await;
     let (window, told) = folder.window();
     assert_eq!(connected(&told), 0);
-    assert_eq!(window.work_at_stake().await, Some(2));
+    assert_eq!(window.work_at_stake().await, AtStake::Agents(2));
     quit(&window).await;
 }
 
@@ -322,7 +322,7 @@ async fn an_engine_of_another_version_gives_way_between_two_steps() {
         })
         .collect();
     assert_eq!(order, ["start", "end", "start"]);
-    assert_eq!(window.work_at_stake().await, Some(1));
+    assert_eq!(window.work_at_stake().await, AtStake::Agents(1));
     quit(&window).await;
 }
 

@@ -10,21 +10,37 @@ use super::{connect_handshake, live_port_file, ConnInfo, DaemonHandle, DaemonSta
 /// A person who quits waits no longer than this for an engine that is silent.
 const ANSWER_TIME: Duration = Duration::from_secs(3);
 
+/// What ends with this host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AtStake {
+    /// So many agents in the middle of a turn. None of them when the engine is
+    /// another window's.
+    Agents(usize),
+    /// The engine didn't say: there may be some (TD-5611).
+    Unknown,
+}
+
 impl DaemonHandle {
-    /// Agents in the middle of a turn that end with this host. `None` when
-    /// none can be lost (the engine is another window's) or it did not say.
-    pub(crate) async fn work_at_stake(&self) -> Option<usize> {
-        self.count(count_working).await
+    pub(crate) async fn work_at_stake(&self) -> AtStake {
+        match self.count(count_working).await {
+            Ok(agents) => AtStake::Agents(agents.unwrap_or(0)),
+            Err(Silent) => AtStake::Unknown,
+        }
     }
 
     /// The same, and the chats that wait for their model server. They go on
     /// after the next start, so a quit loses nothing of them; but an app that
-    /// promised to quit when the work is done is not done before them.
+    /// promised to quit when the work is done is not done before them. `None`
+    /// when the engine is another window's, or did not say.
     pub(crate) async fn work_to_finish(&self) -> Option<usize> {
-        self.count(count_unfinished).await
+        self.count(count_unfinished).await.ok().flatten()
     }
 
-    async fn count(&self, count: fn(&serde_json::Value) -> usize) -> Option<usize> {
+    /// `None`: the engine is another window's, or there is none.
+    async fn count(
+        &self,
+        count: fn(&serde_json::Value) -> usize,
+    ) -> Result<Option<usize>, Silent> {
         let asked = async {
             if live_port_file(&self.data_dir).is_some() {
                 // Quit in the first moment of the app: the engine that is
@@ -38,19 +54,22 @@ impl DaemonHandle {
             Some(ask(&conn, "list_sessions", "session_list").await)
         };
         match tokio::time::timeout(ANSWER_TIME, asked).await {
-            Ok(None) => None,
-            Ok(Some(Ok(list))) => Some(count(&list)),
+            Ok(None) => Ok(None),
+            Ok(Some(Ok(list))) => Ok(Some(count(&list))),
             Ok(Some(Err(e))) => {
                 log::warn!("quit: tstd did not say what is running: {e}");
-                None
+                Err(Silent)
             }
             Err(_) => {
                 log::warn!("quit: tstd did not say in {ANSWER_TIME:?} what is running");
-                None
+                Err(Silent)
             }
         }
     }
 }
+
+/// The engine of this host did not say what it does.
+struct Silent;
 
 impl DaemonHandle {
     /// What the scheduled jobs of this computer are asked to do. They don't

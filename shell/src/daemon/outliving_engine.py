@@ -7,8 +7,9 @@ One engine per data folder, a port file with `outlive`, `hello_ack` with
 `user_message` and `shutdown`. The test holds the other end in the data folder:
 `work` is the number of busy chats, `waiting` of those that wait for their model
 server, `step` exists while one is in the middle of a step, `late` becomes
-`work` when the next `drain` arrives, and `heard` gets a line for each start,
-message and end. It ends when that folder is gone.
+`work` when the next `drain` arrives, `silent` exists while no question for the
+chats is answered, and `heard` gets a line for each start, message and end. It
+ends when that folder is gone.
 """
 
 import base64, fcntl, hashlib, json, os, signal, socket, struct, sys, threading, time
@@ -105,7 +106,7 @@ def answer(conn, message):
         send(conn, ack if version == "-" else {**ack, "engine_version": version})
         return
     hear(kind, **{k: v for k, v in message.items() if k != "type"})
-    if kind == "list_sessions":
+    if kind == "list_sessions" and not os.path.exists(at("silent")):
         waits = [{"busy": True, "waiting_for_server": True}] * number("waiting")
         send(conn, {"type": "session_list", "sessions": [{"busy": True}] * work() + waits})
     elif kind == "list_jobs":
