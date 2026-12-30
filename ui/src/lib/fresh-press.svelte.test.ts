@@ -3,7 +3,7 @@
 // TD-5611: a button that becomes another one in its place, while the finger is on
 // its way. Send and Stop, Cancel and Restore, the buttons of a queued message.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import { DEFAULT_ATTACHMENT_LIMITS } from "./attachments";
 import type { QueuedMessage } from "./chat-queue";
@@ -59,14 +59,14 @@ afterEach(() => {
 describe("Send and Stop, in one place", () => {
 	let sent: string[];
 	let files: number;
-	let stopped: ReturnType<typeof vi.fn>;
+	let stopped: Mock<() => void>;
 	let turn: (runs: boolean) => void;
 
 	function open(running: boolean): void {
 		sent = [];
 		files = 0;
-		stopped = vi.fn();
-		const onsubmit = (text: string, attached: unknown[]): void => {
+		stopped = vi.fn<() => void>();
+		const onsubmit = (text: string, attached: readonly unknown[]): void => {
 			sent.push(text);
 			files += attached.length;
 		};

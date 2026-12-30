@@ -177,9 +177,9 @@ interface ListedChat {
 	sessionId: string;
 	state: string;
 	busy: boolean;
-	waitingForServer: boolean;
-	attention: string | null;
-	ended: string | null;
+	waitingForServer?: boolean;
+	attention?: string | null;
+	ended?: string | null;
 }
 
 /** The chats with something kept. */

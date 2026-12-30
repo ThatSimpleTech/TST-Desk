@@ -25859,8 +25859,10 @@ Left as it was:
 ## 2026-12-29 — TD-5611: what a person set on a card stays theirs (Class B)
 
 - What is set and not sent is kept in the window's `localStorage`, by chat and card, with a mark of what the card
-  showed. Another text under the same id begins anew. It goes when the card is answered, here or elsewhere. Other
-  option: in the engine, so that a phone and the computer share it. Half-made choices would then travel, and one
+  showed. Another text under the same id begins anew. It can be private, so it leaves the storage as it is sent; this
+  window alone remembers it until the engine has taken or refused it. It goes too when the card is answered elsewhere,
+  and when the engine's list has no such chat or says that its turn is over. For a chat of another engine, and of a
+  paired computer that is off, the list says nothing, and it stays. Other option: in the engine, so that a phone and the computer share it. Half-made choices would then travel, and one
   person's No could change under another's finger.
 - The first list a person sees is preset on "Allow", as before. An entry that comes later is preset on nothing. The
   button counts what it sends: "Refuse 1 and go on". A question of the first list that is left open goes to the agent,
@@ -25869,10 +25871,15 @@ Left as it was:
 - An entry counts as seen when its line with "Allow" and "No" was wholly in view, in one of the windows of this
   computer. An entry not seen yet is not sent. Other option: count the list as seen when it opens. On a phone the
   lower half of a long list would then be allowed unread.
-- After a change of the list that the person didn't make, its buttons take no press for 500 ms, by key neither. That is
-  the time of a double press here already. The buttons elsewhere that turn into another one hold only presses of the
-  pointer: a key's button loses the focus when it goes. Cancel and Close of a dialog take every press: they do the same
-  whatever it says.
+- After a change of the list that the person didn't make, a button that does something else now, or stands elsewhere,
+  takes no press for 500 ms, by key neither. That is the time of a double press here already. The buttons elsewhere that
+  turn into another one hold only presses of the pointer: a key's button loses the focus when it goes. Cancel and Close
+  of a dialog take every press: they do the same whatever it says.
+- Send and Stop are different: a press for the next message would be lost without a word. One that began after the
+  change counts when the 500 ms are over, if the button and the text are the same by then. It counts for what the button
+  said, so a press that was meant for Stop and began just after the turn's end sends what stands in the box. One that
+  began before the change, and the rest of a double press, never do. Other option: such a press does nothing, as on the
+  list. The held list, Restore files and the queue keep that: what they would do then can't be taken back.
 - The second press of a double press is held on a card that came up under it also when the first was for Send or a chat.
   A single press on a card that has just come still counts at once, as before.
 - With the list of chats over a narrow window the chat's cards are hidden, not closed. Other option: make them lower.
@@ -25881,5 +25888,11 @@ Left as it was:
   wait for the step: such an engine doesn't say either when the step is done.
 - The first answer about starting with the computer is written before the entry. Later the entry decides, so switching
   it off works on a full disk too.
+- A failure that nothing has words for says "That didn't work" and the engine's sentence. The code stands behind it in
+  small letters and in the report for support. Other option: the code only in the report. Who asks for help by phone
+  could not read it out.
+- A tap anywhere on a notice puts it away, except at the end of a drag that marked its words. Its cross stays, for keys
+  and screen readers.
+- Linux reads a process's parent from `/proc`. macOS keeps `ps` and Windows its own way.
 - A notice goes above the card that asks, on every width. Where the room is too low for it, it lies over the header or
   the message box, never over the answers.
