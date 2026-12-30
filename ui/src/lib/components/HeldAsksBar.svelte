@@ -15,7 +15,7 @@
 </script>
 
 {#if held.asks.length > 0 && chatInView(projects.surface)}
-	<footer class="held-bar" data-part={folded ? 'asks-bar question-bar bar-folded' : 'asks-bar question-bar bar'} aria-label={cardTitle(held.asks)}>
+	<footer class="held-bar" data-part={folded ? 'asks-bar question-bar bar-folded' : 'asks-bar question-bar bar'} aria-label={cardTitle(held.asks)} data-toasts-above>
 		{#key held.sessionId}
 			<HeldAsksCard />
 		{/key}

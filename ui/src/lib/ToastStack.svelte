@@ -41,6 +41,7 @@
 		class:over-stop={overStop}
 		data-state={overStop ? 'raised' : undefined}
 		style:--clear="{clear}px"
+		style:--own-height="{height}px"
 		bind:offsetHeight={height}
 		role="status"
 		aria-live="polite"
@@ -69,7 +70,8 @@
 <style>
 	.toast-stack {
 		position: fixed;
-		bottom: calc(var(--clear, 0px) + var(--space-4));
+		/* With little room over a card it stays on the screen, over the header. */
+		bottom: min(calc(var(--clear, 0px) + var(--space-4)), calc(100% - var(--own-height, 0px) - var(--space-2)));
 		right: var(--space-4);
 		display: flex;
 		flex-direction: column;
