@@ -148,7 +148,7 @@ async def _left_behind(session: Session) -> Left:
 
 def _asked(branch: Sequence[DaemonEvent], began: UserTurn) -> UserTurn:
     """The person's message that the job of the turn *began* goes back to: that one, unless the
-    app began it because a command had ended (TD-5602). *branch* ends with that turn."""
+    app began it (:func:`by_person`). *branch* ends with that turn."""
     return next(filter(by_person, reversed(branch)), began)
 
 

@@ -22,6 +22,7 @@ from tests.undo_chat import attach_undo
 from tstd.alert_text import message_for
 from tstd.alerts import alert_for
 from tstd.artifacts import ArtifactStore
+from tstd.autonomy.runner import CONTINUE_PREFIX
 from tstd.config import SessionConfig
 from tstd.daemon import _turn_ending
 from tstd.mock import Script
@@ -206,6 +207,17 @@ async def test_a_first_version_after_the_app_woke_the_agent_counts_from_the_pers
     await chat.send("npm test has ended.", *more, *met("The tests pass.", 6), from_app=True)
     events = chat.session.event_log.all_events
     assert [e.result for e in events if _is_first_version(e)] == [["cards.html"]]
+
+
+@posix
+async def test_the_next_step_of_an_unattended_run_goes_on_with_the_job(chat: Chat) -> None:
+    """Who comes back in the morning reads the last card. The app wrote that step's message."""
+    await _waits(chat)
+    done = call("task_list", tasks=[{"n": 3, "status": "done"}])
+    step = f"{CONTINUE_PREFIX} Objective: cards of my recipes. Finished 1 turn."
+    ended = await chat.send(step, shell("true"), done, *met("It is built.", 6))
+    made = [("cards.html", "added"), ("notes.md", "added")]
+    assert _left(ended) == (["cards.html"], made, 2)
 
 
 def _is_first_version(event: DaemonEvent) -> bool:
