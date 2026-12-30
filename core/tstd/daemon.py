@@ -8967,7 +8967,12 @@ class Daemon:
             },
         )
         await self._emit_working_context(sess, source)
-        if opened is not None and (opened.worktree is not None or opened.note):
+        # Not once its checkout has failed already: the chat says that then (TD-5187).
+        if (
+            opened is not None
+            and sess.worktree is opened.worktree
+            and (opened.worktree is not None or opened.note)
+        ):
             await sess.event_log.add(state_event(sess, opened.note))
 
         await self.hub.push_rows(exclude=_ANSWERING.get())  # the other windows' lists (TD-5568)
