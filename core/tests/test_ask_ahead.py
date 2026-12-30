@@ -203,12 +203,12 @@ def test_how_long_a_command_may_take_is_not_what_was_allowed() -> None:
     for more in (
         {"timeout_secs": 600},
         {"background": False},
-        {"on_timeout": "kill"},
+        {"on_timeout": "background"},
         {"ask_ahead": True},
     ):
         assert call_key("shell", {"command": "ls", **more}) == one, more
     assert call_key("shell", {"command": " ls\n"}) == one
-    for other in ({"background": True}, {"on_timeout": "background"}):
+    for other in ({"background": True}, {"on_timeout": "kill"}):
         assert call_key("shell", {"command": "ls", **other}) != one, other
     assert call_key("other", {"command": "ls", "timeout_secs": 5}) != call_key(
         "other", {"command": "ls"}

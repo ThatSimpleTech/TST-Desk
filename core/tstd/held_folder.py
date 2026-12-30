@@ -158,6 +158,8 @@ def open_own(path: Path, top: Path, flags: int) -> int:
     rel = _rel_under(path, top)
     if rel is None or not rel.parts:
         raise NotADirectoryError(errno.ENOTDIR, "a link leads out of the project", str(path))
+    if not has_walls(top) and not top.is_symlink() and not whole.exists():
+        whole.mkdir(parents=True, exist_ok=True)
     with held(whole / rel.parent, whole, make=True, follow=False) as folder:
         return os.open(folder / rel.name, flags | nofollow, 0o666)
 

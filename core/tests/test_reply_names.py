@@ -94,7 +94,7 @@ def test_what_only_tells_about_the_work_is_not_opened_first(tmp_path: Path) -> N
     files = _made(tmp_path, "cup.stl", "README.md")
     reply = "The part is in cup.stl, and README.md says how to print it."
     assert _picked(tmp_path, reply, files) == ["cup.stl", "README.md"]
-    assert _picked(tmp_path, "Done.", files) == ["README.md"]
+    assert _picked(tmp_path, "Done.", files) == ["cup.stl"]
 
 
 CODE = [

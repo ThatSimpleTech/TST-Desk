@@ -249,6 +249,7 @@ async def test_a_helper_is_not_told(tmp_path: Path) -> None:
                 "test-worker": [
                     Script(kind="text", content="Three bugs. The", finish_reason="length"),
                     Script(kind="text", content="first is in the parser."),
+                    Script(kind="text", content="Goal: met"),
                 ]
             }
         )
@@ -263,7 +264,7 @@ async def test_a_helper_is_not_told(tmp_path: Path) -> None:
             iterations=0,
         )
         await run_worker_child(parent=parent, task="Review the parser", kind=kind)
-        first, second = mock.calls
+        first, second, *_ = mock.calls
         assert "Scratch folder" in content_as_text(first.messages[0].content)
         assert _OPENING not in content_as_text(first.messages[0].content)
         assert "a file in the project" not in content_as_text(second.messages[-1].content)

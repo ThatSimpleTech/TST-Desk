@@ -486,7 +486,7 @@ class TestLoop:
     async def test_autonomy_is_left_alone(self, tmp_path: Path) -> None:
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(LONG_RUN, Script(kind="stream", content="Done")),
+            _echoes(LONG_RUN, Script(kind="stream", content="Done"), GOAL_MET),
             autonomy=True,
         )
         turn = await wait_for_turn(session, 1, 8.0)
@@ -494,14 +494,14 @@ class TestLoop:
         assert _deltas(session) == "Done"
         assert session.state != "paused"
         brain = _brain_calls(mock)
-        assert len(brain) == LONG_RUN + 1
+        assert len(brain) == LONG_RUN + 2
         assert all("Progress check" not in _request_text(call) for call in brain)
         await runner.cancel()
 
     async def test_a_delegate_child_does_not_pause(self, tmp_path: Path) -> None:
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(LONG_RUN, Script(kind="stream", content="Done")),
+            _echoes(LONG_RUN, Script(kind="stream", content="Done"), GOAL_MET),
             delegate=True,
         )
         turn = await wait_for_turn(session, 1, 8.0)

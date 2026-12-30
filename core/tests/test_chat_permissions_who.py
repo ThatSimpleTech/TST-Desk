@@ -236,7 +236,8 @@ async def test_a_helper_of_a_free_chat_asks_no_more_than_the_chat(tmp_path: Path
         tool_arguments=json.dumps({"command": "touch by-helper"}),
     )
     done = Script(kind="text", content="helper done")
-    mock = MockProvider(sequences={"test-worker": [run, done]}, default=done)
+    met = Script(kind="text", content="Goal: met")
+    mock = MockProvider(sequences={"test-worker": [run, done, met]}, default=met)
     _bind_runtime(parent, dispatcher, mock)
     assert await run_worker_child(parent=parent, task="go") == "helper done"
     assert asked == [] and (ws / "by-helper").exists()

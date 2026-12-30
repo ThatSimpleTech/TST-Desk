@@ -186,10 +186,9 @@ def test_a_free_job_from_a_phone_needs_both_rights() -> None:
         {"id": "job-1", "paused": True},
     ):
         msg = _msg("save_job", **{**fields, "permissions": "free"})
-        needs = both if fields.get("paused") is not True else frozenset({"approval_switches"})
-        assert check(msg, PHONE_VIEWER, bridged=False, grants=needs) is None, fields
-        for right in needs:
-            refused = check(msg, PHONE_VIEWER, bridged=False, grants=needs - {right})
+        assert check(msg, PHONE_VIEWER, bridged=False, grants=both) is None, fields
+        for right in both:
+            refused = check(msg, PHONE_VIEWER, bridged=False, grants=both - {right})
             assert _code(refused) == "phone_permission_off", (fields, right)
         assert _code(check(msg, MACHINE, bridged=False, grants=both)) == "not_allowed"
     asks = _msg("save_job", **_frame(Path("/work/proj"), permissions="ask"))
@@ -204,13 +203,15 @@ def test_the_tick_of_an_agents_job_needs_the_right_to_skip_approvals() -> None:
     assert _code(refused) == "phone_permission_off" and "Turning approvals off" in str(refused)
     assert check(ticked, PHONE_VIEWER, bridged=False, grants=both) is None
     assert check(ticked, PHONE_VIEWER, bridged=False, full_trust=True) is None
-    # A pause needs nothing at all, so it must not carry the tick past the permission.
+    # A pure pause needs nothing at all; carrying other fields (W3A-13) needs unattended_runs.
+    assert check(_msg("save_job", id="job-1", paused=True), PHONE_VIEWER, bridged=False) is None
     paused = _msg("save_job", id="job-1", paused=True, allow_skip_all=True)
     assert _code(check(paused, PHONE_VIEWER, bridged=False)) == "phone_permission_off"
-    # Taking it off asks more, not less.
-    for paused_too, rights in ((True, frozenset[str]()), (False, frozenset({"unattended_runs"}))):
+    # Taking the tick off needs unattended_runs (not approval_switches), paused or not.
+    for paused_too in (True, False):
         off = _msg("save_job", id="job-1", paused=paused_too, allow_skip_all=False)
-        assert check(off, PHONE_VIEWER, bridged=False, grants=rights) is None
+        assert _code(check(off, PHONE_VIEWER, bridged=False)) == "phone_permission_off"
+        assert check(off, PHONE_VIEWER, bridged=False, grants={"unattended_runs"}) is None
 
 
 async def test_a_phone_cannot_tick_an_agents_job(tmp_path: Path, folder: Path) -> None:
@@ -275,11 +276,14 @@ async def test_other_work_from_a_phone_puts_a_free_job_back_to_asking(
         job = _due(folder, "j", permissions="free", origin=origin, allow_skip_all=origin == "agent")
         phone, _ = await _pair(d.daemon)
         grant = {"type": "set_phone_permission", "enabled": True}
-        if change != "paused":
-            await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
         save_job(data, job)
         await _drain(d.ws)
         edit = _frame(folder, id="j", **{"instruction": job.instruction, **new})
+        if change == "paused":
+            # W3A-13: editing fields alongside paused=True is refused without unattended_runs.
+            assert (await _fresh(phone, edit, "job_list"))["code"] == "phone_permission_off"
+        await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        await _drain(d.ws)
         saved = await _fresh(phone, edit, "job_list")
         assert [j["permissions"] for j in saved["jobs"]] == ["ask"]
         kept = get_job(data, "j")
@@ -314,19 +318,22 @@ async def test_other_work_from_a_phone_takes_the_tick_off_an_agents_job(
         own = job.model_copy(update={"id": "own", "origin": "user"})
         phone, _ = await _pair(d.daemon)
         grant = {"type": "set_phone_permission", "enabled": True}
-        if change != "paused":
-            await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
         for one in (job, own):
             save_job(data, one)
         await _drain(d.ws)
+        edit = _frame(folder, id="j", **{"instruction": job.instruction, **new})
+        if change == "paused":
+            # W3A-13: editing fields alongside paused=True is refused without unattended_runs.
+            assert (await _fresh(phone, edit, "job_list"))["code"] == "phone_permission_off"
+        await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
         # The same words and another hour are no other work.
         same = _frame(folder, id="j", instruction=f" {job.instruction} ", paused=True)
         await _fresh(phone, same, "job_list")
         kept = get_job(data, "j")
         assert kept is not None and kept.allow_skip_all
         save_job(data, job)
+        await _drain(d.ws)
 
-        edit = _frame(folder, id="j", **{"instruction": job.instruction, **new})
         await _fresh(phone, edit, "job_list")
         kept = get_job(data, "j")
         assert kept is not None and (kept.permissions, kept.allow_skip_all) == ("ask", False)

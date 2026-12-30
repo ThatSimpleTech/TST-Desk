@@ -738,8 +738,15 @@ async def _end_of_turn(
         return "goes_on"
     card = _card(session, turn_ending(todo, steps, stop_check))
     sides = session.reply_sides
+    has_unanswered_calls = bool(
+        messages and messages[-1].role == "assistant" and messages[-1].tool_calls
+    )
     no_reply = (card is not None and card.line == NO_REPLY) or (
-        card is None and not session.asks.waiting and sides is not None and not sides.said_any
+        card is None
+        and not session.asks.waiting
+        and not has_unanswered_calls
+        and sides is not None
+        and not sides.said_any
     )
     if no_reply and await todo.ask_for_answer(messages):
         return "goes_on"

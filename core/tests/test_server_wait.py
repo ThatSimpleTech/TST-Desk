@@ -420,12 +420,12 @@ async def test_a_background_helper_waits_for_its_server_and_rings_nobody(tmp_pat
         _call("delegate", task="read a.txt", kind="research", background=True),
         *[_say("The helper is at work.")] * 3,
     ]
-    worker = [DOWN, DOWN, _say("It lists one file.")]
+    worker = [DOWN, DOWN, _say("It lists one file."), _say("Goal: met")]
     config = _helper_config("helper.local", "test-worker")
     async with _with_helpers(tmp_path, config, brain, worker) as (session, mock):
         await session.add_user_message("look")
         assert not (await _ended(session, 1)).failed
-        assert mock.asked.count("helper") == 3
+        assert mock.asked.count("helper") == 4
         assert any(
             "It lists one file." in (content_as_text(m.content) or "") for m in session.conversation
         )
@@ -435,11 +435,11 @@ async def test_a_background_helper_waits_for_its_server_and_rings_nobody(tmp_pat
 async def test_helpers_that_wait_together_ring_once(tmp_path: Path) -> None:
     tasks = [{"task": f"read {name}", "kind": "research"} for name in ("a.txt", "b.txt", "c.txt")]
     brain = [_call("workflow", tasks=tasks), _say("Done.")]
-    worker = [DOWN] * 5 + [_say("It lists one file.")] * 3
+    worker = [DOWN] * 5 + [_say("It lists one file.")] * 3 + [_say("Goal: met")] * 3
     async with _with_helpers(tmp_path, _helper_config(), brain, worker) as (session, mock):
         await session.add_user_message("look")
         assert not (await _ended(session, 1)).failed
-        assert mock.asked.count("helper") == 8
+        assert mock.asked.count("helper") == 11
         assert [e.waiting.tries for e in _waits(session)] == [1, 2, 3, 4, 5]
         assert len({e.waiting.since for e in _waits(session)}) == 1
         assert len(_alerts(session)) == 1
