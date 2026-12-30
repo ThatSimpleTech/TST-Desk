@@ -746,7 +746,7 @@ from .sandbox.proxy import EgressDecision
 from .scheduler.calendar_path import CalendarPathError, require_calendar_file
 from .scheduler.chain import require_chain
 from .scheduler.chat_source import SessionScheduleSource, session_schedule_source
-from .scheduler.edit import apply_job_edit
+from .scheduler.edit import apply_job_edit, back_to_asking, lost_leave
 from .scheduler.history import JobRun, list_runs
 from .scheduler.models import (
     DeliverTo,
@@ -10477,16 +10477,21 @@ class Daemon:
                     "That proposal is no longer open. Nothing was scheduled.",
                     in_reply_to=msg.type,
                 )
+        may_free = self._sender_may_free()
+        before: Job | None = None
+        if msg.id is not None and not may_free:
+            before = await asyncio.to_thread(get_job, self.data_dir, msg.id)
         try:
-            job = await asyncio.to_thread(self._save_job_record, msg, proposer)
+            job = await asyncio.to_thread(self._save_job_record, msg, proposer, may_free=may_free)
         except JobValidationError as exc:
             return build_error("job_invalid", str(exc), fields=exc.fields)
+        lost = lost_leave(before, job)
         if proposer is not None and msg.proposal_id is not None:
             await settle_schedule(proposer, msg.proposal_id, "saved", job.id)
-        if not (msg.id is not None and msg.paused is True):
-            free = ", to work freely" if msg.permissions == "free" else ""
+        if lost or not (msg.id is not None and msg.paused is True):
+            how = lost or (", to work freely" if msg.permissions == "free" else "")
             await self._note_phone_change(
-                UNATTENDED_RUNS, f"saved the scheduled job {job.id}{free}."
+                UNATTENDED_RUNS, f"saved the scheduled job {job.id}{how}."
             )
         return await self._job_list_event(saved=job.id)
 
@@ -11057,12 +11062,27 @@ class Daemon:
             saved=saved,
         ).model_dump_json()
 
-    def _save_job_record(self, msg: SaveJob, proposer: Session | None = None) -> Job:
+    def _sender_may_free(self) -> bool:
+        """Whether the message being answered comes from where work may be let go unasked.
+
+        This computer may. A phone needs "Skip approvals", as for one chat (TD-5586).
+        """
+        connection = _ANSWERING.get()
+        asked = SetPermissions(session_id="", permissions="free")
+        return connection is None or self.hub.may_send(asked, connection)
+
+    def _save_job_record(
+        self, msg: SaveJob, proposer: Session | None = None, *, may_free: bool = True
+    ) -> Job:
         """Persist a draft or an update. Does not run the job.
 
         *proposer* is the session whose open proposal this save answers
         (TD-5263). The job is then for that session's own project whatever
         the message says, and is marked as agent-proposed.
+
+        Without *may_free* (TD-5586) an edit that gives a job other work ends its "Work
+        freely" and takes the tick off an agent's job that lets it follow the switch for all
+        chats, and a job from a proposal is stored without that tick.
         """
         if proposer is not None:
             msg = msg.model_copy(update={"workspace": proposer.project_path})
@@ -11100,6 +11120,8 @@ class Daemon:
                 require_chain(list_jobs(self.data_dir), job)
             if msg.allow_skip_all is not None:
                 job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
+            if not may_free:
+                job = back_to_asking(existing, job)
             return save_job(self.data_dir, self._job_permissions(job, msg))
         job = validate_draft(
             JobDraft(
@@ -11136,7 +11158,10 @@ class Daemon:
                 raise JobValidationError.about("skip_calendar", str(exc)) from None
         require_chain(list_jobs(self.data_dir), job)
         if proposer is not None:
-            job = job.model_copy(update={"origin": "agent", "origin_session_id": proposer.id})
+            # A new job of the agent's follows the switch for all chats. That is the
+            # person's tick, so a save by somebody who may not give it leaves it off.
+            told = {"origin": "agent", "origin_session_id": proposer.id}
+            job = job.model_copy(update={**told, "allow_skip_all": may_free})
         if msg.allow_skip_all is not None:
             job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
         return save_job(self.data_dir, self._job_permissions(job, msg))

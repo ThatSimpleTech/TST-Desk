@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.undo_kit import Project
-from tstd import undo_big, undo_points
+from tstd import undo_big, undo_slow
 from tstd.undo_pack import digest
 from tstd.undo_store import UndoStore, close_all
 
@@ -209,7 +209,7 @@ def test_a_small_file_keeps_every_state(project: Project) -> None:
 
 @pytest.fixture
 def slow(project: Project, monkeypatch: pytest.MonkeyPatch) -> Project:
-    monkeypatch.setattr(undo_points, "SLOW_LOOK_S", -1.0)
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", -1.0)
     return project
 
 
@@ -244,13 +244,66 @@ def test_a_slow_folder_that_got_quick_is_covered_again(
     start = slow.turn()
     slow.shell("echo two > b.txt")
     close_all(slow.data)
-    monkeypatch.setattr(undo_points, "SLOW_LOOK_S", 60.0)
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", 60.0)
     again = slow.turn()
     assert slow.changes(start, again) == {"b.txt": ("changed", "unsure")}  # nobody saw who
     assert slow.store.not_covered(start) == {".": "slow"}
     assert slow.store.not_covered(again) == {}
     end = slow.shell("echo three > b.txt")
     assert slow.changes(again, end) == {"b.txt": ("changed", "this")}
+
+
+def test_the_turn_after_a_slow_one_tries_again(
+    slow: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow.turn()
+    slow.shell("echo two > b.txt")
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", 60.0)
+    slow.shell("echo two > a.txt")
+    assert slow.store.slow, "it tries again in the turn itself"
+    again = slow.turn()
+    end = slow.shell("echo three > b.txt")
+    assert slow.changes(again, end) == {"b.txt": ("changed", "this")}
+    assert slow.store.not_covered(again) == {}
+
+    # A quick turn in between: the next slow one is the first again.
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", -1.0)
+    slow.turn()
+    assert slow.store.slow
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", 60.0)
+    slow.turn()
+    assert not slow.store.slow
+
+
+def test_after_two_slow_turns_in_a_row_it_stays_so_until_the_engine_starts_anew(
+    slow: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow.turn()
+    slow.turn()
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", 60.0)
+    for _ in range(3):
+        start = slow.turn()
+        assert slow.store.slow and slow.store.not_covered(start) == {".": "slow"}
+        assert slow.changes(start, slow.shell("date > b.txt")) == {}
+    close_all(slow.data)
+    start = slow.turn()
+    assert not slow.store.slow and slow.store.not_covered(start) == {}
+
+
+def test_one_turn_counts_once_though_another_chat_looked_again_in_between() -> None:
+    slowness = undo_slow.Slowness()
+    long, short = undo_slow.SLOW_LOOK_S + 1, 0.1
+    slowness.turn_begins()
+    slowness.looked(("A", 1), long)
+    slowness.turn_begins()
+    slowness.looked(("B", 1), short)
+    slowness.looked(("A", 1), long)
+    assert slowness.now
+    slowness.turn_begins()
+    assert not slowness.now
+    slowness.looked(("B", 2), long)
+    slowness.turn_begins()
+    assert slowness.now
 
 
 # ── Finding a folder and a message again ─────────────────────────────────

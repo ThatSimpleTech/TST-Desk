@@ -93,7 +93,12 @@ async def said_and_taken_back(j: Job) -> None:
     await window.ask("remove_rule", "task_list", lambda m: m["rules"] == [new], **gone)
     j.model.will(
         say("Good.", asked=(keeps(new), lambda r: "- Answer in Spanish" not in last_words(r))),
-        call("task_list", asked="You may touch it now.", lifted=[new]),
+        call("task_list", asked="You may touch it now.", lifted=[{"rule": new, "said": "Good"}]),
+        call(
+            "task_list",
+            asked=("Still a rule", new),
+            lifted=[{"rule": new, "said": "you may touch it"}],
+        ),
         say("Then I change it.", asked=lambda r: not keeps(new)(r)),
     )
     await window.say("And now?")

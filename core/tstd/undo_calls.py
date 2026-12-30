@@ -45,8 +45,9 @@ NOTICES: Mapping[str, str] = {
         "put back."
     ),
     "undo_slow": (
-        "This folder takes too long to look through after every command, so what commands "
-        "change here can't be undone. The agent's own file edits still can."
+        "This folder took too long to look through, so what commands change can't be undone "
+        "until your next message. The agent's own file edits still can. If it takes too long "
+        "then too, that holds until TST Desk starts again."
     ),
     "undo_copying": (
         "Keeping a copy of the project first, so that it can be undone. In a large folder "

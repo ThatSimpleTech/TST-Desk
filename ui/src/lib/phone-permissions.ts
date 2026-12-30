@@ -82,7 +82,9 @@ export const PHONE_PERMISSIONS: PhonePermissionCopy[] = [
 			"Allows a paired phone to start autonomous runs and create or trigger scheduled jobs.",
 		points: [
 			"Scheduled jobs keep running after the phone is removed.",
-			'A job set to "Work freely" asks nothing, also when a phone changes or starts it.',
+			'A job set to "Work freely" asks nothing, also when a phone starts it.',
+			'A phone that changes such a job\'s text or folder puts it back to asking, unless "Skip approvals" is on for phones.',
+			'A job that the agent proposed asks once a phone has saved the proposal or changed its text or folder. A phone can\'t switch that off, unless "Skip approvals" is on for phones.',
 			"Phones can always pause or delete jobs without this permission.",
 		],
 		advice: "Leave off unless scheduling work remotely.",

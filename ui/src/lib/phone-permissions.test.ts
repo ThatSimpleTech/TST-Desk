@@ -108,9 +108,12 @@ describe("the words", () => {
 	});
 
 	it("the unattended-runs disclosure says what a phone can do with a free job (TD-5586)", () => {
-		// The engine lets it change and start one: whoever grants this must read that.
+		// It can start one; other work for it ends "Work freely". Whoever grants this must read that.
 		const points = permissionCopy("unattended_runs")?.points ?? [];
-		expect(points.some((p) => /"Work freely" asks nothing/.test(p) && /changes or starts/.test(p))).toBe(true);
+		expect(points.some((p) => /"Work freely" asks nothing/.test(p) && /phone starts it/.test(p))).toBe(true);
+		expect(points.some((p) => /text or folder puts it back to asking, unless "Skip approvals"/.test(p))).toBe(true);
+		// Nor can it have a job of the agent's follow the switch for all chats, by a tick, by saving the proposal or with other work in it.
+		expect(points.some((p) => /agent proposed asks once a phone has saved the proposal or changed its text or folder/.test(p) && /can't switch that off, unless "Skip approvals"/.test(p))).toBe(true);
 	});
 
 	it("lists exactly the permissions the daemon knows", () => {

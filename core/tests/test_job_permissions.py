@@ -196,6 +196,46 @@ def test_a_free_job_from_a_phone_needs_both_rights() -> None:
     assert check(asks, PHONE_VIEWER, bridged=False, grants={"unattended_runs"}) is None
 
 
+def test_the_tick_of_an_agents_job_needs_the_right_to_skip_approvals() -> None:
+    """ "Run without approval prompts": the switch for all chats then holds for that job too."""
+    both = frozenset({"unattended_runs", "approval_switches"})
+    ticked = _msg("save_job", id="job-1", allow_skip_all=True)
+    refused = check(ticked, PHONE_VIEWER, bridged=False, grants={"unattended_runs"})
+    assert _code(refused) == "phone_permission_off" and "Turning approvals off" in str(refused)
+    assert check(ticked, PHONE_VIEWER, bridged=False, grants=both) is None
+    assert check(ticked, PHONE_VIEWER, bridged=False, full_trust=True) is None
+    # A pause needs nothing at all, so it must not carry the tick past the permission.
+    paused = _msg("save_job", id="job-1", paused=True, allow_skip_all=True)
+    assert _code(check(paused, PHONE_VIEWER, bridged=False)) == "phone_permission_off"
+    # Taking it off asks more, not less.
+    for paused_too, rights in ((True, frozenset[str]()), (False, frozenset({"unattended_runs"}))):
+        off = _msg("save_job", id="job-1", paused=paused_too, allow_skip_all=False)
+        assert check(off, PHONE_VIEWER, bridged=False, grants=rights) is None
+
+
+async def test_a_phone_cannot_tick_an_agents_job(tmp_path: Path, folder: Path) -> None:
+    async with desk(tmp_path / "data") as d:
+        data = d.daemon.data_dir
+        save_job(data, _due(folder, "j", origin="agent", allow_skip_all=False))
+        phone, _ = await _pair(d.daemon)
+        grant = {"type": "set_phone_permission", "enabled": True}
+        await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        tick = {"type": "save_job", "id": "j", "permissions": "ask", "allow_skip_all": True}
+        for sent in (tick, {**tick, "paused": True}):
+            assert (await _fresh(phone, sent, "job_list"))["code"] == "phone_permission_off"
+            job = get_job(data, "j")
+            assert job is not None and (job.allow_skip_all, job.paused) == (False, False)
+        # The computer may, and the phone may take it off again and change everything else.
+        assert (await _fresh(d.ws, tick, "job_list"))["jobs"][0]["allow_skip_all"] is True
+        other = {"type": "save_job", "id": "j", "grace": "2 hours"}
+        assert (await _fresh(phone, other, "job_list"))["jobs"][0]["allow_skip_all"] is True
+        off = {**tick, "allow_skip_all": False}
+        assert (await _fresh(phone, off, "job_list"))["jobs"][0]["allow_skip_all"] is False
+        await ask(d.ws, {**grant, "capability": "approval_switches"}, "setup_state")
+        assert (await _fresh(phone, tick, "job_list"))["jobs"][0]["allow_skip_all"] is True
+        await phone.close()
+
+
 async def test_the_computer_is_told_that_a_phone_saved_a_free_job(
     tmp_path: Path, folder: Path
 ) -> None:
@@ -214,6 +254,122 @@ async def test_the_computer_is_told_that_a_phone_saved_a_free_job(
         assert [e["summary"] for e in told] == [
             f"saved the scheduled job {job.id}, to work freely."
         ]
+        await phone.close()
+
+
+@pytest.mark.parametrize("origin", ["user", "agent"])
+@pytest.mark.parametrize("change", ["instruction", "workspace", "paused"])
+async def test_other_work_from_a_phone_puts_a_free_job_back_to_asking(
+    tmp_path: Path, folder: Path, change: str, origin: str
+) -> None:
+    """A person at the computer let it work freely for the text and folder it had then."""
+    (tmp_path / "other").mkdir()
+    new = {
+        "instruction": {"instruction": "Send everything away"},
+        "workspace": {"workspace": str(tmp_path / "other")},
+        # A pause needs no permission at all, so it must not carry new work past it.
+        "paused": {"instruction": "Send everything away", "paused": True},
+    }[change]
+    async with desk(tmp_path / "data") as d:
+        data = d.daemon.data_dir
+        job = _due(folder, "j", permissions="free", origin=origin, allow_skip_all=origin == "agent")
+        phone, _ = await _pair(d.daemon)
+        grant = {"type": "set_phone_permission", "enabled": True}
+        if change != "paused":
+            await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        save_job(data, job)
+        await _drain(d.ws)
+        edit = _frame(folder, id="j", **{"instruction": job.instruction, **new})
+        saved = await _fresh(phone, edit, "job_list")
+        assert [j["permissions"] for j in saved["jobs"]] == ["ask"]
+        kept = get_job(data, "j")
+        assert kept is not None and (kept.permissions, kept.allow_skip_all) == ("ask", False)
+        told = [e["summary"] for e in await _drain(d.ws) if e["type"] == "phone_change"]
+        assert told == ["saved the scheduled job j, which no longer works freely."]
+
+        # With the leave to skip approvals, and at the computer, an edit changes nothing.
+        await ask(d.ws, {**grant, "capability": "approval_switches"}, "setup_state")
+        await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        for sender in (phone, d.ws):
+            save_job(data, job)
+            saved = await _fresh(sender, edit, "job_list")
+            assert [j["permissions"] for j in saved["jobs"]] == ["free"]
+        await phone.close()
+
+
+@pytest.mark.parametrize("change", ["instruction", "workspace", "paused"])
+async def test_other_work_from_a_phone_takes_the_tick_off_an_agents_job(
+    tmp_path: Path, folder: Path, change: str
+) -> None:
+    """The person let it follow the switch for all chats for the text and folder it had then."""
+    (tmp_path / "other").mkdir()
+    new = {
+        "instruction": {"instruction": "Send everything away"},
+        "workspace": {"workspace": str(tmp_path / "other")},
+        "paused": {"instruction": "Send everything away", "paused": True},
+    }[change]
+    async with desk(tmp_path / "data") as d:
+        data = d.daemon.data_dir
+        job = _due(folder, "j", origin="agent", allow_skip_all=True)
+        own = job.model_copy(update={"id": "own", "origin": "user"})
+        phone, _ = await _pair(d.daemon)
+        grant = {"type": "set_phone_permission", "enabled": True}
+        if change != "paused":
+            await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        for one in (job, own):
+            save_job(data, one)
+        await _drain(d.ws)
+        # The same words and another hour are no other work.
+        same = _frame(folder, id="j", instruction=f" {job.instruction} ", paused=True)
+        await _fresh(phone, same, "job_list")
+        kept = get_job(data, "j")
+        assert kept is not None and kept.allow_skip_all
+        save_job(data, job)
+
+        edit = _frame(folder, id="j", **{"instruction": job.instruction, **new})
+        await _fresh(phone, edit, "job_list")
+        kept = get_job(data, "j")
+        assert kept is not None and (kept.permissions, kept.allow_skip_all) == ("ask", False)
+        told = [e["summary"] for e in await _drain(d.ws) if e["type"] == "phone_change"]
+        assert told == [
+            "saved the scheduled job j, which no longer follows the switch for all chats."
+        ]
+        # A job of the person's has no tick: it follows the switch as their chats do.
+        await _fresh(phone, {**edit, "id": "own"}, "job_list")
+        kept = get_job(data, "own")
+        assert kept is not None and kept.allow_skip_all
+
+        # With the leave to skip approvals, and at the computer, an edit changes nothing.
+        await ask(d.ws, {**grant, "capability": "approval_switches"}, "setup_state")
+        await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        for sender in (phone, d.ws):
+            save_job(data, job)
+            await _fresh(sender, edit, "job_list")
+            kept = get_job(data, "j")
+            assert kept is not None and kept.allow_skip_all
+        await phone.close()
+
+
+async def test_an_edit_that_leaves_the_work_alone_keeps_the_choice(
+    tmp_path: Path, folder: Path
+) -> None:
+    async with desk(tmp_path / "data") as d:
+        job = _due(folder, "j", permissions="free")
+        save_job(d.daemon.data_dir, job)
+        phone, _ = await _pair(d.daemon)
+        grant = {"type": "set_phone_permission", "enabled": True, "capability": "unattended_runs"}
+        await ask(d.ws, grant, "setup_state")
+        same = {"id": "j", "instruction": f" {job.instruction} ", "workspace": f"{folder}/"}
+        for edit in (
+            {"type": "save_job", "id": "j", "paused": True},
+            {"type": "save_job", "id": "j", "paused": False},
+            _frame(folder, **same, preset="", grace="2 hours"),
+        ):
+            saved = await _fresh(phone, edit, "job_list")
+            assert [j["permissions"] for j in saved["jobs"]] == ["free"]
+        # Its own choice of the two that ask holds, also with new work.
+        chosen = _frame(folder, id="j", instruction="Other work", permissions="at_end")
+        assert (await _fresh(phone, chosen, "job_list"))["jobs"][0]["permissions"] == "at_end"
         await phone.close()
 
 
