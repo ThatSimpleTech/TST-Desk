@@ -26142,6 +26142,7 @@ Left as it was:
   on the card: its place is the job's own card. This replaces the sentence of TD-5586 that a new job has the tick by
   default.
 - The window sends the tick as it stood, also when it is empty, so an older engine saves the job without it too.
+  What was set stays on the card until it is answered, as an edit does (TD-5611).
 - Saved jobs keep what stands in them. A proposed change has no tick on its card and leaves the job's own as it is,
   except where a phone without "Skip approvals" gives the job another text or folder (TD-5586).
 - The default in the job's record stays on: it says how the jobs of the person's own behave, and rows without the field

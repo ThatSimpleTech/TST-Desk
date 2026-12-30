@@ -26,6 +26,7 @@ vi.mock("./open-file", async (orig) => ({
   isTauri: () => connection.desktop,
 }));
 
+import { forgetChatAnswers } from "./card-answers";
 import ScheduleProposalBar from "./components/ScheduleProposalBar.svelte";
 import fixtures from "./protocol-fixtures.json";
 import type { ScheduleProposal, ScheduleProposalDecision } from "./protocol";
@@ -51,6 +52,7 @@ beforeEach(() => {
   connection.sent.length = 0;
   connection.desktop = true;
   resetSettings();
+  forgetChatAnswers("s1");
   bindScheduleProposal(null);
   bindScheduleProposal("s1");
   target = document.createElement("div");
@@ -207,6 +209,27 @@ describe("the tick for the switch for all chats", () => {
     expect(box()!.checked).toBe(true);
     click("Save");
     expect(saved().allow_skip_all).toBe(true);
+  });
+
+  it("stays as the person set it when they come back to the chat, with and without an edit", () => {
+    settings.skipAllApprovals = true;
+    const again = () => {
+      bindScheduleProposal("s2");
+      flushSync();
+      bindScheduleProposal("s1");
+      emit(PROPOSAL);
+    };
+    emit(PROPOSAL);
+    box()!.click();
+    flushSync();
+    again();
+    expect([box()!.checked, target.querySelector("textarea")]).toEqual([true, null]);
+    click("Edit");
+    box()!.click();
+    flushSync();
+    again();
+    expect(target.querySelector("textarea")!.value).toBe(PROPOSAL.instruction);
+    expect(box()!.checked).toBe(false);
   });
 
   it("is grey on a phone that may not skip approvals, and open with that permission", () => {

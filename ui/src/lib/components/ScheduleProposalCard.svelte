@@ -32,7 +32,7 @@
 	// Several cards share one place: this one may be a line for now. A
 	// component stays with its proposal, the bar keys them by it.
 	untrack(() =>
-		takePlace({ kind: 'proposal', id: proposal.proposalId, card: () => card, touched: () => draft !== null }),
+		takePlace({ kind: 'proposal', id: proposal.proposalId, card: () => card, touched: () => draft !== null || ticked === true }),
 	);
 	const folded = $derived(isFolded(proposal.proposalId));
 	let card: HTMLElement | undefined = $state();
@@ -40,16 +40,21 @@
 	// It is kept: the card goes with its chat, and Save would stand for the job as
 	// it was proposed (TD-5611).
 	const kept = untrack(() =>
-		cardAnswer<ScheduleEdit>(
+		cardAnswer(
 			proposal.sessionId,
 			`schedule:${proposal.proposalId}`,
 			[proposal.instruction, proposal.cadence, proposal.workspace],
-			{ instruction: '', cadence: '' },
+			{ edits: false, instruction: '', cadence: '', ticked: false },
 		),
 	);
-	let editing = $state<ScheduleEdit | null>(kept.was);
-	let picked = $state(false);
-	$effect(() => kept.keep(editing));
+	let editing = $state<ScheduleEdit | null>(
+		kept.was?.edits ? { instruction: kept.was.instruction, cadence: kept.was.cadence } : null,
+	);
+	let picked = $state(kept.was?.ticked ?? false);
+	$effect(() => {
+		const { instruction, cadence } = editing ?? { instruction: '', cadence: '' };
+		kept.keep(editing || picked ? { edits: editing !== null, instruction, cadence, ticked: picked } : null);
+	});
 	const draft = $derived(proposal.open ? editing : null);
 	const oneOff = $derived(proposal.cadence === null);
 	const title = $derived(titleCopy(proposal));
