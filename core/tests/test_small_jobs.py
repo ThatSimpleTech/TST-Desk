@@ -420,7 +420,7 @@ async def test_a_job_does_not_end_without_an_answer(
 
 
 @posix
-@pytest.mark.parametrize("reply", ["", "Goal: met", "I will write it now."])
+@pytest.mark.parametrize("reply", ["", "Goal: met", "All steps are done.", "I will write it now."])
 async def test_an_answer_that_never_comes_ends_the_job_all_the_same(chat: Chat, reply: str) -> None:
     script = [_begin(), write(), shell(TEST), DONE, BARE, *[say(reply) for _ in range(3)]]
     ended = await chat.send("Fix the total.", *script)

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .file_changes import WRITES
-from .goal_end import asks_for_goal, says_nothing_new
+from .goal_end import asks_for_goal, says_nothing_new, without_goal_line
 from .held_asks import HELD_CODE
 from .progress_talk import split_progress
 from .promise import says_next
@@ -85,6 +85,11 @@ def _someone_spoke(event: DaemonEvent) -> bool:
     if isinstance(event, StopCheck):
         return event.outcome == "retry"
     return isinstance(event, HookRun) and event.event == "stop" and event.result == "block"
+
+
+def _answers(reply: str) -> bool:
+    """Whether *reply* tells the person anything of what was made or found."""
+    return bool(split_progress(without_goal_line(reply))[0].strip()) and not says_next(reply)
 
 
 def has_been_asked(conversation: Iterable[ChatMessage]) -> bool:
@@ -184,8 +189,9 @@ class ReplySides:
     @property
     def answered(self) -> bool:
         """Whether the person has read a reply in this turn, or a report beside the last tick.
-        Words beside other calls, or that only say what comes next, are none (W2B-8)."""
-        return self.told or (self._saying is not None and not says_next("".join(self._words)))
+        Words beside other calls are none, nor is a reply that only says how far the work is or
+        what comes next (W2B-8)."""
+        return self.told or (self._saying is not None and _answers("".join(self._words)))
 
     def _said(self) -> None:
         self.told = self.answered
