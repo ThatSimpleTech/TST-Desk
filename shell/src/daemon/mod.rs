@@ -47,6 +47,7 @@ pub(crate) mod stand_in;
 mod start;
 mod system_exit;
 mod working;
+pub(crate) use working::AtStake;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};

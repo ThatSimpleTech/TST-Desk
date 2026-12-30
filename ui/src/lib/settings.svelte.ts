@@ -13,6 +13,7 @@
 
 import { isBridged } from "./bridged-id";
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 import { reduceFormAnswers } from "./form-refusals.svelte.js";
 import { reduceKeyTests, resetKeyTests } from "./key-tests.svelte.js";
 import { reducePairing } from "./pair-device.svelte.js";
@@ -484,12 +485,17 @@ function applyGoogle(google: {
 	settings.googleClientSecretStored = google?.client_secret_stored ?? false;
 }
 
+/** What this section says in its own place is on the screen. */
+export function sectionInView(section: SettingsSection): boolean {
+	return settings.open && settings.section === section;
+}
+
 function reduce(event: DaemonEventUnion): void {
 	reducePairing(event);
-	reduceDataBackup(event);
-	reduceBrowserLogins(event);
-	reduceSupportBundle(event);
-	reduceUndoSpace(event);
+	const about = [reduceDataBackup(event), reduceSupportBundle(event), reduceUndoSpace(event)].includes(true);
+	const browser = reduceBrowserLogins(event);
+	// The section says it in its own words. Closed meanwhile, it says nothing.
+	if ((about && sectionInView("about")) || (browser && sectionInView("browser"))) claimInline(event);
 	reduceKeyTests(event);
 	if (event.type === "error") {
 		settings.refreshingCards = false;

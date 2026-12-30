@@ -11,7 +11,7 @@
 </script>
 
 {#if pending.length > 0}
-	<footer class="steering-bar" data-part={folded ? 'steering-bar bar-folded' : 'steering-bar bar'} aria-label="Steering edit proposals">
+	<footer class="steering-bar" data-part={folded ? 'steering-bar bar-folded' : 'steering-bar bar'} aria-label="Steering edit proposals" data-toasts-above>
 		{#each pending as proposal (proposal.proposalId)}
 			<SteeringProposalCard {proposal} />
 		{/each}

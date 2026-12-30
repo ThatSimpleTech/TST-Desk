@@ -7,6 +7,8 @@
 // because a push missed while disconnected is not replayed.
 
 import { onConnectionState, onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { projects } from "./projects.svelte.js";
+import { claimInline } from "./inline-errors";
 import { THIS_COMPUTER, applyDelta, feedKey } from "./code-feed";
 import { hub } from "./hub.svelte.js";
 import type { CodeFeed, DaemonEventUnion } from "./protocol";
@@ -86,6 +88,7 @@ export function reduceCodeFeed(event: DaemonEventUnion): void {
   if (event.type === "error" && event.in_reply_to === "get_code_feed") {
     codeFeed.loading = false;
     codeFeed.outdated = event.code === "unknown_message";
+    if (codeFeed.outdated && projects.surface === "code") claimInline(event);
   }
 }
 

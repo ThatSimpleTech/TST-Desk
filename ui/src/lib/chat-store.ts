@@ -168,6 +168,9 @@ export interface ChatStore {
   /** Pick up a turn a restart cut off (TD-5019): an ordinary "Continue"
    *  message the user clicked, through the same path as any other send. */
   continueTurn(): boolean;
+  /** What a chat waited for is finished, as the person said on its card
+   *  (TD-5602): the engine reads it as "Continue", and the chat shows it. */
+  sayFinished(): boolean;
   /** The draft or the queue changed: save them once typing settles. */
   keepDraft(): void;
   /** Words that came late, such as dictated ones, for the chat they were
@@ -500,6 +503,11 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     return sent;
   }
 
+  /** It goes on with the chat's last turn, so before what was typed behind it. */
+  function goOn(words: string): boolean {
+    return showCancel(state.turnState) ? sendUserMessage(words) : sendUserMessageToWire(words);
+  }
+
   /** Retry (TD-1606 / TD-1708): fork the last user turn in place so ‹ ›
    *  can reach the original. Refused while a turn is live. */
   function retryLastUserMessage(): boolean {
@@ -573,10 +581,9 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
 
     retryLastUserMessage,
 
-    continueTurn(): boolean {
-      // It goes on with the turn that was cut off, so before what was typed behind it.
-      return showCancel(state.turnState) ? sendUserMessage("Continue") : sendUserMessageToWire("Continue");
-    },
+    continueTurn: () => goOn("Continue"),
+
+    sayFinished: () => goOn("It's finished. Continue."),
 
     keepDraft(): void {
       if (state.sessionId !== null) drafts.schedule(state.sessionId, state.draft, state.queued);

@@ -215,6 +215,32 @@ async fn cancel_changes_nothing_and_shows_a_window_that_was_closed_for_it() {
     }
 }
 
+/// Quit after three seconds without a word: what the engine was doing ended
+/// unasked (TD-5611).
+#[tokio::test]
+async fn an_engine_that_says_nothing_may_be_at_work() {
+    for everything in [false, true] {
+        let folder = Folder::new();
+        folder.write("work", "1");
+        folder.write("silent", "");
+        let (app, _) = app(&folder, "").await;
+        match everything {
+            true => quit_question::stop_everything(&app),
+            false => quit_question::quit(&app),
+        }
+        let answered = || !app.asking.load(Ordering::SeqCst);
+        until("it looks", || !folder.heard("list_sessions").is_empty()).await;
+        until("it has asked", || answered() || app.is_quitting()).await;
+        assert!(!app.is_quitting(), "the work was cut off unasked");
+        let asked = app.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].contains("may still be working"), "{}", asked[0]);
+        assert!(folder.heard("shutdown").is_empty());
+        app.daemon.request_shutdown();
+        app.daemon.wait_for_done().await;
+    }
+}
+
 /// "Stop everything" in the settings says it also when nothing is at work: a
 /// turn may wait for its server, and it goes on after the next start.
 #[tokio::test]

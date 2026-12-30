@@ -16,6 +16,7 @@
 	} from '../rewind-store.svelte.js';
 	import { hasWork, restoredSummary, restoreLabel } from '../rewind';
 	import { coversProject } from '../restore-groups';
+	import { FreshPress } from '../fresh-press';
 	import DiffPreview from './DiffPreview.svelte';
 	import RestoreChoices from './RestoreChoices.svelte';
 
@@ -25,6 +26,14 @@
 	);
 	let resending = $derived(rewind.resend !== null);
 	let title = $derived(rewind.undo === null ? 'Restore files to here' : 'Undo this restore');
+
+	// Restore stands where Cancel stood while the files were looked up. Cancel and
+	// Close put the dialog away whatever it says, so they take every press (TD-5611).
+	const press = new FreshPress();
+	$effect.pre(() => {
+		void rewind.phase;
+		press.changed();
+	});
 
 	function undoResult(): void {
 		const result = rewind.result;
@@ -89,7 +98,7 @@
 				<div class="actions" data-part="restore-actions actions dialog-actions">
 					<button class="btn" data-part="restore-button button" type="button" onclick={closeRestore}>Close</button>
 					{#if resending}
-						<button class="btn btn--primary" data-part="restore-button button button-primary" type="button" onclick={resendWithoutRestoring}
+						<button class="btn btn--primary" data-part="restore-button button button-primary" type="button" {@attach press.watch} onclick={resendWithoutRestoring}
 							>Resend without restoring</button
 						>
 					{/if}
@@ -104,9 +113,9 @@
 				</p>
 				<div class="actions" data-part="restore-actions actions dialog-actions">
 					{#if rewind.result.undo_point != null && !rewind.resent}
-						<button class="btn" data-part="restore-button button" type="button" onclick={undoResult}>Undo</button>
+						<button class="btn" data-part="restore-button button" type="button" {@attach press.watch} onclick={undoResult}>Undo</button>
 					{/if}
-					<button class="btn btn--primary" data-part="restore-button button button-primary" type="button" onclick={closeRestore}>Done</button>
+					<button class="btn btn--primary" data-part="restore-button button button-primary" type="button" {@attach press.watch} onclick={closeRestore}>Done</button>
 				</div>
 			{:else if empty}
 				<p class="body" data-part="restore-body" role="status">
@@ -120,7 +129,7 @@
 				<div class="actions" data-part="restore-actions actions dialog-actions">
 					<button class="btn" data-part="restore-button button" type="button" onclick={closeRestore}>Close</button>
 					{#if resending}
-						<button class="btn btn--primary" data-part="restore-button button button-primary" type="button" onclick={resendWithoutRestoring}
+						<button class="btn btn--primary" data-part="restore-button button button-primary" type="button" {@attach press.watch} onclick={resendWithoutRestoring}
 							>Resend</button
 						>
 					{/if}
@@ -137,7 +146,7 @@
 				<div class="actions" data-part="restore-actions actions dialog-actions">
 					<button class="btn" data-part="restore-button button" type="button" onclick={closeRestore}>Cancel</button>
 					{#if resending}
-						<button class="btn" data-part="restore-button button" type="button" onclick={resendWithoutRestoring}
+						<button class="btn" data-part="restore-button button" type="button" {@attach press.watch} onclick={resendWithoutRestoring}
 							>Resend without restoring</button
 						>
 					{/if}
@@ -146,6 +155,7 @@
 						data-part="restore-button button button-primary"
 						type="button"
 						disabled={rewind.phase === 'restoring' || !hasWork(rewind)}
+						{@attach press.watch}
 						onclick={confirmRestore}>{rewind.phase === 'restoring' ? 'Restoring…' : restoreLabel(rewind)}</button
 					>
 				</div>

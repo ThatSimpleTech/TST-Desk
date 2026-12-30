@@ -23,6 +23,7 @@ import weakref
 from dataclasses import replace
 from pathlib import Path
 
+from ..clip_text import keep_start
 from ..git_raw import GitRawError, run_git
 from ..memory_commit import MemoryCommitter
 from ..protocol import WorkerStep
@@ -114,7 +115,7 @@ async def branch_diff(wt: SessionWorktree) -> str | None:
         return None
     text = out.decode("utf-8", errors="replace")
     if len(text) > DIFF_CHAR_CAP:
-        text = f"{text[:DIFF_CHAR_CAP]}\n… [diff cut at {DIFF_CHAR_CAP} characters]"
+        text = f"{keep_start(text, DIFF_CHAR_CAP, '')}\n… [diff cut at {DIFF_CHAR_CAP} characters]"
     return text
 
 

@@ -23,7 +23,7 @@
 </script>
 
 {#if mode !== 'hidden' && session.configTrust !== null}
-	<footer class="trust-bar" data-part="trust-bar bar" aria-label="Workspace config trust">
+	<footer class="trust-bar" data-part="trust-bar bar" aria-label="Workspace config trust" data-toasts-above>
 		{#if mode === 'ask' || reviewing}
 			<article class="card" data-part="trust-card card card-box" aria-label="Trust this workspace's config?">
 				<header class="card-head" data-part="trust-card-head card-head">

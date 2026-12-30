@@ -7,6 +7,7 @@ four copies of this mapping, none of which knew that a chat can pause.
 
 from __future__ import annotations
 
+from .call_words import call_words
 from .plan_review import plan_review_text
 from .protocol import (
     ApprovalRequest,
@@ -27,6 +28,11 @@ _PAUSED_FALLBACK = "The chat is waiting for you"
 _GUARD = "progress guard:"
 
 
+#: The end of a turn that was no job, so that no card says it.
+ANSWERED_TITLE = "Turn complete"
+ANSWERED = "The agent finished a turn"
+
+
 def message_for(event: DaemonEvent) -> str | None:
     """Alert text for *event*, or ``None`` when it alerts nobody.
 
@@ -45,7 +51,7 @@ def message_for(event: DaemonEvent) -> str | None:
             return None  # a command goes on from here, and the turn that it wakes tells (TD-5602)
         # A job says how it ended in the words of its card (TD-5607), and no more: what
         # never ran (TD-5579) stands in the Plan pane.
-        return card_line_of(event) or "Turn complete: The agent finished a turn"
+        return card_line_of(event) or f"{ANSWERED_TITLE}: {ANSWERED}"
     if isinstance(event, TodoLoop):
         # Once a job: the event itself comes with a file no second time (TD-5601).
         ready = first_version(event)
@@ -68,7 +74,7 @@ def waiting_text(event: DaemonEvent) -> str | None:
         guess = event.reason is not None and event.reason.startswith(_GUARD)
         return f"Paused: {_PAUSED_FALLBACK if guess else event.reason or _PAUSED_FALLBACK}"
     if isinstance(event, ApprovalRequest):
-        body = event.summary or f"The agent wants to run {event.tool_name}"
+        body = call_words(event.summary) or f"The agent wants to run {event.tool_name}"
         return f"Approval needed: {body}"
     if isinstance(event, QuestionRequest):
         return f"Question: {question_text(event)}"

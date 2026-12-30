@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ..autonomy import DecisionClass, Notice
+from ..clip_text import keep_start
 from ..protocol import AfterWriteRun, WorkerStep
 from ..valid_text import valid_text
 
@@ -213,4 +214,4 @@ def truncate_output(
     keep = max(0, max_chars - len(marker))
     if keep <= 0:
         return marker[:max_chars], True
-    return output[:keep] + marker, True
+    return keep_start(output, keep, "") + marker, True

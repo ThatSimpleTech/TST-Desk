@@ -34,6 +34,7 @@ import {
 import { isChatUnheard } from "./chat-opening.svelte.js";
 import { chat, selectSession as selectChatSession, sendUserMessage } from "./chat-store.svelte.js";
 import { forgetChat } from "./message-outbox";
+import { forgetChatAnswers, forgetSettled } from "./card-answers";
 import { shellJobsFor } from "./shell-jobs-store.svelte.js";
 import { goesOnByItself } from "./turn-ending";
 import {
@@ -329,7 +330,9 @@ function reduce(event: DaemonEventUnion): void {
 			if (sessions.rows.some((r) => r.sessionId === id)) continue;
 			deleting.delete(id);
 			forgetChat(id);
+			forgetChatAnswers(id);
 		}
+		forgetSettled(sessions.rows, chat.sessionId);
 		// A move re-homes the bound session without unbinding it (TD-1715),
 		// so the title bar's workspace has to follow the list rather than the
 		// attach it never re-ran.
@@ -487,12 +490,13 @@ export function setFilter(value: string): void {
 	searchContent(value);
 }
 
-/** Click a row: attach the window to that session, with the cursor in the
- *  message box. No-op when unknown; nothing is attached again when it is
- *  the open one — the chat store's own switch no-ops the same id too. */
+/** Click a row: show that session, from whatever page the window is on, with the
+ *  cursor in the message box. No-op when unknown; nothing is attached again when
+ *  it is the open one — the chat store's own switch no-ops the same id too. */
 export function selectRow(sessionId: string): void {
 	const row = sessions.rows.find((r) => r.sessionId === sessionId);
 	if (row === undefined) return;
+	showHome();
 	focusComposer();
 	if (row.sessionId === chat.sessionId) return;
 	snapshotBoundActivity();
@@ -507,7 +511,6 @@ export function openFirstWaiting(): void {
 	const id = firstWaitingId(shelf, sessionOrderAcross(shelf, machines.list), chat.sessionId);
 	if (id === null) return;
 	selectRow(id);
-	showHome();
 }
 
 /** Stamp the leaving session's turn evidence onto its row so the rail

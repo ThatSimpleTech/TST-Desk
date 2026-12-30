@@ -18,7 +18,9 @@ import {
   STEERING_VERBS,
   type PendingSteeringProposal,
 } from "./steering-proposal";
+import { answersBack, answersFor, answersSent, forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 
 export const pending = $state<PendingSteeringProposal[]>([]);
 
@@ -52,7 +54,9 @@ onDaemonEvent((event) => {
   }
   // A new connection has caught up: an answer the old one lost can go out again.
   if (event.type === "replay_done") {
-    if (event.session_id === boundSessionId) answered.clear();
+    if (event.session_id !== boundSessionId) return;
+    answered.clear();
+    answersFor(boundSessionId, "steering", pending.filter((p) => p.open).map((p) => p.proposalId));
     return;
   }
   if (event.type === "error" && STEERING_VERBS.has(event.in_reply_to ?? "")) {
@@ -63,16 +67,22 @@ onDaemonEvent((event) => {
     if (target === lastSent) lastSent = null;
     if (target === null) return;
     if (event.code === "no_steering_proposal") {
+      forgetAnswers(boundSessionId, [cardOf(target)]);
       // Say so on the card: closing it silently reads as "written".
       const card = pending.find((p) => p.proposalId === target);
       if (card !== undefined) {
         card.open = false;
         card.notice = event.message;
+        claimInline(event);
       }
       return;
     }
     // A stale file already swapped the card for a fresh one.
-    if (event.code !== "steering_proposal_stale") setNotice(target, event.message);
+    if (event.code !== "steering_proposal_stale") {
+      answersBack(boundSessionId, [cardOf(target)]);
+      setNotice(target, event.message);
+      if (indexOf(target) !== -1) claimInline(event);
+    }
   }
 });
 
@@ -95,7 +105,10 @@ function close(proposalId: string): void {
   answered.delete(proposalId);
   const idx = indexOf(proposalId);
   if (idx !== -1) pending.splice(idx, 1);
+  forgetAnswers(boundSessionId, [cardOf(proposalId)]);
 }
+
+const cardOf = (proposalId: string): string => `steering:${proposalId}`;
 
 function setNotice(proposalId: string, notice: string | null): void {
   const card = pending.find((p) => p.proposalId === proposalId);
@@ -109,6 +122,7 @@ function send(proposal: PendingSteeringProposal, msg: Parameters<typeof sendToDa
   if (sendToDaemon(msg)) {
     lastSent = proposal.proposalId;
     answered.add(proposal.proposalId);
+    answersSent(proposal.sessionId, [cardOf(proposal.proposalId)]);
   } else {
     setNotice(proposal.proposalId, NOT_SENT);
   }

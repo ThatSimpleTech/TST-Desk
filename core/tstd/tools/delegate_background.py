@@ -18,6 +18,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import replace
 
+from ..clip_text import one_line
 from ..in_time import in_time
 from ..protocol import WorkerStep
 from ..session import Session
@@ -230,7 +231,7 @@ def _had(job: WorkerJob) -> str:
 def _last_steps(steps: Sequence[WorkerStep]) -> list[str]:
     lines = []
     for step in steps[-_STEPS_SHOWN:]:
-        text = " ".join(step.text.split())[:_STEP_CHARS]
+        text = one_line(step.text, _STEP_CHARS, "")
         lines.append(f"  {step.kind}{f' {step.tool}' if step.tool else ''}: {text}")
     return lines
 

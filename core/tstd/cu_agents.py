@@ -18,6 +18,8 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from .clip_text import keep_start
+
 #: Mirrors tst_cu_mcp.overlay.agents.PALETTE without a cross-package import.
 PALETTE = (
     "#2F6FDE",
@@ -53,7 +55,7 @@ class CuAgent:
         if not title:
             return _PREFIX
         text = f"{_PREFIX} · {title}"
-        return text if len(text) <= _LABEL_MAX else text[: _LABEL_MAX - 1].rstrip() + "…"
+        return keep_start(text, _LABEL_MAX)
 
 
 #: The session whose loop is running in this context, or None (no session).

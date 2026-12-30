@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	handler: null as ((e: DaemonEventUnion) => void) | null,
 	sent: [] as ClientMessageUnion[],
 	sendOk: true,
+	stateHandler: null as ((state: string) => void) | null,
 }));
 
 vi.mock("./connection-status.svelte.js", () => ({
@@ -18,6 +19,12 @@ vi.mock("./connection-status.svelte.js", () => ({
 		mocks.handler = handler;
 		return () => {
 			mocks.handler = null;
+		};
+	},
+	onConnectionState: (handler: (state: string) => void) => {
+		mocks.stateHandler = handler;
+		return () => {
+			mocks.stateHandler = null;
 		};
 	},
 	sendToDaemon: (msg: ClientMessageUnion) => {
@@ -370,6 +377,18 @@ describe("Settings, Computer use asks for its lines (TD-5591)", () => {
 		startCuPermissions();
 		mocks.sendOk = false;
 		askCuPermissions();
+		emit(answer());
+		expect(cuPermissions.open).toBe(true);
+	});
+
+	it("waits for no answer that was lost with the connection (TD-5611)", () => {
+		startCuPermissions();
+		askCuPermissions();
+		openCuPermissions();
+		mocks.stateHandler?.("reconnecting");
+		expect(cuPermissions.probing).toBe(false);
+		closeCuPermissions();
+		mocks.stateHandler?.("connected");
 		emit(answer());
 		expect(cuPermissions.open).toBe(true);
 	});

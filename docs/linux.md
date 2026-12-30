@@ -117,8 +117,9 @@ Closing the window is not quitting the app (TD-2902).
   process group. While agents work it asks first (TD-5603): **Keep working**
   closes the windows and quits when they are done, **Stop everything and quit**
   ends them. An unattended run counts as work until it ends, and so does a chat
-  that waits for its model server. An update in between changes nothing of
-  that. If the engine can't be started any more, a window opens and says so.
+  that waits for its model server. An engine that doesn't answer within three
+  seconds may be at work, so Quit asks then too (TD-5611). An update in between
+  changes nothing of that. If the engine can't be started any more, a window opens and says so.
 - **Start with the computer** (Settings → Appearance → Options) writes
   `~/.config/autostart/com.thatsimpletech.tstdesk.desktop`. TST Desk then
   starts without a window (`--background`). The desktop's own settings can

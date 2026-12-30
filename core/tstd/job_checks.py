@@ -8,14 +8,16 @@ and one that has none, or a bad one, is left until it passes itself:
 - it failed and nothing passed after its latest failure: it still fails
   (:attr:`JobChecks.failing`), and the person is needed;
 - it failed and another check passed since, or its run gave no result (its exit
-  code was hidden by a pipe, it was stopped, its program was not found, nobody
-  read it to its end): the job is done but not checked, and the command is named
+  code was hidden by a pipe, it was stopped, its program was not found, it still
+  runs): the job is done but not checked, and the command is named
   (:attr:`JobChecks.unsettled`).
 
 A hidden or stopped run counts only when its command is plainly a check
 (:mod:`tstd.plain_checks`): a page fetched through ``head`` leaves nothing open.
 An exit code that the command printed itself (``npm test; echo "exit=$?"``) is
-not hidden (:mod:`tstd.line_codes`).
+not hidden (:mod:`tstd.line_codes`). A check that ran in the background is settled
+by the exit code it ended with, whoever heard of that, as if it had ended before the
+edits that came while it ran (TD-5602).
 
 A check that an earlier job left is kept apart (:attr:`JobChecks.before`) until
 this job touches it: it runs the check, changes a file of that job, or works on
@@ -46,6 +48,7 @@ from .logging import redact_secrets
 from .protocol import ToolCall
 from .protocol import ToolResult as ToolResultEvent
 from .shell_edits import shell_edits
+from .shell_jobs import JOB_READERS
 from .stop_check import clip_detail
 from .work_checks import (
     HELPERS_WORK,
@@ -60,7 +63,7 @@ from .work_checks import (
 if TYPE_CHECKING:
     from .protocol import DaemonEvent
     from .session import Session
-    from .tools.results import ToolResult
+    from .work_checks import Run
 
 HIDDEN = "gave no result: its exit code was hidden"
 #: Of a check that the line may have gone past.
@@ -112,6 +115,8 @@ class LeftCheck:
     aside: bool = False
     #: The last ending named it as from before: once is enough.
     told: bool = False
+    #: The background job that runs it, until somebody knows how that ended.
+    job: str = ""
 
     @property
     def plainly(self) -> bool:
@@ -132,6 +137,8 @@ class RanCheck:
     plain: bool
     #: The files of the work changed since, as a person knows them.
     changed: dict[str, None] = field(default_factory=dict)
+    #: The background job that still runs it.
+    job: str = ""
 
 
 #: :meth:`JobChecks.shown` has so many commands, each with so much of what it printed.
@@ -158,7 +165,7 @@ class JobChecks(WorkChecks):
         self._passed: frozenset[CheckName] = frozenset()
         # The latest run of each command, and the call being taken in.
         self._runs: list[RanCheck] = []
-        self._call: tuple[str, Mapping[str, Any], ToolResult] | None = None
+        self._call: Run | None = None
 
     def _logged(self) -> int:
         """Where the log stands."""
@@ -237,16 +244,82 @@ class JobChecks(WorkChecks):
             if not check.gone and check.steps & taken:
                 self.count(check)
 
-    def track(
-        self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]], root: Path | None
-    ) -> bool:
-        checked = False
-        for call in ran:
-            self._call = call
-            if self.before and took_effect(call[2]):
-                self._changed(call[0], call[1])
-            checked = super().track([call], root) or checked
+    def _take_in(self, call: Run, root: Path | None) -> bool:
+        self._call = name, arguments, result = call
+        if self.before and took_effect(result):
+            self._changed(name, arguments)
+        job = str(arguments.get("job_id")) if name in JOB_READERS else ""
+        if job and took_effect(result) and job in self._begun_before():
+            code = self._shell.job_exit_code(arguments, result)
+            if code is not None:
+                self._ended_late(job, code, result.output)
+            return False
+        checked = super()._take_in(call, root)
+        if job and checked:
+            self._is_over(job)
         return checked
+
+    def _begun_before(self) -> frozenset[str]:
+        """The jobs of checks begun before the last edit, or in another turn, that nobody
+        knows the end of."""
+        of_checks = {check.job for check in (*self.left, *self.before)}
+        jobs = of_checks.union(ran.job for ran in self._runs) - {""}
+        return frozenset(job for job in jobs if not self._shell.reads("wait_for", {"job_id": job}))
+
+    def _ended_late(self, job: str, code: int, output: str) -> None:
+        """A check ended that began before the work was changed (TD-5602). It counts as one
+        that ended before that: what came since stands, such as a later run of the same."""
+        for checks in (self.left, self.before):
+            for check in [check for check in checks if check.job == job]:
+                then = self._as_if_run(check.line, code, output)
+                found = then.left
+                if check.failed:  # it had failed before too: that stands where this says nothing
+                    found = [left for left in found if left.failed]
+                    known = then._passed.union(*(left.left for left in found))
+                    found.append(replace(check, left=check.left - known, job=""))
+                found = [
+                    replace(
+                        left,
+                        left=left.left & check.left,
+                        unsettled=left.unsettled or check.unsettled,
+                        edited=check.edited,
+                        files=check.files,
+                        steps=check.steps,
+                    )
+                    for left in found
+                ]
+                at = next(at for at, one in enumerate(checks) if one is check)
+                checks[at : at + 1] = found
+        self.left = [check for check in self.left if check.left]
+        self.before = [check for check in self.before if check.left]
+        for ran in self._runs:
+            if ran.job == job:
+                now = self._as_if_run(ran.command, code, output)._runs[-1]
+                ran.ended, ran.output, ran.job = now.ended, now.output, ""
+
+    def has_ended(self, command: str) -> bool:
+        """Whether the last run of *command*, as an ending names it, is known to be over."""
+        return any(shown_command(ran.command) == command and not ran.job for ran in self._runs)
+
+    def _as_if_run(self, command: str, code: int, output: str) -> JobChecks:
+        """What a run of *command* alone would have said."""
+        alone = JobChecks(self._session)
+        alone._output = output
+        alone._checked(code, command)
+        return alone
+
+    def _is_over(self, job: str) -> None:
+        for check in (*self.left, *self.before):
+            check.job = check.job if check.job != job else ""
+        for ran in self._runs:
+            ran.job = ran.job if ran.job != job else ""
+
+    def _goes_on_as(self) -> str:
+        """The background job that the call being taken in began or read."""
+        name, arguments, result = self._call or ("", {}, None)
+        if name == "shell" and result is not None:
+            return self._shell.started(result) or ""
+        return str(arguments.get("job_id")) if name in JOB_READERS else ""
 
     def _changed(self, name: str, arguments: Mapping[str, Any]) -> None:
         files = changed_files(name, arguments, self._root, self.files)
@@ -353,11 +426,12 @@ class JobChecks(WorkChecks):
         left = LeftCheck(shown, HIDDEN, hidden, open_now, False)
         left = replace(left, line=command, missing=missing)
         self._no_result(hidden, left)
-        ended = found.unended
-        self._no_result(ended, replace(left, reason=found.why, names=ended, left=ended))
+        ended, job = found.unended, self._goes_on_as() if own is None else ""
+        left = replace(left, names=ended, left=ended, job=job)
+        self._no_result(ended, replace(left, reason=found.why))
         if found.failed:
             why, failed = _why_it_failed(line, found, code), found.failed
-            left = replace(left, reason=why, names=failed, left=failed, failed=True)
+            left = replace(left, reason=why, names=failed, left=failed, failed=True, job="")
             left = replace(left, plain=line.plain)
             if found.guessed:  # known by its line, so the failures of other lines stay
                 self._passed -= failed
@@ -375,7 +449,9 @@ class JobChecks(WorkChecks):
             return  # a look at the page: it ran, and says nothing of how the page is
         self._runs = [ran for ran in self._runs if ran.command.split() != command.split()]
         ended = how_it_ended(line, found, code)
-        self._runs.append(RanCheck(command, ended, self._output, by_tool or bool(line.plain)))
+        job = self._goes_on_as() if code is None else ""
+        plain = by_tool or bool(line.plain)
+        self._runs.append(RanCheck(command, ended, self._output, plain, job=job))
 
     def _passed_instead(self, names: frozenset[CheckName]) -> None:
         """Another check of the line passed in the place of *names*, which failed. Nobody can
@@ -395,6 +471,7 @@ class JobChecks(WorkChecks):
         """What was known of a check that failed stays known, until an edit."""
         for check in self.left:
             if check.failed and check.left & names:
+                check.job = left.job
                 check.unsettled = check.unsettled or check.edited
                 left.left -= check.left
         self._leave(left)

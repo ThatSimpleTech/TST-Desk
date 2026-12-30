@@ -11,6 +11,8 @@
 // shown as "only on the computer itself".
 
 import { onConnectionState, onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { sectionInView } from "./settings.svelte.js";
+import { claimInline } from "./inline-errors";
 import type {
 	AuditChainCheck,
 	AuditFilters,
@@ -249,10 +251,12 @@ function reduce(event: DaemonEventUnion): void {
 		audit.status = event.code === "loopback_only" ? "computer_only" : "error";
 		audit.error = event.code === "loopback_only" ? null : event.message;
 		audit.nextCursor = null;
+		if (sectionInView("audit")) claimInline(event);
 		return;
 	}
 	if (event.in_reply_to === "export_audit" && audit.exporting) {
 		audit.exporting = false;
 		audit.error = event.message;
+		if (sectionInView("audit")) claimInline(event);
 	}
 }

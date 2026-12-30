@@ -4,6 +4,8 @@ Every row of the table, the sentence that is made of the agent's own words, and 
 card must never show: a step's name, the goal, or a reason of the app's own.
 """
 
+# ruff: noqa: RUF001
+
 from __future__ import annotations
 
 from typing import Any
@@ -331,7 +333,8 @@ def test_each_ending_has_its_title_and_sentence(row: Any) -> None:
         (
             [{"ask": "I found two. Dr. Meyer wrote 12, the old card says 14. Which one is right?"}],
             [],
-            "Needs you | Which one is right?",
+            "Needs you | I found two; Dr. Meyer wrote 12, the old card says 14; "
+            "which one is right?",
         ),
         (
             [{"ask": "<one sentence to the user: the question they answer>"}],
@@ -417,13 +420,15 @@ def test_the_steps_words_win_over_the_goal_lines() -> None:
     )
 
 
-def held(kind: Any, summary: str = "", question: str = "") -> HeldAsk:
+def held(kind: Any, summary: str = "", question: str | list[str] = "") -> HeldAsk:
     """One thing that the chat held for the end (TD-5593)."""
     options = [QuestionOption(label="12"), QuestionOption(label="14")]
-    asked = [Question(question=question, options=options)] if question else []
+    several = [question] if isinstance(question, str) else question
+    asked = [Question(question=one, options=options) for one in several if one]
     return HeldAsk(id="h", kind=kind, tool_name="t", summary=summary, questions=asked)
 
 
+TWO = "I found two; which phone number should be on the page?"
 MOVE = held("call", "Run `mv old.txt archive/`")
 
 
@@ -443,8 +448,21 @@ MOVE = held("call", "Run `mv old.txt archive/`")
             None,
             "Needs you | May the agent read ~/notes.md?",
         ),
-        ([held("question", "Two", f"I found two. {ASK}")], [], None, f"Needs you | {ASK}"),
+        ([held("question", "Two", f"I found two. {ASK}")], [], None, f"Needs you | {TWO}"),
         ([held("plan", "Review the plan")], [], None, f"Needs you | {PLAN_READY}"),
+        # Each question of one call waits for an answer of its own (W2B-7).
+        (
+            [held("question", "Which day? (+2 more)", ["Which day?", "At what time?", "Who?"])],
+            [],
+            None,
+            "Needs you | Which day? | 2 more things",
+        ),
+        (
+            [MOVE, held("question", "Which day? (+1 more)", ["Which day?", "At what time?"])],
+            [],
+            None,
+            "Needs you | May the agent run mv old.txt archive/? | 2 more things",
+        ),
         # The step that waits for the yes, and the goal line that says so, are the same thing.
         (
             [MOVE],
@@ -456,7 +474,7 @@ MOVE = held("call", "Run `mv old.txt archive/`")
             [MOVE],
             [need("check", "make test", RED)],
             None,
-            "Needs you | May the agent run mv old.txt archive/? | 1 more thing",
+            "Needs you | May the agent run mv old.txt archive/?",
         ),
     ],
 )
@@ -466,6 +484,64 @@ def test_what_was_held_for_the_end_is_asked_first(
     """Without it, a job whose only open end is a yes read "Done, not checked" (TD-5593)."""
     needs = [need("ask", "Run `mv old.txt archive/`"), *needs]
     assert said(make_card("needs_you", needs, [], answer, held=asks)) == wanted
+
+
+SEND = "Approve the shell prompt so I can send the letter."
+
+
+@pytest.mark.parametrize(
+    ("asks", "steps", "more"),
+    [
+        # One thing to press: the steps wait for it, or for each other (W2C-3).
+        ([MOVE], [{"ask": SEND}], 0),
+        ([MOVE], [{"ask": SEND}, {"waits_for": "The rate from step 1."}, {"ask": SEND}], 0),
+        ([MOVE], [{"ask": "Ready then? Approve it.", "waits_for": "Step 2."}, {}], 0),
+        # Three to press, however much alike they are.
+        ([MOVE, MOVE, MOVE], [{"ask": SEND}, {"ask": SEND}, {"ask": SEND}], 2),
+    ],
+)
+def test_the_card_counts_what_the_person_can_press(
+    asks: list[HeldAsk], steps: list[dict[str, str]], more: int
+) -> None:
+    names = [f"Step {at}" for at in range(len(steps))]
+    items = [
+        TaskListItem.model_validate({"content": name, "status": "blocked", "note": "x", **step})
+        for name, step in zip(names, steps, strict=True)
+    ]
+    needs = [*(need("blocked", name) for name in names), need("ask", "Run `mv old.txt archive/`")]
+    card = make_card("needs_you", needs, [], goal("needs_user", SEND), items, asks)
+    assert card is not None
+    assert (card.line, card.more) == ("May the agent run mv old.txt archive/?", more)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "asks", "wanted"),
+    [
+        ("checked", [], "Done | The agent wrote no answer."),
+        ("unchecked", [], "Done, not checked | The agent wrote no answer."),
+        ("needs_you", [MOVE], "Needs you | May the agent run mv old.txt archive/?"),
+    ],
+)
+def test_a_job_without_an_answer_says_so_when_it_is_done(
+    outcome: str, asks: list[HeldAsk], wanted: str
+) -> None:
+    """Never "Done" over an empty reply (TD-5612). What the person must do comes first."""
+    assert said(make_card(outcome, [], [], held=asks, answered=False)) == wanted
+
+
+def test_steps_that_need_the_same_thing_ask_for_one() -> None:
+    blocked: dict[str, Any] = {"status": "blocked", "ask": "Which rate should I take?"}
+    items = [TaskListItem.model_validate({"content": name, **blocked}) for name in ("A", "B")]
+    other = TaskListItem.model_validate(
+        {"content": "C", "status": "blocked", "ask": "Who signs it?"}
+    )
+    needs = [need("blocked", item.content) for item in (*items, other)]
+    assert said(make_card("needs_you", needs[:2], [], None, items)) == (
+        "Needs you | Which rate should I take?"
+    )
+    assert said(make_card("needs_you", needs, [], None, [*items, other])) == (
+        "Needs you | Which rate should I take? | 1 more thing"
+    )
 
 
 def test_a_long_command_is_cut_on_the_card() -> None:
@@ -505,42 +581,124 @@ def test_an_alert_a_receipt_and_the_command_line_say_the_same(row: Any) -> None:
 @pytest.mark.parametrize(
     ("words", "wanted"),
     [
-        ("Three rooms are free from 3. Mai to 5. Mai. Which one?", "Which one?"),
+        # W2B-1: a dash, "but" or a second sentence can turn it round, so all of it stays.
+        (
+            "The page works on the desktop — but the form on the phone sends nothing",
+            "The page works on the desktop — but the form on the phone sends nothing.",
+        ),
+        (
+            "Everything is there — except the photo of the garden",
+            "Everything is there — except the photo of the garden.",
+        ),
+        (
+            "The table is done. The totals are still wrong.",
+            "The table is done; the totals are still wrong.",
+        ),
+        (
+            "The new phone number — only you can supply it, and I must not make one up.",
+            "The new phone number — only you can supply it, and I must not make one up.",
+        ),
+        (
+            "Three rooms are free from 3. Mai to 5. Mai. Which one?",
+            "Three rooms are free from 3. Mai to 5. Mai; which one?",
+        ),
         ("tienda.jpg is not in the folder", "tienda.jpg is not in the folder."),
-        ("Dr. Meyer has to sign the letter. Then I send it.", "Dr. Meyer has to sign the letter."),
+        (
+            "Dr. Meyer has to sign the letter. Then I send it.",
+            "Dr. Meyer has to sign the letter; then I send it.",
+        ),
         ("the new phone number", "The new phone number."),
-        ("Send me the photo (e.g. a.jpg). Thanks.", "Send me the photo (e.g. a.jpg)."),
+        ("Send me the photo (e.g. a.jpg). Thanks.", "Send me the photo (e.g. a.jpg); Thanks."),
         (ASK, ASK),
         (
             "Put `tienda.jpg` into the folder. I link it already.",
-            "Put tienda.jpg into the folder.",
+            "Put tienda.jpg into the folder; I link it already.",
         ),
-        ("„Was nun?“ steht im Titel. Soll das so bleiben?", "Soll das so bleiben?"),
-        ("“We open … soon” is on the sign. Is that right?", "Is that right?"),
-        ("Dr. Meyer wrote 12, the old card says 14. Which one is right?", "Which one is right?"),
         (
-            "The new phone number — only you can supply it, and I must not make one up.",
-            "The new phone number.",
+            "„Was nun?“ steht im Titel. Soll das so bleiben?",
+            "„Was nun?“ steht im Titel; soll das so bleiben?",
         ),
-        ("Im 2. Stock fehlt ein Bild. Schick es mir.", "Im 2. Stock fehlt ein Bild."),
+        (
+            "“We open … soon” is on the sign. Is that right?",
+            "“We open … soon” is on the sign; is that right?",
+        ),
+        (
+            "Dr. Meyer wrote 12, the old card says 14. Which one is right?",
+            "Dr. Meyer wrote 12, the old card says 14; which one is right?",
+        ),
+        (
+            "Im 2. Stock fehlt ein Bild. Schick es mir.",
+            "Im 2. Stock fehlt ein Bild; schick es mir.",
+        ),
+        (
+            "Pay the invoice of Acme Inc. before Friday",
+            "Pay the invoice of Acme Inc. before Friday.",
+        ),
+        ("May 5 is taken. Will has the key.", "May 5 is taken; Will has the key."),
+        # What follows a question stands in brackets: behind a semicolon it would be none.
+        (
+            "Which one, 2.1 or 2.2? I would take 2.2.",
+            "Which one, 2.1 or 2.2? (I would take 2.2.)",
+        ),
+        ("¿Qué día abren? Falta en la página.", "¿Qué día abren? (Falta en la página.)"),
+        ("Which color? Which size?", "Which color; which size?"),
         ("Which one — the red or the blue?", "Which one — the red or the blue?"),
         ("**Which one?**", "Which one?"),
         ("iPhone photos are missing", "iPhone photos are missing."),
         ("The sign says “We are open.”", "The sign says “We are open.”"),
-        ("¿Qué día abren? Falta en la página.", "¿Qué día abren?"),
+        # W2B-5: the marks of Chinese, Japanese, Arabic, Hindi and Urdu.
+        ("请选择用哪张照片。", "请选择用哪张照片。"),
+        ("請求書はどちらの住所に送りますか？", "請求書はどちらの住所に送りますか？"),
+        ("你想要哪个标题？照片我已经有了。", "你想要哪个标题？（照片我已经有了。）"),
+        ("表格做好了。总数还是错的", "表格做好了；总数还是错的。"),
+        ("أي صورة تريد؟", "أي صورة تريد؟"),
+        ("الجدول جاهز. المجاميع خاطئة.", "الجدول جاهز؛ المجاميع خاطئة."),
+        ("तालिका तैयार है। योग गलत है।", "तालिका तैयार है; योग गलत है।"),
+        ("तालिका तैयार है", "तालिका तैयार है।"),
+        ("تصویر نہیں ہے۔", "تصویر نہیں ہے۔"),
+        ("Какое фото взять?", "Какое фото взять?"),
         ("two\nlines", "Two lines."),
         ("<what is missing>", ""),
         ("", ""),
         (None, ""),
     ],
 )
-def test_the_sentence_is_whole_and_only_one(words: str | None, wanted: str) -> None:
+def test_the_sentence_is_one_and_leaves_nothing_out(words: str | None, wanted: str) -> None:
     assert one_sentence(words) == wanted
 
 
 def test_a_long_sentence_is_not_cut() -> None:
     long = "Which of the " + "very " * 80 + "old photos should be on the page?"
     assert one_sentence(long) == long
+
+
+OLD = "The old list says 3.50 for a bottle of water"
+NEW = "The new one that came by mail on Friday says 3.90 for the same bottle"
+SURE = "I looked at both of them twice and at the photo of the board too"
+
+
+@pytest.mark.parametrize(
+    ("words", "wanted"),
+    [
+        # The first stands there with what fits beside it, and "…" for the rest.
+        (f"{OLD}. {NEW}. {SURE}.", f"{OLD}; t{NEW[1:]}…"),
+        (f"{SURE * 3}. {OLD}.", f"{SURE * 3}…"),
+        # One that asks is what the person has to answer: it is never the part left out.
+        (f"{SURE}. {OLD}. {NEW}. Which one counts?", f"… {OLD}; t{NEW[1:]}; which one counts?"),
+        (f"Which one counts? {OLD}. {NEW}. {SURE}.", f"Which one counts? ({OLD}; t{NEW[1:]}.) …"),
+        (f"{SURE * 3}. Which one counts? {SURE * 3}.", "… Which one counts? …"),
+    ],
+)
+def test_what_does_not_fit_is_marked(words: str, wanted: str) -> None:
+    assert one_sentence(words) == wanted
+
+
+def test_the_marks_of_other_languages_end_a_sentence_there_too() -> None:
+    long = "照片我已经有了，文字也有了，两个都已经放在首页上。"
+    assert (
+        one_sentence(f"你想要哪个标题？{long * 9}")
+        == f"你想要哪个标题？（{'；'.join([long[:-1]] * 6)}。） …"
+    )
 
 
 @pytest.mark.parametrize(

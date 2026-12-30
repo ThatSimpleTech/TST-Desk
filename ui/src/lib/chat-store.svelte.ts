@@ -122,6 +122,8 @@ export const sendUserMessage: (
 export const retryLastUserMessage: () => boolean = store.retryLastUserMessage;
 /** Continue a turn a restart cut off (TD-5019). */
 export const continueTurn: () => boolean = store.continueTurn;
+/** What the chat waited for is finished: it goes on (TD-5602). */
+export const sayFinished: () => boolean = store.sayFinished;
 /** Save the draft and queue once typing settles (TD-5019). Call it from an
  *  effect: it reads both, so the effect re-runs on every edit. */
 export const keepDraft: () => void = store.keepDraft;
