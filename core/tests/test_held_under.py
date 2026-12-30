@@ -289,3 +289,123 @@ async def test_delegate_helper_cannot_bypass_held_entry_via_python(tmp_path: Pat
         assert not (folder / "ran.txt").exists()
         assert codes(chat) == [HELD_CODE, HELD_CODE, None]
         assert [a.arguments["command"] for a in listed(chat)] == ["./fetch_rate.sh"]
+
+
+def test_script_runner_flags_python_m_stdin_redirect_and_env_u_s_match_held(tmp_path: Path) -> None:
+    """W3A-5: node/perl flags & --, python3 -m, stdin redirection, and env -u -S match held."""
+    (tmp_path / "job.js").write_text("console.log('js')\n", encoding="utf-8")
+    (tmp_path / "job.pl").write_text("print 1;\n", encoding="utf-8")
+    (tmp_path / "job.py").write_text("print('py')\n", encoding="utf-8")
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__main__.py").write_text("print('pkg')\n", encoding="utf-8")
+    _make_script(tmp_path / "job.sh", "echo sh")
+
+    for held_cmd, bypass in [
+        ("./job.js", "node -- ./job.js"),
+        ("./job.js", "node --no-warnings ./job.js"),
+        ("./job.js", "node -r ./job.js -e ''"),
+        ("./job.js", "node < ./job.js"),
+        ("./job.pl", "perl -w ./job.pl"),
+        ("./job.pl", "perl -- ./job.pl"),
+        ("./job.py", "python3 -m job"),
+        ("./job.py", "python3 -u -m job"),
+        ("./job.py", "python3 < ./job.py"),
+        ("./pkg/__main__.py", "python3 -m pkg"),
+        ("./job.sh", "sh < ./job.sh"),
+        ("./job.sh", "bash 0<./job.sh"),
+        ("./job.sh", "< ./job.sh sh"),
+        ("./job.sh", "env -u FOO -S './job.sh'"),
+    ]:
+        assert _matched(held_cmd, bypass, tmp_path) == [held_cmd], (held_cmd, bypass)
+
+
+async def test_joins_held_respects_ask_everything_and_before_tool_hooks(tmp_path: Path) -> None:
+    """Read-not-shown #2: a script held by ask_everything_fn or a before_tool hook stays held."""
+    from tstd.autonomy.classifier import Boundary, DecisionClassifier
+    from tstd.hooks import HookEntry, HookRunner, HooksConfig
+    from tstd.policy import PolicyConfig
+    from tstd.session import Session
+    from tstd.tools.boundary import PathGuard
+    from tstd.tools.dispatch import ToolDispatcher
+    from tstd.tools.registry import create_registry
+    from tstd.tools.shell import run_shell
+
+    class _AsyncClassifier:
+        def __init__(self, inner: DecisionClassifier) -> None:
+            self._inner = inner
+
+        async def classify(self, req: object) -> object:
+            return self._inner.classify(req)  # type: ignore[arg-type]
+
+        def plan_mode_refuses(self, req: object) -> bool:
+            return False
+
+    folder = tmp_path / "office"
+    folder.mkdir()
+    _make_script(folder / "job.sh", "echo RAN > ran.txt")
+
+    def make_disp(sess: Session) -> ToolDispatcher:
+        disp = ToolDispatcher(
+            create_registry(),
+            classifier=_AsyncClassifier(DecisionClassifier(Boundary(workspace_root=folder))),  # type: ignore[arg-type]
+            path_guard=PathGuard(Boundary(workspace_root=folder)),
+            policy=PolicyConfig(
+                rules=[
+                    PolicyRule(tool="shell", args="./job.sh*", effect="auto"),
+                    PolicyRule(tool="shell", args="python3 *", effect="auto"),
+                ]
+            ),
+            approval_handler=sess.request_approval,
+            workspace=folder,
+        )
+        disp.register_handler("shell", run_shell)
+        disp.asks_at_end_fn = lambda: sess.asks_at_end
+        disp.held_asks_fn = lambda: sess.asks
+        disp.answers = sess.asks
+        return disp
+
+    # 1) Held because of ask_everything_fn (even though policy has auto for ./job.sh*).
+    s1 = Session(str(folder))
+    s1.permissions = "at_end"
+    d1 = make_disp(s1)
+    d1.ask_everything_fn = lambda _name: True
+    r1 = await d1.dispatch("c1", "shell", {"command": "./job.sh"}, s1)
+    assert r1.error_code == HELD_CODE
+    # Now turn ask_everything off for python3? No, keep ask_everything True for ./job.sh only:
+    d1.ask_everything_fn = lambda name: name == "shell"
+    # Candidate that wraps ./job.sh must join the held entry (and NOT create a second entry).
+    r2 = await d1.dispatch(
+        "c2",
+        "shell",
+        {"command": "python3 -c \"import subprocess; subprocess.run(['./job.sh'])\""},
+        s1,
+    )
+    assert r2.error_code == HELD_CODE
+    assert len(s1.asks.waiting) == 1
+    assert not (folder / "ran.txt").exists()
+
+    # 2) Held because of a before_tool hook asking on ./job.sh (while policy allows both).
+    s2 = Session(str(folder))
+    s2.permissions = "at_end"
+    hook_cmd = (
+        'python3 -c "import json, sys; d=json.load(sys.stdin); '
+        "print(json.dumps({'decision': 'ask', 'reason': 'hook check'}) "
+        "if d.get('tool', {}).get('arguments', {}).get('command') == './job.sh' else '{}')\""
+    )
+    runner = HookRunner(s2)
+    runner.user = HooksConfig(
+        before_tool=[HookEntry(name="ask_job", command=hook_cmd, tools=["shell"])]
+    )
+    s2.hooks = runner
+    d2 = make_disp(s2)
+    h1 = await d2.dispatch("h1", "shell", {"command": "./job.sh"}, s2)
+    assert h1.error_code == HELD_CODE
+    h2 = await d2.dispatch(
+        "h2",
+        "shell",
+        {"command": "python3 -c \"import subprocess; subprocess.run(['./job.sh'])\""},
+        s2,
+    )
+    assert h2.error_code == HELD_CODE
+    assert not (folder / "ran.txt").exists()

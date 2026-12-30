@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from .policy_shell import _MAX_GIVEN, _fed_to_shell, host_dialects
 from .policy_shell_call import FED, SHELLS, shell_call
 from .policy_shell_inline import scripts_in
-from .policy_shell_python import PYTHON, python_call
+from .policy_shell_python import PYTHON, python_call, python_module
 from .policy_shell_scan import Dialect, Scanner, Seg
 from .policy_shell_words import (
     _DENY_WRAPPERS,
@@ -45,6 +45,44 @@ _SHELL_CONTROL = frozenset(
 )
 #: Interpreters that run a script file given as their first non-option word.
 _SCRIPT_RUNNERS = frozenset({"node", "perl", "ruby", "php", "lua", "rscript"})
+#: Per-runner options: inline-eval flags, valued flags, and preload-script flags.
+_RUNNER_INLINE: dict[str, frozenset[str]] = {
+    "node": frozenset({"-e", "--eval", "-p", "--print"}),
+    "perl": frozenset({"-e", "-E"}),
+    "ruby": frozenset({"-e"}),
+    "php": frozenset({"-r", "-R", "-B", "-E", "-F"}),
+    "lua": frozenset({"-e"}),
+    "rscript": frozenset({"-e"}),
+}
+_RUNNER_PRELOAD: dict[str, frozenset[str]] = {
+    "node": frozenset({"-r", "--require", "--import"}),
+    "ruby": frozenset({"-r"}),
+    "php": frozenset({"-f", "--file"}),
+}
+_RUNNER_VALUED: dict[str, frozenset[str]] = {
+    "node": frozenset(
+        {
+            "-C",
+            "--conditions",
+            "--loader",
+            "--env-file",
+            "--redirect-warnings",
+            "--diagnostic-dir",
+            "--heap-prof-dir",
+            "--cpu-prof-dir",
+            "--title",
+            "--max-old-space-size",
+            "--input-type",
+        }
+    ),
+    "perl": frozenset({"-I", "-M", "-m"}),
+    "ruby": frozenset({"-I", "-C", "-E", "-K", "-F", "-W"}),
+    "php": frozenset({"-c", "-d", "-z"}),
+    "lua": frozenset({"-l"}),
+    "rscript": frozenset({"--default-packages"}),
+}
+#: Stdin redirection (``< file``, ``0< file``, ``<> file``) — excludes ``<<``, ``<<<``, ``<&``.
+_STDIN_REDIRECT = re.compile(r"^0?(?:<>|<)(?![<&])(.*)$", re.S)
 #: Literal path for a ``cd`` whose folder can be resolved without running the shell.
 _DYNAMIC = re.compile(r"[$`*?\[~]")
 
@@ -135,6 +173,19 @@ def started_in(
                     text=item.text,
                 )
             )
+        elif item.kind == "py_module":
+            resolved = _resolve_py_module(cur, item.arg)
+            if resolved is not None:
+                out.append(
+                    Started(
+                        ScriptTarget(resolved),
+                        nested=item.nested,
+                        via_runner=True,
+                        head=item.head,
+                        script_arg=item.script_arg,
+                        text=item.text,
+                    )
+                )
         elif item.kind == "path":
             real = _resolve(cur, item.arg)
             which = _which_realpath(item.name, path_env)
@@ -227,11 +278,15 @@ class _Reader:
         raw_head = words[k]
         name = program_name(raw_head)
         args = _strip_redirects(words[k + 1 :])
+        stdin_file = _stdin_redirect(words[k + 1 :]) or (
+            None if peeled_wrapper else _stdin_redirect(words[:k])
+        )
         is_nested = nested or peeled_wrapper
         text = " ".join(words[k:]) if peeled_wrapper else seg.text
 
         if name in SHELLS or OTHER_SHELL.fullmatch(name):
             call = shell_call(name, args)
+            operand: str | None = None
             if (
                 call.script is None
                 and call.operands
@@ -239,6 +294,9 @@ class _Reader:
                 and not call.operands[0].startswith("<(")
             ):
                 operand = call.operands[0]
+            elif call.script is None and not call.operands and stdin_file is not None:
+                operand = stdin_file
+            if operand is not None:
                 self._out.append(
                     _RawStarted(
                         kind="script",
@@ -276,7 +334,7 @@ class _Reader:
             return
 
         if PYTHON.fullmatch(name):
-            _, py_file = python_call(args)
+            py_inline, py_file = python_call(args)
             if py_file and py_file not in FED and not py_file.startswith("<("):
                 self._out.append(
                     _RawStarted(
@@ -293,22 +351,57 @@ class _Reader:
                         text=text,
                     )
                 )
-            return
-
-        if name in _SCRIPT_RUNNERS:
-            if args and not args[0].startswith("-") and args[0] not in FED:
+            elif py_inline is None and (mod := python_module(args)):
                 self._out.append(
                     _RawStarted(
-                        kind="script",
+                        kind="py_module",
                         cd_steps=cd_steps,
-                        arg=args[0],
+                        arg=mod,
                         name=name,
                         first="",
                         is_wrapper=False,
                         nested=is_nested,
                         via_runner=True,
                         head=name,
-                        script_arg=args[0],
+                        script_arg=mod,
+                        text=text,
+                    )
+                )
+            elif py_inline is None and not py_file and stdin_file is not None:
+                self._out.append(
+                    _RawStarted(
+                        kind="script",
+                        cd_steps=cd_steps,
+                        arg=stdin_file,
+                        name=name,
+                        first="",
+                        is_wrapper=False,
+                        nested=is_nested,
+                        via_runner=True,
+                        head=name,
+                        script_arg=stdin_file,
+                        text=text,
+                    )
+                )
+            return
+
+        if name in _SCRIPT_RUNNERS:
+            scripts, has_inline = _runner_scripts(name, args)
+            if not scripts and not has_inline and stdin_file is not None:
+                scripts = [stdin_file]
+            for script_arg in scripts:
+                self._out.append(
+                    _RawStarted(
+                        kind="script",
+                        cd_steps=cd_steps,
+                        arg=script_arg,
+                        name=name,
+                        first="",
+                        is_wrapper=False,
+                        nested=is_nested,
+                        via_runner=True,
+                        head=name,
+                        script_arg=script_arg,
                         text=text,
                     )
                 )
@@ -421,6 +514,82 @@ def _strip_redirects(words: Sequence[str]) -> list[str]:
         out.append(words[i])
         i += 1
     return out
+
+
+def _stdin_redirect(words: Sequence[str]) -> str | None:
+    """Target file of a plain stdin redirection (``< file``, ``0< file``), or None."""
+    i = 0
+    while i < len(words):
+        word = words[i]
+        m = _STDIN_REDIRECT.match(word)
+        if m is not None:
+            target = m.group(1) or (words[i + 1] if i + 1 < len(words) else "")
+            if (
+                target
+                and target not in FED
+                and target != "/dev/null"
+                and not target.startswith("<(")
+            ):
+                return target
+            i += 1 if m.group(1) else 2
+            continue
+        redirect = _REDIRECT.match(word)
+        if redirect is not None:
+            i += 1 if redirect.group(1) else 2
+            continue
+        i += 1
+    return None
+
+
+def _runner_scripts(name: str, args: Sequence[str]) -> tuple[list[str], bool]:
+    """Script files executed by a script runner in ``_SCRIPT_RUNNERS`` past its flags/``--``."""
+    inline_flags = _RUNNER_INLINE.get(name, frozenset())
+    preload_flags = _RUNNER_PRELOAD.get(name, frozenset())
+    valued_flags = _RUNNER_VALUED.get(name, frozenset())
+    scripts: list[str] = []
+    has_inline = False
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if word == "--":
+            i += 1
+            break
+        if not word.startswith("-") or word == "-":
+            break
+        flag, eq, val = word.partition("=")
+        if flag in inline_flags:
+            has_inline = True
+            i += 1 if eq else 2
+            continue
+        if flag in preload_flags:
+            target = val if eq else (args[i + 1] if i + 1 < len(args) else "")
+            if target and target not in FED and not target.startswith("<("):
+                scripts.append(target)
+            i += 1 if eq else 2
+            continue
+        if flag in valued_flags:
+            i += 1 if eq else 2
+            continue
+        i += 1
+    if not has_inline and i < len(args):
+        operand = args[i]
+        if operand and operand not in FED and not operand.startswith("<("):
+            scripts.append(operand)
+    return scripts, has_inline
+
+
+def _resolve_py_module(cwd: str, module: str) -> str | None:
+    """Resolve ``python -m mod`` against *cwd* when a local ``.py`` or package exists."""
+    parts = [p for p in module.split(".") if p and p not in (".", "..")]
+    if not parts:
+        return None
+    for candidate in (
+        os.path.join(cwd, *parts) + ".py",
+        os.path.join(cwd, *parts, "__main__.py"),
+    ):
+        if os.path.exists(candidate):
+            return os.path.realpath(candidate)
+    return None
 
 
 def _first_arg(name: str, args: list[str]) -> str:

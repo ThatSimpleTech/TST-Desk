@@ -197,8 +197,9 @@ _DENY_WRAPPERS: dict[str, Opts] = {
     "xargs": Opts(
         short_value="aEdIJLnPRSs",
         long_value=frozenset(
-            {"arg-file", "delimiter", "eof", "max-args", "max-chars", "max-lines"}
-            | {"max-procs", "process-slot-var", "replace"}
+            # GNU --replace, --eof, and --max-lines take optional args via `=val` only, never
+            # as a separate next word, so omitting them prevents eating the command word (W3A-3).
+            {"arg-file", "delimiter", "max-args", "max-chars", "max-procs", "process-slot-var"}
         ),
     ),
     "exec": Opts(short_value="a"),
@@ -316,6 +317,10 @@ def peel_all(words: list[str]) -> int:
     return k
 
 
+_ENV_SHORT_VALUE = "aCPu"
+_ENV_LONG_VALUE = frozenset({"argv0", "chdir", "unset"})
+
+
 def _own_line(words: list[str]) -> str | None:
     """The line that ``env -S 'LINE' …`` and ``flock FILE -c 'LINE'`` run, or None (TD-5605)."""
     if basename(words[0]) == "flock":
@@ -324,15 +329,33 @@ def _own_line(words: list[str]) -> str | None:
         return given[1] if len(given) > 1 and given[0] in ("-c", "--command") else None
     if basename(words[0]) != "env":
         return None
-    for k, word in enumerate(words[1:], start=1):
-        if not word.startswith("-") or word == "--":
+    k = 1
+    while k < len(words):
+        word = words[k]
+        if word == "--" or not word.startswith("-"):
             return None
-        long = word.startswith("--split-string")
-        if not long and (word.startswith("--") or "S" not in word.partition("u")[0]):
+        if word == "-":
+            k += 1
             continue
-        value = word.partition("=")[2] if long else word.partition("S")[2]
-        rest = words[k + 1 :] if value else words[k + 2 :]
-        return " ".join([value or "".join(words[k + 1 : k + 2]), *map(shlex.quote, rest)])
+        if word.startswith("--"):
+            name, eq, val = word[2:].partition("=")
+            if name == "split-string":
+                chosen = val if eq else "".join(words[k + 1 : k + 2])
+                rest = words[k + 1 :] if eq else words[k + 2 :]
+                return " ".join([chosen, *map(shlex.quote, rest)]) if chosen else None
+            k += 1 if eq or name not in _ENV_LONG_VALUE else 2
+            continue
+        step = 1
+        for index, letter in enumerate(word[1:]):
+            if letter == "S":
+                value = word[index + 2 :]
+                rest = words[k + 1 :] if value else words[k + 2 :]
+                chosen = value or "".join(words[k + 1 : k + 2])
+                return " ".join([chosen, *map(shlex.quote, rest)]) if chosen else None
+            if letter in _ENV_SHORT_VALUE:
+                step = 1 if index + 2 < len(word) else 2
+                break
+        k += step
     return None
 
 

@@ -889,15 +889,14 @@ class ToolDispatcher:
             )
             parent_folder = self.answers._session.workspace_path or folder
             in_copy = bool(folder and parent_folder and folder != parent_folder)
-            key = call_key(
+            if self.answers.refuses_call(
                 name,
                 arguments,
                 server=here.server,
                 place=here.place,
                 folder=parent_folder,
                 in_copy=in_copy,
-            )
-            if self.answers.refuses(key):
+            ):
                 return ToolResult(
                     tool_call_id=tool_call_id,
                     name=name,
@@ -1533,8 +1532,13 @@ class ToolDispatcher:
 
         free_cache: dict[str, bool] = {}
 
+        hooks = hook_runner(session)
+
         async def is_free(text: str) -> bool:
             if text not in free_cache:
+                if self.ask_everything_fn is not None and self.ask_everything_fn(tool.name):
+                    free_cache[text] = False
+                    return False
                 assert self.classifier is not None
                 alone = {**arguments, "command": text}
                 req = await self.with_browser_site(build_decision_request(tool, alone), session)
@@ -1544,7 +1548,12 @@ class ToolDispatcher:
                 said = self._sandbox_promotion("", tool.name, alone, part_class, said, session)
                 if isinstance(session, Session):
                     session.bwrap_promised.discard("")
-                free_cache[text] = not found.refused and said.effect == "auto"
+                free = not found.refused and said.effect == "auto"
+                if free and hooks is not None:
+                    gate = await before_tool(hooks, "", tool.name, alone, part_class, said.effect)
+                    if gate.block is not None or gate.ask is not None:
+                        free = False
+                free_cache[text] = free
             return free_cache[text]
 
         cand_targets = {c.target for c in candidate}

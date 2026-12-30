@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from ..protocol import JobAsItIs, ScheduleProposal, ScheduleProposalDecision
-from .edit import apply_job_edit
+from .edit import apply_job_edit, back_to_asking
 from .models import (
     Job,
     JobValidationError,
@@ -105,9 +105,10 @@ class JobChange:
             retries=None,
             retry_delay=None,
         )
-        if changed.instruction != job.instruction and job.permissions == "free":
-            # The person let the work they knew go on unasked, and this is other work.
-            changed = changed.model_copy(update={"permissions": "ask"})
+        if changed.instruction != job.instruction:
+            # The person let the work they knew go on unasked, and this is other work:
+            # clear both "Work freely" and an agent-proposed job's allow_skip_all tick (W3A-10).
+            changed = back_to_asking(job, changed)
         return changed
 
 
@@ -304,7 +305,10 @@ def _about_change(change: JobChange | None) -> dict[str, Any]:
         "job_id": job.id,
         "stop": change.stop,
         "paused": after.paused,
-        "asks_again": after.permissions != job.permissions,
+        "asks_again": (
+            after.permissions != job.permissions
+            or (job.origin == "agent" and job.allow_skip_all and not after.allow_skip_all)
+        ),
         "was": was,
     }
     # A window from before TD-5602 shows no card without an instruction. For a pause it

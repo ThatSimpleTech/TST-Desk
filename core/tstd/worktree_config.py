@@ -54,8 +54,19 @@ def carry_trust(project: str, root: Path, trust: TrustStore | None) -> None:
 def _copy_over(src: Path, dst: Path, top: Path) -> None:
     """Copy the settings over what is at *dst* in the worktree *top*: over a link that a commit
     brought, too. The project's own folder in it may be missing: a new worktree is empty yet."""
-    with held(dst.parent, top, make=True) as folder:
+    with held(dst.parent, top, make=True, follow=False) as folder:
         put(folder, dst.name, src.read_bytes())
+
+
+def _remove_copy(dst: Path, top: Path) -> None:
+    """Remove an untracked worktree config copy without following any symlink below *top*."""
+    try:
+        with held(dst.parent, top, make=False, follow=False) as folder:
+            target = folder / dst.name
+            if target.is_file() and not target.is_symlink():
+                target.unlink()
+    except (FileNotFoundError, NotADirectoryError):
+        return
 
 
 def carry_config(project: str, wt: SessionWorktree, trust: TrustStore | None) -> bool:
@@ -89,8 +100,8 @@ def refresh_config(wt: SessionWorktree, trust: TrustStore | None) -> None:
             if sys.platform != "linux":
                 _make_inside(top, dst.parent)
             _copy_over(src, dst, top)
-        elif dst.is_file():
-            dst.unlink()
+        else:
+            _remove_copy(dst, top)
     except FileNotFoundError:
         if top.is_dir():
             raise

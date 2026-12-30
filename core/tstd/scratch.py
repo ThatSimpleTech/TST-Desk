@@ -43,7 +43,7 @@ def ensure_scratch(folder: Path) -> bool:
     workspace = base.parent.parent
     if not workspace.is_dir():
         return False
-    from .held_folder import leads_out
+    from .held_folder import leads_out, write_own
 
     try:
         if leads_out(folder, workspace) or leads_out(base / ".gitignore", workspace):
@@ -51,7 +51,7 @@ def ensure_scratch(folder: Path) -> bool:
         folder.mkdir(parents=True, exist_ok=True)
         ignore = base / ".gitignore"
         if not ignore.exists():
-            ignore.write_text(_IGNORE_TEXT, encoding="utf-8")
+            write_own(ignore, workspace, _IGNORE_TEXT)
     except OSError:
         return False
     return True

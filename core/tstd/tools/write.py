@@ -35,10 +35,17 @@ def _write_in(root: Path | None, target: Path, content: str) -> None:
 
     A command may have put a link in the way since then (TD-5592).
     """
-    if root is None or not Path(os.path.abspath(target)).is_relative_to(os.path.abspath(root)):
+    if root is None:
         _atomic_write(target, content)
         return
-    with held(target.parent, root, make=True) as folder:
+    abs_target = Path(os.path.abspath(target))
+    real_root = root.resolve()
+    if not (
+        abs_target.is_relative_to(os.path.abspath(root)) or abs_target.is_relative_to(real_root)
+    ):
+        _atomic_write(target, content)
+        return
+    with held(target.parent, real_root, make=True) as folder:
         _atomic_write(folder / target.name, content)
 
 

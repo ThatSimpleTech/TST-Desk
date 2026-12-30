@@ -57,9 +57,11 @@ PHONE_OPT_IN: dict[str, str] = {
     "set_cu_indicators": COMPUTER_USE,
     # TD-5298: a run nobody watches. An autonomy run works to its charter
     # with nobody there; Run now starts a job's turn at once; a saved job
-    # runs later, in a session nobody opened. Pausing a job only tightens,
+    # runs later, in a session nobody opened; saving a charter writes
+    # CHARTER.md for unattended runs. Pausing a job alone only tightens,
     # and deleting one stays open.
     "start_autonomy": UNATTENDED_RUNS,
+    "save_charter": UNATTENDED_RUNS,
     "run_job": UNATTENDED_RUNS,
     # Like Resume: the job is back on its schedule (TD-5533).
     "restore_job": UNATTENDED_RUNS,
@@ -184,7 +186,6 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "run_diagnostics",
         "run_grok_command",
         "run_verify",
-        "save_charter",
         "save_job_template",
         "save_memory",
         "search_sessions",
@@ -239,22 +240,38 @@ PHONE_OPEN: frozenset[str] = frozenset(
 HANDSHAKE_FRAMES: frozenset[str] = frozenset({"hello", "pair"})
 
 
+_PURE_PAUSE_FIELDS = frozenset({"type", "id", "paused"})
+
+
+def is_pure_pause(msg: ClientMessage) -> bool:
+    """Whether *msg* only pauses an existing scheduled job and changes no other field (W3A-13)."""
+    if (
+        msg.type != "save_job"
+        or getattr(msg, "id", None) is None
+        or getattr(msg, "paused", False) is not True
+    ):
+        return False
+    return all(
+        getattr(msg, name, None) is None
+        for name in type(msg).model_fields
+        if name not in _PURE_PAUSE_FIELDS
+    )
+
+
 def _only_tightens(msg: ClientMessage) -> bool:
     """A message that can only narrow what runs needs no permission.
 
     Read off the message's own fields, so the rule stays in this pure
     table. Turning skip-all *off* brings the approval prompts back;
     turning computer use off stops it; every indicator on shows more;
-    pausing a job stops its runs.
+    pausing a job alone stops its runs without editing any other field.
     """
     if msg.type in ("set_skip_all_approvals", "set_cu_policy"):
         return getattr(msg, "enabled", True) is False
     if msg.type == "set_permissions":
         return getattr(msg, "permissions", "free") != "free"
     if msg.type == "save_job":
-        # Pausing an existing job. Other fields sent with the pause take
-        # effect only when someone resumes it, which needs the permission.
-        return getattr(msg, "id", None) is not None and getattr(msg, "paused", False) is True
+        return is_pure_pause(msg)
     if msg.type == "set_cu_indicators":
         return all(
             getattr(msg, name, False) is True

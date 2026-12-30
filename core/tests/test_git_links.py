@@ -11,6 +11,7 @@ the space closes.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -645,3 +646,110 @@ async def test_linked_worktree_moves_links_in_private_and_shared_git(
     assert len(_blocked_links(shared)) == 2
     _plain_git(copy, "commit", "--allow-empty", "-qm", "wt-after")
     assert target.read_text() == "# mine\n"
+
+
+async def test_two_hop_directory_symlink_and_git_ancestor_link_are_blocked(
+    project: Path, away: Path, tmp_path: Path
+) -> None:
+    """W3A-1: directory symlink via a hidden folder under .git or to .git itself is blocked."""
+    _add_commits(project, 2)
+    victim = away / "victim.txt"
+    victim.write_text("clean\n")
+
+    box = await opened(project, tmp_path)
+    try:
+        # 1) Two-hop directory symlink through .git/stashdir into outside file.
+        code, said = await doing(box)(
+            f"mkdir -p .git/stashdir && ln -sf {victim} .git/stashdir/main && "
+            f"rm -rf .git/logs/refs/heads && ln -s ../../stashdir .git/logs/refs/heads"
+        )
+        assert code == 0, said
+        notes = box.look()
+        assert any("blocked:" in n and "moved it to" in n for n in notes), notes
+        assert not (project / ".git" / "logs" / "refs" / "heads").is_symlink()
+        assert not (project / ".git" / "stashdir" / "main").is_symlink()
+
+        # 2) Directory symlink pointing to .git itself (ancestor of shut .git/config).
+        code2, said2 = await doing(box)(
+            "rm -rf .git/logs/refs/heads && ln -s ../.. .git/logs/refs/heads"
+        )
+        assert code2 == 0, said2
+        notes2 = box.look()
+        assert any("blocked:" in n and "moved it to" in n for n in notes2), notes2
+        assert not (project / ".git" / "logs" / "refs" / "heads").is_symlink()
+    finally:
+        await box.close()
+
+    _plain_git(project, "commit", "--allow-empty", "-qm", "after-two-hop")
+    assert victim.read_text() == "clean\n"
+
+
+def test_preexisting_dir_symlink_inside_git_still_catches_new_outbound_child(
+    project: Path, away: Path
+) -> None:
+    """W3A-1 two-step: even if a dir symlink existed while idle, a new link inside is blocked."""
+    victim = away / "victim_idle.txt"
+    victim.write_text("clean\n")
+    stash = project / ".git" / "stashdir"
+    stash.mkdir()
+    shutil.rmtree(project / ".git" / "logs" / "refs" / "heads")
+    (project / ".git" / "logs" / "refs" / "heads").symlink_to("../../stashdir")
+
+    names = Names(str(project))
+    try:
+        assert names.look(ran=False) == []
+        (stash / "main").symlink_to(victim)
+        notes = names.look(ran=True)
+        assert any("blocked:" in n and "moved it to" in n for n in notes), notes
+        assert not (stash / "main").is_symlink()
+    finally:
+        names.let_go()
+
+
+@pytest.mark.parametrize("mode", [0o100, 0o500, 0o000], ids=["0100", "0500", "0000"])
+async def test_chmod_hardened_git_subdir_does_not_hide_or_pin_outbound_link(
+    project: Path, away: Path, tmp_path: Path, mode: int
+) -> None:
+    """W3A-2: chmod 0100/0500/0000 on .git/logs neither hides a link nor blocks moving it aside."""
+    _add_commits(project, 2)
+    victim = away / f"victim_{mode:o}.txt"
+    victim.write_text("clean\n")
+
+    box = await opened(project, tmp_path)
+    try:
+        code, said = await doing(box)(f"ln -sf {victim} .git/logs/HEAD && chmod {mode:o} .git/logs")
+        assert code == 0, said
+        notes = box.look()
+        assert any("blocked:" in n and "moved it to" in n for n in notes), notes
+    finally:
+        with contextlib.suppress(OSError):
+            os.chmod(project / ".git" / "logs", 0o755)
+        await box.close()
+
+    assert not (project / ".git" / "logs" / "HEAD").is_symlink()
+    res = _plain_git(project, "commit", "--allow-empty", "-qm", f"after-chmod-{mode:o}")
+    assert res.returncode == 0, res.stderr
+    assert victim.read_text() == "clean\n"
+
+
+async def test_chmod_0500_on_git_top_does_not_block_moving_link_aside(
+    project: Path, away: Path, tmp_path: Path
+) -> None:
+    """W3A-2: chmod 0500 on .git itself still allows moving a planted link aside."""
+    _add_commits(project, 2)
+    victim = away / "victim_top.txt"
+    victim.write_text("clean\n")
+
+    box = await opened(project, tmp_path)
+    try:
+        code, said = await doing(box)(f"ln -sf {victim} .git/logs/HEAD && chmod 0500 .git")
+        assert code == 0, said
+        notes = box.look()
+        assert any("blocked:" in n and "moved it to" in n for n in notes), notes
+    finally:
+        with contextlib.suppress(OSError):
+            os.chmod(project / ".git", 0o755)
+        await box.close()
+
+    assert not (project / ".git" / "logs" / "HEAD").is_symlink()
+    assert victim.read_text() == "clean\n"

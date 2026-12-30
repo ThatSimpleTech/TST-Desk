@@ -95,3 +95,26 @@ def test_no_auto_rule_goes_by_it() -> None:
     """What comes by the pipe is nobody's yes."""
     assert effect("rm {}", "ls | xargs rm", "auto") == "ask"
     assert effect("rm *", "env - rm a.txt", "auto") == "ask"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "env -u FOO -S 'rm -rf secret'",
+        "env -C . -S 'rm -rf secret'",
+        "env -P /bin -S 'rm -rf secret'",
+        "env -a fake -S 'rm -rf secret'",
+        "env --unset FOO -S 'rm -rf secret'",
+        "env --chdir . --split-string 'rm -rf secret'",
+        "env --unset=FOO --split-string='rm -rf secret'",
+        "env -iu FOO -S'rm -rf secret'",
+        "env -uS -S 'rm -rf secret'",
+        "printf secret | xargs --replace rm -rf {}",
+        "printf secret | xargs --replace={} rm -rf {}",
+        "printf secret | xargs --eof rm -rf",
+        "printf secret | xargs --max-lines rm -rf",
+    ],
+)
+def test_env_valued_options_before_split_string_and_xargs_optional_long_flags(line: str) -> None:
+    """W3A-3: valued env options before -S and GNU xargs optional-arg flags cannot hide rm."""
+    assert effect("rm *", line, free=True) == "never"

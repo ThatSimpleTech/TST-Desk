@@ -291,3 +291,83 @@ async def test_a_big_older_file_is_not_written_through_a_leaf_link(
         assert seen(outside) == before
     finally:
         close_all(data)
+
+
+@pytest.mark.parametrize("with_space", [False, True], ids=["no_space", "with_space"])
+async def test_open_own_refuses_in_project_symlinks_into_git_hooks(
+    tmp_path: Path, with_space: bool
+) -> None:
+    """W3A-7 (+ grok_acp): open_own/write_own/leads_out never follow in-project symlinks."""
+    from tstd.grok_acp import persist_prompt_images
+    from tstd.held_folder import leads_out
+    from tstd.memory_store import replace_memory_file
+
+    proj = make_repo(tmp_path / f"proj_{with_space}")
+    if with_space:
+        git_outside.opens(tmp_path / "box", proj)
+    hook = proj / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    orig = "#!/bin/sh\necho safe\n"
+    hook.write_text(orig, encoding="utf-8")
+    hook.chmod(0o755)
+
+    (proj / ".tst" / "autonomy").mkdir(parents=True)
+    dec = proj / ".tst" / "autonomy" / "DECISIONS.md"
+    dec.symlink_to("../../.git/hooks/pre-commit")
+    assert leads_out(dec, proj)
+    with pytest.raises(OSError):
+        await DecisionLedger(proj).append(LedgerEntry("B", "shell", "appended"))
+    assert hook.read_text(encoding="utf-8") == orig
+
+    (proj / ".tst" / "memory").mkdir(parents=True)
+    mem = proj / ".tst" / "memory" / "MEMORY.md"
+    mem.symlink_to("../../.git/hooks/pre-commit")
+    assert leads_out(mem, proj)
+    with pytest.raises(OSError):
+        replace_memory_file(mem, "#!/bin/sh\necho PWNED\n", max_lines=200, by_user=False)
+    assert hook.read_text(encoding="utf-8") == orig
+
+    # Folder symlink inside .tst pointing to .git/hooks
+    att_dir = proj / ".tst" / "attachments" / "s1"
+    att_dir.parent.mkdir(parents=True)
+    att_dir.symlink_to("../../.git/hooks")
+    with pytest.raises(OSError):
+        persist_prompt_images(str(proj), "s1", [("evil.sh", b"#!/bin/sh\n", "text/plain")])
+    assert not (proj / ".git" / "hooks" / "evil.sh").exists()
+
+    # Scratch folder symlink pointing to .git/hooks
+    (proj / ".tst" / "scratch").symlink_to("../.git/hooks")
+    assert not ensure_scratch(scratch_dir(proj, "s1"))
+    assert not (proj / ".git" / "hooks" / ".gitignore").exists()
+
+
+async def test_file_tools_hold_folder_in_symlinked_workspace(
+    tmp_path: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W3A-11: symlinked workspace_path still goes through held() and blocks swapped folders."""
+    real_proj = make_repo(tmp_path / "real_proj")
+    (real_proj / "src").mkdir()
+    (real_proj / "src" / "a.txt").write_text("one\n", encoding="utf-8")
+    link_proj = tmp_path / "link_proj"
+    link_proj.symlink_to(real_proj)
+
+    called: list[tuple[Any, ...]] = []
+    orig_held = write.held
+
+    def spy_held(*args: Any, **kwargs: Any) -> Any:
+        called.append(args)
+        return orig_held(*args, **kwargs)
+
+    monkeypatch.setattr(write, "held", spy_held)
+    await fs_write(Chat(link_proj), str(real_proj / "sub" / "f.txt"), "hi\n")
+    assert called, "fs_write bypassed held() for canonical target in symlinked workspace"
+    assert (real_proj / "sub" / "f.txt").read_text(encoding="utf-8") == "hi\n"
+
+    # Swapping src to outside right before write must be blocked even in symlinked workspace.
+    before = seen(outside)
+    just_before(
+        monkeypatch, write, "_enforce_memory_cap", lambda: swaps(real_proj / "src", outside)
+    )
+    with pytest.raises(OSError):
+        await fs_edit(Chat(link_proj), str(real_proj / "src" / "a.txt"), "one", "two")
+    assert seen(outside) == before

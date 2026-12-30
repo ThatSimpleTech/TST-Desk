@@ -40,7 +40,9 @@ from .ask_ahead import ASK_AHEAD, named, not_now
 from .call_words import call_words
 from .clip_text import keep_start
 from .logging import get_logger
-from .policy_shell_parts import past_start
+from .policy_shell import host_dialects
+from .policy_shell_parts import cut_line, past_start
+from .policy_shell_scan import Scanner
 from .protocol import (
     AnswerHeldAsks,
     ApprovalSandbox,
@@ -189,11 +191,50 @@ def _what_runs(arguments: Mapping[str, Any], start: str) -> dict[str, Any]:
     """The arguments of a shell call that say what it does. How long it may take isn't one, nor
     is a ``cd`` to *start*, where the shell starts: a part of a line is the same command when the
     agent calls it by itself."""
-    usual = {"background": False, "on_timeout": "kill"}
+    usual = {"background": False, "on_timeout": "background", "outside": False}
     said = {k: v for k, v in arguments.items() if k not in ("timeout_secs", ASK_AHEAD)}
     if isinstance(command := said.get("command"), str):
         said["command"] = (past_start(command, start) if start else command).strip()
     return {k: v for k, v in said.items() if k not in usual or v != usual[k]}
+
+
+def _command_key(
+    command: str,
+    *,
+    server: str = "",
+    place: str = "",
+    folder: str = "",
+    in_copy: bool = False,
+) -> CallKey:
+    """Mode-independent refusal fingerprint for a shell command."""
+    return call_key(
+        "shell", {"command": command}, server=server, place=place, folder=folder, in_copy=in_copy
+    ).anywhere
+
+
+def _shell_parts(command: str, start: str) -> list[str]:
+    """Sub-commands inside *command* to check against a user's No (W3A-4)."""
+    rest = past_start(command, start) if start else command
+    parts: list[str] = []
+    seen: set[str] = set()
+
+    def add(text: str) -> None:
+        stripped = text.strip()
+        if stripped and stripped not in seen:
+            seen.add(stripped)
+            parts.append(stripped)
+
+    for chain in cut_line(rest):
+        for part in chain:
+            add(part.text)
+            add(part.onward)
+    for dialect in host_dialects():
+        scanner = Scanner(rest, dialect, 0)
+        scanner.run()
+        for seg in scanner.segs:
+            if not seg.foreign:
+                add(seg.text)
+    return parts
 
 
 @dataclass
@@ -259,7 +300,7 @@ class HeldAsks:
         now."""
         if self._answered is None:
             return None
-        if self.refuses(key):
+        if key not in self._answered.allowed and self.refuses(key):
             return "no"
         if not_now() is not None:
             yes = self._answered.allowed.get(key)
@@ -275,6 +316,40 @@ class HeldAsks:
     def refuses(self, key: CallKey) -> bool:
         """Whether the person said no to this call, in the answer that the turn reads."""
         return self._answered is not None and key.anywhere in self._answered.refused
+
+    def refuses_call(
+        self,
+        tool: str,
+        arguments: Mapping[str, Any],
+        *,
+        server: str = "",
+        place: str = "",
+        folder: str = "",
+        in_copy: bool = False,
+    ) -> bool:
+        """Whether the person said no to *tool*/*arguments*, including shell variants."""
+        if self._answered is None or not self._answered.refused:
+            return False
+        exact = call_key(
+            tool, arguments, server=server, place=place, folder=folder, in_copy=in_copy
+        )
+        if exact in self._answered.allowed:
+            return False
+        if self.refuses(exact):
+            return True
+        if tool != "shell" or not isinstance(command := arguments.get("command"), str):
+            return False
+        start = "" if in_copy else folder
+        if (
+            _command_key(command, server=server, place=place, folder=folder, in_copy=in_copy)
+            in self._answered.refused
+        ):
+            return True
+        return any(
+            _command_key(part, server=server, place=place, folder=folder, in_copy=in_copy)
+            in self._answered.refused
+            for part in _shell_parts(command, start)
+        )
 
     @property
     def has_refused(self) -> bool:
@@ -406,6 +481,10 @@ class HeldAsks:
                 answered.refused.discard(key.anywhere)
             else:
                 answered.refused.add(key.anywhere)
+                if ask.tool_name == "shell" and isinstance(
+                    cmd := ask.arguments.get("command"), str
+                ):
+                    answered.refused.add(_command_key(cmd, folder=key.folder, in_copy=key.in_copy))
                 answered.allowed.pop(key, None)
             told.call(ask, yes)
         return after, told

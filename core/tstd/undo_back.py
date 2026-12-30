@@ -86,12 +86,26 @@ def put_in(place: Place, name: bytes, half: bytes, stamp: str | None) -> bool:
     return True
 
 
+def _same_file(ours: os.stat_result, now: os.stat_result) -> bool:
+    """Whether *now* is still the exact file *ours*, neither replaced nor written into."""
+    return (
+        now.st_dev == ours.st_dev
+        and now.st_ino == ours.st_ino
+        and now.st_mtime_ns == ours.st_mtime_ns
+        and now.st_size == ours.st_size
+    )
+
+
 def _swap_back(place: Place, name: bytes, half: bytes, ours: os.stat_result | None) -> None:
-    """What *half* names lies at *name* again; *ours* is what lies there now, or did."""
+    """What *half* names lies at *name* again; *ours* is the file we put at *name*."""
     try:
+        if ours is not None:
+            now = place.lstat(name)
+            if now is not None and not _same_file(ours, now):
+                return  # a newer save is already at *name*: keep it untouched
         swap(place.fd, name, half)
         back = place.lstat(half)
-        if ours is not None and back is not None and back.st_ino != ours.st_ino:
+        if ours is not None and back is not None and not _same_file(ours, back):
             swap(place.fd, name, half)  # saved once more meanwhile: that one stays
     except FileNotFoundError:
         place.replace(name, half)
@@ -130,6 +144,8 @@ class _Old(NamedTuple):
     replaced: bool
     size: int
     at: float
+    #: The stat of the file *put* installed at *path* (None when removed, not replaced).
+    ours: os.stat_result | None = None
 
 
 #: A program that had just opened the file may write into it for a moment longer.
@@ -181,13 +197,20 @@ class Hands:
             here = deeper
         return here
 
-    def _hold(self, path: bytes, aside: bytes, stamp: str, replaced: bool) -> None:
+    def _hold(
+        self,
+        path: bytes,
+        aside: bytes,
+        stamp: str,
+        replaced: bool,
+        ours: os.stat_result | None = None,
+    ) -> None:
         """Let go of what lay at *path* only in a moment: see :meth:`look_again`."""
         st = look_at(self.top, aside)
         if st is None:
             return
         at = time.monotonic()
-        self._old.append(_Old(path, aside, stamp, replaced, st.st_size, at))
+        self._old.append(_Old(path, aside, stamp, replaced, st.st_size, at, ours))
         while len(self._old) > _MOST_OLD or sum(o.size for o in self._old) > _MOST_BYTES:
             self._let_go(self._old.popleft())
 
@@ -209,7 +232,7 @@ class Hands:
                 return
             self._late.append(old.path)
             if old.replaced:
-                _swap_back(held, name, aside, held.lstat(name))
+                _swap_back(held, name, aside, old.ours)
                 held.unlink(aside)
                 return
             with self.folder(folder, make=True) as place:
@@ -312,6 +335,7 @@ class Hands:
                 made = place.lstat(half)
                 if mode is not None and made is not None and stat.S_ISREG(made.st_mode):
                     place.set_mode(half, mode)
+                    made = place.lstat(half)
                 st = check_still(place, name, stamp)
                 if st is not None and stat.S_ISDIR(st.st_mode):
                     try:
@@ -327,7 +351,7 @@ class Hands:
                     with contextlib.suppress(OSError):
                         place.unlink(half)
             if old:
-                self._hold(path, folder + b"/" + half if folder else half, stamp or "", True)
+                self._hold(path, folder + b"/" + half if folder else half, stamp or "", True, made)
         return True
 
 

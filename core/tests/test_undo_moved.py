@@ -542,3 +542,33 @@ async def test_where_a_disk_cannot_exchange_two_names(
     await runs(chat, "echo agent >> notes.txt; echo new > new.txt; rm other.txt")
     done = await chat.restores(await chat.asks("m1"))
     assert files(project) == was and not done.not_done
+
+
+def test_let_go_keeps_newer_user_save_when_old_fd_also_wrote_late(tmp_path: Path) -> None:
+    """W3A-9: a newer user atomic save during _MOMENT is never overwritten by a late write swap."""
+    from tstd.undo_scan import stamp_of
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    target = proj / "note.txt"
+    target.write_text("old_by_agent", encoding="utf-8")
+    stamp = stamp_of(os.lstat(target))
+    fd = os.open(target, os.O_RDWR)
+    try:
+        hands = undo_back.Hands(os.fsencode(proj), lambda _p: None)
+        hands.put(b"note.txt", stamp, undo_back.write_bytes(b"restored_version"), 0o644)
+        # An old open fd writes late into the aside inode.
+        os.write(fd, b"_late_write")
+        # Meanwhile, the user atomically saves a newer version to note.txt.
+        tmp_user = proj / "note.txt.user_tmp"
+        tmp_user.write_text("PRECIOUS_USER_SAVE_2026", encoding="utf-8")
+        os.replace(tmp_user, target)
+
+        late = hands.look_again()
+        hands.done()
+
+        assert late == [b"note.txt"]
+        assert target.read_text(encoding="utf-8") == "PRECIOUS_USER_SAVE_2026"
+        assert not [p for p in proj.iterdir() if "tstd-undo" in p.name]
+    finally:
+        os.close(fd)

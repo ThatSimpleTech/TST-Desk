@@ -274,7 +274,10 @@ export function saveEdit(): boolean {
 export function pauseJob(jobId: string): boolean {
 	const job = scheduled.items.find((row) => row.id === jobId);
 	if (job === undefined) return false;
-	return request(saveFromJob(job, !job.paused));
+	if (!job.paused) {
+		return request({ type: "save_job", id: job.id, paused: true });
+	}
+	return request(saveFromJob(job, false));
 }
 
 /** TD-5263: let an agent-proposed job run under skip-all, or not. Keeps its pause. */
