@@ -25882,6 +25882,10 @@ Left as it was:
   again. Several allowed changes of one file follow each other: each counts on the file as the one before left it.
 - A command has no picture of the files it touches, so a yes for one isn't tied to them.
 - A No counts for the same call at the same place, whoever makes it. With other arguments it is another call.
+- An entry of the list keeps its id for as long as it waits: when the agent tries the call again, over a restart, over a
+  compaction, and in each version of an edited message. The window keeps the person's choice by it (TD-5611). Only a
+  write whose file has changed since gets a new entry: it shows another change, and a yes to the first is none to it. A
+  No that was chosen for the first and not sent yet has to be chosen again. No id is used twice in a chat.
 - `asks.json` has a new version. Questions held by the older one are dropped, and the agent asks again. Other option:
   take them over with an unknown place. They would then ask again at the first use anyway.
 - A card that comes back after a restart and shows something else is a new question. A yes given to the old one gets

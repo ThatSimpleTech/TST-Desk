@@ -19316,6 +19316,8 @@ reach another.
       another call: not in the engine, the window, the phone or a notice (TD-5593)
 - [x] A No on the list holds in the turn that reads it, in every mode, also under "Work freely" (TD-5593)
 - [x] Editing a message takes the old message's held questions off the list (TD-5593)
+- [x] An entry of the list keeps its id while it waits: over a second attempt, a restart and a compaction. No other call
+      ever gets that id (TD-5593)
 - [x] "Never" and "ask" rules see through `xargs`, `parallel` and `env -`. Names that come through a pipe aren't known,
       and the configuration page says so (TD-5605)
 - [x] A rule is kept with the whole sentence it stands in. A piece that drops the "never" is refused, and the agent is

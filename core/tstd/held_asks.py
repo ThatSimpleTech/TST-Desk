@@ -26,7 +26,7 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
@@ -177,8 +177,9 @@ class HeldAsks:
         self.save: Save | None = None
         #: By fingerprint, in the order they came.
         self._waiting: dict[CallKey, _Held] = {}
-        #: What waits in versions of the chat that aren't the one on screen.
-        self._elsewhere: dict[CallKey, _Held] = {}
+        #: What waits in versions of the chat that aren't the one on screen. Two of them may
+        #: wait for the same call: each has an entry of its own.
+        self._elsewhere: list[tuple[CallKey, _Held]] = []
         self._answered: _Answered | None = None
 
     @property
@@ -191,8 +192,9 @@ class HeldAsks:
     async def hold(
         self, ask: HeldAsk, key: CallKey, files: Mapping[str, str] | None = None
     ) -> None:
-        """Keep *ask* for the end; one that waits already is not listed twice, and one whose
-        *files* changed since is shown anew."""
+        """Keep *ask* for the end. One that waits already is not listed twice and keeps its
+        id, under which the window has what the person chose. One whose *files* changed since
+        is another question: it shows another change, and a yes to the first is none to it."""
         files = dict(files or {})
         before = self._waiting.get(key)
         if before is not None and before.files == files:
@@ -354,9 +356,9 @@ class HeldAsks:
         events = self._session.event_log.all_events
         here = {e.turn_id for e in branch_events([*events, reset]) if isinstance(e, UserTurn)}
         gone = {e.turn_id for e in events if isinstance(e, UserTurn)} - here
-        everything = {**self._elsewhere, **self._waiting}
-        self._waiting = {k: h for k, h in everything.items() if h.turn not in gone}
-        self._elsewhere = {k: h for k, h in everything.items() if k not in self._waiting}
+        everything = [*self._elsewhere, *self._waiting.items()]
+        self._waiting = {k: h for k, h in everything if h.turn not in gone}
+        self._elsewhere = [(k, h) for k, h in everything if h.turn in gone]
         if self._answered is not None and not self._session.message_queued(self._answered.message):
             self._answered = None
         await self._write()
@@ -375,7 +377,7 @@ class HeldAsks:
         if self._waiting or self._elsewhere or answered is not None:
             row = {
                 "v": VERSION,
-                "waiting": _rows(self._waiting),
+                "waiting": _rows(self._waiting.items()),
                 "elsewhere": _rows(self._elsewhere),
             }
             if answered is not None:
@@ -400,7 +402,7 @@ class HeldAsks:
         if not isinstance(row, dict) or row.get("v") != VERSION:
             return
         try:
-            waiting, elsewhere = _held(row["waiting"]), _held(row["elsewhere"])
+            waiting, elsewhere = dict(_held(row["waiting"])), _held(row["elsewhere"])
             answered = None
             if (said := row.get("answered")) is not None:
                 allowed = {
@@ -418,18 +420,21 @@ class HeldAsks:
         self._waiting, self._elsewhere, self._answered = waiting, elsewhere, answered
 
 
-def _rows(asks: Mapping[CallKey, _Held]) -> list[dict[str, Any]]:
+def _rows(asks: Iterable[tuple[CallKey, _Held]]) -> list[dict[str, Any]]:
     return [
         {"key": _text(key), "ask": held.ask.model_dump(), "files": held.files, "turn": held.turn}
-        for key, held in asks.items()
+        for key, held in asks
     ]
 
 
-def _held(rows: list[dict[str, Any]]) -> dict[CallKey, _Held]:
-    return {
-        _key(row["key"]): _Held(HeldAsk.model_validate(row["ask"]), dict(row["files"]), row["turn"])
+def _held(rows: list[dict[str, Any]]) -> list[tuple[CallKey, _Held]]:
+    return [
+        (
+            _key(row["key"]),
+            _Held(HeldAsk.model_validate(row["ask"]), dict(row["files"]), row["turn"]),
+        )
         for row in rows
-    }
+    ]
 
 
 class Told:
