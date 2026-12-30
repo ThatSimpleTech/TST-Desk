@@ -26052,3 +26052,22 @@ Left as it was:
   imported or deployed. Before, one sentence asked to rerun the experiment and never to repeat a step.
 - The goal the app writes itself says "Open the result, or run it if that does nothing twice". A chat from an older
   version keeps the old words and is still read.
+
+## 2026-12-29 — TD-5604: whose request a turn works on (Class B)
+
+- Eight places asked "an unattended run, or a helper?" to know one thing: whether the turn has a goal, a list, review
+  rounds and an outcome of its own. They ask `owns_request` now, and one table answers for a chat, a Grok chat, an
+  unattended run and a helper. Every answer is the one from before, also Grok's "yes": its loop has none of those steps.
+- Two places ask for a helper alone: whether the list goes with each request, and whether another text may leave it out.
+  They ask `follows_its_chat`. With `owns_request` there an unattended run would no longer see its list and the person's
+  rules.
+- Whether somebody is there to answer stays a question of its own (`ask_user`, `exit_plan`, a job the agent proposes,
+  the app's own next turn, the last words of a background command). A run with a request of its own still has nobody
+  beside it. Other option: one question for all. Then the day such a run gets a goal, it would ask an empty room.
+- The note about the same calls again (`_tell_of_repeats`) stays as it is, as the plan says. The guard counts for whoever
+  `owns_request`.
+- `TurnRules` holds the steps by the moment at which they come, in the order they had. A helper's loop calls them only
+  when the request is its own. Other option: always, with every step switched off. Then each helper would have a list
+  loop that does nothing, and any step that forgot to ask would change it.
+- A test names the functions that look at both marks themselves, with what they want to know. A new one has to be named
+  there or ask `owns_request`.
