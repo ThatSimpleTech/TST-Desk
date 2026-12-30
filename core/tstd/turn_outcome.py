@@ -10,8 +10,9 @@ The next job reads the list, and so does the panel. What a person is told of it 
 the card made from it (``turn_card.py``, TD-5607).
 
 Only a job has an outcome: a turn that wrote a file or set out to, worked from a
-list, or was judged by a done-check. A question and its answer have none, and
-neither do plan mode, unattended steps and helpers, which have their own ends.
+list, or was judged by a done-check (and a helper that owns its request, TD-5604).
+A question and its answer have none, and neither do plan mode, unattended steps
+and workflow checkers, which have their own ends.
 """
 
 from __future__ import annotations
@@ -22,9 +23,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from .clip_text import keep_end, keep_start, one_line
-from .goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY
+from .goal_end import AN_ANSWER, NEVER_MADE, NO_ANSWER, STILL_MISSING, WRITE_WHEN_READY
 from .protocol import TaskListItem, TurnNeed, TurnOutcome
-from .turn_owner import owns_request
+from .turn_owner import has_list, owns_request
 from .unmerged import UNMERGED
 from .work_checks import named_files, shown_file
 
@@ -63,6 +64,19 @@ def turn_ending(
     if not owns_request(session):
         return None
     if router is not None and router.plan_mode:
+        return None
+    if not has_list(session):
+        # TD-5604: a read-only helper has one comparison with its request and no list.
+        if todo.goal_answer == "not_closer":
+            return TurnEnding(
+                "needs_you", [TurnNeed(kind="left", text=todo.goal_reason or STILL_MISSING)]
+            )
+        if todo.goal_answer == "needs_user":
+            return TurnEnding(
+                "needs_you", [TurnNeed(kind="blocked", text=todo.goal_reason or AN_ANSWER)]
+            )
+        if todo.goal_unsettled:
+            return TurnEnding("unchecked", _unclear(todo))
         return None
     work = todo.work
     todo.take_ends()

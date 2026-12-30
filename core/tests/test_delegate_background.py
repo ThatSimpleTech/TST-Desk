@@ -152,8 +152,8 @@ async def test_a_child_cannot_start_or_read_workers(tmp_path: Path) -> None:
 
 
 def _writer(request: ChatCompletionRequest) -> Script:
-    if request.messages[-1].role == "tool":
-        return _text("Wrote it.")
+    if any(m.role == "tool" for m in request.messages):
+        return _text("Goal: met") if request.messages[-1].role == "user" else _text("Wrote it.")
     return Script(
         kind="tool_call",
         tool_name="fs_write",
@@ -322,6 +322,8 @@ async def test_the_turn_waits_for_its_worker_and_hears_the_note(tmp_path: Path) 
             # The router gives the parent's later calls to this tier too.
             "test-worker": [
                 Script(kind="text", content="notes.md says hello from notes."),
+                # TD-5604: the research helper's one comparison with its request.
+                Script(kind="text", content="Goal: met"),
                 Script(kind="stream", content="The worker says hello."),
                 Script(kind="stream", content="Goal: met"),
             ],

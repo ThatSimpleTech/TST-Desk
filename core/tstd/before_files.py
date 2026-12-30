@@ -46,6 +46,11 @@ _HOW = {"added": " (new)", "removed": " (removed)", "changed": ""}
 _NOT_OURS = frozenset({"hand", "other_chat"})
 
 
+def _folder_name(session: Session) -> str:
+    """Where older files lie in the scratch folder: each helper gets its own."""
+    return f"{FOLDER}-{session.id}" if session.delegate_depth >= 1 else FOLDER
+
+
 async def changed_text(session: Session, points: JobPoints) -> str:
     """What the note of a round says of the files that changed since the last look at the
     whole, which it lays out as they were. "" when there was none, or nobody can tell."""
@@ -58,10 +63,11 @@ async def changed_text(session: Session, points: JobPoints) -> str:
     if not older:
         return text
     top = Path(session.workspace_path)
-    folder = await asyncio.to_thread(_made_anew, session.scratch_path, top)
+    name = _folder_name(session)
+    folder = await asyncio.to_thread(_made_anew, session.scratch_path, top, name)
     if folder is None or not await points.lay_out(points.last_look, older, folder):
         return text
-    shown = "/".join((*SCRATCH_PARTS, session.scratch_id, FOLDER))
+    shown = "/".join((*SCRATCH_PARTS, session.scratch_id, name))
     return text + COMPARE.format(folder=shown)
 
 
@@ -76,19 +82,19 @@ def _may_lie_there(change: Change) -> bool:
 
 
 async def drop_before(session: Session) -> None:
-    """Take the older files away: the turn is over. A helper's end leaves its chat's alone."""
-    if session.delegate_depth < 1:
-        await asyncio.to_thread(_drop, session.scratch_path, Path(session.workspace_path))
+    """Take the older files away: the turn is over. A helper drops only its own."""
+    name = _folder_name(session)
+    await asyncio.to_thread(_drop, session.scratch_path, Path(session.workspace_path), name)
 
 
-def _drop(scratch: Path, top: Path | None = None) -> bool:
+def _drop(scratch: Path, top: Path | None = None, name: str = FOLDER) -> bool:
     """Whether the folder is gone. Never through a link that somebody put in its place."""
     if not os.path.lexists(scratch):
         return True
     root = top if top is not None else scratch.parent.parent.parent
     try:
         with held(scratch, root) as base:
-            folder = base / FOLDER
+            folder = base / name
             if folder.is_symlink() or folder.is_file():
                 folder.unlink()
             elif folder.exists():
@@ -99,19 +105,19 @@ def _drop(scratch: Path, top: Path | None = None) -> bool:
     return True
 
 
-def _made_anew(scratch: Path, top: Path | None = None) -> Path | None:
+def _made_anew(scratch: Path, top: Path | None = None, name: str = FOLDER) -> Path | None:
     """The folder, empty; None when it can't be made, or would lie somewhere else."""
     if not ensure_scratch(scratch) or Path(os.path.realpath(scratch)) != scratch:
         return None
     root = top if top is not None else scratch.parent.parent.parent
-    if not _drop(scratch, root):
+    if not _drop(scratch, root, name):
         return None
     try:
         with held(scratch, root) as base:
-            (base / FOLDER).mkdir()
+            (base / name).mkdir()
     except OSError:
         return None
-    return scratch / FOLDER
+    return scratch / name
 
 
 __all__ = ["CHANGED", "COMPARE", "FOLDER", "changed_text", "drop_before"]

@@ -425,6 +425,8 @@ class CostTracker:
         usage: Usage,
         cfg: TierConfig | None = None,
         source: str = "",
+        worker_id: str | None = None,
+        parent_call_id: str | None = None,
     ) -> float:
         """Record a worker (or other) call that is not a user turn.
 
@@ -432,6 +434,8 @@ class CostTracker:
         pricing and the session ledger, and must not move ``turn_cost``.
         """
         record, cost = self._build_record(tier, usage, cfg, source=source)
+        record.worker_id = worker_id
+        record.parent_call_id = parent_call_id
         self._calls.append(record)
         self._notify(record, is_classifier=False)
         return cost

@@ -635,6 +635,7 @@ async def test_delegate_child_consults_the_brain_on_the_parents_count(
                 Script(kind="tool_call", tool_name="consult", tool_arguments=_consult_args()),
                 Script(kind="tool_call", tool_name="consult", tool_arguments=_consult_args()),
                 Script(kind="text", content="Child done."),
+                Script(kind="text", content="Goal: met"),
             ],
             "test-brain": [Script(kind="text", content="Use the locale.")],
         }
@@ -666,15 +667,23 @@ async def test_delegate_child_without_worker_consult_is_not_offered_it(tmp_path:
     ws = _workspace(tmp_path)
     parent = Session(str(ws))
     dispatcher = _parent_dispatcher(ws)
-    mock = MockProvider(sequences={"test-worker": [Script(kind="text", content="ok")]})
+    mock = MockProvider(
+        sequences={
+            "test-worker": [
+                Script(kind="text", content="ok"),
+                Script(kind="text", content="Goal: met"),
+            ]
+        }
+    )
     runtime = _bind_runtime(parent, dispatcher, mock)
     runtime.config = _config(tiers=["brain"])
 
     await run_worker_child(parent=parent, task="x", kind="research")
 
-    assert _offered(mock, "test-worker") == [
-        {"fs_read", "fs_list", "fs_grep", "web_search", "web_fetch", "shell", *JOB_TOOLS}
-    ]
+    assert (
+        _offered(mock, "test-worker")
+        == [{"fs_read", "fs_list", "fs_grep", "web_search", "web_fetch", "shell", *JOB_TOOLS}] * 2
+    )
 
 
 async def test_the_parents_stop_ends_a_childs_consult(tmp_path: Path) -> None:

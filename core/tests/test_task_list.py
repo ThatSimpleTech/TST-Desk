@@ -103,8 +103,8 @@ def test_the_native_loop_offers_task_list() -> None:
     status = tool.parameters["properties"]["tasks"]["items"]["properties"]["status"]
     assert status["enum"] == ["pending", "in_progress", "done", "blocked", "dropped"]
     assert "task_list" in {d.function.name for d in registry.to_provider_definitions()}
-    # A delegated child has its own short list; the plan is the parent's.
-    assert "task_list" not in WORKER_CHILD_TOOLS
+    # TD-5604: helpers that change files have their own list; read-only helpers do not.
+    assert "task_list" in WORKER_CHILD_TOOLS
     assert "task_list" not in RESEARCH_CHILD_TOOLS
 
 

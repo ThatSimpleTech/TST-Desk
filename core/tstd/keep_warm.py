@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -94,13 +94,26 @@ class _Answered:
 
 
 class KeepWarm:
-    """One chat's last request, and the small calls while its turn waits."""
+    """One chat's (or helper's) last request, and the small calls while its turn waits."""
 
-    def __init__(self, session: Session, tracker: CostTracker, config: ModelConfig) -> None:
+    def __init__(
+        self,
+        session: Session,
+        tracker: CostTracker,
+        config: ModelConfig,
+        *,
+        worker_id: str | None = None,
+        parent_call_id: str | None = None,
+        stop_reason: Callable[[float], str] | None = None,
+    ) -> None:
         self._session = session
         self._tracker = tracker
         self._config = config
+        self._worker_id = worker_id
+        self._parent_call_id = parent_call_id
+        self._stop_reason = stop_reason
         self._last: _Answered | None = None
+        self.spent = 0.0
 
     def answered(
         self,
@@ -158,7 +171,7 @@ class KeepWarm:
         try:
             while not why:
                 await _sleep(max(0.0, due - _now()))
-                why = self._not_now(last, used, spent + small)
+                why = self._not_now(last, used, spent + small, next_cost=small)
                 if why:
                     break
                 answer = await last.provider.chat_completion(last.request)
@@ -191,16 +204,18 @@ class KeepWarm:
             log.exception("the calls that keep the prompt warm ended")
         finally:
             if count or why:
-                said = {
+                said: dict[str, object] = {
                     "session_id": self._session.id,
                     "model": last.request.model,
                     "calls": count,
                     "cost": round(spent, 6),
                     "ended": why or "the turn went on",
                 }
+                if self._worker_id is not None:
+                    said["worker_id"] = self._worker_id
                 log.info("kept the prompt warm", extra={"extra_fields": said})
 
-    def _not_now(self, last: _Answered, used: float, cost: float) -> str:
+    def _not_now(self, last: _Answered, used: float, cost: float, *, next_cost: float = 0.0) -> str:
         """Why no further call goes out, or nothing. *used*: when the last one ended.
         *cost*: what this pause's calls come to with the next one."""
         session = self._session
@@ -213,12 +228,22 @@ class KeepWarm:
         cap = session.boundary_config.caps.spend_usd
         if cap is not None and self._tracker.session_cost() >= cap:
             return "the spend cap is reached"
+        if self._stop_reason is not None and (why := self._stop_reason(next_cost)):
+            return why
         return ""
 
     async def _paid(self, last: _Answered, usage: Usage, ended: float) -> float:
         """Count what a small call took, as of the chat but not of its turn."""
-        cost = self._tracker.record_off_turn(last.tier, usage, last.cfg, source=SOURCE)
-        if self._tracker.full_reads is not None:
+        cost = self._tracker.record_off_turn(
+            last.tier,
+            usage,
+            last.cfg,
+            source=SOURCE,
+            worker_id=self._worker_id,
+            parent_call_id=self._parent_call_id,
+        )
+        self.spent += cost
+        if self._worker_id is None and self._tracker.full_reads is not None:
             self._tracker.full_reads.answering(last.server, last.request.model, ended)
         await self._session.event_log.add(self._tracker.emit_cost_update(self._session.id))
         return cost

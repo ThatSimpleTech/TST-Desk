@@ -21,7 +21,6 @@ from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
 from tstd.task_list import pins_list
 from tstd.todo_loop import TurnTodoLoop, request_messages
-from tstd.tools import delegate_child
 from tstd.tools.delegate import run_worker_child
 from tstd.turn_owner import OWNS_REQUEST, TurnOwner, follows_its_chat, owns_request, turn_owner
 from tstd.turn_rules import TurnRules, rules_of_helper
@@ -32,7 +31,12 @@ pytestmark = pytest.mark.goal_gate
 def _session(kind: TurnOwner) -> Session:
     session = Session("/tmp/ws")
     session.autonomy = kind == "charter_run"
-    session.delegate_depth = 1 if kind == "helper" else 0
+    if kind == "helper_changes":
+        session.delegate_depth, session.helper_kind = 1, "changes"
+    elif kind == "helper_reads":
+        session.delegate_depth, session.helper_kind = 1, "reads"
+    elif kind == "helper_check":
+        session.delegate_depth, session.helper_kind = 1, "check"
     session.engine = "grok" if kind == "grok" else "native"
     return session
 
@@ -43,7 +47,9 @@ def _session(kind: TurnOwner) -> Session:
         ("chat", True, False),
         ("grok", True, False),
         ("charter_run", False, False),
-        ("helper", False, True),
+        ("helper_changes", True, False),
+        ("helper_reads", True, True),
+        ("helper_check", False, True),
     ],
 )
 def test_whose_request_each_kind_works_on(kind: TurnOwner, own: bool, follows: bool) -> None:
@@ -59,21 +65,31 @@ def test_a_scheduled_job_is_a_chat_and_a_runs_helper_is_a_helper() -> None:
     job.scheduled_run = True
     assert turn_owner(job) == "chat"
 
-    helper = _session("helper")
-    helper.autonomy = True
-    assert turn_owner(helper) == "helper"
+    for kind in ("helper_changes", "helper_reads", "helper_check"):
+        helper = _session(kind)
+        helper.autonomy = True
+        assert turn_owner(helper) == kind
 
 
-@pytest.mark.parametrize("kind", ["chat", "charter_run", "helper"])
-def test_only_a_helper_is_not_shown_a_list(kind: TurnOwner) -> None:
-    """An unattended run is not held to its list, and is still shown it."""
+@pytest.mark.parametrize(
+    ("kind", "shown"),
+    [
+        ("chat", True),
+        ("charter_run", True),
+        ("helper_changes", True),
+        ("helper_reads", False),
+        ("helper_check", False),
+    ],
+)
+def test_only_a_helper_without_a_list_is_not_shown_one(kind: TurnOwner, shown: bool) -> None:
+    """An unattended run and a writing helper are shown their list; read-only helpers are not."""
     session = _session(kind)
     session.task_list = [TaskListItem(content="Header", status="pending")]
     session.todo_loop = TurnTodoLoop(session, message="Build it.")
     last = request_messages(session, [ChatMessage(role="user", content="Go.")])[-1]
 
-    assert pins_list(session) is (kind != "helper")
-    assert ("Header" in content_as_text(last.content)) is (kind != "helper")
+    assert pins_list(session) is shown
+    assert ("Header" in content_as_text(last.content)) is shown
 
 
 #: Who else asks for an unattended run and for a helper, and what they want to know. A question
@@ -132,7 +148,7 @@ def test_repeat_guard_keeps_its_own_predicate_when_charter_runs_flip(
     monkeypatch.setattr("tstd.turn_owner.OWNS_REQUEST", {**OWNS_REQUEST, "charter_run": True})
     assert _watches_repeats(_session("chat")) is True
     assert _watches_repeats(_session("charter_run")) is False
-    assert _watches_repeats(_session("helper")) is False
+    assert _watches_repeats(_session("helper_changes")) is False
 
 
 # ── A helper's loop ──────────────────────────────────────────────────────
@@ -164,34 +180,32 @@ def _last(mock: MockProvider, n: int) -> str:
 
 
 async def test_a_helper_that_follows_its_chat_is_held_to_nothing(tmp_path: Path) -> None:
-    child = _session("helper")
-    assert await rules_of_helper(child, LoopConfig(), "run-1", "Write it.") is None
+    child = _session("helper_check")
+    assert await rules_of_helper(child, LoopConfig(), "run-1", "Check it.") is None
     assert child.todo_loop is None and child.goal_steps is None
 
-    report, mock, _ = await _help(
-        tmp_path, _call("fs_write", **PAGE), _call("fs_write", **TEST), _say("Both are there.")
+    parent = Session(str(_workspace(tmp_path)))
+    mock = MockProvider(
+        sequences={
+            "test-worker": [
+                _call("fs_read", path="notes.md"),
+                _say("VERDICT: confirmed\nLooks right."),
+            ]
+        }
     )
+    runtime = _bind_runtime(parent, _parent_dispatcher(Path(parent.workspace_path)), mock)
+    runtime.config.loop = LoopConfig()
+    from tstd.tools.delegate import ChildTask, run_child_task
 
-    assert report == "Both are there."
-    assert [m.role for m in mock.calls[-1].messages] == [
-        "system",
-        "user",
-        *("assistant", "tool") * 2,
-    ]
-    assert not any("[TST Desk]" in _last(mock, n) for n in range(3))
-
-
-@pytest.fixture
-def own_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Helpers with a request of their own, and the tool that writes its list."""
-    monkeypatch.setattr("tstd.turn_owner.OWNS_REQUEST", {**OWNS_REQUEST, "helper": True})
-    tools = (*delegate_child.WORKER_CHILD_TOOLS, "task_list")
-    monkeypatch.setitem(delegate_child.CHILD_TOOLS, "worker", tools)
+    done = await run_child_task(
+        parent, ChildTask(task="Check notes.md.", kind="research", source="check")
+    )
+    assert done.summary == "VERDICT: confirmed\nLooks right."
+    assert [m.role for m in mock.calls[-1].messages] == ["system", "user", "assistant", "tool"]
+    assert not any("[TST Desk]" in _last(mock, n) for n in range(len(mock.calls)))
 
 
-async def test_a_helper_with_its_own_request_takes_every_step(
-    tmp_path: Path, own_request: None
-) -> None:
+async def test_a_helper_with_its_own_request_takes_every_step(tmp_path: Path) -> None:
     report, mock, parent = await _help(
         tmp_path,
         # No goal yet: the write comes back unrun, the read beside it runs.
@@ -214,7 +228,7 @@ async def test_a_helper_with_its_own_request_takes_every_step(
     )
     assert "Review round 1" in _last(mock, 6)
     assert len(mock.calls) == 8
-    assert report == "Both are there.\n\nGoal: met"
+    assert report == "Both are there.\n\nOutcome: checked."
     # The chat has the answer to each call, and nothing of the helper's list and rounds.
     events = parent.event_log.all_events
     results = [e for e in events if isinstance(e, ToolResult)]
@@ -225,8 +239,8 @@ async def test_a_helper_with_its_own_request_takes_every_step(
     assert parent.task_list == [] and parent.todo_loop is None
 
 
-async def test_the_rules_say_how_a_helpers_job_came_out(own_request: None, tmp_path: Path) -> None:
-    child = _session("helper")
+async def test_the_rules_say_how_a_helpers_job_came_out(tmp_path: Path) -> None:
+    child = _session("helper_changes")
     child.workspace_path = str(tmp_path)
     rules = await rules_of_helper(child, LoopConfig(), "run-1", "Write it.")
 

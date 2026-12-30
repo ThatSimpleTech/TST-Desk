@@ -61,6 +61,8 @@ def adviser_for(session: Session) -> Adviser | None:
     model), when ``consult.tiers`` does not let the acting tier ask, and when a
     spend, time or call cap is reached.
     """
+    if session.delegate_depth >= 1:
+        return None
     config = getattr(session.delegate_runtime, "config", None)
     acting = session.acting_tier
     if not isinstance(config, ModelConfig) or acting is None or acting == "brain":

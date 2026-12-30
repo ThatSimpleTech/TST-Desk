@@ -132,7 +132,7 @@ from .task_list import (
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import NOT_TWICE, PUNCH_CHECK_GUIDE, WHOLE_FIRST, with_page_check
 from .tools.task_list import TASK_LIST_TOOL
-from .turn_owner import owns_request
+from .turn_owner import has_list
 from .verdict import NOT_FAILED_TO, SIGNS
 from .work_checks import EDIT_TOOLS, NOT_ENDED, is_change, took_effect
 from .work_checks import GATE_CODE as GATE_CODE
@@ -570,10 +570,10 @@ class TurnGoalSteps:
         session.goal_steps = self
 
     def active(self) -> bool:
-        """False for plan mode, unattended runs, delegate children and modes without a goal."""
+        """False for plan mode, unattended runs, read-only helpers and modes without a goal."""
         if not self.gate:
             return False
-        if not owns_request(self.session):
+        if not has_list(self.session):
             return False
         router = self.session.router
         return not (router is not None and router.plan_mode)

@@ -245,6 +245,7 @@ from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
 from .turn_end import Left, Move, Reply, Turn, left_on, met_closes, next_move
 from .turn_owner import follows_its_chat, owns_request
+from .turn_owner import has_list as session_has_list
 from .turn_retry import calls_of_last_turn, last_turn
 from .unmerged import UnmergedFiles
 from .work_checks import (
@@ -303,7 +304,15 @@ _PLACE = (
     *("list_asked", "work_began", "calls_since_list", "sent_back", "older_asked"),
     *("review_round", "round_calls", "round_shortfall", "round_nudged", "round_edits"),
     *("end_checked", "round_unchecked", "round_found", "advised", "at_limit", "_over_at"),
-    *("compared", "goal_answer", "goal_asks", "goal_said_met", "not_done_told", "go_ahead_told"),
+    *(
+        "compared",
+        "goal_answer",
+        "goal_reason",
+        "goal_asks",
+        "goal_said_met",
+        "not_done_told",
+        "go_ahead_told",
+    ),
     *("line_asked", "line_read", "reply_before", "promise_asked", "names_dropped"),
     *("_same_list", "_short_named", "short_told", "older_told", "older_twice", "by_number"),
     *("looks", "change_began", "looked"),
@@ -327,7 +336,7 @@ _ASKED = (
     *("sent_back", "calls_since_end", "promise_asked", "compared", "line_asked", "line_read"),
     *("review_round", "round_calls", "round_shortfall", "round_nudged", "round_edits"),
     *("round_found", "round_unchecked", "end_checked", "at_limit", "goal_asks", "goal_said_met"),
-    *("goal_answer", "goal_left", "reason_named", "reply_before", "_ended_before"),
+    *("goal_answer", "goal_reason", "goal_left", "reason_named", "reply_before", "_ended_before"),
     *("not_done_told", "never_made_told", "short_told", "go_ahead_told", "_short_named"),
     *("_asked_about", "_offered", "looks", "looked"),
     *("_asks_noted", "_asks_noted_at", "_awaiting_needed", "_needed_text"),
@@ -759,6 +768,7 @@ class TurnTodoLoop:
         # What the reply said of the goal at the last comparison, or None, and what this
         # turn's job leaves missing by that; beside it what other jobs had left.
         self.goal_answer: GoalAnswer | None = None
+        self.goal_reason: str | None = None
         # Why the app's last question got no answer, for the person.
         self.no_answer_why = ""
         self.goal_left: str | None = None
@@ -1412,6 +1422,8 @@ class TurnTodoLoop:
             one_step = self._one_step()
             await self.points.after(did, root, self.work.files, passed=passed, one_step=one_step)
         self.calls_since_list = 0 if listed else self.calls_since_list + len(calls)
+        if not session_has_list(self.session):
+            return
         has_list = bool(self.session.task_list) and not (self.compares and self.old_job)
         if self.mode == "remind" or has_list or self.list_asked:
             return
@@ -1540,7 +1552,7 @@ class TurnTodoLoop:
 
     def reminder(self) -> str | None:
         """``remind``: the line the next request carries, if one is due."""
-        if not self.active() or not self.work_began:
+        if not self.active() or not session_has_list(self.session) or not self.work_began:
             return None
         if not self.session.task_list:
             return REMIND_NO_LIST
@@ -1733,7 +1745,9 @@ class TurnTodoLoop:
         looks: one that is not there, or is empty, makes "met" a thing to ask about. With more
         on the line that is asked about anyway, and half a name may have been read."""
         said, root = read_goal(reply), self._root()
-        files = saved_files(reply) if said == GoalSaid("met") else []
+        files = (
+            saved_files(reply) if said == GoalSaid("met") and session_has_list(self.session) else []
+        )
         if not files or root is None:
             return said
         gone = await asyncio.to_thread(not_there, files, root)
@@ -1882,7 +1896,11 @@ class TurnTodoLoop:
         answer = Reply(
             state=said.state if said is not None else None,
             met=met,
-            promises=self.compares and says_next(reply, worked=self._has_work(reply)),
+            promises=(
+                self.compares
+                and session_has_list(self.session)
+                and says_next(reply, worked=self._has_work(reply))
+            ),
             nothing_now=self.promise_asked and nothing_to_do(reply),
         )
         small = await self._is_small()
@@ -1963,17 +1981,22 @@ class TurnTodoLoop:
     def _so_far(self, *, small: bool = False) -> Turn:
         """What the turn did and was asked, as the table reads it."""
         steps = self.session.goal_steps
+        with_list = session_has_list(self.session)
         # What came back waits for the answer when the reply asks the person something.
         asks = not self.changed and steps is not None and steps.asks_the_person
         came_back = self.came_back and not asks
         return Turn(
-            listed=self.touched and bool(self.session.task_list),
-            list_of_app=self.compared and not (self.listed or self.goes_on),
+            listed=with_list and self.touched and bool(self.session.task_list),
+            list_of_app=with_list and self.compared and not (self.listed or self.goes_on),
             calls=self.tool_calls,
             since=self.calls_since_end,
             acted=self.changed or self.came_back,
             works=self.changed or came_back or self.goes_on or self.owns_plan,
-            began=self.work_began and (came_back or not self.came_back),
+            began=(
+                self.work_began and (came_back or not self.came_back)
+                if with_list
+                else bool(self.reply_before or self.tool_calls)
+            ),
             sent_back=self.sent_back,
             asked_about=frozenset(self._asked_about),
             promise_asked=self.promise_asked,
@@ -2027,6 +2050,9 @@ class TurnTodoLoop:
                 await self._event("compared")
             case "judge":
                 if said is not None and said.state == "not_met":
+                    if not session_has_list(self.session):
+                        await self._record("not_closer", what)
+                        return "end"
                     return await self._not_met(messages, what)
                 if not await self._settle(messages, reply, said):
                     if self.review_round:
@@ -2350,7 +2376,7 @@ class TurnTodoLoop:
         if said.state == "needs_user":
             return await self._needs_user(messages, said)
         also = said.what or also
-        if also and self._once("not_done_told"):
+        if also and session_has_list(self.session) and self._once("not_done_told"):
             note = MET_BUT_NOT_FOUND if said.gone else MET_BUT_NOT_DONE
             await self._note(messages, note.format(what=also, gone=said.gone))
             return True
@@ -2438,6 +2464,9 @@ class TurnTodoLoop:
 
         Its other sentences are not read: what they mean is the model's to say.
         """
+        if not session_has_list(self.session):
+            await self._record("not_closer" if also else "unanswered", also or None)
+            return False
         if self.goal_asks < (MAX_GOAL_ASKS if self.review_round else 1) and not self._quiet:
             self.goal_asks += 1
             again = ask_again(self.open_plan, sent_on=self.session.report_sent_on)
@@ -2458,6 +2487,9 @@ class TurnTodoLoop:
     async def _needs_user(self, messages: list[ChatMessage], said: GoalSaid) -> bool:
         """The reply says that the goal waits for the user: that is told to them, once the
         model knows that their request is its go-ahead."""
+        if not session_has_list(self.session):
+            await self._record("needs_user", said.what, waits=said.waits)
+            return False
         if self._once("go_ahead_told"):
             await self._note(messages, ask_user_once(said.what, self._offer()[0]))
             return True
@@ -2600,7 +2632,7 @@ class TurnTodoLoop:
     ) -> None:
         """Log the comparison's *answer*. *named*: the ending names each part of *reason*.
         *waits*: *reason* comes without the user."""
-        self.goal_answer, self.reason_named = answer, named
+        self.goal_answer, self.goal_reason, self.reason_named = answer, reason or None, named
         # A note named what the job this turn goes on with left; it says nothing of others'.
         mine = self.unclear is not None
         before = self.unclear if self.goal_left is None else self.goal_left

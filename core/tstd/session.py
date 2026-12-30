@@ -1065,6 +1065,11 @@ class Session:
         # TD-4602: 0 = user-visible parent; 1 = transient worker child.
         # Children are not registered, persisted, or revived.
         self.delegate_depth: int = 0
+        # TD-5604: what kind of helper a child is when delegate_depth >= 1:
+        # "changes" (writes/runs commands; goal, list, review rounds),
+        # "reads" (read-only research; one comparison, no list),
+        # or "check" (workflow reviewer; follows its chat).
+        self.helper_kind: Literal["changes", "reads", "check"] = "changes"
         self.parent_id: str | None = None
         # TD-5423: a delegate child's run (its worker_id and the call that
         # started it), so a tool that records model spend on the child

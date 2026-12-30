@@ -34,9 +34,9 @@ import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from ..autonomy import DecisionClass
 from ..browser.backend import is_browser_tool
@@ -52,6 +52,8 @@ from ..config import (
 from ..context import PromptAssembler
 from ..context.tokens import make_token_counter
 from ..effort import with_effort
+from ..failure_wording import why_no_answer, worded_failure
+from ..keep_warm import KeepWarm
 from ..local_worker import effective_tier, session_is_cu_heavy
 from ..logging import get_logger
 from ..model_vision import takes_images
@@ -59,6 +61,7 @@ from ..output_cap import (
     LENGTH_FINISH,
     cut_call_reply,
     cut_text_note,
+    empty_reply_why,
     log_output_cap,
     split_cut_calls,
     stub_call,
@@ -66,7 +69,7 @@ from ..output_cap import (
 from ..policy import ApprovalOutcome
 from ..prompt_caching import caching
 from ..prompt_images import cap_prompt_images, drop_answered_tool_images
-from ..protocol import ApprovalWorker, WorkerStep
+from ..protocol import ApprovalWorker, TurnNeed, WorkerStep
 from ..provider import (
     ChatCompletionRequest,
     ChatMessage,
@@ -156,6 +159,8 @@ __all__ = [
 if TYPE_CHECKING:  # TD-5161: context.workers imports tools; no cycle at import
     from ..context.workers import WorkerDefinition
     from ..cost import CostTracker
+    from ..turn_outcome import TurnEnding
+    from ..turn_rules import TurnRules
 
 log = get_logger("tstd.delegate")
 
@@ -346,18 +351,22 @@ def worker_child_registry(
     consult: bool = False,
     names: tuple[str, ...] | None = None,
     browser: Collection[str] | None = None,
+    writes: bool = False,
 ) -> ToolRegistry:
     """Copy *kind*'s tools from *parent*. Never includes ``delegate``.
 
     *consult* adds ``consult`` (TD-5119): config offers it to the worker
     tier, which every child runs on. *names*, a named worker's allow list
-    (TD-5133), replaces the kind's tools. *browser* names the browser tools
-    that are there, None for all of them (TD-5591). Whoever has ``shell`` has the
-    tools for its background commands.
+    (TD-5133), replaces the kind's tools. *writes* adds ``task_list`` to a
+    named worker that can change files (TD-5604). *browser* names the
+    browser tools that are there, None for all of them (TD-5591). Whoever
+    has ``shell`` has the tools for its background commands.
     """
     child = ToolRegistry()
     if names is None:
         names = (*CHILD_TOOLS[kind], CONSULT_TOOL_NAME) if consult else CHILD_TOOLS[kind]
+    elif writes and "task_list" not in names:
+        names = (*names, "task_list")
     if "shell" in names:
         names = (*names, *JOB_TOOLS)
     for name in names:
@@ -606,9 +615,11 @@ async def _child_loop(
         tag = worker_tag(call_id, parent_call_id)
         await announce_run(parent, tag)
 
+    from ..before_files import drop_before
     from ..cost import CostTracker
+    from ..goal_end import without_goal_line
     from ..loop import _tool_message_content, browser_offered, dispatch_worker_child_tools
-    from ..todo_loop import request_messages, with_rules
+    from ..todo_loop import request_messages, with_rules, worded_for
     from ..turn_rules import rules_of_helper, unrun
 
     tracker = parent.cost_tracker
@@ -623,12 +634,15 @@ async def _child_loop(
     if named is not None:
         acting, worker_cfg = worker_tier(runtime.config, named)
         allow_list = named_tool_names(named, consult=runtime.config.consult.allows(acting))
+    writes = named.writes if named is not None else kind == "worker"
+    browser_here = await browser_offered(parent_dispatcher)
     child_registry = worker_child_registry(
         parent_dispatcher.registry,
         kind,
         consult=runtime.config.consult.allows(acting),
         names=allow_list,
-        browser=await browser_offered(parent_dispatcher),
+        browser=browser_here,
+        writes=writes and source != "check",
     )
     child_dispatcher = _child_dispatcher(parent, parent_dispatcher, child_registry, named)
     _name_the_child(
@@ -657,7 +671,11 @@ async def _child_loop(
     child = Session(parent.workspace_path if worktree is None else str(worktree.root))
     child.id = chat
     child.delegate_depth = 1
+    child.helper_kind = "check" if source == "check" else ("changes" if writes else "reads")
     child.parent_id = parent.id
+    child.page_checks = (
+        "browser_check" in (browser_here or ()) and child_registry.get("browser_check") is not None
+    )
     child.strands = parent.strands
     child.worker_tag = tag
     child.shell_jobs.keep = parent.shell_jobs.keep_for(tag.worker_id)
@@ -726,26 +744,52 @@ async def _child_loop(
     relay_decisions(child, parent, tag)
 
     last_text = ""
+    raw_last_text = ""
+    has_report = False
+    edits_at_reply = 0
+    calls_at_reply = 0
     # The report so far, when its last reply was cut at the output cap.
-    cut_text = ""
+    cut_raw = ""
+    cut_shown = ""
     # The child's results go back to its tier: an image fs_read opens is
     # sent only if that tier takes images (TD-5130).
     max_images = runtime.config.computer_use.max_prompt_images
+    resolved_cfg = apply_credential_host(runtime.config, worker_cfg)
     # TD-5435: judged at the host the child's calls go to, credential host
     # applied, as the parent judges its own tiers.
-    child.tool_vision = takes_images(
-        runtime.config, apply_credential_host(runtime.config, worker_cfg)
-    )
+    child.tool_vision = takes_images(runtime.config, resolved_cfg)
     child.tool_max_images = max_images
     counter = make_token_counter(worker_cfg.slug)
     record = TranscriptRecorder(transcript, transcript_budget)
 
     server_wait = ServerWait(parent, helper=True)
-    server = apply_credential_host(runtime.config, worker_cfg).base_url
+    server = resolved_cfg.base_url
+    rules: TurnRules | None = None
+
+    def summary_text() -> str:
+        if last_text.strip():
+            return last_text.strip()
+        if raw_last_text.strip():
+            fallback = without_goal_line(raw_last_text).strip()
+            if fallback:
+                return fallback
+        return "Worker finished with no summary."
 
     def finish(text: str, stopped: str | None = None) -> _ChildEnd:
         server_wait.over()  # the turn waits for no worker that has ended
-        return _ChildEnd(cap_worker_summary(text, counter=counter), stopped)
+        note = "" if stopped is not None or rules is None else _ending_note(rules.ending())
+        body = text.strip()
+        if not note:
+            return _ChildEnd(cap_worker_summary(body, counter=counter), stopped)
+        if not body:
+            return _ChildEnd(cap_worker_summary(note, counter=counter), stopped)
+        sep = "\n\n"
+        # Keep the outcome note inside SUMMARY_TOKEN_CAP so the parent always reads it.
+        room = SUMMARY_TOKEN_CAP - counter.count(sep + note).count
+        if room >= 32:
+            capped = cap_worker_summary(body, limit=room, counter=counter)
+            return _ChildEnd(f"{capped}{sep}{note}", stopped)
+        return _ChildEnd(cap_worker_summary(f"{body}{sep}{note}", counter=counter), stopped)
 
     def stop(why: str) -> _ChildEnd:
         line = _stopped_line(why)
@@ -776,7 +820,15 @@ async def _child_loop(
     ]
 
     provider = await _provider_for(runtime.provider_factory, worker_cfg)
-    tool_defs = shell_offered(child_registry.to_provider_definitions(), child) or []
+    loop_cfg = runtime.config.loop
+    tool_defs = (
+        worded_for(
+            shell_offered(child_registry.to_provider_definitions(), child),
+            loop_cfg.enforcement,
+            loop_cfg.review,
+        )
+        or []
+    )
     # TD-5195: children run at the session's effort when their tier takes it.
     router = parent.router
     extra_body = worker_cfg.extra_body
@@ -786,8 +838,41 @@ async def _child_loop(
         )
     child_max = runtime.config.delegate.max_iterations if limits is None else limits.max_calls
     spent = 0.0
-    # TD-5604: what holds the helper to a request of its own. None while it works on its chat's.
-    rules = await rules_of_helper(child, runtime.config.loop, tag.worker_id, task_text)
+
+    def _keep_stop(next_cost: float) -> str:
+        if limits is None:
+            return ""
+        if time.monotonic() >= limits.deadline:
+            return "the worker time limit is reached"
+        if spent + keeper.spent + next_cost >= limits.max_usd:
+            return "the worker spend ceiling is reached"
+        return ""
+
+    # TD-5596: keep the helper's prompt warm while its own tool calls wait.
+    keeper = KeepWarm(
+        runtime.meter or parent,
+        tracker,
+        runtime.config,
+        worker_id=tag.worker_id,
+        parent_call_id=tag.parent_call_id,
+        stop_reason=_keep_stop if limits is not None else None,
+    )
+    # TD-5604: what holds the helper to a request of its own. None for workflow checkers.
+    rules = await rules_of_helper(child, loop_cfg, tag.worker_id, task_text)
+
+    async def try_no_answer(
+        why: str, *, allow_retry: bool = False
+    ) -> _ChildEnd | Literal["retry"] | None:
+        if rules is None:
+            return None
+        todo_end = await rules.todo.no_answer(messages, why=why)
+        if todo_end == "retry" and not allow_retry:
+            todo_end = await rules.todo.no_answer(messages, why=why)
+        if todo_end == "retry":
+            return "retry"
+        if todo_end is not None:
+            return finish(summary_text())
+        return None
 
     async def wait_out(error: ProviderError) -> bool:
         """Wait as the turn does, keeping what this worker found.
@@ -822,183 +907,362 @@ async def _child_loop(
         return True
 
     calls, used_ids = 0, set[str]()
-    while calls < child_max:
-        calls += 1
-        if parent.cancel_requested or parent.stop_turn_requested:
-            return stop(
-                "parent cancelled" if parent.cancel_requested else "parent stopped the turn"
-            )
-        if limits is not None:
-            # TD-5299: a background worker's own ceilings.
-            if time.monotonic() >= limits.deadline:
-                return stop("worker time limit (delegate.background.max_minutes)")
-            if spent >= limits.max_usd:
-                return stop(f"worker spend ceiling (${limits.max_usd:.2f})")
-        # The count is every child's calls, not this child's alone (TD-5195).
-        used = runtime.iterations + runtime.child_calls
-        skip_all = _skip_all(parent_dispatcher)
-        violation = _child_cap_violation(parent, tracker, runtime.session_start, used, skip_all)
-        if violation is not None:
-            return stop(violation)
-        # TD-5602: a background command of its own that ended meanwhile.
-        await inject_job_notes(child, messages)
-        runtime.child_calls += 1
-        child_runtime.iterations = used + 1
-
-        # As in the main loop: a tool image is shown once, so the prefix holds.
-        if max_images >= 0:
-            drop_answered_tool_images(messages)
-        cap_prompt_images(messages, max_images)
-        request = ChatCompletionRequest(
-            model=worker_cfg.require_slug(),
-            # What the user said for the whole chat holds for its helpers too (TD-5597).
-            messages=request_messages(child, with_rules(parent, list(messages), helper=True)),
-            tools=(tool_defs if rules is None else rules.steps.offered(tool_defs)) or None,
-            max_tokens=worker_cfg.max_output_tokens,
-            extra_body=extra_body,
-            cache_prompt=caching(runtime.config, worker_cfg) is True,
-            one_try=server_wait.one_try,
-        )
-        resp = await unless_stopped(
-            helper_reply(provider, request, runtime.config.provider_retry, session_id=parent.id),
-            [parent],
-        )
-        if resp is None:
-            return stop(
-                "parent cancelled" if parent.cancel_requested else "parent stopped the turn"
-            )
-        if isinstance(resp, ProviderError):
-            server_wait.note(request.model, resp)
-            if server_failed(resp, runtime.config.provider_retry) and await wait_out(resp):
-                if not server_wait.counts():
-                    calls -= 1
-                    runtime.child_calls = max(0, runtime.child_calls - 1)
-                continue
-            return stop(resp.message)
-        server_wait.answered(server)
-        cost = 0.0
-        if resp.usage is not None:
-            cost = tracker.record(
-                acting,
-                resp.usage,
-                worker_cfg,
-                source=source,
-                worker_id=tag.worker_id,
-                parent_call_id=tag.parent_call_id,
-            )
-            await parent.event_log.add(tracker.emit_cost_update(parent.id))
-        spent += cost
-        if progress is not None:
-            await progress(cost)
-
-        tool_calls = resp.message.tool_calls or []
-        own_ids_of(tool_calls, used_ids)
-        content = content_as_text(resp.message.content)
-        if content.strip():
-            # A reply that goes on from a cut one makes one report with it.
-            last_text = f"{cut_text}\n{content}" if cut_text else content
-            record.add("reply", content)
-        went_on, cut_text = bool(cut_text), ""
-
-        # Stopped at max_output_tokens (TD-5008): a cut call is not run,
-        # and goes back to the worker with empty arguments and a note.
-        cut: list[ToolCall] = []
-        if resp.finish_reason == LENGTH_FINISH:
-            tool_calls, cut = split_cut_calls(tool_calls)
-            log_output_cap(
-                session_id=parent.id,
-                tier=acting,
-                model=worker_cfg.require_slug(),
-                max_output_tokens=worker_cfg.max_output_tokens,
-                cut_calls=len(cut),
-            )
-
-        if not tool_calls and not cut:
-            messages.append(resp.message)
-            if rules is not None:
-                await rules.on_words(content, messages)
-            if text_cut(content, resp.finish_reason) and goes_on(
-                runtime.config.provider_retry, went_on=went_on
-            ):
-                # TD-5502: as in the main loop, cut text is kept and gone on from.
-                cut_text = last_text
-                record.add("note", "The reply was cut at the output cap; asked to go on.")
-                if rules is not None:
-                    await rules.steps.at_cut(messages)
-                note = cut_text_note(worker_cfg.max_output_tokens)
-                messages.append(ChatMessage(role="user", content=note))
-                continue
-            if resp.finish_reason == LENGTH_FINISH:
-                cap = worker_cfg.max_output_tokens
-                return stop(f"its reply was cut off at max_output_tokens ({cap})")
-            if rules is not None and await rules.at_turn_end(messages) in (None, "retry"):
-                continue
-            return finish(last_text.strip() or "Worker finished with no summary.")
-
-        # TD-5498: as in the main loop, before anything looks at the names.
-        for tc in tool_calls:
-            if tc.function is not None:
-                real = real_call(
-                    child_dispatcher.registry, tc.id, tc.function.name, tc.function.arguments
+    try:
+        while calls < child_max:
+            calls += 1
+            if parent.cancel_requested or parent.stop_turn_requested:
+                return stop(
+                    "parent cancelled" if parent.cancel_requested else "parent stopped the turn"
                 )
-                tc.function = FunctionCall(*real)
+            if limits is not None:
+                # TD-5299: a background worker's own ceilings.
+                if time.monotonic() >= limits.deadline:
+                    why = "worker time limit (delegate.background.max_minutes)"
+                    if isinstance(
+                        done := await try_no_answer(f"a limit was reached: {why}"), _ChildEnd
+                    ):
+                        return done
+                    return stop(why)
+                if spent + keeper.spent >= limits.max_usd:
+                    why = f"worker spend ceiling (${limits.max_usd:.2f})"
+                    if isinstance(
+                        done := await try_no_answer(f"a limit was reached: {why}"), _ChildEnd
+                    ):
+                        return done
+                    return stop(why)
+            # The count is every child's calls, not this child's alone (TD-5195).
+            used = runtime.iterations + runtime.child_calls
+            skip_all = _skip_all(parent_dispatcher)
+            violation = _child_cap_violation(parent, tracker, runtime.session_start, used, skip_all)
+            if violation is not None:
+                if isinstance(
+                    done := await try_no_answer(f"a limit was reached: {violation}"), _ChildEnd
+                ):
+                    return done
+                return stop(violation)
+            # TD-5602: a background command of its own that ended meanwhile.
+            await inject_job_notes(child, messages)
+            runtime.child_calls += 1
+            child_runtime.iterations = used + 1
 
-        if cut:
-            record.add("note", f"{len(cut)} tool call(s) cut at the output cap and not run.")
-            stubs = [stub_call(tc.id, tc.function.name if tc.function else "") for tc in cut]
-            messages.append(replace(resp.message, tool_calls=[*tool_calls, *stubs]))
-            messages.extend(cut_call_reply(tc.id, worker_cfg.max_output_tokens) for tc in cut)
-        else:
-            messages.append(resp.message)
-        items: list[tuple[str, str, dict[str, Any]]] = []
-        for tc in tool_calls:
-            name = tc.function.name if tc.function is not None else ""
-            raw = tc.function.arguments if tc.function is not None else "{}"
-            # TD-5195: two children on one model both say ``call_0``; the
-            # run's id in front keeps their cards, results and rows apart,
-            # even under one parent id (TD-5423).
-            items.append((child_call_id(tag, tc.id), name, parse_arguments(raw)))
-            record.add("tool_call", mask_typed_json(name, raw or "{}"), tool=name)
-
-        batch = [(name, arguments) for _, name, arguments in items]
-        refused: dict[str, str] = {}
-        if rules is not None:
-            refused = await rules.before_calls(content, messages, [i for i, _, _ in items], batch)
-
-        relay = CallRelay(parent, child_dispatcher, tag)
-        try:
-            await relay.announce(items)
-            ended = {i: unrun(i, name, refused[i]) for i, name, _ in items if i in refused}
-            for held in ended.values():
-                await relay.report(held)
-            results = await dispatch_worker_child_tools(
-                child_dispatcher,
-                child,
-                [item for item in items if item[0] not in ended],
-                on_result=relay.report,
+            # As in the main loop: a tool image is shown once, so the prefix holds.
+            if max_images >= 0:
+                drop_answered_tool_images(messages)
+            cap_prompt_images(messages, max_images)
+            request = ChatCompletionRequest(
+                model=worker_cfg.require_slug(),
+                # What the user said for the whole chat holds for its helpers too (TD-5597).
+                messages=request_messages(child, with_rules(parent, list(messages), helper=True)),
+                tools=(tool_defs if rules is None else rules.steps.offered(tool_defs)) or None,
+                max_tokens=worker_cfg.max_output_tokens,
+                extra_body=extra_body,
+                cache_prompt=caching(runtime.config, worker_cfg) is True,
+                one_try=server_wait.one_try,
             )
-        except BaseException as e:
-            # Cancelled or crashed mid-batch: the calls that never ended are
-            # answered on the parent's log before the run unwinds (TD-5423).
-            await asyncio.shield(relay.settle(e))
-            raise
-        if ended:
-            ran = iter(results)
-            results = [ended[i] if i in ended else next(ran) for i, _, _ in items]
-        # Results come back in call order; the child's model is answered
-        # under its own ids.
-        for tc, r in zip(tool_calls, results, strict=True):
-            record.add("tool_result", r.output, tool=r.name, status=r.status)
-            # TD-5595: a large picture gets its final form now, as in the main loop.
-            content = (
-                _tool_message_content(await with_compact_pictures(r)) if r.images else r.output
+            called_at = time.monotonic()
+            resp = await unless_stopped(
+                helper_reply(
+                    provider, request, runtime.config.provider_retry, session_id=parent.id
+                ),
+                [parent],
             )
-            messages.append(ChatMessage(role="tool", content=content, tool_call_id=tc.id))
-        if rules is not None:
-            await rules.after_calls(messages, batch, results)
+            if resp is None:
+                return stop(
+                    "parent cancelled" if parent.cancel_requested else "parent stopped the turn"
+                )
+            if isinstance(resp, ProviderError):
+                if rules is not None and rules.steps.refused_for_the_list(resp.status_code):
+                    await rules.steps.on_refused(messages)
+                    if not rules.steps.gave_up_on_goal:
+                        continue
+                    return finish(summary_text())
+                server_wait.note(request.model, resp)
+                if server_failed(resp, runtime.config.provider_retry) and await wait_out(resp):
+                    if not server_wait.counts():
+                        calls -= 1
+                        runtime.child_calls = max(0, runtime.child_calls - 1)
+                    continue
+                failure_msg = (
+                    worded_failure(resp.code, resp.message, resp.status_code) or resp.message
+                )
+                if isinstance(
+                    done := await try_no_answer(why_no_answer(resp.code, failure_msg)), _ChildEnd
+                ):
+                    return done
+                return stop(resp.message)
+            server_wait.answered(server)
+            keeper.answered(
+                provider,
+                request,
+                resp.usage,
+                acting,
+                resolved_cfg,
+                took=time.monotonic() - called_at,
+            )
+            cost = 0.0
+            if resp.usage is not None:
+                cost = tracker.record(
+                    acting,
+                    resp.usage,
+                    worker_cfg,
+                    source=source,
+                    worker_id=tag.worker_id,
+                    parent_call_id=tag.parent_call_id,
+                )
+                await parent.event_log.add(tracker.emit_cost_update(parent.id))
+            spent += cost
+            if progress is not None:
+                await progress(cost)
 
-    key = "delegate.max_iterations" if limits is None else "delegate.background.max_iterations"
-    return stop(f"the child used all {child_max} of its model calls ({key})")
+            tool_calls = resp.message.tool_calls or []
+            own_ids_of(tool_calls, used_ids)
+            content = content_as_text(resp.message.content)
+
+            # Stopped at max_output_tokens (TD-5008): a cut call is not run,
+            # and goes back to the worker with empty arguments and a note.
+            cut: list[ToolCall] = []
+            if resp.finish_reason == LENGTH_FINISH:
+                tool_calls, cut = split_cut_calls(tool_calls)
+                log_output_cap(
+                    session_id=parent.id,
+                    tier=acting,
+                    model=worker_cfg.require_slug(),
+                    max_output_tokens=worker_cfg.max_output_tokens,
+                    cut_calls=len(cut),
+                )
+
+            has_calls = bool(tool_calls or cut)
+            is_cut = not has_calls and resp.finish_reason == LENGTH_FINISH
+            full_raw = f"{cut_raw}\n{content}" if cut_raw and content.strip() else content
+            if content.strip():
+                raw_last_text = full_raw
+                shown, replaces = (
+                    (full_raw, False)
+                    if rules is None
+                    else _shown_reply(
+                        full_raw,
+                        rules,
+                        messages,
+                        last_text=last_text,
+                        has_report=has_report,
+                        calls=has_calls,
+                        cut=is_cut,
+                        edits_at_reply=edits_at_reply,
+                    )
+                )
+                in_check = rules is not None and (
+                    rules.todo.compared or rules.todo.review_round > 0
+                )
+                unchanged = (
+                    has_report
+                    and in_check
+                    and not replaces
+                    and rules is not None
+                    and rules.todo.tool_calls == calls_at_reply
+                )
+                if shown.strip() and not unchanged:
+                    last_text = shown
+                    if not has_calls:
+                        has_report = True
+                        if rules is not None:
+                            edits_at_reply = rules.todo.change_replies
+                            calls_at_reply = rules.todo.tool_calls
+                    added = shown.removeprefix(cut_shown).lstrip("\n") if cut_shown else shown
+                    if added.strip():
+                        record.add("reply", added)
+            else:
+                shown = ""
+            went_on, prev_cut_shown = bool(cut_raw), cut_shown
+            cut_raw = cut_shown = ""
+
+            if not has_calls:
+                messages.append(resp.message)
+                if rules is not None:
+                    await rules.on_words(content, messages)
+                if text_cut(content, resp.finish_reason) and goes_on(
+                    runtime.config.provider_retry, went_on=went_on
+                ):
+                    # TD-5502: as in the main loop, cut text is kept and gone on from.
+                    cut_raw, cut_shown = full_raw, shown or prev_cut_shown
+                    record.add("note", "The reply was cut at the output cap; asked to go on.")
+                    if rules is not None:
+                        await rules.steps.at_cut(messages)
+                    note = cut_text_note(worker_cfg.max_output_tokens)
+                    messages.append(ChatMessage(role="user", content=note))
+                    continue
+                if not content.strip() and rules is not None:
+                    ended_empty = await try_no_answer(
+                        empty_reply_why(resp.finish_reason), allow_retry=True
+                    )
+                    if ended_empty == "retry":
+                        continue
+                    if isinstance(ended_empty, _ChildEnd):
+                        return ended_empty
+                if resp.finish_reason == LENGTH_FINISH:
+                    cap = worker_cfg.max_output_tokens
+                    why = f"its reply was cut off at max_output_tokens ({cap})"
+                    if isinstance(done := await try_no_answer(why), _ChildEnd):
+                        return done
+                    return stop(why)
+                if rules is not None:
+                    todo_end = await rules.at_turn_end(messages)
+                    if todo_end in (None, "retry"):
+                        continue
+                    if (
+                        todo_end == "end"
+                        and not has_report
+                        and (ending := rules.ending()) is not None
+                        and ending.outcome in ("checked", "unchecked")
+                        and await rules.todo.ask_for_answer(messages)
+                    ):
+                        continue
+                return finish(summary_text())
+
+            # TD-5498: as in the main loop, before anything looks at the names.
+            for tc in tool_calls:
+                if tc.function is not None:
+                    real = real_call(
+                        child_dispatcher.registry, tc.id, tc.function.name, tc.function.arguments
+                    )
+                    tc.function = FunctionCall(*real)
+
+            if cut:
+                record.add("note", f"{len(cut)} tool call(s) cut at the output cap and not run.")
+                stubs = [stub_call(tc.id, tc.function.name if tc.function else "") for tc in cut]
+                messages.append(replace(resp.message, tool_calls=[*tool_calls, *stubs]))
+                messages.extend(cut_call_reply(tc.id, worker_cfg.max_output_tokens) for tc in cut)
+            else:
+                messages.append(resp.message)
+            items: list[tuple[str, str, dict[str, Any]]] = []
+            for tc in tool_calls:
+                name = tc.function.name if tc.function is not None else ""
+                raw = tc.function.arguments if tc.function is not None else "{}"
+                # TD-5195: two children on one model both say ``call_0``; the
+                # run's id in front keeps their cards, results and rows apart,
+                # even under one parent id (TD-5423).
+                items.append((child_call_id(tag, tc.id), name, parse_arguments(raw)))
+                record.add("tool_call", mask_typed_json(name, raw or "{}"), tool=name)
+
+            batch = [(name, arguments) for _, name, arguments in items]
+            refused: dict[str, str] = {}
+            if rules is not None:
+                refused = await rules.before_calls(
+                    content, messages, [i for i, _, _ in items], batch
+                )
+
+            relay = CallRelay(parent, child_dispatcher, tag)
+            try:
+                await relay.announce(items)
+                ended = {i: unrun(i, name, refused[i]) for i, name, _ in items if i in refused}
+                for held in ended.values():
+                    await relay.report(held)
+                async with keeper.while_waiting():
+                    results = await dispatch_worker_child_tools(
+                        child_dispatcher,
+                        child,
+                        [item for item in items if item[0] not in ended],
+                        on_result=relay.report,
+                    )
+            except BaseException as e:
+                # Cancelled or crashed mid-batch: the calls that never ended are
+                # answered on the parent's log before the run unwinds (TD-5423).
+                await asyncio.shield(relay.settle(e))
+                raise
+            if ended:
+                ran = iter(results)
+                results = [ended[i] if i in ended else next(ran) for i, _, _ in items]
+            # Results come back in call order; the child's model is answered
+            # under its own ids.
+            for tc, r in zip(tool_calls, results, strict=True):
+                record.add("tool_result", r.output, tool=r.name, status=r.status)
+                # TD-5595: a large picture gets its final form now, as in the main loop.
+                msg_content = (
+                    _tool_message_content(await with_compact_pictures(r)) if r.images else r.output
+                )
+                messages.append(ChatMessage(role="tool", content=msg_content, tool_call_id=tc.id))
+            if rules is not None:
+                await rules.after_calls(messages, batch, results)
+
+        key = "delegate.max_iterations" if limits is None else "delegate.background.max_iterations"
+        why = f"the child used all {child_max} of its model calls ({key})"
+        if isinstance(done := await try_no_answer(f"a limit was reached: {why}"), _ChildEnd):
+            return done
+        return stop(why)
+    finally:
+        await asyncio.shield(drop_before(child))
+
+
+def _shown_reply(
+    reply: str,
+    rules: TurnRules,
+    messages: Sequence[ChatMessage],
+    *,
+    last_text: str,
+    has_report: bool,
+    calls: bool,
+    cut: bool,
+    edits_at_reply: int,
+) -> tuple[str, bool]:
+    """What of a helper's *reply* belongs in its report and transcript (TD-5604, TD-5607)."""
+    from ..quiet_reply import Asked, said, sort_reply
+
+    todo, steps = rules.todo, rules.steps
+    step = steps.waits_for_answer()
+    goal = todo.line_asked
+    if not (step or goal):
+        return reply, False
+    asked = Asked(
+        step=step,
+        goal=goal,
+        last_check=(todo.compared or todo.review_round > 0) and has_report,
+        changed=todo.change_replies > edits_at_reply,
+        made=bool(todo.work.edited),
+        news=False,
+        stands=len(last_text) if has_report else 0,
+        at_end=goal,
+    )
+    repeat = asked.last_check and todo.says_again(messages, reply)
+    pieces = sort_reply(reply, asked, calls=calls, cut=cut, repeat=repeat)
+    return said(pieces), any(kind == "new" for kind, _ in pieces)
+
+
+def _ending_note(ending: TurnEnding | None) -> str:
+    """What a helper's report ends with for its parent: checked, or what is missing (TD-5604)."""
+    if ending is None:
+        return ""
+    if ending.outcome == "checked":
+        dropped = [n for n in ending.needs if n.kind == "dropped"]
+        if dropped:
+            lines = "\n".join(_format_need(n) for n in dropped)
+            return f"Outcome: checked. Left out:\n{lines}"
+        return "Outcome: checked."
+    if ending.outcome == "needs_you":
+        lines = "\n".join(_format_need(n) for n in ending.needs)
+        return f"Outcome: not finished. Missing:\n{lines}" if lines else "Outcome: not finished."
+    if ending.outcome == "unchecked":
+        lines = "\n".join(_format_need(n) for n in ending.needs)
+        if lines:
+            return f"Outcome: not checked. Missing:\n{lines}"
+        return "Outcome: not checked. No check ran after the changes."
+    if ending.needs:
+        lines = "\n".join(_format_need(n) for n in ending.needs)
+        return f"Outcome: not checked. Missing:\n{lines}"
+    return ""
+
+
+def _format_need(need: TurnNeed) -> str:
+    labels = {
+        "check": "check failed: ",
+        "blocked": "blocked: ",
+        "open": "open: ",
+        "short": "fell short: ",
+        "changed": "changed since last passing check: ",
+        "unsettled": "check gave no result: ",
+        "dropped": "dropped: ",
+    }
+    prefix = labels.get(need.kind, "")
+    reason = f" ({need.reason})" if need.reason else ""
+    return f"- {prefix}{need.text}{reason}"
 
 
 def _chat_uses(model: TierConfig, parent: Session, config: ModelConfig) -> bool:
