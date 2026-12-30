@@ -38,13 +38,15 @@ from .alerts import AlertText
 from .call_words import call_words
 from .clip_text import keep_start
 from .data_version import read_only
-from .logging import get_logger
+from .logging import REDACTED, get_logger
 from .managed_guard import remote_off
+from .named_secrets import names_secret, without_named_secrets
 from .notify import telegram
 from .notify.telegram import Bot, BotError
 from .phone_alerts import NOBODY_WAITS
 from .protocol import ApprovalRequest, DaemonEvent, PlanReview, QuestionRequest
 from .reveal import reveal
+from .tools.typed_text import mask_typed_text
 
 if TYPE_CHECKING:
     from .config import ModelConfig
@@ -197,15 +199,15 @@ class TelegramAlerts:
         new = asked is None
         if asked is None:
             asked = self._asked[alert_id] = _Asked(alert_id)
-        text = keep_start(said.text, _TEXT_CHARS)
+        text = keep_start(without_named_secrets(said.text), _TEXT_CHARS)
         # As on the phone: Approve stands below all that the call does, or not at all.
         approve = said.can_approve and text == said.text
         asked.buttons = "a" * approve + "d" * said.can_deny + "o"
         asked.session_id, asked.tool_call_id = session_id, said.tool_call_id
         asked.whole = _whole(event)
-        asked.plain = message_for(event) or said.title
+        asked.plain = without_named_secrets(message_for(event) or said.title)
         if new:
-            name = keep_start(self._name(session_id) or "", _TEXT_CHARS)
+            name = keep_start(without_named_secrets(self._name(session_id) or ""), _TEXT_CHARS)
             asked.text = "\n".join(filter(None, (said.title, text, name and f"\nChat: {name}")))
             self._do(self._send(asked))
 
@@ -221,9 +223,14 @@ class TelegramAlerts:
 
     async def _send(self, asked: _Asked) -> None:
         async with asked.line:
+            if asked.over is not None:
+                return
             bot = await self._bot(anew=True)
+            if asked.over is not None:
+                return
             if bot is None or not bot.private or not self._allowed() or not await self._hears(bot):
-                await telegram.send(self._config(), asked.plain, bot_url=self._url)
+                if asked.over is None:
+                    await telegram.send(self._config(), asked.plain, bot_url=self._url)
                 return
             asked.bot = bot.key
             message = await self._through(
@@ -666,7 +673,7 @@ def _backoff(tries: int) -> float:
 
 def _whole(event: DaemonEvent) -> str:
     """All that somebody needs who looks at it closely, as far as Telegram takes it."""
-    text = reveal("\n\n".join(filter(None, _parts(event))))
+    text = without_named_secrets(reveal("\n\n".join(filter(None, _parts(event)))))
     for limit in _WHOLE_CHARS:
         said = keep_start(text, limit)
         if len(said.encode("utf-16-le", "replace")) // 2 <= _WHOLE_UNITS:
@@ -701,13 +708,17 @@ def _parts(event: DaemonEvent) -> list[str]:
 def _call_parts(event: ApprovalRequest) -> list[str]:
     # What a file is to hold stays on the computer.
     writes = event.diff is not None or event.tool_name in ("fs_write", "fs_edit")
-    given = {} if writes else event.arguments
+    given = {} if writes else mask_typed_text(event.tool_name, event.arguments)
+    words = call_words(without_named_secrets(event.summary))
     texts = {
-        key: value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        key: REDACTED
+        if names_secret(key)
+        else without_named_secrets(
+            value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        )
         for key, value in given.items()
         if value is not None
     }
-    words = call_words(event.summary)
     sandbox, worker = event.sandbox, event.worker
     return [
         words,

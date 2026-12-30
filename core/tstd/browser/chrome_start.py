@@ -65,6 +65,19 @@ FLAGS: tuple[str, ...] = (
     # isn't asked about (a worker's script, a page fetched ahead) finds nobody.
     f"--host-resolver-rules=MAP *.{SITES} ~NOTFOUND",
 )
+#: For a browser that reaches nothing (TD-5592). All it asks for, servers of this computer
+#: too, has to go by a proxy that isn't there. It isn't even looked for, since the rule for
+#: names counts for its number as well. What doesn't go by a proxy (a call's sound and
+#: picture, QUIC) is off.
+NO_NET: tuple[str, ...] = (
+    "--proxy-server=http://127.0.0.1:1",
+    "--proxy-bypass-list=<-loopback>",
+    "--host-resolver-rules=MAP * ~NOTFOUND",
+    # Its name today, and what it was called before.
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--disable-quic",
+)
 #: Each of these asks Google for something at the start, page or no page.
 FEATURES_OFF: tuple[str, ...] = (
     "AimEnabled",

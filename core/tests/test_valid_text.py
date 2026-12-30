@@ -157,7 +157,7 @@ async def test_a_chat_that_an_earlier_version_left_stuck_works_again(
     ]
     persist.save_conversation("s1", talk)
     waits = {"id": "m1", "display": f"waits {HALF}", "provider": f"waits {HALF}"}
-    persist.save_queue("s1", [{**waits, "images_dropped": 0}])
+    persist.save_queue("s1", [{**waits, "images_dropped": 0, "held": True}])
     store = SessionStore(data)
     await store.upsert("s1", str(work), "idle")
     await store.set_title("s1", f"a {HALF} name")

@@ -48,13 +48,14 @@ def with_app(plan: SandboxPlan) -> SandboxPlan:
 
 
 def places_of(plan: SandboxPlan) -> dict[str, tuple[int, int]]:
-    """Which file or folder each mount of *plan* is laid on, as they stand now."""
+    """The files and folders that the mounts of *plan* join, as they stand now."""
     options = plan.argv[: plan.argv.index("--")]
     places = {}
     for at, option in enumerate(options):
         if option in ("--bind", "--ro-bind", "--tmpfs"):
-            place = options[at + (1 if option == "--tmpfs" else 2)]
-            with contextlib.suppress(OSError):  # bubblewrap makes it, or it is out of sight
-                seen = os.stat(place)
-                places[place] = (seen.st_dev, seen.st_ino)
+            # What is laid, too: the space's own folders lie elsewhere on the disk.
+            for place in options[at + 1 : at + (2 if option == "--tmpfs" else 3)]:
+                with contextlib.suppress(OSError):  # bubblewrap makes it, or it is out of sight
+                    seen = os.stat(place)
+                    places[place] = (seen.st_dev, seen.st_ino)
     return places

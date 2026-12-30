@@ -1756,6 +1756,10 @@ class ReadAloudConfig(BaseModel):
         return value.strip()
 
 
+#: A host name or an address, and a port.
+_WEBSITE = re.compile(r"(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
+
+
 class PowerConfig(BaseModel):
     """When the computer stays awake while an agent works (TD-5598)."""
 
@@ -1763,6 +1767,30 @@ class PowerConfig(BaseModel):
 
     #: ``mains``: only while it is plugged in. ``always``: on battery too.
     stay_awake: Literal["mains", "always"] = "mains"
+
+
+class ClosedSpaceConfig(BaseModel):
+    """What commands reach from the closed-off space on Linux (TD-5592).
+
+    The space itself is the ``sandbox`` section. This is one of its own, since an older version
+    that does not know a key of ``sandbox`` holds that section at its strictest.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Host names, each with ``:port`` for another than 80 and 443. Counts with ``sandbox.network:
+    #: allowlist``. None until the switch in Settings writes the app's own list here.
+    websites: list[str] | None = None
+
+    @field_validator("websites")
+    @classmethod
+    def _names_only(cls, value: list[str] | None) -> list[str] | None:
+        """Each a name as in ``pypi.org``, once."""
+        names = [each.strip().lower() for each in value or ()]
+        for name in names:
+            if not _WEBSITE.fullmatch(name):
+                raise ValueError(f"{name!r} is not a website's name, as in pypi.org")
+        return None if value is None else list(dict.fromkeys(names))
 
 
 class EngineConfig(BaseModel):
@@ -2272,6 +2300,8 @@ class ModelConfig(BaseModel):
     read_aloud: ReadAloudConfig = Field(default_factory=ReadAloudConfig)
     # TD-5598: whether the computer stays awake on battery too.
     power: PowerConfig = Field(default_factory=PowerConfig)
+    # TD-5592: the websites that commands in the closed-off space reach.
+    closed_space: ClosedSpaceConfig = Field(default_factory=ClosedSpaceConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     # User hooks (TD-5134). A workspace's own ``hooks`` apply once trusted.
     hooks: HooksConfig = Field(default_factory=HooksConfig)
@@ -2872,8 +2902,8 @@ def _close_section(config: ModelConfig, section: str) -> str:
         config.sandbox.network = "deny"
         config.sandbox._locked = True
         return (
-            "the shell sandbox is required, with no network, nothing auto-allowed, "
-            "and a partial sandbox refuses"
+            "the closed-off space is required, with no network, nothing auto-allowed, "
+            "and one that only partly holds refuses"
         )
     if section == "remote":
         config.remote.bind = ""

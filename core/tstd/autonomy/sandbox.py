@@ -357,11 +357,11 @@ async def sandbox_exec(
             stderr=asyncio.subprocess.PIPE,
         )
     except OSError as exc:
-        raise SandboxError(f"failed to exec sandbox runtime: {exc}") from exc
+        raise SandboxError(f"the container runtime did not start: {exc}") from exc
     try:
         out, err_b = await finish_subprocess(proc, timeout=_EXEC_TIMEOUT_SECONDS)
     except TimeoutError:
-        raise SandboxError("sandbox exec timed out") from None
+        raise SandboxError("the command in the container took too long and was stopped") from None
     return SandboxExec(
         argv=argv,
         returncode=proc.returncode if proc.returncode is not None else -1,

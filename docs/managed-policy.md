@@ -27,7 +27,7 @@ TST Desk reads the file only when an administrator controls it:
 A file that fails this is **ignored**, as if it were not there, and Doctor's
 `policy` row says why. A "managed" file the person can edit manages nothing.
 
-The file stops changes made through TST Desk. It is not a sandbox against a
+The file stops changes made through TST Desk. It is no wall against a
 person who can run other software as themselves.
 
 ## What it can say
@@ -124,7 +124,7 @@ A file that is used but does not parse, has a key this version does not
 know, or pins a value a key does not take, **fails closed**:
 
 - the window still opens, with a banner naming the file and the line;
-- the shell runs nothing without asking, the sandbox is required with no
+- the shell runs nothing without asking, the closed-off space is required with no
   network, remote attach is off, and every tool asks for approval;
 - no model host, MCP server or folder is allowed, so no chat can run;
 - updates follow the file's `updates:` lines, which both TST Desk and the

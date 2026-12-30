@@ -112,24 +112,15 @@ export class FreshPress {
 	};
 }
 
-/** For Send and Stop, which take each other's place. A press just after the change
- *  waits until a double press's time is over, and counts then if it still means the
- *  same. One that began before the change, or belongs to a double press that did,
- *  was for the other button and does nothing. */
+/** For Send and Stop, which take each other's place. A press that began before the
+ *  change, or within a double press's time after it, may be meant for the other one:
+ *  it does nothing, and nor do those that follow it as quickly as a double press. */
 export class LatePress {
-	readonly #means: () => readonly unknown[];
 	#changedAt = -Infinity;
 	#downAt: number | null = null;
-	/** The first and the last of the presses that follow each other as quickly as
-	 *  a double press. */
+	/** The first and the last of the presses that follow each other that quickly. */
 	#first = -Infinity;
 	#last = -Infinity;
-	#waiting: ReturnType<typeof setTimeout> | undefined;
-
-	/** *means*: what a press does now. */
-	constructor(means: () => readonly unknown[]) {
-		this.#means = means;
-	}
 
 	/** The turn began or ended, and the one button is the other from now on. */
 	changed(): void {
@@ -149,24 +140,7 @@ export class LatePress {
 				this.#downAt = null;
 				if (at - this.#last >= DOUBLE_PRESS_MS) this.#first = at;
 				this.#last = at;
-				const forThis = this.#first > this.#changedAt;
-				if (forThis && at - this.#changedAt >= DOUBLE_PRESS_MS) return;
-				holdBack(event);
-				if (forThis) this.#wait(button);
+				if (this.#first <= this.#changedAt || at - this.#changedAt < DOUBLE_PRESS_MS) holdBack(event);
 			},
 		);
-
-	#wait(button: HTMLButtonElement): void {
-		const meant = this.#means();
-		clearTimeout(this.#waiting);
-		this.#waiting = setTimeout(
-			() => {
-				const now = this.#means();
-				if (!button.isConnected || now.some((each, i) => each !== meant[i])) return;
-				this.#last = performance.now();
-				button.click();
-			},
-			this.#changedAt + DOUBLE_PRESS_MS - performance.now(),
-		);
-	}
 }

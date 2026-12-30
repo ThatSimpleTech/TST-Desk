@@ -132,8 +132,9 @@ def task_list_description(mode: str, review: str) -> str:
 
 #: The same words in every mode (TD-5597): a rule holds whatever the to-do loop does.
 _RULES = (
-    'What the user says holds for the whole chat ("never touch the css folder"), each in '
-    "their exact words. Send only new ones: the app keeps them. Without tasks the list stays."
+    'What the user says holds for the whole chat ("never touch the css folder"), each a '
+    "whole sentence of theirs. Send only new ones: the app keeps them. Without tasks the list "
+    "stays."
 )
 _LIFTED = "Rules the user took back; said: their words, copied."
 _LIFTED_ITEM: dict[str, Any] = {

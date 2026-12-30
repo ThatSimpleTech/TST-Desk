@@ -138,13 +138,13 @@ async def test_the_same_id_after_a_restart_makes_no_second_turn(
 
 
 async def test_a_message_the_restart_held_is_not_doubled(tmp_path: Path) -> None:
-    """Killed after the queue file was written, before anything else was."""
+    """It waits for Send: killed after the queue file was written, before anything else was."""
     held, ran = str(uuid.uuid4()), str(uuid.uuid4())
     events = [
         UserTurn(session_id=SID, turn_id=ran, content="ran", seq=1),
         TurnComplete(session_id=SID, tokens=1, cost=0, tier="brain", duration=1, seq=2),
     ]
-    daemon = await _restored(tmp_path, [_row(held, "wait")], events)
+    daemon = await _restored(tmp_path, [{**_row(held, "wait"), "held": True}], events)
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None

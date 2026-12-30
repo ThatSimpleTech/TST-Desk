@@ -499,6 +499,22 @@ describe("Timeline", () => {
     expect(t.entries[0].details.status).toBe("denied");
   });
 
+  it.each([
+    ["approved", "approved"],
+    ["always_allowed", "approved"],
+    ["skip_all", "approved"],
+    ["denied", "denied"],
+    ["stopped", "cancelled"],
+    ["timed_out", "denied"],
+  ])("an answer (%s) is on its entry at once, while the command runs", (outcome, status) => {
+    const t = bound();
+    const asked = { ...fixtures.approval_request, session_id: "s1" };
+    t.push(evt({ ...asked, tool_call_id: "tc1", seq: 1 } as DaemonEventUnion));
+    t.push(evt({ ...asked, tool_call_id: "tc2", seq: 2 } as DaemonEventUnion));
+    t.push(evt({ type: "approval_answered", session_id: "s1", tool_call_id: "tc1", outcome, seq: 3 } as DaemonEventUnion));
+    expect(t.entries.map((entry) => entry.details.status)).toEqual([status, "pending"]);
+  });
+
   it("marks an approval entry approved on a successful result", () => {
     const t = bound();
     t.push(

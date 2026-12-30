@@ -12,6 +12,8 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
+private const val LINES = "Use send message of Slack\nchannel: general\ntext: Hello"
+
 /** TD-5599: messages, buttons, words, the saved computer and what is kept between starts. */
 class AlertsTest {
     private val all = listOf(AlertButton.APPROVE, AlertButton.DENY, AlertButton.OPEN)
@@ -27,6 +29,11 @@ class AlertsTest {
         assertEquals(noApprove, alertButtons(question(text = "x".repeat(101)), fits = true))
         assertEquals(noApprove, alertButtons(question(text = "npm publish\nrm -rf build"), fits = true))
         assertEquals(noApprove, alertButtons(question(text = ""), fits = true))
+        // What a call does, with each argument on a line of its own (TD-5612).
+        assertEquals(all, alertButtons(question(text = LINES), fits = true))
+        assertEquals("the phone would cut it", noApprove, alertButtons(question(text = LINES), fits = false))
+        assertEquals(noApprove, alertButtons(question(text = "$LINES\r"), fits = true))
+        assertEquals(noApprove, alertButtons(question(text = "$LINES${"x".repeat(100)}"), fits = true))
         assertEquals("the computer says it isn't whole", noApprove, alertButtons(question(approve = false), fits = true))
     }
 

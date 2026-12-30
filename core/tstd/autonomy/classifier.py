@@ -311,6 +311,9 @@ class DecisionRequest:
         page: The page from the disk a browser tool opens, set by the
             dispatcher with the folder it is served from, which is among
             the ``reads`` then (TD-5591).
+        in_space: The shell command runs in the chat's closed-off space without
+            asking, set by the dispatcher (TD-5592). What its walls hold is no
+            reason to ask then: a yes would not let it out.
     """
 
     tool_name: str
@@ -326,6 +329,7 @@ class DecisionRequest:
     read_only: bool = False
     signed_in_site: str | None = None
     page: ServedPage | None = None
+    in_space: bool = False
 
 
 # ── Rule table ─────────────────────────────────────────────────────────
@@ -629,6 +633,11 @@ NETWORK_OFF = (
     "GitHub, the browser and the web tools. Go on without {name}. If the work cannot be done "
     "without it, say so in your report."
 )
+#: And what still goes with ``browser_check`` (TD-5592).
+PAGE_WITH_NET_OFF = (
+    " browser_check can open a page of the project by its file or folder, with everything else "
+    "blocked; a page that needs a server can't be looked at in this run."
+)
 
 
 def _rule_network_off(req: DecisionRequest, boundary: Boundary) -> bool:
@@ -636,8 +645,14 @@ def _rule_network_off(req: DecisionRequest, boundary: Boundary) -> bool:
 
     The container has no network then, but GitHub and the agent's browser run
     beside it. ``web_search`` and ``web_fetch`` name their hosts, so
-    ``network-new-host`` has them. Controlling the desktop is no network.
+    ``network-new-host`` has them. Controlling the desktop is no network, and
+    neither is a look at a page from the disk: ``browser_check`` opens it in a
+    browser that reaches nothing then (TD-5592).
     """
+    if req.tool_name == "browser_check" and req.provenance is None:
+        opens = str(req.arguments.get("open") or "").strip()
+        if req.reads or not opens:
+            return False
     return (
         boundary.container
         and not boundary.allowed_hosts
@@ -784,16 +799,29 @@ def _shell_target_paths(command: str, danger: Danger, boundary: Boundary) -> lis
     return _shell_places(tokens, boundary, boundary.workspace_root)
 
 
+def _walled(boundary: Boundary, path: Path, root: Path | None) -> bool:
+    """Whether the chat's closed-off space holds *path* itself (TD-5592): all outside the project,
+    and in it what is guarded by name at the top. The same names further down are not held."""
+    from ..shell_sandbox import GUARDED_NAMES  # local import: no cycle
+
+    if root is None or not is_in_workspace(boundary, path):
+        return True
+    return next(iter(relative_parts(path, root)), None) in GUARDED_NAMES
+
+
 def _rule_shell_steering_write(req: DecisionRequest, boundary: Boundary) -> bool:
     """A shell command writes or removes a steering file (TD-4805, TD-5579)."""
     command, root = _shell_command(req), boundary.workspace_root
     if command is None or root is None:
         return False
     danger = _read_danger(command, root)
-    return any(
-        is_steering_write(boundary, t) for t in _shell_target_paths(command, danger, boundary)
-    ) or any(
-        _takes_steering_away(boundary, t) for t in _shell_places(danger.removed, boundary, root)
+    written = _shell_target_paths(command, danger, boundary)
+    removed = _shell_places(danger.removed, boundary, root)
+    if req.in_space:
+        written = [t for t in written if not _walled(boundary, t, root)]
+        removed = [t for t in removed if not _walled(boundary, t, root)]
+    return any(is_steering_write(boundary, t) for t in written) or any(
+        _takes_steering_away(boundary, t) for t in removed
     )
 
 
@@ -803,9 +831,10 @@ def _rule_shell_exec_later_write(req: DecisionRequest, boundary: Boundary) -> bo
     if command is None:
         return False
     danger = _read_danger(command, boundary.workspace_root)
-    return any(
-        is_exec_later_write(boundary, t) for t in _shell_target_paths(command, danger, boundary)
-    )
+    places = _shell_target_paths(command, danger, boundary)
+    if req.in_space:
+        places = [t for t in places if not _walled(boundary, t, boundary.workspace_root)]
+    return any(is_exec_later_write(boundary, t) for t in places)
 
 
 #: Where a file is nobody's: it goes with the next start, or it is no file.
@@ -853,12 +882,20 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
     A temporary file outside counts where the words alone show that it is
     deleted, moved or copied over (``rm -rf /tmp/x``), and nowhere else: the
     more a line is read, the more of an agent's own scratch work it shows.
+
+    In the chat's closed-off space (TD-5592) nothing outside can be written, no key read and no
+    right raised, and ``/tmp`` is its own. There it counts when all of the project would go, what
+    git doesn't know, or the original's git, which a chat's own copy shares; and a forced push.
     """
     command = _shell_command(req)
     if command is None:
         return False
     root = boundary.workspace_root
     danger = _read_danger(command, root)
+    if req.in_space:
+        if danger.cleans or danger.force_push:
+            return True
+        return root is not None and _reaches_past_walls(danger, boundary, root)
     if danger.privileged or danger.disk_tool or danger.force_push or danger.cleans:
         return True
     if danger.installs and not boundary.container:
@@ -883,6 +920,27 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
         return True
     shown = [] if boundary.container else filter(outside, danger.shown)
     return any(_is_stored_key(place) for place in _shell_places(shown, boundary, root))
+
+
+def _reaches_past_walls(danger: Danger, boundary: Boundary, root: Path) -> bool:
+    """Whether a command in the closed-off space deletes or overwrites what is open there though
+    it isn't work in the project: all of the project, or git's folders outside it (TD-5592)."""
+    from ..sandbox.git_walls import git_walls  # local import: only a command in there needs it
+
+    whole = canonical_path(root)
+
+    def places(names: Iterable[str]) -> list[Path]:
+        return [canonical_path(p) for p in _shell_places(names, boundary, root)]
+
+    if any(whole.is_relative_to(p) for p in places(danger.targets)):
+        return True
+    named = places([*danger.targets, *danger.search_roots, *danger.written])
+    outside = [p for p in named if not p.is_relative_to(whole)]
+    if any(whole.is_relative_to(p) for p in outside):
+        return True
+    walls = git_walls(root) if outside else None
+    shared = [p for p in walls.open if not p.is_relative_to(whole)] if walls else []
+    return any(p.is_relative_to(s) or s.is_relative_to(p) for p in outside for s in shared)
 
 
 def _read_only_entries(req: DecisionRequest, boundary: Boundary) -> tuple[str, ...]:

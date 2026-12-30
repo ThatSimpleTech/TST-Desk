@@ -296,6 +296,10 @@ _OUTBOUND_CAPABLE = {
         "TD-5181: builds a proxy-free transport for a caller's loopback URL; it sends "
         "nothing itself and has no destination of its own"
     ),
+    "steady_connect.py": (
+        "TD-5602: opens the connections of provider.py, mcp/http.py and tools/web_search.py in "
+        "tasks of their own; the host is their caller's, and it has no destination of its own"
+    ),
     "discovery.py": "GET /v1/models, refused before sending unless the endpoint is loopback",
     "network_trust.py": (
         "TD-5424: Doctor's tls row makes one TLS request to each host a preset's "

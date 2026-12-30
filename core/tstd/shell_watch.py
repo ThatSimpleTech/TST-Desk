@@ -237,18 +237,28 @@ class _Run:
 
 
 class ShellWatch:
-    """One command that runs watched: make it, run it with :attr:`path` as ``BASH_ENV``,
+    """One command that runs watched: make it, run it with :attr:`at` as ``BASH_ENV``,
     and ask how its checks ended."""
 
-    def __init__(self, command: str, root: Path | None, found: list[Part], script: str) -> None:
+    def __init__(
+        self,
+        command: str,
+        root: Path | None,
+        found: list[Part],
+        script: str,
+        folder: Path | None = None,
+    ) -> None:
         self._command, self._root, self._found = command, root, found
         #: A background job reads it, and not the call that began the command.
         self.kept = False
-        descriptor, name = tempfile.mkstemp(prefix="tst-shell-")
+        descriptor, name = tempfile.mkstemp(prefix="tst-shell-", dir=folder)
         self.path = Path(name)
+        #: The same file as the command finds it: *folder* is the ``/tmp`` of a closed-off
+        #: space (TD-5592).
+        self.at = name if folder is None else f"/tmp/{self.path.name}"
         text = script.format(
             command=shlex.quote(command),
-            file=shlex.quote(name),
+            file=shlex.quote(self.at),
             in_groups="" if _LEAVES_RUNNING.search(command) else "trap '__tst_ran end' EXIT",
             most=MAX_COMMANDS,
             inside=MAX_IN_FUNCTIONS,
@@ -262,7 +272,7 @@ class ShellWatch:
         """What the result of the command has to say of its checks beside *code*, once it
         has ended, and the file is gone. Never raises: a line for each code or ""."""
         try:
-            with self.path.open("rb") as file:
+            with open(self.path, "rb", opener=_no_other) as file:
                 file.seek(self._begins)
                 written = file.read(MAX_LOG_BYTES + 1)
             if not written or len(written) > MAX_LOG_BYTES:
@@ -298,9 +308,19 @@ class ShellWatch:
             self.path.unlink()
 
 
-def watch_line(command: str, root: Path | None, env: Mapping[str, str]) -> ShellWatch | None:
+def _no_other(path: str, flags: int) -> int:
+    """Open what a command wrote. In a closed-off space's ``/tmp`` it could put a link there
+    or a pipe that nobody writes to."""
+    more = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    return os.open(path, flags | more)
+
+
+def watch_line(
+    command: str, root: Path | None, env: Mapping[str, str], folder: Path | None = None
+) -> ShellWatch | None:
     """*command* made ready to run watched, or None when there is nothing to learn, or
-    nobody to learn it from. *env* is what it will run with."""
+    nobody to learn it from. *env* is what it will run with, and *folder* the ``/tmp`` of the
+    closed-off space it will run in."""
     if sys.platform == "win32" or program_name(host_shell()) != "bash" or env.get("BASH_ENV"):
         return None
     if "\0" in command or _WOULD_SEE.search(command):
@@ -314,7 +334,7 @@ def watch_line(command: str, root: Path | None, env: Mapping[str, str]) -> Shell
     if _has_functions(command, found):
         return None
     try:
-        return ShellWatch(command, root, found, _SCRIPT)
+        return ShellWatch(command, root, found, _SCRIPT, folder)
     except OSError as e:
         _log.warning("a command runs without a word on its checks: %s", e)
         return None

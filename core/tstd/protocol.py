@@ -32,6 +32,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticSerializationError, SchemaValidator, core_schema
 
+from .approval_record import ApprovalResult
 from .attachments import AttachmentLimits
 from .audit_wire import MAX_PAGE_SIZE, AuditChainCheck, AuditFilters, AuditRow
 from .autonomy.charter import Charter
@@ -1046,6 +1047,24 @@ class SetAwakeOnBattery(ClientMessage):
     enabled: bool
 
 
+#: @guide Whether commands run in a closed-off space (Linux), and the websites they reach
+#: from there. Machine-wide; writes `sandbox` and `closed_space.websites` in config.yaml,
+#: and open chats follow. A field left out stays as it is. Acked with `setup_state`, refused
+#: where bubblewrap can't hold every wall. Loopback only (TD-5592).
+class SetClosedSpace(ClientMessage):
+    """Turn the closed-off space for commands on or off, or save its websites (TD-5592).
+
+    Machine-wide, no session. On writes ``sandbox.default``, ``auto_allow`` and ``network`` in
+    config.yaml, and the app's list of websites when there is none yet; off writes ``default``
+    only. The daemon answers with ``setup_state``. Only the computer itself may send it.
+    """
+
+    type: Literal["set_closed_space"] = "set_closed_space"
+    enabled: bool | None = None
+    #: The whole list: names as in ``pypi.org``, or ``name:port``.
+    websites: list[str] | None = None
+
+
 #: @guide Turn hold-to-talk dictation on or off. Machine-wide; writes `speech.enabled`
 #: in config.yaml, the setting the microphone reads (TD-5538). Default off. Acked with
 #: `setup_state` (TD-4701).
@@ -1758,7 +1777,7 @@ class SaveCharter(ClientMessage):
     notes: str = ""
 
 
-#: @guide Sign the charter (commit), refuse unless the sandbox is live, then launch the
+#: @guide Sign the charter (commit), refuse unless the container is live, then launch the
 #: unattended run. Human path. Does not open an interactive chat session (TD-4003,
 #: TD-4101). From a paired phone this is the phone permission `unattended_runs`
 #: (TD-5298).
@@ -1767,7 +1786,7 @@ class StartAutonomy(ClientMessage):
 
     Optional ``charter`` is the same loose mapping ``save_charter``
     takes: write, then commit, then refuse unless the charter gate and
-    the sandbox are both live. Does not open an interactive session.
+    the container are both live. Does not open an interactive session.
     """
 
     type: Literal["start_autonomy"] = "start_autonomy"
@@ -2830,6 +2849,20 @@ class GetUndoSize(ClientMessage):
     type: Literal["get_undo_size"] = "get_undo_size"
 
 
+#: @guide Ask for the port of this computer that leads to a server which a command started
+#: in the chat's closed-off space (TD-5592): answered by `server_reached`. Loopback only.
+class ReachServer(ClientMessage):
+    """Before the window opens ``localhost:<port>`` for a chat (TD-5592).
+
+    With commands in a closed-off space, their servers listen in there. The answer is
+    ``server_reached``. Only the computer itself may send it: the port is one of its own.
+    """
+
+    type: Literal["reach_server"] = "reach_server"
+    session_id: str
+    port: int = Field(ge=1, le=65535)
+
+
 #: @guide Forget everything that undo keeps, for all projects (TD-5585): answered by
 #: `undo_size` with `freed_bytes`. "Restore files to here" then knows older messages'
 #: file edits only, from git.
@@ -3169,9 +3202,10 @@ class GetCodeFeed(ClientMessage):
 #: session's project whatever `workspace` says and is stored with `origin: agent`; a
 #: proposal that is not open, or an `id` of an existing job, is `proposal_not_found` and
 #: nothing is saved (TD-5263). Optional `allow_skip_all` is the person's tick that lets
-#: such a job run under skip-all; omitted keeps it. An edit never changes a job's
-#: origin, so pausing or editing an agent-proposed job does not make it the person's
-#: own. `job_list` rows carry `origin` and `allow_skip_all`. Optional `preset` (a
+#: such a job run under skip-all; omitted keeps it, and for a new job of the agent's it
+#: means no. An edit never changes a job's origin, so pausing or editing an
+#: agent-proposed job does not make it the person's own. `job_list` rows carry `origin`
+#: and `allow_skip_all`. Optional `preset` (a
 #: catalog name) and `engine` (`native` or `grok`) pin that job's model; omitted uses
 #: the window's current choice. On an edit, omitted keeps the stored pin and `""` clears
 #: it (TD-3812). Optional `grace` is a duration phrase or a number of seconds (how late
@@ -3193,9 +3227,8 @@ class GetCodeFeed(ClientMessage):
 #: (TD-3805). From a paired phone, every save but a pause of an existing job (`id` with
 #: `paused: true`) is the phone permission `unattended_runs` (TD-5298), and one with
 #: `permissions: free` or `allow_skip_all: true` is `approval_switches` too, also with a
-#: pause. A proposal that a phone without `approval_switches` saves is stored with
-#: `allow_skip_all` off, and an agent's job whose `instruction` or `workspace` such a
-#: phone changes loses it (TD-5586).
+#: pause. An agent's job whose `instruction` or `workspace` a phone without
+#: `approval_switches` changes loses its `allow_skip_all` (TD-5586).
 #: With `proposal_id` of a proposal that changes a job, that change is saved, with the
 #: `instruction` and the `cadence` as the person edited them on the card (TD-5602).
 class SaveJob(ClientMessage):
@@ -4265,10 +4298,10 @@ class QueuedMessageEntry(BaseModel):
 #: `queued_id`, `content` (what the `user_turn` will show) and `images_dropped`
 #: (attached images that are not there any more). Nothing in it is sent until the person
 #: picks Send. `following` names in the same way those that wait for a turn that goes on
-#: after the restart, or that came while TST Desk was about to restart: each begins by
-#: itself, and is no longer waiting once a `user_turn` has its id (TD-5587).
-#: `remove_queued` takes one out before that. Logged after a restart that left any
-#: and on every `send_queued` or `remove_queued`, and logged again when the log window
+#: after the restart, that were next when no turn was cut, or that came while TST Desk was
+#: about to restart: each begins by itself, and is no longer waiting once a `user_turn`
+#: has its id (TD-5587). `remove_queued` takes one out before that. Logged after a restart
+#: that left any and on every `send_queued` or `remove_queued`, and logged again when the log window
 #: trimmed the last one away, so the latest in a replay is the list.
 class QueuedMessages(DaemonEvent):
     """The session's held messages, in order, whole each time (TD-5155).
@@ -4668,9 +4701,9 @@ class ApprovalWorker(BaseModel):
 class ApprovalSandbox(BaseModel):
     """What a shell command on an approval card would run in (TD-5294).
 
-    ``level`` ``none`` with ``outside`` true: the sandbox is off for this
+    ``level`` ``none`` with ``outside`` true: the closed-off space is off for this
     workspace or the command is excluded, so it runs on the computer.
-    ``level`` ``none`` without it: the sandbox applies but cannot run here,
+    ``level`` ``none`` without it: the closed-off space applies but cannot run here,
     so the command is refused. ``line`` is the card's own sentence.
     """
 
@@ -4748,6 +4781,25 @@ class ApprovalRequest(DaemonEvent):
         """Hidden and direction-changing characters are written out, so a reader sees what runs."""
         # RENDERSEC-02: every reader of an approval sees the logical order.
         return reveal(value)
+
+
+#: @guide An answer to an `approval_request` was taken (TD-5611), whoever gave it and
+#: where: `outcome` is `approved`, `denied`, `always_allowed`, `skip_all`, `stopped` or
+#: `timed_out`. Logged at that moment, before the call runs: the card goes then, in every
+#: window, and an approved call shows as running. A card that was cut off with nobody
+#: answering has only the call's `tool_result`. An older daemon sends none, and there the
+#: result takes the card away as before.
+class ApprovalAnswered(DaemonEvent):
+    """A parked approval has its answer, before the call runs (TD-5611).
+
+    Beside ``question_answered`` and ``plan_reviewed``, which say it for theirs. Without
+    it a window that didn't give the answer kept the card until the command had ended.
+    """
+
+    type: Literal["approval_answered"] = "approval_answered"
+    session_id: str
+    tool_call_id: str
+    outcome: ApprovalResult
 
 
 #: @always description
@@ -5175,10 +5227,18 @@ class HeldAsk(BaseModel):
     ``kind``: ``call`` is a tool call that would have asked, ``import`` a file from outside
     the project that its instructions name, ``question`` an ``ask_user`` call with its
     ``questions``, ``plan`` a finished ``plan``. ``arguments``, ``diff``, ``sandbox`` and
-    ``worker`` are as on ``approval_request``.
+    ``worker`` are as on ``approval_request``. ``id`` is the app's own and new each time, so
+    that no answer is ever one to something else; ``tool_call_id`` names the call. ``place``:
+    the site or the window that a click or a key was meant for, and a yes counts for.
+    ``ahead``: the agent asks for a later step, which runs after a yes only when the steps
+    before it are done. ``parts``: the commands of a ``shell`` line that ask, when there are
+    several; the answer is for all of them, ``arguments`` has them below each other, and
+    ``summary`` names the first.
     """
 
     id: str
+    tool_call_id: str = ""
+    place: str = ""
     kind: Literal["call", "import", "question", "plan"]
     tool_name: str
     summary: str
@@ -5190,6 +5250,8 @@ class HeldAsk(BaseModel):
     worker: ApprovalWorker | None = None
     questions: list[Question] = Field(default_factory=list)
     plan: str = ""
+    ahead: bool = False
+    parts: list[str] = Field(default_factory=list)
 
     @field_validator("summary")
     @classmethod
@@ -5202,7 +5264,9 @@ class HeldAsk(BaseModel):
 #: the end and the person has yet to answer (TD-5593): the whole list, sent before the
 #: `turn_complete` of a turn that changed it, when some of it is answered, and when a chat
 #: is opened that has one. An empty list means nothing waits. Each held call got a
-#: `tool_result` with `error_code` `ask_held` when it was made; nothing of it ran.
+#: `tool_result` with `error_code` `ask_held` when it was made; nothing of it ran. Of a
+#: `shell` line one entry has only the commands that ask, as `parts` when there are several,
+#: and one with `ahead` is a later step that the agent asked for with `ask_ahead`.
 #: `answer_held_asks` answers it.
 class AsksWaiting(DaemonEvent):
     """What the person is asked at the end, once (TD-5593)."""
@@ -6893,7 +6957,7 @@ class CharterDocument(DaemonEvent):
 class AutonomyStart(DaemonEvent):
     """Reply to ``start_autonomy`` (TD-4003). Connection-scoped.
 
-    ``ready`` is true only when the charter is signed and the sandbox
+    ``ready`` is true only when the charter is signed and the container
     is live. When ready, ``session_id`` is the daemon-owned unattended
     run (TD-4101). Interactive sessions are not this event. Seq stays
     connection-scoped (fixed at 1); ``session_id`` is the run to attach.
@@ -7509,7 +7573,8 @@ class ReadAloudInfo(BaseModel):
 #: @own this_device_full_trust
 #: @guide Onboarding state, and the ack for `set_api_key` / `set_preset` / `set_engine`
 #: / `set_tier_slug` / `refresh_model_cards` / `set_skip_all_approvals` /
-#: `set_load_global_memory` / `set_coworker` / `set_awake_on_battery` / `set_voice` /
+#: `set_load_global_memory` / `set_coworker` / `set_awake_on_battery` /
+#: `set_closed_space` / `set_voice` /
 #: `set_cu_indicators` /
 #: `set_workspace_pin` / `set_remote_attach` / `rotate_remote_token` / `cancel_pairing`
 #: / `remove_remote_device` / `set_mcp_server` / `delete_mcp_server` / `set_mcp_secret`
@@ -7615,6 +7680,12 @@ class SetupState(DaemonEvent):
     #: TD-5598: the computer stays awake on battery too while an agent works. Additive;
     #: null from an engine that never keeps it awake.
     awake_on_battery: bool | None = None
+    #: TD-5592: commands run in a closed-off space. Additive; null from an engine without it.
+    closed_space: bool | None = None
+    #: The websites commands reach from there; before it was ever on, what they will be.
+    closed_space_websites: list[str] = Field(default_factory=list)
+    #: Why it can't be turned on here, as a sentence; empty when it can.
+    closed_space_missing: str = ""
     #: TD-3402: Screen-pane glow / agent cursor. Additive, default on.
     cu_glow: bool = True
     cu_agent_cursor: bool = True
@@ -8423,8 +8494,8 @@ class DiagnosticCheck(BaseModel):
 
 #: @always checks
 #: @guide Doctor results: one row per check, with a fix when it failed. The `skills` row
-#: names each skill's ignored frontmatter keys (TD-5107). The `sandbox` row is the shell
-#: sandbox's backend and level, probed afresh: `ok` full, `warn` partial with its gaps,
+#: names each skill's ignored frontmatter keys (TD-5107). The `closed_space` row is the
+#: closed-off space's backend and level, probed afresh: `ok` full, `warn` partial with its gaps,
 #: `skip` when it cannot run here (TD-5294). The `audit` row is the audit log's chain
 #: check (TD-5420): `ok` intact with the key in the OS keychain, `warn` when the key is
 #: the data folder's `audit.key` ("integrity key not in the OS keychain") or writes are
@@ -8582,6 +8653,18 @@ class UndoSize(DaemonEvent):
     seq: int = 1
     size_bytes: int
     freed_bytes: int | None = None
+
+
+#: @guide The port that leads to the server `reach_server` asked for (TD-5592). `at` is null
+#: when the chat has no server of that port in a closed-off space: then the port as it is.
+class ServerReached(DaemonEvent):
+    """The port of this computer for a server in the chat's space. This connection only."""
+
+    type: Literal["server_reached"] = "server_reached"
+    seq: int = 1
+    session_id: str
+    port: int
+    at: int | None = None
 
 
 #: @always rows
@@ -9802,6 +9885,7 @@ ClientMessageT = Annotated[
     | SetLoadGlobalMemory
     | SetCoworker
     | SetAwakeOnBattery
+    | SetClosedSpace
     | SetVoice
     | SetCuIndicators
     | SetCuPolicy
@@ -9898,6 +9982,7 @@ ClientMessageT = Annotated[
     | PlanDataBackup
     | ContinueWithBackup
     | GetUndoSize
+    | ReachServer
     | FreeUpUndo
     | ExportUsage
     | GetAuditRows
@@ -9980,6 +10065,7 @@ DaemonEventT = Annotated[
     | ToolProgress
     | ApprovalRequest
     | QuestionRequest
+    | ApprovalAnswered
     | QuestionAnswered
     | PlanReview
     | PlanReviewed
@@ -10065,6 +10151,7 @@ DaemonEventT = Annotated[
     | DataBackupPlan
     | DataBackupDone
     | UndoSize
+    | ServerReached
     | UsageExported
     | AuditRows
     | AuditExported
@@ -10203,6 +10290,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_judgments",
         "set_coworker",
         "set_awake_on_battery",
+        "set_closed_space",
         "set_voice",
         "set_cu_indicators",
         "set_cu_policy",
@@ -10299,6 +10387,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "plan_data_backup",
         "continue_with_backup",
         "get_undo_size",
+        "reach_server",
         "free_up_undo",
         "export_usage",
         "get_audit_rows",
@@ -10380,6 +10469,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "shell_output",
         "tool_progress",
         "approval_request",
+        "approval_answered",
         "question_request",
         "question_answered",
         "plan_review",
@@ -10464,6 +10554,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "data_backup_plan",
         "data_backup_done",
         "undo_size",
+        "server_reached",
         "usage_report",
         "usage_exported",
         "audit_rows",

@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from ..asked_about import About
 from ..browser import (
     BrowserBackend,
     BrowserDriver,
@@ -37,13 +38,14 @@ from ..browser.address import local_address, local_file
 from ..browser.candidates import candidate_from_node, select_candidate
 from ..browser.logins import LoginStore
 from ..browser.served import ServedPage, served_by_chrome
-from ..browser.sites import SiteAsks, SiteGrants, site_of_url
+from ..browser.sites import SITE_ACTIONS, SiteAsks, SiteGrants, place_of_url, site_of_url
 from ..cu_indicators import hide_real_display_for_screenshot
 from ..no_page import say_no_page
 from ..page_checks import CHECK
 from ..screen.frames import persist_screen_frame, save_for_model
 from .browser_check import browser_check
 from .browser_defs import register_browser_tools
+from .browser_reach import reached
 from .browser_sign_in import browser_sign_in
 from .results import HandlerRefusal
 
@@ -172,16 +174,18 @@ async def browser_navigate(
 ) -> str:
     if (url is None) == (go is None):
         raise HandlerRefusal("bad_request", "Give either url, or go (back, forward or reload).")
+    moved = ""
     try:
         if url is None:
             page = await _page(session, driver)
             result = await page.go(go or "reload")
         else:
-            page, result = await _open(session, driver, local_address(url))
+            address, moved = await reached(session, local_address(url))
+            page, result = await _open(session, driver, address)
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return await _answer(page, json.dumps(result))
+    return await _answer(page, json.dumps(result) + (f"\n\n{moved}" if moved else ""))
 
 
 async def _open(
@@ -407,6 +411,13 @@ async def _site_to_ask(
     return await asks.site_to_ask(name, arguments, session)
 
 
+async def _lands_on(driver: BrowserBackend, arguments: dict[str, Any], session: object) -> About:
+    """The page that an act of this chat is for (TD-5593); one that opens an address says so."""
+    if arguments.get("url"):
+        return About()
+    return About(place=place_of_url(await session_driver(driver, _chat(session)).current_url()))
+
+
 async def _no_saved_sites() -> set[str]:
     return set()
 
@@ -442,6 +453,9 @@ def register_browser_handlers(
     if dispatcher.registry.get(CHECK) is not None:
         check = _no_real_browser if stands_in else partial(browser_check, driver=driver)
         dispatcher.register_handler(CHECK, check)
+    if not stands_in:
+        lands_on = partial(_lands_on, driver)
+        dispatcher.lands_on.update({n: lands_on for n in SITE_ACTIONS if dispatcher.has_handler(n)})
     dispatcher.browser_tools_there = _none_there if stands_in else partial(_there, driver)
     dispatcher.browser_page = partial(_page_to_open, driver)
     dispatcher.browser_page_over = partial(forget_page, driver)

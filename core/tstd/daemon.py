@@ -34,6 +34,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticSerializationError
 
 from . import (
+    closed_space_setting,
     cu_gate,
     cu_stopfile,
     data_backup,
@@ -568,6 +569,7 @@ from .protocol import (
     PreviewMcpImport,
     PreviewRestoreFiles,
     ProviderRetry,
+    ReachServer,
     ReadAloudAudio,
     ReadAloudInfo,
     ReadAloudRequest,
@@ -604,6 +606,7 @@ from .protocol import (
     ScanLocalServers,
     SearchSessions,
     SendQueued,
+    ServerReached,
     SessionAttention,
     SessionEnding,
     SessionJobSource,
@@ -613,6 +616,7 @@ from .protocol import (
     SetAwakeOnBattery,
     SetBrainEveryMessage,
     SetBranch,
+    SetClosedSpace,
     SetConfigValue,
     SetCoworker,
     SetCredential,
@@ -724,6 +728,7 @@ from .queued_messages import (
     not_in_the_log,
     queue_rows,
     restore_queue,
+    waited_between_turns,
 )
 from .read_aloud import ReadAloud
 from .refused_store import REFUSED_FILE
@@ -746,7 +751,7 @@ from .replay_frames import replay_parts
 from .request_adapt import RefusedSettings
 from .rewind_handlers import preview_restore, restore_files
 from .router import TierRouter
-from .sandbox import Enforcement, egress
+from .sandbox import Enforcement, egress, git_outside, space_folders
 from .sandbox import current_status as sandbox_status
 from .sandbox import reprobe as sandbox_reprobe
 from .sandbox.proxy import EgressDecision
@@ -829,6 +834,7 @@ from .session_lifecycle import (
     delete_session,
     finish_deletions,
     folder_trust_local,
+    follow_sandbox_defaults,
     move_session,
     reload_session_boundary,
     reload_session_policy,
@@ -941,6 +947,7 @@ _INDEXED_KINDS = frozenset(
 # A chat in one of these cannot go on without the person (TD-5523).
 _WAITS_FOR_PERSON = frozenset({"awaiting_approval", "paused"})
 # What the person says to a card, a question or a plan.
+_Allows = Approve | AlwaysAllow | AlwaysAllowTool
 _CardAnswer = Approve | Deny | AlwaysAllow | AlwaysAllowTool | AnswerQuestion | ReviewPlan
 # How an open turn goes on after a restart: its work, or its wait for the model server.
 GoesOn = Literal["works", "waits"]
@@ -1155,6 +1162,7 @@ _FORMS = frozenset(
         "save_job",
         "save_job_template",
         "set_api_key",
+        "set_closed_space",
         "set_credential",
         "set_email_notify",
         "set_engine",
@@ -1186,6 +1194,7 @@ _WRITES_CONFIG = frozenset(
         "remove_remote_device",
         "set_api_key",
         "set_awake_on_battery",
+        "set_closed_space",
         "set_brain_every_message",
         "set_credential",
         "set_email_notify",
@@ -1427,17 +1436,17 @@ def _check_sandbox() -> DiagnosticCheck:
     status = sandbox_reprobe()
     if status.enforcement is Enforcement.FULL:
         return DiagnosticCheck(
-            name="sandbox", status="ok", detail=f"{status.backend}: full, every promise held"
+            name="closed_space", status="ok", detail=f"{status.backend}: full, every promise held"
         )
     if status.enforcement is Enforcement.PARTIAL:
         return DiagnosticCheck(
-            name="sandbox",
+            name="closed_space",
             status="warn",
             detail=f"{status.backend}: partial. {status.gap_text()}. "
             "Commands still run in it, but none runs without asking",
         )
     return DiagnosticCheck(
-        name="sandbox", status="skip", detail=f"cannot run here: {status.unavailable}"
+        name="closed_space", status="skip", detail=f"cannot run here: {status.unavailable}"
     )
 
 
@@ -2431,6 +2440,11 @@ class Daemon:
             load_global_memory=self.load_global_memory,
             coworker_enabled=self.coworker_enabled,
             awake_on_battery=self.config.power.stay_awake == "always",
+            closed_space=closed_space_setting.is_on(self.config),
+            closed_space_websites=closed_space_setting.websites(self.config),
+            closed_space_missing=closed_space_setting.why_not(
+                await asyncio.to_thread(sandbox_status)
+            ),
             cu_glow=self.cu_indicators.glow,
             cu_agent_cursor=self.cu_indicators.agent_cursor,
             cu_show_on_real_display=self.cu_indicators.show_on_real_display,
@@ -2685,6 +2699,7 @@ class Daemon:
         self._drop_provider_clients()
         self._reprice_open_sessions()
         self._open_sessions_follow_vision()
+        self._open_sessions_follow_sandbox()
 
     def _write_config(self, write: Callable[[], object]) -> None:
         """Run a writer of config.yaml that no reload follows.
@@ -2731,6 +2746,13 @@ class Daemon:
             await self._mcp.reload(self.config.mcp)
         # The asking window asks for its own ``setup_state``, as after an edit.
         await self._tell_other_windows_the_catalog()
+
+    def _open_sessions_follow_sandbox(self) -> None:
+        """Open chats run their next command where the setting now says (TD-5592)."""
+        websites = tuple(self.config.closed_space.websites or ())
+        for sess in self.session_registry.all_sessions():
+            if (sess.sandbox_defaults, sess.space_websites) != (self.config.sandbox, websites):
+                follow_sandbox_defaults(sess, self.config.sandbox, websites)
 
     def _reprice_open_sessions(self) -> None:
         """Open chats price their next calls from the new catalog (TD-5468).
@@ -4450,6 +4472,10 @@ class Daemon:
         if engaged:
             self.set_computer_use_killed(True, write_file=False)
             self._cu_reason = reason
+        await asyncio.to_thread(git_outside.load, self.data_dir / space_folders.FOLDER_NAME)
+        old_spaces = None
+        if read_only() is None:  # a newer version's folder is left as it is
+            old_spaces = await asyncio.to_thread(space_folders.set_aside, self.data_dir)
         await self.ws_server.start()
         self._remember_remote_port()
         if self.start_heartbeat is not None:
@@ -4477,6 +4503,9 @@ class Daemon:
         self._tasks.append(
             asyncio.create_task(self._undo.expire_daily(self._shutdown_event), name="undo-expiry")
         )
+        self._tasks.append(
+            asyncio.create_task(self._clear_out_spaces(old_spaces), name="spaces-clear-out")
+        )
         # TD-5294: probe the sandbox once off the loop, so the first shell
         # call and approval card read a cached answer.
         self._tasks.append(
@@ -4484,6 +4513,19 @@ class Daemon:
         )
         self._arm_phone_permission_expiry()
         await self._shutdown_event.wait()
+
+    async def _clear_out_spaces(self, gone: Path | None) -> None:
+        """What the closed-off spaces of the last run left, and of projects without a chat."""
+        if read_only() is not None:
+            return
+        chats = [Path(record.workspace_path) for record in self._session_store.records()]
+        try:
+            await asyncio.to_thread(space_folders.clear_out, self.data_dir, gone, chats)
+        except OSError as e:
+            log.warning(
+                "old files of the closed-off spaces could not be deleted",
+                extra={"extra_fields": {"error": str(e)}},
+            )
 
     async def _shutdown(self) -> None:
         """Graceful shutdown: cancel tasks, close sockets, flush.
@@ -4592,6 +4634,7 @@ class Daemon:
         store = self._session_persist
         rows = await asyncio.to_thread(store.load_queue, sid)
         came = any(row.pop("came_in_hold", False) for row in rows)
+        came = came or (bool(rows) and await self._begins_from_queue(record, rows))
         stands = await asyncio.to_thread(store.load_turn, sid) is not None
         jobs = await asyncio.to_thread(store.load_jobs, sid)
         waits = isinstance(jobs, dict) and jobs.get("waits") is True  # for a command (TD-5602)
@@ -4605,6 +4648,7 @@ class Daemon:
                 # What a crash left of them is ended when the chat is opened, right after this.
                 await write_off_loop(store.save_jobs, sid, {**jobs, "waits": False})
             if came:
+                rows = [{**row, "held": True} for row in rows]
                 await write_off_loop(store.save_queue, sid, rows)
             await self._session_store.set_server_wait(sid, None)
         except OSError as e:
@@ -5045,12 +5089,41 @@ class Daemon:
             # At its start the log may not have the message yet (``not_in_the_log``).
             goes_on = "works" if cut_off or stood.step["at"] == "start" else None
         if goes_on is None and has_conversation:
-            begins = self._session_persist.queue_begins
+            rows = await asyncio.to_thread(self._session_persist.queued_rows, record.session_id)
             if await self._kept_run(record) is not None:
                 goes_on = "works"  # an unattended run between two of its turns
-            elif await asyncio.to_thread(begins, record.session_id):
+            elif any(row.get("came_in_hold") is True for row in rows):
                 goes_on = "works"  # its message came before the restart, and begins (TD-5603)
+            elif not cut_off and rows and await self._begins_from_queue(record, rows):
+                goes_on = "works"
         return state, tail.last_seq if tail is not None else 0, cut_off and not goes_on, goes_on
+
+    async def _begins_from_queue(
+        self,
+        record: SessionRecord,
+        rows: list[dict[str, Any]],
+        events: list[DaemonEvent] | None = None,
+    ) -> bool:
+        """Whether a message that waited between two turns of this chat begins by itself
+        (TD-5587). *events* are those before the restart: without them they are read."""
+        if read_only() is not None:
+            return False
+        try:
+            job = await asyncio.to_thread(job_of_chat, self.data_dir, record.session_id)
+        except OSError:
+            log.exception("the scheduled jobs could not be read")
+            return False
+        if job is not None:
+            return False  # the scheduler settles that run, whose message this may be
+        folder, _ = record_root(record.workspace_path, record.worktree)
+        if not await asyncio.to_thread(Path(folder).is_dir):
+            return False
+        if events is None:
+            loaded = await asyncio.to_thread(self._session_persist.load, record.session_id)
+            if loaded is None or not (loaded.events and loaded.conversation is not None):
+                return False
+            events = loaded.events
+        return waited_between_turns(rows, events, engine=record.engine)
 
     async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
         """Whether the chat's log holds text the search index has not seen.
@@ -5158,6 +5231,7 @@ class Daemon:
         # read as trusted (TD-5158).
         sess.trust_store = self.workspace_trust
         sess.sandbox_defaults = self.config.sandbox
+        sess.space_websites = tuple(self.config.closed_space.websites or ())
         if loaded is not None and loaded.events:
             sess.event_log.replace(loaded.events)
             # TD-5140: a replay-only session holds no proposal either.
@@ -5976,6 +6050,14 @@ class Daemon:
         again (TD-5587): the answer counts as soon as it is there."""
         assert session.turn_place is not None
         await session.turn_place.asked_again(msg.tool_call_id)
+        if isinstance(msg, _Allows) and session.card_shows_anew(msg.tool_call_id):
+            # The yes was for what the old card showed (TD-5593).
+            return build_error(
+                "no_pending_approval",
+                "What this call would do has changed since. Look at its new card.",
+                session_id=msg.session_id,
+                tool_call_id=msg.tool_call_id,
+            )
         # Whoever sent it was let through already, and may have closed the window since.
         return await self._dispatch_parsed(msg, None, by=by)
 
@@ -7022,6 +7104,9 @@ class Daemon:
         if isinstance(msg, SetAwakeOnBattery):
             return await self._handle_set_awake_on_battery(msg)
 
+        if isinstance(msg, SetClosedSpace):
+            return await self._handle_set_closed_space(msg)
+
         if isinstance(msg, SetVoice):
             return await self._handle_set_voice(msg)
 
@@ -7886,6 +7971,11 @@ class Daemon:
                 await self._note_told(shown=True)
             return report.model_dump_json()
 
+        if isinstance(msg, ReachServer):
+            found = self.session_registry.get(msg.session_id)
+            at = await found.way_to(msg.port) if found is not None else None
+            return ServerReached(session_id=msg.session_id, port=msg.port, at=at).model_dump_json()
+
         if isinstance(msg, GetUndoSize | FreeUpUndo):
             return await self._handle_undo_space(msg)
 
@@ -8087,6 +8177,7 @@ class Daemon:
         job = await self._job_of(record)
         # TD-5587: what the agent had read when TST Desk stopped, and the chat does not show.
         late: list[UserTurn] = []
+        unlogged: list[QueuedUserMessage] = []
         if loaded.conversation is not None:
             conversation = loaded.conversation
             unlogged = not_in_the_log(rows, events, conversation) if rebuilt is None else []
@@ -8126,7 +8217,7 @@ class Daemon:
         between = run is not None and not cut
         if run is not None:
             self._be_unattended(sess, run.charter)
-            run.put_back(sess)
+            run.put_back(sess, loaded.events)
         #: The job's run had its chat, and its message had not come up yet.
         works = job is not None and works_in(job, session_id)
         begins = works and not cut and not any(isinstance(e, UserTurn) for e in events)
@@ -8138,6 +8229,12 @@ class Daemon:
         no_log = not events and bool(window_user_turns(sess.conversation))
         if no_log:
             sess.event_log.begins_later()
+        #: Nothing was cut and nothing is lost: what was next in the queue begins.
+        next_one = (
+            record is not None
+            and not (cut or unlogged or no_log or rebuilt or kept)
+            and await self._begins_from_queue(record, rows, events)
+        )
         # TD-5586: chosen for this chat, so it holds over a restart.
         sess.permissions = read_permissions(record.permissions if record is not None else None)
         # TD-5123: plan mode is read-only, so a restart keeps it. Set before
@@ -8166,6 +8263,10 @@ class Daemon:
         )
         sess.asks.restore(await asyncio.to_thread(self._session_persist.load_asks, session_id))
         await self._attach_session_runtime(sess)
+        if run is not None and between:
+            # With the time that the log shows, before a line comes after the restart. The
+            # turn that goes on is kept below.
+            await keep_run(sess, between=run.between)
         events = [*loaded.events, *[await sess.event_log.add(line) for line in late]]
         if cut and not goes_on:
             await self._seal_cut_turn(sess)
@@ -8240,7 +8341,8 @@ class Daemon:
             sess,
             rows,
             events,
-            goes_on=(goes_on or between or begins) and not waits and nobody_paused(events),
+            goes_on=next_one
+            or ((goes_on or between or begins) and not waits and nobody_paused(events)),
         )
         if goes_on:
             sess.run_last_turn(resumed=True)
@@ -8899,6 +9001,7 @@ class Daemon:
         # TD-5113: every config load below goes through the trust gate.
         sess.trust_store = self.workspace_trust
         sess.sandbox_defaults = self.config.sandbox
+        sess.space_websites = tuple(self.config.closed_space.websites or ())
         await self._follow_project_config(sess)
         error = reload_session_boundary(sess, sess.workspace_path)
         if error is not None:
@@ -10630,7 +10733,10 @@ class Daemon:
                 "workspace_not_found",
                 f"Workspace path is not a directory: {msg.workspace_path}",
             )
-        await asyncio.to_thread(remove_pin, root, msg.path)
+        try:
+            await asyncio.to_thread(remove_pin, root, msg.path)
+        except PinOutsideError as e:
+            return build_error("outside_workspace", str(e))
         return await self._context_pins_reply(root)
 
     async def record_artifact(
@@ -11139,6 +11245,27 @@ class Daemon:
             return build_error("bad_request", str(e))
         return (await self._setup_state_event()).model_dump_json()
 
+    async def _handle_set_closed_space(self, msg: SetClosedSpace) -> str:
+        """The switch "Run commands in a closed-off space", and its websites (TD-5592)."""
+        keys = [] if msg.websites is None else ["closed_space.websites"]
+        if msg.enabled is not None:
+            keys += ["sandbox.default", "sandbox.auto_allow", "sandbox.network"]
+        refused = managed_guard.locked_refusal(self.config, keys)
+        if refused is not None:
+            return build_error("managed_by_policy", refused)
+        if msg.enabled:
+            missing = closed_space_setting.why_not(await asyncio.to_thread(sandbox_reprobe))
+            if missing:
+                return build_error("bad_request", missing)
+        try:
+            closed_space_setting.write_setting(
+                self.config_path, self.config, msg.enabled, msg.websites
+            )
+            self._reload_user_config()
+        except (ConfigEditRefused, ConfigError) as e:
+            return build_error("bad_request", str(e))
+        return (await self._setup_state_event()).model_dump_json()
+
     async def _handle_config_editor(
         self, msg: GetConfigEditor | SetConfigValue | ResetConfigValue
     ) -> str:
@@ -11391,11 +11518,11 @@ class Daemon:
 
         *proposer* is the session whose open proposal this save answers
         (TD-5263). The job is then for that session's own project whatever
-        the message says, and is marked as agent-proposed.
+        the message says, and is marked as agent-proposed. It follows the switch for all
+        chats only when the person ticked that on the card.
 
         Without *may_free* (TD-5586) an edit that gives a job other work ends its "Work
-        freely" and takes the tick off an agent's job that lets it follow the switch for all
-        chats, and a job from a proposal is stored without that tick.
+        freely" and takes that tick off an agent's job.
         """
         if proposer is not None:
             msg = msg.model_copy(update={"workspace": proposer.project_path})
@@ -11471,10 +11598,8 @@ class Daemon:
                 raise JobValidationError.about("skip_calendar", str(exc)) from None
         require_chain(list_jobs(self.data_dir), job)
         if proposer is not None:
-            # A new job of the agent's follows the switch for all chats. That is the
-            # person's tick, so a save by somebody who may not give it leaves it off.
             told = {"origin": "agent", "origin_session_id": proposer.id}
-            job = job.model_copy(update={**told, "allow_skip_all": may_free})
+            job = job.model_copy(update={**told, "allow_skip_all": False})
         if msg.allow_skip_all is not None:
             job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
         return save_job(self.data_dir, self._job_permissions(job, msg))

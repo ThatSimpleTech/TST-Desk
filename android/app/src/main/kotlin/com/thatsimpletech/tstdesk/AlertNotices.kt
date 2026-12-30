@@ -175,7 +175,7 @@ class AlertNotices(private val context: Context) {
     private fun rows(text: String): Double {
         val screen = context.resources.displayMetrics
         val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, NOTICE_SP, screen) }
-        return rowsOf(paint.measureText(text), minOf(screen.widthPixels, screen.heightPixels))
+        return rowsOf(text.split('\n').map(paint::measureText), minOf(screen.widthPixels, screen.heightPixels))
     }
 
     companion object {

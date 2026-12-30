@@ -146,7 +146,7 @@ class TestWithoutWorkspace:
                 "provider",
                 "policy",
                 "git",
-                "sandbox",
+                "closed_space",
                 "tls",
                 "audit",
                 "grok_cli",

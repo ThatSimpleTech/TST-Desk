@@ -45,6 +45,7 @@ from tstd.protocol import (
     AnswerHeldAsks,
     AnswerQuestion,
     ApiKeyValidated,
+    ApprovalAnswered,
     ApprovalRequest,
     Approve,
     ApproveGrokPlan,
@@ -263,6 +264,7 @@ from tstd.protocol import (
     QuestionRequest,
     QueuedMessageEntry,
     QueuedMessages,
+    ReachServer,
     ReadAloudAudio,
     ReadAloudInfo,
     ReadAloudRequest,
@@ -306,6 +308,7 @@ from tstd.protocol import (
     ScreenFrame,
     SearchSessions,
     SendQueued,
+    ServerReached,
     SessionGoal,
     SessionJobSource,
     SessionList,
@@ -317,6 +320,7 @@ from tstd.protocol import (
     SetApiKey,
     SetAwakeOnBattery,
     SetBranch,
+    SetClosedSpace,
     SetConfigValue,
     SetCoworker,
     SetCredential,
@@ -507,6 +511,7 @@ FIXTURES = {
     "show_turn_changes": ShowTurnChanges(session_id="sess-1", turn_id="turn-1"),
     "stop_turn_good_enough": StopTurn(session_id="sess-1", good_enough=True),
     "get_undo_size": GetUndoSize(),
+    "reach_server": ReachServer(session_id="sess-1", port=5173),
     "free_up_undo": FreeUpUndo(),
     # TD-1709: additive field on an existing message, so the plain fixture
     # above is also the proof that a client sending none behaves as it did.
@@ -574,6 +579,7 @@ FIXTURES = {
     "set_load_global_memory": SetLoadGlobalMemory(enabled=True),
     "set_coworker": SetCoworker(enabled=True),
     "set_awake_on_battery": SetAwakeOnBattery(enabled=True),
+    "set_closed_space": SetClosedSpace(enabled=True, websites=["pypi.org", "registry.npmjs.org"]),
     "set_voice": SetVoice(enabled=True),
     "transcribe": Transcribe(audio_b64="AAAA", mime="audio/webm"),
     "install_read_aloud": InstallReadAloud(),
@@ -972,6 +978,7 @@ FIXTURES = {
         undo_point=41,
         seq=9,
     ),
+    "server_reached": ServerReached(session_id="sess-1", port=5173, at=40123),
     "undo_size": UndoSize(size_bytes=1_288_490_189),
     "undo_size_freed": UndoSize(size_bytes=0, freed_bytes=1_288_490_189),
     "files_restored": FilesRestored(
@@ -1254,6 +1261,10 @@ FIXTURES = {
         ),
         proposed_allow_tool=PolicyRuleSummary(tool="mcp__notes__add", args="**", effect="auto"),
         seq=10,
+    ),
+    # TD-5611: the answer, before the call runs.
+    "approval_answered": ApprovalAnswered(
+        session_id="sess-1", tool_call_id="tc-2", outcome="approved", seq=10
     ),
     "asks_waiting": AsksWaiting(
         session_id="sess-1",
@@ -2228,6 +2239,9 @@ FIXTURES = {
         skip_all_approvals=False,
         coworker_enabled=True,
         awake_on_battery=False,
+        closed_space=False,
+        closed_space_websites=["pypi.org", "registry.npmjs.org"],
+        closed_space_missing="This works on Linux only so far.",
         cu_glow=True,
         cu_agent_cursor=True,
         cu_show_on_real_display=False,

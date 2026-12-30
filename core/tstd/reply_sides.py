@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from .asks_note import NeededPrefix, asks_for_needed, without_needed
 from .file_changes import WRITES
 from .goal_end import asks_for_goal, says_nothing_new, without_goal_line
 from .held_asks import HELD_CODE
@@ -51,7 +52,7 @@ _LAST_CHECK = frozenset({"review_started", "compared"})
 #: What of it is kept with the turn, for a log that was shortened meanwhile.
 _PLACE = (
     *("goal", "noted", "spoken", "at_end", "here", "changed", "made", "news", "replied"),
-    "told",
+    *("told", "wrote"),
 )
 #: Where in ``TurnFile.place`` that stands.
 PLACE_KEY = "reply_sides"
@@ -114,6 +115,7 @@ class ReplySides:
         self.at_end = False  # its last question was one of those, and the person wrote nothing
         self.noted = False  # it asked at the job's end, and nobody has spoken since
         self.spoken = False  # the same, and somebody has
+        self.wrote = False  # the person wrote during the turn, and no reply came since
         self.report = 0  # how many letters the report has: the last reply without calls
         self.changed = False  # a file changed since it asked
         self.made = False  # a file changed in this turn
@@ -135,6 +137,7 @@ class ReplySides:
             self.spoken, self.noted, self.news = self.spoken or self.noted, False, True
             if isinstance(event, UserTurn):  # what they ask may be how far the work is
                 self.spoken = self.at_end = False
+                self.wrote = True
 
     def _read(self, event: DaemonEvent) -> None:
         if isinstance(event, AssistantModel | AssistantDelta):
@@ -200,6 +203,7 @@ class ReplySides:
         self.told = self.answered
         if self._saying is not None:
             self._saying, self.report, self.news = None, self._length(), False
+            self.wrote = False
 
     def _length(self) -> int:
         return sum(map(len, self._words))
@@ -230,6 +234,7 @@ class ReplySides:
             made=self.made,
             news=self.news,
             stands=self.report,
+            wrote=self.wrote,
         )
 
     def place(self) -> dict[str, bool | int]:
@@ -263,11 +268,14 @@ class SortedReply:
         author: AssistantModel,
         quiet: QuietReply,
         repeats: Callable[[str], bool],
+        *,
+        needed: bool = False,
     ) -> None:
         self._session = session
         self._author = author
         self._quiet = quiet
         self._repeats = repeats
+        self._needed = NeededPrefix() if needed else None
         self._before = len(quiet.shown)
         self.corrects = False
 
@@ -286,10 +294,22 @@ class SortedReply:
         return self._quiet
 
     async def feed(self, pieces: PieceWriter, text: str) -> None:
+        if self._needed is not None:
+            thought, text = self._needed.feed(text)
+            if thought:
+                await self._tell(pieces, [("think", thought)])
+            if not text:
+                return
         await self._tell(pieces, self._quiet.feed(text))
 
     async def close(self, pieces: PieceWriter, *, calls: bool, cut: bool) -> None:
         """The response ended, or broke off: nothing of it stays behind."""
+        if self._needed is not None:
+            thought, rest = self._needed.close()
+            if thought:
+                await self._tell(pieces, [("think", thought)])
+            if rest:
+                await self._tell(pieces, self._quiet.feed(rest))
         repeat = self._quiet.asked.last_check and self._repeats(self._quiet.whole)
         await self._tell(pieces, self._quiet.close(calls=calls, cut=cut, repeat=repeat))
 
@@ -356,7 +376,8 @@ def sorting_of(
     def repeats(text: str) -> bool:
         return todo is not None and todo.says_again(messages, text)
 
-    return SortedReply(session, author, quiet, repeats)
+    needed = not author.continues and todo is not None and todo.awaits_needed
+    return SortedReply(session, author, quiet, repeats, needed=needed)
 
 
 def continued(asked: Asked, before: str) -> QuietReply:
@@ -508,19 +529,26 @@ def show_again(conversation: Sequence[ChatMessage]) -> None:
     """Say of an older version's saved replies what of them the chat shows.
 
     They hold less than the log does, so only what the app had asked for by name goes: the
-    goal line, and the first line that answers the question about a step.
+    goal line, and what answers the question about a step.
     """
-    goal = step = False
+    goal = step = wrote = needed = False
     for message in conversation:
         if message.role == "assistant":
             text = content_as_text(message.content)
-            if message.shown is None and (goal or step) and text:
-                asked = Asked(step=step, goal=goal)
-                shown = said(sort_reply(text, asked, calls=bool(message.tool_calls)))
+            if message.shown is None and (goal or step or needed) and text:
+                body = without_needed(text) if needed else text
+                asked = Asked(step=step, goal=goal, wrote=wrote)
+                pieces = sort_reply(body, asked, calls=bool(message.tool_calls))
+                shown = said(pieces) if body else ""
                 message.shown = None if shown.strip() == text.strip() else shown
             step = step and not answers_step(text)
+            wrote = wrote and (not text or bool(message.tool_calls))
         elif note := _note(message):
             goal = goal or asks_for_goal(note)
             step = step or _ASKS_STEP in note.lower()
-        elif message.role == "user" and not message.steer:
-            step = False
+            needed = needed or asks_for_needed(note)
+        elif message.role == "user":
+            wrote = message.steer
+            step = step and wrote
+            if not message.steer:
+                needed = False

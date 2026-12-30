@@ -279,6 +279,47 @@ async def test_a_message_behind_the_stopped_turn_waits_for_send(tmp_path: Path, 
         assert not (await _ended(again, 2)).failed
 
 
+@pytest.mark.parametrize("opened", [True, False], ids=["open", "not opened yet"])
+async def test_a_message_between_two_turns_waits_for_send_too(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, opened: bool
+) -> None:
+    """Without the end of all work it would begin by itself (TD-5587)."""
+    data = tmp_path / "d"
+    async with _engine(data) as (daemon, task):
+        chat = await _asked(daemon, work, "hello")
+        await _ended(chat, 1)
+        await _until(lambda: not chat.at_work)
+        chat.worktree_ready = asyncio.Event()  # the loop takes no message
+        await chat.add_user_message("and then this")
+        if opened:
+            await _stop_all(daemon)
+            await asyncio.wait_for(task, 30)
+        else:
+            _crash(data, tmp_path / "copy")
+    if not opened:
+        data = tmp_path / "copy"
+        await _stopped_before_it_is_opened(data, chat.id, monkeypatch)
+    chat = await _asks_nobody(data, chat.id)
+    assert [m.display for m in chat.held_messages] == ["and then this"]
+
+
+async def _stopped_before_it_is_opened(
+    data: Path, sid: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def looks_long(self: Daemon) -> int:
+        await self._shutdown_event.wait()
+        return 0
+
+    with monkeypatch.context() as slow:
+        slow.setattr(Daemon, "_survey_waiting", looks_long)
+        daemon = Daemon(data_dir=data, provider=Thinking(_model))
+        daemon.config = quiet()
+        task = asyncio.create_task(daemon.run())
+        await _until(lambda: daemon.ws_server.port != 0 and sid in daemon._restore_pending)
+        await _stop_all(daemon)
+        await asyncio.wait_for(task, 30)
+
+
 async def test_a_chat_that_this_engine_has_not_opened_does_not_come_back(
     tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -289,19 +330,7 @@ async def test_a_chat_that_this_engine_has_not_opened_does_not_come_back(
         (work / "go").touch()
         await _ended(chat, 1)
     assert _place(tmp_path / "copy", chat.id) is not None
-
-    async def looks_long(self: Daemon) -> int:
-        await self._shutdown_event.wait()
-        return 0
-
-    with monkeypatch.context() as slow:
-        slow.setattr(Daemon, "_survey_waiting", looks_long)
-        daemon = Daemon(data_dir=tmp_path / "copy", provider=Thinking(_model))
-        daemon.config = quiet()
-        task = asyncio.create_task(daemon.run())
-        await _until(lambda: daemon.ws_server.port != 0 and chat.id in daemon._restore_pending)
-        await _stop_all(daemon)
-        await asyncio.wait_for(task, 30)
+    await _stopped_before_it_is_opened(tmp_path / "copy", chat.id, monkeypatch)
     await _nothing_comes_back(tmp_path / "copy", chat.id)
 
 

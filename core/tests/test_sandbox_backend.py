@@ -130,7 +130,7 @@ class TestWhatItSays:
             "bwrap",
             False,
             [],
-            "Runs in the sandbox (bwrap, full)",
+            "Runs in the closed-off space (bwrap, full)",
         )
         level, _, _, gaps, line = approval_view(PARTIAL, applies=True) or ("", "", 0, [], "")
         assert level == "partial" and "pins not enforced" in line and len(gaps) == 1
@@ -142,7 +142,7 @@ class TestWhatItSays:
         assert approval_view(None, applies=True) is None
 
     def test_result_note_names_backend_and_level(self) -> None:
-        assert shell_sandbox.note(FULL).startswith("ran in the shell sandbox (bwrap, full)")
+        assert shell_sandbox.note(FULL).startswith("ran in the closed-off space (bwrap, full)")
         partial = shell_sandbox.note(PARTIAL)
         assert "(bwrap, partial)" in partial and "nested namespaces" in partial
 
@@ -152,7 +152,7 @@ class TestWhatItSays:
         set_backend(backend)
         current_status()
         check = _check_sandbox()
-        assert check.name == "sandbox" and check.status == row and check.fix is None
+        assert check.name == "closed_space" and check.status == row and check.fix is None
         # Doctor probes afresh, so installing bubblewrap needs no restart.
         assert backend.probes == 2
 

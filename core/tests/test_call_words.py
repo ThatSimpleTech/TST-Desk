@@ -28,7 +28,7 @@ def test_the_words_are_the_windows(case: dict[str, str]) -> None:
 @pytest.mark.parametrize("case", CALLS, ids=[case["summary"][:40] for case in CALLS])
 def test_no_card_and_no_alert_shows_json(case: dict[str, str]) -> None:
     summary, words = case["summary"], case["words"]
-    name, _, rest = summary.removeprefix("Call ").partition("(")
+    name, _, rest = summary.partition("Call ")[2].partition("(")
     ask = HeldAsk(id="a", kind="call", tool_name=name, summary=summary)
     card = make_card("needs_you", [], [], held=[ask])
     assert card is not None
@@ -38,13 +38,15 @@ def test_no_card_and_no_alert_shows_json(case: dict[str, str]) -> None:
         tool_call_id="c",
         seq=1,
         tool_name=name,
-        arguments=json.loads(rest.removesuffix(")")),
+        arguments=json.loads(rest.rpartition(")")[0]),
         decision_class="B",
         summary=summary,
         reason="class B",
     )
     said = alert_for(event)
-    assert said is not None and said.text == words
+    assert said is not None
+    first, *lines = said.text.split("\n")
+    assert first == words and not [line for line in lines if "{" in line or "[" in line]
     assert message_for(event) == f"Approval needed: {words}"
-    # What it does with them stands on the card, so a yes from the alert needs a call without.
-    assert said.can_approve is not bool(event.arguments)
+    # A yes from the alert needs all that the call does with them (``alert_buttons.json``).
+    assert not said.can_approve or len(lines) == len(event.arguments)

@@ -60,7 +60,9 @@ async def test_the_buttons_are_those_of_the_phones_own_alert(
     desk: Desk, server: Telegram, case: dict[str, object]
 ) -> None:
     more = {
-        key: case[key] for key in ("arguments", "summary", "diff", "decision_class") if key in case
+        key: case[key]
+        for key in ("arguments", "summary", "diff", "decision_class", "reason")
+        if key in case
     }
     if "sandbox" in case:
         more["sandbox"] = ApprovalSandbox.model_validate(case["sandbox"])
@@ -68,6 +70,8 @@ async def test_the_buttons_are_those_of_the_phones_own_alert(
     await shown(server)
     wanted = ["Approve"] * bool(case["approve"]) + ["Deny"] * bool(case["deny"]) + ["Open"]
     assert server.last().labels == wanted
+    if "text" in case:
+        assert server.last().text == f"Approve?\n{case['text']}\n\nChat: Release 2.0"
 
 
 async def test_a_question_and_a_plan_can_only_be_opened(desk: Desk, server: Telegram) -> None:
@@ -153,6 +157,78 @@ async def test_secrets_go_before_the_cut(desk: Desk, server: Telegram) -> None:
     assert said[1].endswith("…\nThe rest is in TST Desk.")
     kept = (desk.data / "telegram-alerts.json").read_text(encoding="utf-8")
     assert "ghp_" not in kept
+
+
+async def test_named_secrets_and_typed_text_never_leave_through_telegram_or_open(
+    desk: Desk, server: Telegram
+) -> None:
+    """Flag/var/field/arg-name secrets and typed text are scrubbed in banner, Open, fallback,
+    and state file; an ordinary variable stays and keeps Approve (TD-5612, TD-5599)."""
+    secret = "madeuphorse"
+    desk.name = f"Deploy API_KEY={secret}"
+    cases = [
+        desk.asks(f"deploy --password {secret}", call="n0"),
+        desk.asks(f"API_KEY={secret} npm start", call="n1"),
+        desk.asks(
+            summary=f'Call shop__sign_in({{"password":"{secret}","user":"ann"}})',
+            arguments={"user": "ann", "password": secret, "api_key": secret},
+            tool_name="shop__sign_in",
+            call="n2",
+        ),
+        desk.asks(
+            summary=f'Call desktop_type({{"text":"{secret}"}})',
+            arguments={"text": secret},
+            tool_name="desktop_type",
+            call="n3",
+        ),
+    ]
+    for index, event in enumerate(cases):
+        desk.says(event)
+        await shown(server, 2 * index + 1)
+        assert server.last().labels == ["Deny", "Open"]
+        server.press("Open")
+        await shown(server, 2 * index + 2)
+    desk.says(desk.plans(f"1. Run API_KEY={secret} make"))
+    await shown(server, 9)
+    server.press("Open")
+    await shown(server, 10)
+
+    said = [message.text for message in server.messages.values()]
+    assert not any(secret in text for text in said)
+    assert REDACTED in said[0] and REDACTED in said[1]
+    assert f"password: {REDACTED}" in said[5] and f"api_key: {REDACTED}" in said[5]
+    assert "characters typed" in said[7]
+    assert REDACTED in said[8] and REDACTED in said[9]
+    kept = (desk.data / "telegram-alerts.json").read_text(encoding="utf-8")
+    assert secret not in kept
+
+    # Ordinary non-secret variable stays whole and keeps Approve.
+    desk.name = "Release 2.0"
+    desk.says(desk.asks("NODE_ENV=production npm start", call="ok1"))
+    await shown(server, 11)
+    assert server.last().labels == ["Approve", "Deny", "Open"]
+    assert "NODE_ENV=production npm start" in server.last().text
+
+
+async def test_answered_before_plain_fallback_sends_nothing(
+    desk: Desk, server: Telegram, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A question answered while checking the bot emits no stale plain-text fallback."""
+    server.webhook = "https://example.com/bot"
+    reached, go = asyncio.Event(), asyncio.Event()
+
+    async def slow_url() -> str:
+        reached.set()
+        await go.wait()
+        return server.url
+
+    monkeypatch.setattr("tstd.notify.telegram.get_telegram_bot_url", slow_url)
+    desk.says(desk.asks())
+    await reached.wait()
+    desk.answered()
+    go.set()
+    await asyncio.sleep(0.15)
+    assert server.messages == {}
 
 
 async def test_a_text_of_wide_letters_is_as_long_as_telegram_takes_it(

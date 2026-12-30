@@ -234,6 +234,21 @@ describe("the activity of a turn that a restart cut", () => {
     expect(timeline.entries.filter((entry) => entry.kind === "approval")).toHaveLength(2);
   });
 
+  it("has a card that was approved before the call began once, waiting again", () => {
+    const timeline = new Timeline();
+    timeline.bind(`s${chats}`);
+    const cards = () => timeline.entries.filter((entry) => entry.kind === "approval").map((entry) => entry.details.status);
+    const answered = () => ev({ type: "approval_answered", tool_call_id: "c1", outcome: "approved" });
+    timeline.pushAll([asked(), ev(CARD), answered()]);
+    expect(cards()).toEqual(["approved"]);
+    timeline.pushAll([stopped(), resumed(), ev(CARD)]);
+    expect(cards()).toEqual(["pending"]);
+    timeline.pushAll([answered(), ev({ type: "tool_result", tool_call_id: "c1", status: "success", output: "" })]);
+    expect(cards()).toEqual(["approved"]);
+    timeline.push(ev(CARD));
+    expect(cards()).toEqual(["approved", "pending"]);
+  });
+
   it("does not call a cut command failed", () => {
     const call = { toolCallId: "c1", name: "shell", status: "error" as const, arguments: { command: "make" } };
     expect(toolLabel({ ...call, errorCode: "cut_by_restart" })).toMatch(/^shell cut off/);

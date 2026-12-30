@@ -18,12 +18,13 @@ skips its ``worktree.setup``.
 from __future__ import annotations
 
 import hashlib
-import shutil
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .boundary_config import workspace_config_path
+from .held_folder import held, put
 from .workspace_trust import TrustStore, same_workspace
 from .worktree import SessionWorktree
 
@@ -50,18 +51,24 @@ def carry_trust(project: str, root: Path, trust: TrustStore | None) -> None:
         trust.record(root, digest, "trusted" if state == "trusted" else "declined")
 
 
-def carry_config(project: str, root: Path, trust: TrustStore | None) -> bool:
+def _copy_over(src: Path, dst: Path, top: Path) -> None:
+    """Copy the settings over what is at *dst* in the worktree *top*: over a link that a commit
+    brought, too. The project's own folder in it may be missing: a new worktree is empty yet."""
+    with held(dst.parent, top, make=True) as folder:
+        put(folder, dst.name, src.read_bytes())
+
+
+def carry_config(project: str, wt: SessionWorktree, trust: TrustStore | None) -> bool:
     """Copy an untracked workspace config into a new worktree, with its trust.
 
     Returns:
         True when git tracks the config: the checkout already had it.
     """
-    src, dst = workspace_config_path(project), workspace_config_path(root)
+    src, dst = workspace_config_path(project), workspace_config_path(wt.root)
     tracked = dst.exists()
     if not tracked and src.is_file():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-    carry_trust(project, root, trust)
+        _copy_over(src, dst, Path(wt.path))
+    carry_trust(project, wt.root, trust)
     return tracked
 
 
@@ -79,8 +86,9 @@ def refresh_config(wt: SessionWorktree, trust: TrustStore | None) -> None:
     src, dst = workspace_config_path(wt.project), workspace_config_path(wt.root)
     try:
         if src.is_file():
-            _make_inside(top, dst.parent)
-            shutil.copy2(src, dst)
+            if sys.platform != "linux":
+                _make_inside(top, dst.parent)
+            _copy_over(src, dst, top)
         elif dst.is_file():
             dst.unlink()
     except FileNotFoundError:

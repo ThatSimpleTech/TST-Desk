@@ -131,7 +131,10 @@ import type {
   DeleteMcpSecret,
   SetSkipAllApprovals,
   SetLoadGlobalMemory,
+  ReachServer,
+  ServerReached,
   SetAwakeOnBattery,
+  SetClosedSpace,
   SetCoworker,
   SetRemoteAttach,
   SetCuIndicators,
@@ -330,6 +333,15 @@ describe("Client message fixtures match TypeScript types", () => {
     expect(m.type).toBe("set_load_global_memory");
     expect(isBoolean(m.enabled)).toBe(true);
     expect("session_id" in m).toBe(false);
+  });
+
+  it("set_closed_space, reach_server and server_reached (TD-5592)", () => {
+    const set = fixtures.set_closed_space as SetClosedSpace;
+    expect([set.enabled, set.websites]).toEqual([true, ["pypi.org", "registry.npmjs.org"]]);
+    const ask = fixtures.reach_server as ReachServer;
+    expect([ask.session_id, ask.port]).toEqual(["sess-1", 5173]);
+    const told = fixtures.server_reached as ServerReached;
+    expect([told.session_id, told.port, told.at]).toEqual(["sess-1", 5173, 40123]);
   });
 
   it("set_awake_on_battery", () => {
@@ -1362,6 +1374,11 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(isBoolean(m.skip_all_approvals)).toBe(true);
     expect(isBoolean(m.coworker_enabled)).toBe(true);
     expect(isBoolean(m.awake_on_battery)).toBe(true);
+    expect([m.closed_space, m.closed_space_websites?.length, m.closed_space_missing]).toEqual([
+      false,
+      2,
+      "This works on Linux only so far.",
+    ]);
     expect(isBoolean(m.cu_glow)).toBe(true);
     expect(isBoolean(m.cu_agent_cursor)).toBe(true);
     expect(isBoolean(m.cu_show_on_real_display)).toBe(true);
@@ -1716,6 +1733,8 @@ describe("All fixtures have required shape", () => {
       "set_load_global_memory",
       "set_coworker",
       "set_awake_on_battery",
+      "set_closed_space",
+      "reach_server",
       "set_voice",
       "set_cu_indicators",
       "set_cu_policy",
@@ -1777,7 +1796,7 @@ describe("All fixtures have required shape", () => {
 
   it("every daemon event has a type and seq field", () => {
     const eventTypes = [
-      "session_state", "conversation_reset", "files_restore_preview", "files_restored", "files_restore_preview_project", "files_restored_undo", "undo_size", "undo_size_freed", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "assistant_retract_goal_met", "tool_call", "tool_result",
+      "session_state", "conversation_reset", "files_restore_preview", "files_restored", "files_restore_preview_project", "files_restored_undo", "undo_size", "undo_size_freed", "server_reached", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "assistant_retract_goal_met", "tool_call", "tool_result",
       "tool_result_truncated", "tool_result_diff", "tool_result_read_only", "tool_result_denied",
       "shell_output", "tool_progress", "approval_request", "approval_request_always_allow", "question_request", "question_answered", "plan_review", "plan_reviewed", "plan_reviewed_rejected", "plan_pinned", "plan_pinned_open", "decision_logged",
       "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete", "turn_complete_dropped", "turn_complete_left_open", "turn_retried", "provider_retry", "provider_retry_waiting",

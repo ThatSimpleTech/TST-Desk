@@ -27,6 +27,11 @@ switching the configured ones off where it must read the working tree
 ``gpg.program`` with ``commit.gpgSign``, and ``core.askPass``. They run
 only when a config file names them, and those files are Class C to write
 (DECISIONS.md, TD-5108, residual risk).
+
+Where commands ran in a closed-off space, a link in ``.git`` could lead git
+anywhere, so there it runs behind walls of its own
+(``sandbox.git_outside``, TD-5592). They depend on the command and its
+folder: *args* is all that git gets.
 """
 
 from __future__ import annotations
@@ -46,5 +51,7 @@ GIT_SAFE_CONFIG: tuple[str, ...] = (
 
 
 def git_command(*args: str) -> list[str]:
-    """``git`` plus :data:`GIT_SAFE_CONFIG`, then *args*."""
-    return ["git", *GIT_SAFE_CONFIG, *args]
+    """``git`` plus :data:`GIT_SAFE_CONFIG`, then *args*, behind walls where it needs them."""
+    from .sandbox.git_outside import in_front
+
+    return [*in_front(args), "git", *GIT_SAFE_CONFIG, *args]

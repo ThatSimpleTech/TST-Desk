@@ -1,6 +1,6 @@
 """An unattended run, kept so that a restart goes on with it (TD-5587).
 
-``sessions/<id>/run.json`` has the charter that was signed, when the run began, and what
+``sessions/<id>/run.json`` has the charter that was signed, how long the run has worked, and what
 its caps, breakers and checks have counted. It is written when the run begins, with each
 step of a turn (``turn.json`` says which), and at the end of each turn. It goes when the
 run has ended, when a turn of it failed, and when the person stopped it: such a run is
@@ -10,18 +10,21 @@ A restart asks what the start asked: is the charter still signed, and is the san
 there (``start.may_go_on``). If so, the turn that was cut goes on as in any chat, or the
 next one begins. If not, the run ends and says why.
 
-The hours that a charter allows count from the run's beginning, those in which TST Desk
-was off among them.
+The hours that a charter allows are hours at work. Those in which TST Desk was off do not
+count, nor do those in which an update held the run between two steps. The time that it waits
+for its model server does, as with a scheduled job.
 """
 
 from __future__ import annotations
 
+import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ..logging import get_logger
-from ..protocol import TurnComplete
+from ..protocol import DaemonEvent, TurnComplete
 from .charter import Charter
 
 if TYPE_CHECKING:
@@ -38,7 +41,6 @@ class _Counts(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    autonomy_started: float
     autonomy_turns: int
     autonomy_class_b: bool
     autonomy_refusals: list[str]
@@ -67,6 +69,9 @@ class KeptRun(BaseModel):
     charter: Charter
     #: The model calls so far: the run's own, and its helpers'.
     calls: tuple[int, int]
+    #: The seconds that the run has worked, and the last line that its chat had then.
+    worked: float
+    seen: int
     #: A turn has ended and the next one is not queued: the run's own checks were due.
     between: bool
     counts: _Counts
@@ -82,6 +87,8 @@ class KeptRun(BaseModel):
             calls=(runtime.iterations, runtime.child_calls)
             if runtime is not None
             else session.autonomy_calls,
+            worked=round(max(0.0, time.time() - session.autonomy_started), 3),
+            seen=session.event_log.last_seq,
             between=between,
             counts=_Counts(**{name: getattr(session, name) for name in _Counts.model_fields}),
         )
@@ -96,8 +103,12 @@ class KeptRun(BaseModel):
         except ValidationError:
             return None
 
-    def put_back(self, session: Session) -> None:
-        """Give *session* what the run had counted."""
+    def put_back(self, session: Session, events: Sequence[DaemonEvent] = ()) -> None:
+        """Give *session* what the run had counted, and the time that it worked after that, as
+        far as its log shows it. *events* are those before the restart."""
+        after = [event.ts for event in events if event.seq > self.seen and event.ts]
+        more = max(0.0, after[-1] - after[0]) if after else 0.0
+        session.autonomy_started = time.time() - self.worked - more
         for name in _Counts.model_fields:
             setattr(session, name, getattr(self.counts, name))
         session.autonomy_calls = self.calls

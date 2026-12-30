@@ -18,9 +18,10 @@ from typing import Any
 
 from .alert_text import ANSWERED, ANSWERED_TITLE, GOES_ON
 from .autonomy.runner import DOD_MET
-from .call_words import call_words
+from .call_words import WHOLE_CHARS, call_words, length, with_arguments
 from .clip_text import keep_start
 from .logging import REDACTED
+from .named_secrets import without_named_secrets
 from .plan_review import plan_review_text
 from .protocol import (
     AlertKind,
@@ -38,13 +39,14 @@ from .questions import question_text
 from .reveal import has_hidden
 from .turn_card import FIRST_VERSION, below_title, first_version, title_of
 
-#: What a banner shows without being opened: about two lines, as in the window.
-WHOLE_CHARS = 100
 # A longer question is read in the chat; the window's banner cuts it here too.
 _BANNER_CHARS = 200
 
 _COMMAND = re.compile(r"Run `(.*)`", re.DOTALL)
 _FIRST_WORD = re.compile(r"^\w+ ", re.ASCII)
+#: How the reason begins of a call on a site where the person is signed in
+#: (``browser.sites.site_reason``).
+_ON_A_SITE = "The model wants to act on "
 
 
 @dataclass(frozen=True)
@@ -79,12 +81,16 @@ def alert_for(event: DaemonEvent) -> AlertText | None:
         return AlertText("failed", "Waiting for the model server", GOES_ON)
     if isinstance(event, TodoLoop):
         ready = first_version(event)
-        return AlertText("first_version", FIRST_VERSION, ready) if ready else None
+        return (
+            AlertText("first_version", FIRST_VERSION, without_named_secrets(ready))
+            if ready
+            else None
+        )
     if isinstance(event, TurnComplete | AutonomySummary):
         kind = _ending_kind(event)
         if kind is not None:
             title, text = ending_card(event)
-            return AlertText(kind, title, text)
+            return AlertText(kind, title, without_named_secrets(text))
     return None
 
 
@@ -123,21 +129,28 @@ def goes_on_unattended(event: DaemonEvent, *, charter: bool) -> bool:
 
 
 def _approval(event: ApprovalRequest) -> AlertText:
-    summary = call_words(event.summary)
+    given = without_named_secrets(event.summary)
+    summary = call_words(given)
     # What the card warns of stands here too: Approve is below it (TD-5605).
     sandbox = event.sandbox
     warning = sandbox.line if sandbox is not None and sandbox.level != "full" else ""
     class_b = event.decision_class == "B"
+    text = ". ".join(filter(None, (_call(summary), warning)))
+    if summary == given:
+        whole = shows_all(event.arguments, summary, warning=warning, diff=event.diff)
+    else:
+        # What a tool does in plain words says nothing of its arguments, nor of the site for
+        # which the yes counts too.
+        all_of_it = with_arguments(given, event.arguments)
+        on_a_site = event.reason.startswith(_ON_A_SITE)
+        whole = all_of_it is not None and not (event.diff or warning or on_a_site)
+        text = all_of_it if all_of_it is not None and whole else text
     return AlertText(
         "needs_you",
         "Approve?",
-        ". ".join(filter(None, (_call(summary), warning)))
-        or f"The agent wants to run {event.tool_name}",
+        text or f"The agent wants to run {event.tool_name}",
         event.tool_call_id,
-        # What a tool does in plain words says nothing of its arguments.
-        can_approve=class_b
-        and (summary == event.summary or not event.arguments)
-        and shows_all(event.arguments, summary, warning=warning, diff=event.diff),
+        can_approve=class_b and whole,
         can_deny=class_b,
     )
 
@@ -153,7 +166,7 @@ def shows_all(
 ) -> bool:
     """Whether an alert shows all that the call does, so that Approve may stand on it."""
     line = ". ".join(filter(None, (summary, warning)))
-    return _length(line) <= WHOLE_CHARS and not diff and _stands_whole(arguments, summary)
+    return length(line) <= WHOLE_CHARS and not diff and _stands_whole(arguments, summary)
 
 
 def _stands_whole(arguments: dict[str, Any], line: str) -> bool:
@@ -162,7 +175,7 @@ def _stands_whole(arguments: dict[str, Any], line: str) -> bool:
     A text counts only at a place of its own: "a" is in every path, and an
     empty text in every line, so a file that was to be emptied read as shown.
     """
-    if not line or _length(line) > WHOLE_CHARS or "\r" in line or "\n" in line:
+    if not line or length(line) > WHOLE_CHARS or "\r" in line or "\n" in line:
         return False
     if REDACTED in line or has_hidden(line):
         return False
@@ -177,7 +190,7 @@ def _stands_whole(arguments: dict[str, Any], line: str) -> bool:
     ]
     # Without the engine's own first word, which is no part of the call.
     rest = _FIRST_WORD.sub("", line, count=1)
-    for text in sorted(texts, key=_length, reverse=True):
+    for text in sorted(texts, key=length, reverse=True):
         shown = text or '""'
         at = _place_of(shown, rest)
         if at < 0:
@@ -203,10 +216,5 @@ def _in_word(char: str) -> bool:
     return char.isalnum() or char == "_"
 
 
-def _length(text: str) -> int:
-    """The length as the window and the phone count it, in UTF-16 units."""
-    return len(text.encode("utf-16-le", "surrogatepass")) // 2
-
-
 def _banner(text: str) -> str:
-    return keep_start(text.strip(), _BANNER_CHARS)
+    return keep_start(without_named_secrets(text.strip()), _BANNER_CHARS)

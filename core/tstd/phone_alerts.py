@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from .alerts import AlertText, alert_for, goes_on_unattended
 from .approval_record import ApprovalResult, Approver
 from .logging import get_logger
+from .named_secrets import without_named_secrets
 from .protocol import (
     Alert,
     AlertCard,
@@ -142,7 +143,7 @@ class _Kept:
             "title": said.title,
             "text": said.text,
             "session_id": self.session_id,
-            "chat_name": chat_name,
+            "chat_name": chat_name and without_named_secrets(chat_name),
             "tool_call_id": said.tool_call_id,
             "can_approve": said.can_approve,
             "can_deny": said.can_deny,

@@ -225,7 +225,7 @@ async def _seed_held_session(data_dir: Path, workspace: Path) -> None:
     persist.save_queue(
         sid,
         [
-            {"id": f"q{n}", "display": text, "provider": text, "images_dropped": 0}
+            {"id": f"q{n}", "display": text, "provider": text, "images_dropped": 0, "held": True}
             for n, text in enumerate(_HELD, start=1)
         ],
     )

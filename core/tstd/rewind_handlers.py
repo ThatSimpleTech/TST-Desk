@@ -208,7 +208,7 @@ def _entry(file: UndoFile) -> RestoreFileEntry:
             "by": change.by,
             "by_command": change.command,
             "chats": list(change.chats),
-            "keeps_others": file.merged is not None,
+            "keeps_others": file.keeps_others,
             "lost": file.lost,
             "name_only": is_name_only(change.path),
         }
@@ -285,6 +285,7 @@ async def _restore_branch(session: Session, msg: RestoreFiles, seq: int) -> File
         left_alone=list(result.left_alone),
         lfs_pointers=list(result.pointers),
         root=result.root,
+        not_done=[RestoreLeftOut(path=path, why="changed") for path in result.changed],
         seq=1,
     )
 

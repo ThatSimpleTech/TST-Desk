@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The card of HeldAsksBar: one row for each thing that waits. A command or a
-	// file is shown as it will run, as on the approval card, with its reason.
+	// file is shown as it will run, as on the approval card, with its reason. The
+	// commands of one line that ask are one row, each in a box of its own.
 	// One press answers every row that was in view, so the card says how much of
 	// the list was not, as the approval card does for a long command. The list can
 	// change while the card stands open: it says so, what is new has no answer yet,
@@ -21,6 +22,7 @@
 		marked,
 		newChoice,
 		openLine,
+		rowName,
 		type Choice,
 	} from '../held-asks';
 	import {
@@ -139,7 +141,9 @@
 		<p class="hint" data-part="approval-diff-head hint">{diffHeadline(parts.diff)}</p>
 		<pre class="code" data-part="approval-code code" aria-label="Proposed change">{#each diffLines(parts.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="approval-diff-line" data-state={classifyDiffLine(line)}>{reveal(line)}</span>{'\n'}{/each}</pre>
 	{/if}
-	{#if parts.lead !== null}<pre class="code" data-part="approval-code code">{reveal(parts.lead.value)}</pre>{/if}
+	{#each ask.parts?.length ? ask.parts : parts.lead === null ? [] : [parts.lead.value] as command}
+		<pre class="code" data-part="approval-code code">{reveal(command)}</pre>
+	{/each}
 	{#if parts.rest !== null}
 		<details class="rest" data-part="approval-rest fold">
 			<summary data-part="fold-summary">{parts.lead === null && parts.diff === null ? 'Arguments' : 'All arguments'}</summary>
@@ -154,6 +158,7 @@
 	{/if}
 	{#if workerLine(ask)}<p class="hint" data-part="approval-who hint" title={ask.worker?.task ?? ''}>{workerLine(ask)}</p>{/if}
 	{#if ask.reason}<p class="hint" data-part="approval-reason hint">{ask.reason}</p>{/if}
+	{#if ask.ahead}<p class="hint" data-part="hint">Runs later, when the steps before it are done.</p>{/if}
 	{#if ask.sandbox}
 		<p
 			class={ask.sandbox.level === 'full' ? 'hint' : 'warn'}
@@ -247,9 +252,9 @@
 					{:else}
 						<div class="top" {@attach onceInView((by) => inView(ask, by))}>
 							<span class="name" data-part="approval-title">
-								{reveal(ask.summary)}{#if ask.decision_class === 'C' && ask.kind === 'call'}<span class="danger" data-part="asks-danger">{' · dangerous'}</span>{/if}{@render fresh(ask)}
+								{reveal(rowName(ask))}{#if ask.decision_class === 'C' && ask.kind === 'call'}<span class="danger" data-part="asks-danger">{' · dangerous'}</span>{/if}{@render fresh(ask)}
 							</span>
-							<span class="answer" data-part="asks-answer choices" role="group" aria-label={`Your answer to: ${ask.summary}`}>
+							<span class="answer" data-part="asks-answer choices" role="group" aria-label={`Your answer to: ${rowName(ask)}`}>
 								{#each answerLabels(ask) as { yes, label } (label)}
 									<button
 										type="button"

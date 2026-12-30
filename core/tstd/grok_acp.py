@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .clip_text import keep_start
+from .held_folder import open_own
 from .in_time import in_time
 from .logging import get_logger
 from .own_files import leave_out_of_commits
@@ -101,7 +102,6 @@ def persist_prompt_images(
     can open. Returns ``(name, relative_path, mime, file_uri)``.
     """
     root = Path(workspace) / ".tst" / "attachments" / session_id
-    root.mkdir(parents=True, exist_ok=True)
     leave_out_of_commits(workspace)
     saved: list[tuple[str, str, str, str]] = []
     for index, (name, raw, media) in enumerate(images):
@@ -111,7 +111,8 @@ def persist_prompt_images(
         dest = root / base
         if dest.exists():
             dest = root / f"{dest.stem}-{index}{dest.suffix}"
-        dest.write_bytes(raw)
+        with open(open_own(dest, Path(workspace), os.O_WRONLY | os.O_TRUNC), "wb") as file:
+            file.write(raw)
         rel = dest.relative_to(workspace).as_posix()
         saved.append((base, rel, media, dest.resolve().as_uri()))
     return saved

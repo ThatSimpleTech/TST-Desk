@@ -15,6 +15,7 @@ from ..alert_text import message_for
 from ..keychain import KeychainError, get_slack_webhook_url
 from ..late import httpx
 from ..logging import get_logger
+from ..named_secrets import without_named_secrets
 from ..protocol import DaemonEvent
 
 if TYPE_CHECKING:
@@ -70,7 +71,7 @@ async def send(
     timeout = config.notify.slack.timeout_seconds
     try:
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
-            response = await client.post(dest, json={"text": message})
+            response = await client.post(dest, json={"text": without_named_secrets(message)})
             response.raise_for_status()
     except httpx.HTTPError:
         # httpx error text often includes the request URL — do not log it.

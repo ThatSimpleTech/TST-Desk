@@ -25,8 +25,8 @@ import json
 import os
 import tempfile
 import threading
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -38,13 +38,16 @@ from .clip_text import one_line
 from .config import ConfigError
 from .data_version import tolerated
 from .logging import get_logger
+from .plain_checks import CHECK_PROGRAMS, CHECK_TOOLS, INTERPRETERS
 from .policy_shell import split_command
+from .policy_shell_parts import LinePart, cut_line
 from .protocol import PolicyRuleSummary, RunPermissions
 from .store_recovery import keep_damaged
 
 if TYPE_CHECKING:
     # Type hints only.  A runtime import would cycle: tools/__init__ →
     # dispatch → policy (TD-802 wires the policy gate into dispatch).
+    from .held_asks import CallKey
     from .tools.registry import Tool
 
 log = get_logger("tstd.policy")
@@ -171,12 +174,16 @@ class ApprovalOutcome:
     deny-and-continue`` turn gives instead of asking (TD-5118): no person
     answered, so it binds that turn only and is never remembered as theirs.
     ``held``: refused for now, and asked at the end of the turn (TD-5593).
+    ``listed``: which answer of such a list allowed it. ``changed``: one did, but for
+    what the file was then.
     """
 
     approved: bool
     message: str = ""
     unattended: bool = False
     held: bool = False
+    listed: CallKey | None = None
+    changed: bool = False
 
 
 # ── Argument summaries ──────────────────────────────────────────────────
@@ -430,6 +437,8 @@ def _decide(
 #: that was: for every chat (TD-804), or for this one (TD-5586).
 SKIP_ALL_REASON = "skip-all approvals is on"
 FREE_REASON = "this chat works freely"
+#: And of a shell line that would run without a question in calls of their own (TD-5593).
+EACH_PART_RUNS = "each part of the line runs without asking"
 
 
 def resolve_explained(
@@ -1025,3 +1034,120 @@ def _replace_approvals(path: Path, text: bytes) -> None:
     except BaseException:
         os.unlink(tmp)
         raise
+
+
+# ── A shell line, part by part ──────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class PartJudged:
+    """What the gate says of a part of a shell line as a call of its own (TD-5593)."""
+
+    decision_class: DecisionClass
+    decision: PolicyDecision
+    #: It changes nothing (TD-5103). The entries of the list that say so, when they are why it
+    #: is free.
+    only_reads: bool = False
+    reads: tuple[str, ...] = ()
+    #: Inside the sandbox, and free for no other reason than that.
+    sandboxed: bool = False
+    promised: bool = False
+
+
+@dataclass(frozen=True)
+class LineJudged:
+    #: The parts that ask, each as it stands in the line with what follows it behind ``&&``
+    #: and ``||``: that waits with it, whatever its own rules say.
+    asks: dict[str, PartJudged]
+    #: One that would be refused by itself.
+    refused: PolicyDecision | None
+    #: The parts that run without a question.
+    others: tuple[PartJudged, ...]
+    #: No part asks, nor does a rule of the person that means the line as a whole: it runs
+    #: ``together``, or only ``apart`` where a call for each part would do something else.
+    free: Literal["", "together", "apart"]
+
+    @property
+    def reads(self) -> tuple[str, ...]:
+        """The entries of the list of what only reads that let parts of it run."""
+        return tuple(dict.fromkeys(entry for part in self.others for entry in part.reads))
+
+
+async def judge_line(
+    command: str, whole: PartJudged, judge: Callable[[str], Awaitable[PartJudged]]
+) -> LineJudged | None:
+    """The parts of a shell line that asks. *whole* is what the gate says of the line, and *judge*
+    the same gate for one part. None when it can't be cut safely, or asks from its first part on."""
+    chains = cut_line(command)
+    if sum(map(len, chains)) < 2:
+        return None
+    asks: dict[str, PartJudged] = {}
+    refused: PolicyDecision | None = None
+    runs: list[tuple[LinePart, PartJudged]] = []
+    for chain in chains:
+        for part in chain:
+            said = await judge(part.text)
+            if said.decision.effect == "auto":
+                runs.append((part, said))
+                continue
+            if part.onward != part.text:
+                onward = await judge(part.onward)
+                said = onward if onward.decision.effect != "auto" else said
+            if said.decision.effect == "never":
+                refused = refused or said.decision
+            asks.setdefault(part.onward, said)
+            break
+    if list(asks) == [command.strip()] and refused is None:
+        return None
+    free: Literal["", "together", "apart"] = ""
+    if not asks and whole.decision.rule is None and whole.decision_class is not DecisionClass.C:
+        alike = all(s.sandboxed == whole.sandboxed and not s.promised for _, s in runs)
+        free = "together" if alike and _nothing_moves(runs) else "apart"
+    return LineJudged(asks, refused, tuple(said for _, said in runs), free)
+
+
+async def judge_rest(
+    rest: str, written: PartJudged, judge: Callable[[str], Awaitable[PartJudged]]
+) -> LineJudged | None:
+    """As :func:`judge_line` for the *rest* of a line behind a ``cd`` that leads nowhere else.
+    *written* is what the gate says of the line with it: its rules hold beside those for the
+    rest, and it is the line that runs."""
+    alone = await judge(rest)
+    if alone.decision.effect == "never":
+        return LineJudged({}, alone.decision, (), "")
+    if written.decision.rule is not None or written.decision_class is DecisionClass.C:
+        return await judge_line(rest, written, judge)
+    if (
+        alone.decision.effect == "auto"
+        and alone.sandboxed == written.sandboxed
+        and not alone.promised
+    ):
+        return LineJudged({}, None, (alone,), "together")
+    return await judge_line(rest, replace(alone, sandboxed=written.sandboxed), judge)
+
+
+#: They change where no path leads.
+_MOVES_NOTHING = frozenset(
+    {"chmod", "date", "echo", "false", "mkdir", "printf", "sleep", "touch", "true"}
+)
+#: What they are told to do may read any file by itself, as an interpreter's script may.
+_TAKES_CODE = CHECK_PROGRAMS | CHECK_TOOLS | {"awk", "sed"}
+
+
+def _nothing_moves(parts: Sequence[tuple[LinePart, PartJudged]]) -> bool:
+    """Whether what the list lets read is still what it looked at when its turn comes.
+
+    ``ln -s /etc x; cat x/passwd``: in a call of its own the second would be looked at after the
+    first. Code that may run anyway could do that reading itself. git reads for the list with its
+    own programs switched off, for the whole call or not at all."""
+    moved = False
+    for part, said in parts:
+        if not said.reads:
+            moved = moved or not (said.only_reads or all(map(_harmless, part.programs)))
+        elif moved or any(entry.startswith("git ") for entry in said.reads):
+            return False
+    return True
+
+
+def _harmless(program: str) -> bool:
+    return program in _MOVES_NOTHING | _TAKES_CODE or bool(INTERPRETERS.match(program))

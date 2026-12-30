@@ -214,7 +214,7 @@ COMPARED = "I compared it with the request and nothing is missing."
         ("**Goal: met.**", NOT_CHECKED, REPORT),
         ("Goal: needs the user, a mail login", NEEDS_A_LOGIN, REPORT),
         (REPORT, LOOK, REPORT),
-        (f"{COMPARED}\n\nGoal: met", NOT_CHECKED, f"{REPORT}\n\n{COMPARED}"),
+        (f"{COMPARED}\n\nGoal: met", NOT_CHECKED, REPORT),
     ],
     ids=["with the line", "only the line", "needs the user", "never the line", "other words"],
 )
@@ -228,10 +228,7 @@ async def test_what_a_job_sends_is_its_report_once(
     report: str,
 ) -> None:
     """It is asked for its final reply more than once, with a line for the app. How the goal
-    stands is none of the report in other words either, once the app has asked (TD-5612). With
-    the gate on, the first question is about the step, and the words may be its report."""
-    if last.startswith(COMPARED) and either_gate == "gate off":
-        report = REPORT
+    stands is none of the report in other words either, whatever the app has asked (TD-5612)."""
     mails: list[str] = []
 
     async def send(self: Daemon, job: Job, body: str, when: datetime) -> None:

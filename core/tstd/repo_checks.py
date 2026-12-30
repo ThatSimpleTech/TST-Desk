@@ -35,6 +35,7 @@ from .git_safe import git_command
 from .in_time import in_time
 from .kept_edits import drop, folder_for, keep, put_back
 from .proc_lifecycle import reap_subprocess
+from .sandbox.git_outside import hook_in_front
 from .tools.shell import _kill_process_group
 from .worktree import uncommitted_paths
 
@@ -142,9 +143,9 @@ async def pre_commit(top: Path, index_env: Mapping[str, str]) -> str:
             "-C", str(top), "-c", f"core.hooksPath={folder}", "hook", "run", "pre-commit"
         )
     else:  # by sh, so that one without a "#!" line runs as git runs it
-        argv = ["/bin/sh", "-c", 'exec "$0"', str(hook)]
+        argv = [*hook_in_front(top), "/bin/sh", "-c", 'exec "$0"', str(hook)]
     env = {name: value for name, value in index_env.items() if name != "GIT_INDEX_FILE"}
-    kept = await folder_for(top, env)
+    kept = folder_for(top)
     loose = await uncommitted_paths(top, env)
     await write_off_loop(keep, top, loose, kept)
     proc = await asyncio.create_subprocess_exec(

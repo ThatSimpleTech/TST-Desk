@@ -1,0 +1,175 @@
+"""A password known by its name alone leaves the chat nowhere (TD-5612)."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import pkgutil
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from tests.test_dispatch import make_config
+from tstd import notify
+from tstd.alerts import alert_for
+from tstd.config import ModelConfig
+from tstd.logging import REDACTED, redact_secrets
+from tstd.named_secrets import without_named_secrets
+from tstd.notify import email_transport
+from tstd.phone_alerts import _Kept
+from tstd.protocol import (
+    ApprovalRequest,
+    GoalCheck,
+    HeldAsk,
+    PlanReview,
+    Question,
+    QuestionOption,
+    QuestionRequest,
+    TurnCard,
+    TurnComplete,
+    TurnNeed,
+)
+from tstd.turn_card import make_card
+
+CASES: list[dict[str, str]] = json.loads(
+    (Path(__file__).parent / "fixtures" / "named_secrets.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case["text"][:50] for case in CASES])
+def test_a_value_goes_when_its_name_says_what_it_is(case: dict[str, str]) -> None:
+    """The same file of cases as ``named-secrets.test.ts``: one rule, in two languages."""
+    shown = case.get("shown", case["text"])
+    assert without_named_secrets(case["text"]) == shown
+    assert without_named_secrets(shown) == shown
+
+
+# ── what a person gets outside the chat, or at a glance ──────────────────
+
+PASSWORD = "madeuphorse"
+#: The four kinds that no look for the shape of a key knows.
+KINDS = {
+    "a flag": f"deploy --password {PASSWORD}",
+    "a variable": f"API_KEY={PASSWORD} npm start",
+    "a key": f"make KEY={PASSWORD}",
+    "a field": f'curl -d \'{{"password":"{PASSWORD}"}}\' example.com',
+}
+said_in = pytest.mark.parametrize("words", KINDS.values(), ids=KINDS)
+
+
+def _approval(command: str) -> ApprovalRequest:
+    return ApprovalRequest(
+        session_id="s",
+        tool_call_id="c",
+        seq=1,
+        tool_name="shell",
+        arguments={"command": command},
+        decision_class="B",
+        summary=f"Run `{command}`",
+        reason="class B",
+    )
+
+
+def _question(words: str) -> Question:
+    answers = [QuestionOption(label="Yes"), QuestionOption(label="No")]
+    return Question(question=words, options=answers)
+
+
+@said_in
+def test_the_agent_and_the_approval_card_have_it_whole(words: str) -> None:
+    """The step that knows a key by its shape stays what it is: a page that the agent reads has
+    its "password: ..." whole, and the card and the list show the call that will run."""
+    assert redact_secrets(words) == words
+    event = _approval(words)
+    alert_for(event)
+    assert (event.summary, event.arguments) == (f"Run `{words}`", {"command": words})
+
+
+@said_in
+def test_an_alert_has_none_and_no_approve(words: str) -> None:
+    said = alert_for(_approval(words))
+    assert said is not None and PASSWORD not in said.text and REDACTED in said.text
+    assert not said.can_approve and said.can_deny
+    ask = _question(f"Shall I run {words}")
+    asked = alert_for(QuestionRequest(session_id="s", tool_call_id="c", seq=1, questions=[ask]))
+    plan = alert_for(PlanReview(session_id="s", tool_call_id="c", seq=1, plan=f"First {words}"))
+    ended = TurnComplete(
+        **dict(session_id="s", tokens=1, cost=0.0, tier="brain", duration=1.0, seq=1),
+        outcome="needs_you",
+        card=TurnCard(state="needs_you", line=f"Shall I run {words}?"),
+    )
+    for other in (asked, plan, alert_for(ended)):  # the card of a chat from before this step
+        assert other is not None and REDACTED in other.text and PASSWORD not in other.text
+
+
+def test_an_ordinary_variable_stays_and_can_be_approved() -> None:
+    said = alert_for(_approval("NODE_ENV=production npm start"))
+    assert said is not None and said.text == "NODE_ENV=production npm start" and said.can_approve
+
+
+@said_in
+def test_the_card_at_the_end_has_none(words: str) -> None:
+    held = HeldAsk(id="a", kind="call", tool_name="shell", summary=f"Run `{words}`")
+    asked = [_question(f"Shall I run {words}?")]
+    ask = HeldAsk(id="b", kind="question", tool_name="ask_user", summary="Ask", questions=asked)
+    needs = [TurnNeed(kind="unclear", text="The goal", reason=f"It wants {words}")]
+    goal = GoalCheck(session_id="s", scope="goal", answer="needs_user", seq=1)
+    goal = goal.model_copy(update={"reason": f"A yes to {words}"})
+    cards = [
+        *(make_card("needs_you", [], [], held=[one]) for one in (held, ask)),
+        make_card("needs_you", [], [], goal),
+        make_card(None, needs, []),
+    ]
+    for card in cards:
+        assert card is not None and REDACTED in (card.line or "") and PASSWORD not in str(card)
+    # The list in the app shows what will run.
+    assert held.summary == f"Run `{words}`"
+
+
+@said_in
+def test_the_name_of_a_chat_on_an_alert_has_none(words: str) -> None:
+    said = alert_for(_approval("npm start"))
+    assert said is not None
+    assert PASSWORD not in str(_Kept("i", "s", said).card(f"Please run {words}"))
+
+
+CHANNELS = sorted(
+    module.name
+    for module in pkgutil.iter_modules(notify.__path__)
+    if (send := getattr(importlib.import_module(f"tstd.notify.{module.name}"), "send", None))
+    and send.__module__ == f"tstd.notify.{module.name}"
+)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@said_in
+async def test_no_channel_sends_it(
+    channel: str, words: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever is sent there: an alert, the report of a job, the end of a run. A channel that
+    is new comes into this list by itself."""
+    sent: list[str] = []
+
+    async def mail(config: ModelConfig, **parts: Any) -> None:
+        sent.extend(str(part) for part in parts.values())
+
+    def post(request: httpx.Request) -> httpx.Response:
+        sent.append(request.content.decode())
+        return httpx.Response(200)
+
+    monkeypatch.setattr(email_transport, "deliver_report", mail)
+    config = make_config()
+    there = getattr(config.notify, channel)
+    there.enabled = True
+    message, send = f"Done\nI ran {words}", importlib.import_module(f"tstd.notify.{channel}").send
+    if channel == "email":
+        await send(config, message, to="ann@example.com", subject=words, title=words)
+    else:
+        there.host = "example.com"
+        url = {"telegram": "bot_url", "ntfy": "topic_url"}.get(channel, "webhook_url")
+        address = "https://example.com/bot1:x/sendMessage?chat_id=7"
+        await send(config, message, transport=httpx.MockTransport(post), **{url: address})
+    assert sent and any(REDACTED in part for part in sent)
+    assert not [part for part in sent if PASSWORD in part]

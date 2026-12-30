@@ -9,6 +9,7 @@ into the copy, which goes away with the worktree.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -214,7 +215,7 @@ async def test_a_tracked_config_is_the_branchs_own_file(tmp_path: Path) -> None:
         await _shutdown(daemon, sid)
 
 
-@pytest.mark.parametrize("moment", ["workspace_config_path", "copy2"])
+@pytest.mark.parametrize("moment", ["workspace_config_path", "_copy_over"])
 async def test_a_worktree_that_is_removed_while_its_copy_is_refreshed_stays_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str
 ) -> None:
@@ -223,14 +224,13 @@ async def test_a_worktree_that_is_removed_while_its_copy_is_refreshed_stays_remo
     repo = make_repo(tmp_path / "repo")
     write_config(repo, AUTO_MAKE)
     wt = await opened(repo, tmp_path)
-    place = shutil if moment == "copy2" else worktree_config
-    as_it_is = getattr(place, moment)
+    as_it_is = getattr(worktree_config, moment)
 
     def removed_first(*args: Any) -> Any:
         shutil.rmtree(wt.path, ignore_errors=True)
         return as_it_is(*args)
 
-    monkeypatch.setattr(place, moment, removed_first)
+    monkeypatch.setattr(worktree_config, moment, removed_first)
     refresh_config(wt, None)
     assert os.listdir(tmp_path / "wts") == []
 
@@ -245,7 +245,7 @@ async def test_a_copy_that_fails_for_another_reason_is_told(
     def gone(*_args: Any) -> None:
         raise FileNotFoundError("the project's file")
 
-    monkeypatch.setattr(shutil, "copy2", gone)
+    monkeypatch.setattr(worktree_config, "_copy_over", gone)
     with pytest.raises(FileNotFoundError):
         refresh_config(wt, None)
 
@@ -263,3 +263,31 @@ async def test_a_copy_is_made_anew_in_a_folder_of_the_repository(tmp_path: Path)
     shutil.rmtree(Path(wt.path) / "apps")
     refresh_config(wt, None)
     assert (wt.root / ".tst" / "config.yaml").read_text(encoding="utf-8") == AUTO_MAKE
+
+
+async def test_a_project_in_a_subfolder_takes_its_settings_along(tmp_path: Path) -> None:
+    """And not through a link that comes in the place of the project's folder in the copy."""
+    repo = make_repo(tmp_path / "repo")
+    project = repo / "apps" / "web"
+    project.mkdir(parents=True)
+    (project / "a.txt").write_text("a\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "web")
+    write_config(project, SETUP)
+    daemon = _wt_daemon(tmp_path / "data")
+    sid = await _open(daemon, project)
+    try:
+        sess = _live(daemon, sid)
+        assert sess.worktree is not None and sess.worktree.prefix == "apps/web"
+        copied = Path(sess.workspace_path) / ".tst" / "config.yaml"
+        assert copied.read_text(encoding="utf-8") == SETUP
+        # A link that a merge brought to the folder's place leads the app nowhere.
+        away = tmp_path / "away"
+        away.mkdir()
+        shutil.rmtree(sess.worktree.root)
+        sess.worktree.root.symlink_to(away)
+        with contextlib.suppress(OSError):
+            refresh_config(sess.worktree, daemon.workspace_trust)
+        assert not any(away.iterdir())
+    finally:
+        await _shutdown(daemon, sid)

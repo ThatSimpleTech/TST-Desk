@@ -1339,6 +1339,44 @@
     "enabled"
    ]
   },
+  "SetClosedSpace": {
+   "description": "Turn the closed-off space for commands on or off, or save its websites (TD-5592).\n\nMachine-wide, no session. On writes `sandbox.default`, `auto_allow` and `network` in config.yaml, and the app's list of websites when there is none yet; off writes `default` only. The daemon answers with `setup_state`. Only the computer itself may send it.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "set_closed_space"
+    },
+    "enabled": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "websites": {
+     "description": "The whole list: names as in `pypi.org`, or `name:port`.",
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "type"
+   ]
+  },
   "SetVoice": {
    "description": "Turn hold-to-talk dictation on or off (TD-4701).\n\nMachine-wide, no session. Writes `speech.enabled` in config.yaml, which the microphone reads (TD-5538). The daemon answers with `setup_state`. Default off. No always-on mic.",
    "type": "object",
@@ -2296,7 +2334,7 @@
    ]
   },
   "StartAutonomy": {
-   "description": "Sign the charter and start an autonomous run (TD-4003). Human path.\n\nOptional `charter` is the same loose mapping `save_charter` takes: write, then commit, then refuse unless the charter gate and the sandbox are both live. Does not open an interactive session.",
+   "description": "Sign the charter and start an autonomous run (TD-4003). Human path.\n\nOptional `charter` is the same loose mapping `save_charter` takes: write, then commit, then refuse unless the charter gate and the container are both live. Does not open an interactive session.",
    "type": "object",
    "properties": {
     "type": {
@@ -3908,6 +3946,28 @@
    },
    "required": [
     "type"
+   ]
+  },
+  "ReachServer": {
+   "description": "Before the window opens `localhost:<port>` for a chat (TD-5592).\n\nWith commands in a closed-off space, their servers listen in there. The answer is `server_reached`. Only the computer itself may send it: the port is one of its own.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "reach_server"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "port": {
+     "maximum": 65535,
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "port"
    ]
   },
   "FreeUpUndo": {
@@ -7697,7 +7757,7 @@
    ]
   },
   "ApprovalSandbox": {
-   "description": "What a shell command on an approval card would run in (TD-5294).\n\n`level` `none` with `outside` true: the sandbox is off for this workspace or the command is excluded, so it runs on the computer. `level` `none` without it: the sandbox applies but cannot run here, so the command is refused. `line` is the card's own sentence.",
+   "description": "What a shell command on an approval card would run in (TD-5294).\n\n`level` `none` with `outside` true: the closed-off space is off for this workspace or the command is excluded, so it runs on the computer. `level` `none` without it: the closed-off space applies but cannot run here, so the command is refused. `line` is the card's own sentence.",
    "type": "object",
    "properties": {
     "level": {
@@ -7894,6 +7954,63 @@
    ],
    "x-engine-checks": [
     "`summary`: Hidden and direction-changing characters are written out, so a reader sees what runs."
+   ]
+  },
+  "ApprovalResult": {
+   "description": "approved / denied: Approve or Deny. always_allowed: Always allow saved a rule and let the call run. skip_all: the \"skip all approvals\" switch released it. stopped: Stop answered it, or the worker asking was stopped at it (TD-5423). timed_out: approval_timeout_seconds.",
+   "type": "string",
+   "enum": [
+    "approved",
+    "denied",
+    "always_allowed",
+    "skip_all",
+    "stopped",
+    "timed_out"
+   ]
+  },
+  "ApprovalAnswered": {
+   "description": "A parked approval has its answer, before the call runs (TD-5611).\n\nBeside `question_answered` and `plan_reviewed`, which say it for theirs. Without it a window that didn't give the answer kept the card until the command had ended.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "approval_answered"
+    },
+    "seq": {
+     "description": "Monotonic per-session event sequence",
+     "exclusiveMinimum": 0,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "tool_call_id": {
+     "type": "string"
+    },
+    "outcome": {
+     "$ref": "#/$defs/ApprovalResult"
+    }
+   },
+   "required": [
+    "type",
+    "seq",
+    "session_id",
+    "tool_call_id",
+    "outcome"
+   ],
+   "x-left-out-when-null": [
+    "ts"
    ]
   },
   "QuestionOption": {
@@ -8837,10 +8954,18 @@
    ]
   },
   "HeldAsk": {
-   "description": "One thing a chat with \"Ask me once, at the end\" held for the end (TD-5593).\n\n`kind`: `call` is a tool call that would have asked, `import` a file from outside the project that its instructions name, `question` an `ask_user` call with its `questions`, `plan` a finished `plan`. `arguments`, `diff`, `sandbox` and `worker` are as on `approval_request`.",
+   "description": "One thing a chat with \"Ask me once, at the end\" held for the end (TD-5593).\n\n`kind`: `call` is a tool call that would have asked, `import` a file from outside the project that its instructions name, `question` an `ask_user` call with its `questions`, `plan` a finished `plan`. `arguments`, `diff`, `sandbox` and `worker` are as on `approval_request`. `id` is the app's own and new each time, so that no answer is ever one to something else; `tool_call_id` names the call. `place`: the site or the window that a click or a key was meant for, and a yes counts for. `ahead`: the agent asks for a later step, which runs after a yes only when the steps before it are done. `parts`: the commands of a `shell` line that ask, when there are several; the answer is for all of them, `arguments` has them below each other, and `summary` names the first.",
    "type": "object",
    "properties": {
     "id": {
+     "type": "string"
+    },
+    "tool_call_id": {
+     "default": "",
+     "type": "string"
+    },
+    "place": {
+     "default": "",
      "type": "string"
     },
     "kind": {
@@ -8919,6 +9044,17 @@
     "plan": {
      "default": "",
      "type": "string"
+    },
+    "ahead": {
+     "default": false,
+     "type": "boolean"
+    },
+    "parts": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array",
+     "default": []
     }
    },
    "required": [
@@ -13125,7 +13261,7 @@
    ]
   },
   "AutonomyStart": {
-   "description": "Reply to `start_autonomy` (TD-4003). Connection-scoped.\n\n`ready` is true only when the charter is signed and the sandbox is live. When ready, `session_id` is the daemon-owned unattended run (TD-4101). Interactive sessions are not this event. Seq stays connection-scoped (fixed at 1); `session_id` is the run to attach.",
+   "description": "Reply to `start_autonomy` (TD-4003). Connection-scoped.\n\n`ready` is true only when the charter is signed and the container is live. When ready, `session_id` is the daemon-owned unattended run (TD-4101). Interactive sessions are not this event. Seq stays connection-scoped (fixed at 1); `session_id` is the run to attach.",
    "type": "object",
    "properties": {
     "type": {
@@ -14972,6 +15108,31 @@
       }
      ],
      "default": null
+    },
+    "closed_space": {
+     "description": "TD-5592: commands run in a closed-off space. Additive; null from an engine without it.",
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "closed_space_websites": {
+     "description": "The websites commands reach from there; before it was ever on, what they will be.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array",
+     "default": []
+    },
+    "closed_space_missing": {
+     "description": "Why it can't be turned on here, as a sentence; empty when it can.",
+     "default": "",
+     "type": "string"
     },
     "cu_glow": {
      "description": "TD-3402: Screen-pane glow / agent cursor. Additive, default on.",
@@ -18168,6 +18329,59 @@
    "required": [
     "type",
     "size_bytes"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq"
+   ]
+  },
+  "ServerReached": {
+   "description": "The port of this computer for a server in the chat's space. This connection only.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "server_reached"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "port": {
+     "type": "integer"
+    },
+    "at": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "port"
    ],
    "x-left-out-when-null": [
     "ts"
@@ -22227,6 +22441,9 @@
      "$ref": "#/$defs/SetAwakeOnBattery"
     },
     {
+     "$ref": "#/$defs/SetClosedSpace"
+    },
+    {
      "$ref": "#/$defs/SetVoice"
     },
     {
@@ -22515,6 +22732,9 @@
      "$ref": "#/$defs/GetUndoSize"
     },
     {
+     "$ref": "#/$defs/ReachServer"
+    },
+    {
      "$ref": "#/$defs/FreeUpUndo"
     },
     {
@@ -22726,6 +22946,7 @@
      "set_load_global_memory": "#/$defs/SetLoadGlobalMemory",
      "set_coworker": "#/$defs/SetCoworker",
      "set_awake_on_battery": "#/$defs/SetAwakeOnBattery",
+     "set_closed_space": "#/$defs/SetClosedSpace",
      "set_voice": "#/$defs/SetVoice",
      "set_cu_indicators": "#/$defs/SetCuIndicators",
      "set_cu_policy": "#/$defs/SetCuPolicy",
@@ -22822,6 +23043,7 @@
      "plan_data_backup": "#/$defs/PlanDataBackup",
      "continue_with_backup": "#/$defs/ContinueWithBackup",
      "get_undo_size": "#/$defs/GetUndoSize",
+     "reach_server": "#/$defs/ReachServer",
      "free_up_undo": "#/$defs/FreeUpUndo",
      "export_usage": "#/$defs/ExportUsage",
      "get_audit_rows": "#/$defs/GetAuditRows",
@@ -22947,6 +23169,9 @@
     },
     {
      "$ref": "#/$defs/QuestionRequest"
+    },
+    {
+     "$ref": "#/$defs/ApprovalAnswered"
     },
     {
      "$ref": "#/$defs/QuestionAnswered"
@@ -23204,6 +23429,9 @@
      "$ref": "#/$defs/UndoSize"
     },
     {
+     "$ref": "#/$defs/ServerReached"
+    },
+    {
      "$ref": "#/$defs/UsageExported"
     },
     {
@@ -23348,6 +23576,7 @@
      "tool_progress": "#/$defs/ToolProgress",
      "approval_request": "#/$defs/ApprovalRequest",
      "question_request": "#/$defs/QuestionRequest",
+     "approval_answered": "#/$defs/ApprovalAnswered",
      "question_answered": "#/$defs/QuestionAnswered",
      "plan_review": "#/$defs/PlanReview",
      "plan_reviewed": "#/$defs/PlanReviewed",
@@ -23433,6 +23662,7 @@
      "data_backup_plan": "#/$defs/DataBackupPlan",
      "data_backup_done": "#/$defs/DataBackupDone",
      "undo_size": "#/$defs/UndoSize",
+     "server_reached": "#/$defs/ServerReached",
      "usage_exported": "#/$defs/UsageExported",
      "audit_rows": "#/$defs/AuditRows",
      "audit_exported": "#/$defs/AuditExported",

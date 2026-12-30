@@ -74,6 +74,9 @@ class MockBrowserDriver:
         title = self.pages.get(url, url)
         return {"url": url, "title": title}
 
+    async def current_url(self) -> str:
+        return self.url
+
     async def go(self, action: GoAction) -> dict[str, Any]:
         self._guard(actuating=True)
         self._record("go", True, action=action)

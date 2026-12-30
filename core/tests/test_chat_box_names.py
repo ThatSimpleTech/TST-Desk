@@ -64,7 +64,7 @@ class TestPlanting:
         notes = box.look()
         assert len(notes) == 1 and "changed AGENTS.md" in notes[0]
         left = _names(ws)
-        assert len(left) == 2 and left[0].startswith("AGENTS.md.sandbox-blocked-")
+        assert len(left) == 2 and left[0].startswith("AGENTS.md.blocked-")
         assert left[1] == "done"
         after = await ChatBox.open(str(ws), _walls(ws))
         try:
