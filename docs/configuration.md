@@ -5789,6 +5789,8 @@ In the closed-off space:
   - `git push` over ssh to a server that is not in `~/.ssh/known_hosts` goes on as your ssh settings
     say, but the server isn't added: connect to it once yourself.
   - A password that a push asked a credential helper for isn't stored. One that is stored is used.
+    `credential.helper store` says `fatal: unable to get credential storage lock` at every push over
+    https, and the push is done all the same.
   - A hook can read your files and use the network, and can write only in the project, in TST
     Desk's caches and in its own temp folder. One that writes into your home folder fails.
   - Signing with gpg needs its agent to be running.
