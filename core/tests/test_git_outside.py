@@ -238,6 +238,12 @@ def test_a_push_does_not_change_the_settings_of_where_it_goes(agent: Git, remote
     assert (remote / "config").read_bytes() == before
 
 
+def test_a_push_to_an_address_of_a_file(agent: Git, remote: Path, project: Path) -> None:
+    done = agent(f"git push -q file://{remote} main:by-address")
+    assert done.returncode == 0, done.stderr
+    assert git(remote, "rev-parse", "by-address") == git(project, "rev-parse", "main")
+
+
 def test_a_hook_changes_nothing_outside(project: Path, home: Path, agent: Git) -> None:
     """A hook of git's may be a file of the project, as with husky."""
     hook = project / "hooks" / "pre-commit"

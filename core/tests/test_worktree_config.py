@@ -9,7 +9,9 @@ into the copy, which goes away with the worktree.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from tstd.loop import _persist_import_approvals
 from tstd.policy import approved_imports_from_mapping
 from tstd.session import Session
 from tstd.workspace_trust import TrustStore, read_view
+from tstd.worktree_config import refresh_config
 from tstd.worktree_session import open_worktree
 
 SETUP = 'worktree:\n  setup: "touch setup-ran"\n'
@@ -204,5 +207,33 @@ async def test_a_tracked_config_is_the_branchs_own_file(tmp_path: Path) -> None:
         assert (repo / ".tst" / "config.yaml").read_text(encoding="utf-8") == "# shared settings\n"
         asked = await _reply(daemon, {"type": "close_worktree", "session_id": sid})
         assert asked is not None and asked["code"] == "worktree_has_changes"
+    finally:
+        await _shutdown(daemon, sid)
+
+
+async def test_a_project_in_a_subfolder_takes_its_settings_along(tmp_path: Path) -> None:
+    """And not through a link that comes in the place of the project's folder in the copy."""
+    repo = make_repo(tmp_path / "repo")
+    project = repo / "apps" / "web"
+    project.mkdir(parents=True)
+    (project / "a.txt").write_text("a\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "web")
+    write_config(project, SETUP)
+    daemon = _wt_daemon(tmp_path / "data")
+    sid = await _open(daemon, project)
+    try:
+        sess = _live(daemon, sid)
+        assert sess.worktree is not None and sess.worktree.prefix == "apps/web"
+        copied = Path(sess.workspace_path) / ".tst" / "config.yaml"
+        assert copied.read_text(encoding="utf-8") == SETUP
+        # A link that a merge brought to the folder's place leads the app nowhere.
+        away = tmp_path / "away"
+        away.mkdir()
+        shutil.rmtree(sess.worktree.root)
+        sess.worktree.root.symlink_to(away)
+        with contextlib.suppress(OSError):
+            refresh_config(sess.worktree, daemon.workspace_trust)
+        assert not any(away.iterdir())
     finally:
         await _shutdown(daemon, sid)

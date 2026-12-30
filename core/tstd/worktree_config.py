@@ -50,23 +50,24 @@ def carry_trust(project: str, root: Path, trust: TrustStore | None) -> None:
         trust.record(root, digest, "trusted" if state == "trusted" else "declined")
 
 
-def _copy_over(src: Path, dst: Path) -> None:
-    """Copy the settings over what is at *dst*: over a link that a commit brought, too."""
-    with held(dst.parent, dst.parent.parent, make=True) as folder:
+def _copy_over(src: Path, dst: Path, top: Path) -> None:
+    """Copy the settings over what is at *dst* in the worktree *top*: over a link that a commit
+    brought, too. The project's own folder in it may be missing: a new worktree is empty yet."""
+    with held(dst.parent, top, make=True) as folder:
         put(folder, dst.name, src.read_bytes())
 
 
-def carry_config(project: str, root: Path, trust: TrustStore | None) -> bool:
+def carry_config(project: str, wt: SessionWorktree, trust: TrustStore | None) -> bool:
     """Copy an untracked workspace config into a new worktree, with its trust.
 
     Returns:
         True when git tracks the config: the checkout already had it.
     """
-    src, dst = workspace_config_path(project), workspace_config_path(root)
+    src, dst = workspace_config_path(project), workspace_config_path(wt.root)
     tracked = dst.exists()
     if not tracked and src.is_file():
-        _copy_over(src, dst)
-    carry_trust(project, root, trust)
+        _copy_over(src, dst, Path(wt.path))
+    carry_trust(project, wt.root, trust)
     return tracked
 
 
@@ -81,7 +82,7 @@ def refresh_config(wt: SessionWorktree, trust: TrustStore | None) -> None:
         return
     src, dst = workspace_config_path(wt.project), workspace_config_path(wt.root)
     if src.is_file():
-        _copy_over(src, dst)
+        _copy_over(src, dst, Path(wt.path))
     elif dst.is_file():
         dst.unlink()
     carry_trust(wt.project, wt.root, trust)

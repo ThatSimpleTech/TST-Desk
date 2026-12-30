@@ -135,7 +135,7 @@ esac
 # A push writes to where it goes, and that may be a repository on this computer.
 if [ "$kind" = push ]; then
   while read -r _ to; do
-    to=${to#file://}
+    case $to in file:*) to=${to#file:}; to=${to#//} ;; esac
     [ ! -d "$to/.git" ] || to=$to/.git
     [ -f "$to/HEAD" ] && [ -d "$to/objects" ] || continue
     to=$(cd -P -- "$to" && pwd) || continue

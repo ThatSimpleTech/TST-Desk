@@ -213,7 +213,7 @@ async def open_worktree(
     )
     notes = [f"Working in a new worktree on {wt.branch}."]
     try:
-        wt.config_tracked = await write_off_loop(carry_config, project, wt.root, trust)
+        wt.config_tracked = await write_off_loop(carry_config, project, wt, trust)
         await copy_notes(spot.top, Path(project), path, spot.prefix, env)
         copied = await copy_included(spot.top, Path(project) / INCLUDE_FILE, path, env)
         if copied:
@@ -466,7 +466,7 @@ async def open_child(parent: Session, child_id: str) -> SessionWorktree:
         base=spot.head,
     )
     wt.config_tracked = await write_off_loop(
-        carry_config, parent.workspace_path, wt.root, parent.trust_store
+        carry_config, parent.workspace_path, wt, parent.trust_store
     )
     return wt
 
