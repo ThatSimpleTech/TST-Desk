@@ -2,8 +2,10 @@
 waits for a time and for a file too."""
 
 import asyncio
+import json
 import os
 import re
+import signal
 
 from wholejobs import (
     WOKEN,
@@ -195,6 +197,26 @@ async def a_file_comes_while_it_is_quit(j: Job) -> None:
     await window.come_back()
     await window.sees("They come to 15.")
     equal(_woken(window)[-1], "file", "what woke the agent")
+
+
+@job(
+    "The computer sleeps while the agent waits for a file that comes meanwhile. The agent goes on "
+    "with it once the computer is awake."
+)
+async def the_computer_sleeps_while_it_waits(j: Job) -> None:
+    _reads_the_sales(j)
+    window = await j.open_chat()
+    await window.write("Add up the sales when they are there.")
+    await _waits(window)
+    pid = json.loads((j.data / "port.json").read_text())["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    j.put(SALES, "".join(f"row {row}\n" for row in range(1, 6)))
+    await asyncio.sleep(8)
+    equal(_woken(window), [], "what woke the agent while the computer slept")
+    os.kill(pid, signal.SIGCONT)
+    equal((await window.end())["failed"], False, "how the turn ended")
+    equal(window.answer(), "They come to 15.", "the answer")
+    equal(_woken(window), ["file"], "what woke the agent")
 
 
 @job("Stop while the agent waits ends the turn and the command, and nothing wakes the chat.")
