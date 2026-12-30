@@ -42,21 +42,20 @@ async def said_once(j: Job) -> None:
         together(say("I will leave it alone."), call("task_list", rules=[RULE])),
         say("Tell me what the page is about.", asked="Kept as rules"),
     )
-    await window.say(f"I need a page for the club. And {RULE}, the shop still uses it.")
-    equal(rules_of(window), [RULE], "what the Plan pane shows")
+    whole = f"And {RULE}, the shop still uses it"
+    await window.say(f"I need a page for the club. {whole}.")
+    equal(rules_of(window), [whole], "what the Plan pane shows")
     for n in range(1, 11):
-        j.model.will(say(f"Noted {n}.", asked=(f"Wish {n}.", keeps(RULE))))
+        j.model.will(say(f"Noted {n}.", asked=(f"Wish {n}.", keeps(whole))))
         await window.say(f"Wish {n}.")
         done = await window.ask("compact_context", "context_compacted", session_id=window.chat)
         equal(done["trigger"], "manual", "how the chat was shortened")
     lacks(j.model.calls[-1].text, "Noted 3.", "what is still sent of the shortened chat")
-    holds(
-        j.model.calls[-1].text, "And never touch legacy.css, the shop still uses it.", "the words"
-    )
+    holds(j.model.calls[-1].text, f"{whole}.", "the words")
     await j.engine.end()
     await j.start()
     await window.come_back()
-    j.model.will(say("Then I write new.css.", asked=("Go on.", keeps(RULE))))
+    j.model.will(say("Then I write new.css.", asked=("Go on.", keeps(whole))))
     await window.say("Go on.")
     equal(j.read("legacy.css"), OLD_STYLE, "the file")
     # Each of the ten times the chat says so once, and nothing of it is gone from the screen.
