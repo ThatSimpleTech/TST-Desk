@@ -5,6 +5,7 @@
 	// the write; Dismiss schedules nothing. A change to a job there is shows the
 	// job as it is beside it; a pause has Pause in the place of Save (TD-5602).
 	import AlertChannelNote from './AlertChannelNote.svelte';
+	import { cardAnswer } from '../card-answers';
 	import { dismissProposal, forget, save } from '../schedule-proposal-store.svelte.js';
 	import {
 		changeNotes,
@@ -32,7 +33,18 @@
 	const folded = $derived(isFolded(proposal.proposalId));
 	let card: HTMLElement | undefined = $state();
 
-	let editing = $state<ScheduleEdit | null>(null);
+	// It is kept: the card goes with its chat, and Save would stand for the job as
+	// it was proposed (TD-5611).
+	const kept = untrack(() =>
+		cardAnswer<ScheduleEdit>(
+			proposal.sessionId,
+			`schedule:${proposal.proposalId}`,
+			[proposal.instruction, proposal.cadence, proposal.workspace],
+			{ instruction: '', cadence: '' },
+		),
+	);
+	let editing = $state<ScheduleEdit | null>(kept.was);
+	$effect(() => kept.keep(editing));
 	const draft = $derived(proposal.open ? editing : null);
 	const oneOff = $derived(proposal.cadence === null);
 	const title = $derived(titleCopy(proposal));

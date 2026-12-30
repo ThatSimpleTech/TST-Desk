@@ -41,6 +41,7 @@
 	import { dictation } from "../../dictation.svelte.js";
 	import { acceptPickDrafts } from "../../design";
 	import { clearPicks, design, removePick } from "../../design.svelte.js";
+	import { LatePress } from "../../fresh-press";
 	import type { AttachmentLimits, VisionSource } from "../../protocol";
 	import { grok, matchingGrokCommands, runGrokCommand } from "../../grok.svelte.js";
 	import { addWordsTo, isNewChatBox, NEW_CHAT, newChatOpens, sendOnceOpen } from "../../new-chat-box.svelte.js";
@@ -495,6 +496,17 @@
 		refusal = null;
 	}
 
+	/** One place has Send and, while a turn runs, Stop: a press for the one is no
+	 *  press for the other (TD-5611). What is typed, pasted or attached changes
+	 *  neither of them. */
+	const stops = $derived(running && !disabled && held === null);
+	const press = new LatePress(() => [stops, session.sessionId, stops ? "" : value]);
+	let was = untrack(() => stops);
+	$effect.pre(() => {
+		if (stops !== was) press.changed();
+		was = stops;
+	});
+
 	/** A file or a photo for the box in view is still being read. */
 	const fileOnTheWay = $derived(reading.some((box) => box.id === stagedFor));
 
@@ -767,8 +779,9 @@
 							</div>
 						{/if}
 					</div>
-					{#if running && !disabled && held === null}
+					{#if stops}
 						<button
+							{@attach press.watch}
 							type="button"
 							class="send"
 							data-part="composer-send icon-button button-primary"
@@ -780,6 +793,7 @@
 						</button>
 					{:else}
 						<button
+							{@attach press.watch}
 							type="button"
 							class="send"
 							data-part="composer-send icon-button button-primary"

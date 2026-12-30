@@ -4,7 +4,7 @@
 // but what an ending of the chat named; the answer opens the file here, or
 // fetches a copy through the store that also fetches what the agent sends. A
 // refusal the row asked for stands on the row and is claimed, so no toast
-// repeats it.
+// repeats it while the row's chat is in view (TD-5611).
 
 import { isBridged } from "./bridged-id";
 import { chat } from "./chat-store.svelte.js";
@@ -13,6 +13,7 @@ import { downloadPlatform, runAction } from "./downloads.svelte.js";
 import { claimInline } from "./inline-errors";
 import { afterCopy, partNote, type LeftBehind, type Place } from "./job-result";
 import { openSessionPath } from "./open-file";
+import { projects } from "./projects.svelte.js";
 import type { ChangedFile, DaemonEventUnion, ResultFile, TurnChanges } from "./protocol";
 import { sentFileFromEvent, type SentFileRef } from "./sent-files";
 
@@ -148,7 +149,7 @@ function shown(event: TurnChanges): void {
 function refused(event: Extract<DaemonEventUnion, { type: "error" }>): void {
   const sessionId = event.session_id ?? "";
   if (event.in_reply_to === "show_turn_changes" && changes.loading && sessionId === changes.sessionId) {
-    claimInline(event);
+    if (changes.open) claimInline(event);
     Object.assign(changes, { loading: false, error: event.message });
     return;
   }
@@ -158,7 +159,7 @@ function refused(event: Extract<DaemonEventUnion, { type: "error" }>): void {
   const row =
     named ?? Object.entries(openings).find(([key, one]) => one.asking && key.startsWith(`${sessionId}|`))?.[1];
   if (!row?.asking) return;
-  claimInline(event);
+  if (projects.surface === "home" && sessionId === chat.sessionId) claimInline(event);
   row.asking = false;
   row.file = null;
   row.note = event.message;

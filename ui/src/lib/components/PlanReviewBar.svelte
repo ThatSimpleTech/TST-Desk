@@ -10,7 +10,7 @@
 </script>
 
 {#if pending.length > 0}
-	<footer class="plan-bar" data-part={folded ? 'plan-review-bar bar-folded' : 'plan-review-bar bar'} aria-label="Plan from the agent">
+	<footer class="plan-bar" data-part={folded ? 'plan-review-bar bar-folded' : 'plan-review-bar bar'} aria-label="Plan from the agent" data-toasts-above>
 		{#each pending as card (card.toolCallId)}
 			<PlanReviewCard {card} />
 		{/each}

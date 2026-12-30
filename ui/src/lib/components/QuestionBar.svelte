@@ -10,7 +10,7 @@
 </script>
 
 {#if pending.length > 0}
-	<footer class="question-bar" data-part={folded ? 'question-bar bar-folded' : 'question-bar bar'} aria-label="Questions from the agent">
+	<footer class="question-bar" data-part={folded ? 'question-bar bar-folded' : 'question-bar bar'} aria-label="Questions from the agent" data-toasts-above>
 		{#each pending as card (card.toolCallId)}
 			<QuestionCard {card} />
 		{/each}

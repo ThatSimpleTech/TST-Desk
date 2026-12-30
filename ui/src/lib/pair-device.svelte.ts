@@ -6,6 +6,7 @@
 // Fed by the settings reducer, so it rides the same event subscription.
 
 import { sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 import type { DaemonEventUnion, PairingCode, RemoteDeviceSummary } from "./protocol";
 
 /** How long "Paired with …" stays up before the dialog closes itself. */
@@ -108,6 +109,7 @@ export function reducePairing(event: DaemonEventUnion): void {
 		if (pairDialog.waiting || event.code.startsWith("pairing_")) {
 			pairDialog.waiting = false;
 			pairDialog.error = event.message;
+			if (event.in_reply_to === "start_pairing" || event.code.startsWith("pairing_")) claimInline(event);
 			refreshRemoteDevices();
 		}
 	}

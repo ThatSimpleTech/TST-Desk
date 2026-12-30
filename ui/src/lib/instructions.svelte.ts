@@ -4,6 +4,8 @@
 // the UI). Create is a human-path client message, never fs_write.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { projectInView } from "./projects.svelte.js";
+import { claimInline } from "./inline-errors";
 import type { DaemonEventUnion, InstructionFileEntry } from "./protocol";
 import { openInEditor } from "./open-file";
 
@@ -46,6 +48,7 @@ function reduce(event: DaemonEventUnion): void {
 	}
 	if (event.type === "error" && !event.machine && event.code === "invalid_rule_name") {
 		instructions.error = event.message;
+		if (projectInView(instructions.workspacePath)) claimInline(event);
 	}
 }
 

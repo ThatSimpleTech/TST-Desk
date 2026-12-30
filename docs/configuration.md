@@ -5333,6 +5333,12 @@ lets the agent go on.
   corrects it. A plan is reviewed on the list, and plan mode stays on until then.
 - What you do not answer goes on waiting, over a restart too (`sessions/<id>/asks.json` in the
   user data dir). Workers' calls are on the same list.
+- What you set on the list and have not sent stays set: over another page, another chat and a
+  restart of the window, and it shows in a second window on the same computer (TD-5611). A phone
+  keeps its own. So does what you typed or picked on any other card that waits.
+- What the agent adds to a list you have already seen starts without an answer, marked "new". The
+  button names what it sends, and an entry without an answer stays on the list. When the list
+  changes it says so, and a press that was already on its way counts for nothing.
 - A scheduled job with this choice does not stand still on a card. Its run ends as "Needs you",
   and the list is in its chat.
 - `never` rules, the project's fence and the caps hold as in every chat. The switch for all

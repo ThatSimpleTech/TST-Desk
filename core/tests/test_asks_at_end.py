@@ -411,6 +411,32 @@ async def test_a_question_gets_a_likely_answer_now_and_the_persons_at_the_end(
         assert "Answer: Postgres" in model.read[-1]
 
 
+async def test_a_question_that_nobody_answered_goes_with_the_rest(
+    tmp_path: Path, folder: Path
+) -> None:
+    """As the window sends it (TD-5611): under ``deny``. An empty answer is refused, and
+    nothing beside it counts."""
+    options = [{"label": "Postgres"}, {"label": "SQLite"}]
+    model = Scripted(
+        run("touch one.txt"),
+        call("ask_user", questions=[{"question": "Which database?", "options": options}]),
+        say("I took SQLite."),
+        run("touch one.txt"),
+        say("Done."),
+    )
+    async with at_end(tmp_path / "data", folder, model) as (d, chat):
+        await chat.add_user_message("Make the file and set up the database.")
+        await ended(chat)
+        file, asked = listed(chat)
+        wrong = await answer(d, chat, allow=[file.id], answers={asked.id: []})
+        assert (wrong["type"], wrong["code"]) == ("error", "bad_answer")
+        assert len(listed(chat)) == 2
+        await answer(d, chat, allow=[file.id], deny=[asked.id])
+        await ended(chat, 2)
+        assert (folder / "one.txt").exists() and listed(chat) == []
+        assert "No answer: Which database?" in model.read[-1]
+
+
 @pytest.mark.parametrize("yes", [True, False])
 async def test_a_plan_waits_for_the_end(tmp_path: Path, folder: Path, yes: bool) -> None:
     model = Scripted(call("exit_plan_mode", plan="1. Make one.txt"), say("The plan waits."))

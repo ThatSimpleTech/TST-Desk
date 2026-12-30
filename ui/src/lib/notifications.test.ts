@@ -280,7 +280,8 @@ describe("notification routing", () => {
   it("daemon errors become toasts carrying the code", () => {
     notifyEvent({ type: "error", code: "bad_request", message: "unknown message type", seq: 3 } as DaemonEventUnion);
     expect(toasts).toHaveLength(1);
-    expect(toasts[0].title).toContain("bad_request");
+    expect(toasts[0].title).toBe("That didn't work");
+    expect(toasts[0].code).toBe("bad_request");
     expect(toasts[0].body).toBe("unknown message type");
   });
 

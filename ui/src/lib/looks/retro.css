@@ -1478,7 +1478,7 @@
 	}
 
 	:root[data-look="retro"] [data-part~="toasts"]:not([data-state~="raised"]) {
-		bottom: calc(var(--clear, 0px) + 122px);
+		bottom: min(max(calc(var(--clear, 0px) + var(--space-4)), 122px), calc(100% - var(--own-height, 0px) - var(--space-2)));
 	}
 
 	/* What opens from it opens upwards. */

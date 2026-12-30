@@ -25,6 +25,9 @@ export interface NoticeSpec {
 	severity: NoticeSeverity;
 	title: string;
 	body: string;
+	/** The engine's code for a failure that has no words of its own here, for
+	 *  support: small, at the end (TD-5611). */
+	code?: string;
 }
 
 // ── Checkpoint / memory degradation notices (TD-705, TD-2104) ────────────
@@ -596,6 +599,15 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 			body: `${message} The text is back in the composer; add any attachments again.`,
 		};
 	}
+	if (code === "no_pending_approval" || code === "no_pending_question" || code === "no_pending_plan") {
+		// TD-5611: two windows, or the phone beside one, and the other was
+		// quicker. The daemon's message names its own ids.
+		return {
+			severity: "toast",
+			title: "Already answered",
+			body: "Another window or your phone was quicker, or the agent stopped waiting for it.",
+		};
+	}
 	if (code === "queued_not_found") {
 		// TD-5155: Send or Remove on a held message another window (or a
 		// second click) already settled. Nothing is lost; the row goes with
@@ -680,7 +692,7 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 		// call. The message says whether the call ran once or was refused.
 		return { severity: "toast", title: "Rule not saved", body: message };
 	}
-	return { severity: "toast", title: `Daemon error: ${code}`, body: message };
+	return { severity: "toast", title: "That didn't work", body: message, code };
 }
 
 /** A store file the daemon could not read at start (ERR2B-04). A banner:

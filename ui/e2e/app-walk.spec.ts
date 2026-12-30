@@ -274,6 +274,9 @@ async function walkMessageActions(): Promise<void> {
 	await chat.getByRole("checkbox", { name: "Restore files to here too" }).check();
 	await chat.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(nothing).toBeVisible();
+	// It stands where Cancel stood until now: a press on its way there counts for
+	// nothing for the time of a double press (TD-5611).
+	await page.waitForTimeout(550);
 	await restore.getByRole("button", { name: "Resend", exact: true }).click();
 	await expect(restore).toHaveCount(0);
 	await expect(chat.getByText("4/4", { exact: true })).toBeVisible();

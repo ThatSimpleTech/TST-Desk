@@ -5,6 +5,7 @@
 	// Skip (or Esc) tells the model the person chose not to answer. The
 	// phone shows this same card, so every option is a full-size tap target.
 	import { onMount, untrack } from 'svelte';
+	import { cardAnswer } from '../card-answers';
 	import { composing } from '../ime';
 	import Icon from './Icon.svelte';
 	import { ANSWER_TEXT_MAX, canSend, emptyDrafts, isAnswered, sendsOnTap, toggle, type Draft } from '../question';
@@ -24,8 +25,12 @@
 	let { card }: Props = $props();
 
 	// The bar keys each card by its tool call id, so one instance is one
-	// question set: its picks start empty once and live here.
-	let drafts = $state<Draft[]>(untrack(() => emptyDrafts(card)));
+	// question set. Its picks are kept: the card goes with its chat (TD-5611).
+	const kept = untrack(() =>
+		cardAnswer(card.sessionId, `question:${card.toolCallId}`, card.questions, emptyDrafts(card)),
+	);
+	let drafts = $state<Draft[]>(untrack(() => kept.was ?? emptyDrafts(card)));
+	$effect(() => kept.keep(drafts.some(isAnswered) ? drafts : null));
 
 	let waiting = $derived(canAnswer(card) ? null : approvalWaitCopy(machineNameFor(card.sessionId) ?? ''));
 	let locked = $derived(card.sent || waiting !== null);

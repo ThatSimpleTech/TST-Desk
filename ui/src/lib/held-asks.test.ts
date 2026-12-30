@@ -25,8 +25,9 @@ vi.mock("./connection-status.svelte.js", () => ({
 	},
 }));
 
+import { forgetChatAnswers } from "./card-answers";
 import HeldAsksBar from "./components/HeldAsksBar.svelte";
-import { answerMessage, goLabel, newChoice, type Choice } from "./held-asks";
+import { answerMessage, canGo, goLabel, newChoice, openLine, type Choice } from "./held-asks";
 import { bindHeldAsks, held } from "./held-asks-store.svelte.js";
 import { projects } from "./projects.svelte.js";
 import type { HeldAsk } from "./protocol";
@@ -59,6 +60,7 @@ function press(label: string, root: Element = target): void {
 }
 
 beforeEach(() => {
+	forgetChatAnswers("s1");
 	connection.sent.length = 0;
 	connection.up = true;
 	projects.surface = "home";
@@ -131,11 +133,19 @@ describe("the list at the end", () => {
 		expect(held.sent).toBe(false);
 	});
 
-	it("starts a new list at Allow, whatever was set for the last one", () => {
+	it("keeps a No when more comes, and allows nothing of that by itself (TD-5611)", () => {
 		waits(PUBLISH);
 		press("No");
 		waits(PUBLISH, WRITE);
-		expect(words(go())).toBe("Allow 2 and go on");
+		expect(words(go())).toBe("Refuse 1 and go on");
+	});
+
+	it("starts a list with nothing of the last one on it at Allow", () => {
+		waits(PUBLISH);
+		press("No");
+		waits();
+		waits(WRITE);
+		expect(words(go())).toBe("Allow it and go on");
 	});
 
 	it("shows a hidden sign and a covered secret for what they are", () => {
@@ -176,7 +186,9 @@ describe("a question and a plan on the list", () => {
 		expect(connection.sent).toEqual([
 			{ type: "answer_held_asks", session_id: "s1", allow: [], deny: [], answers: { "tc-q": [{ selected: ["Postgres"], text: "" }] } },
 		]);
-		expect(answerMessage("s1", [DATABASE], new Map()).answers).toEqual({ "tc-q": [] });
+		const seen = new Map([[DATABASE.id, { ...newChoice(DATABASE), seen: true }]]);
+		// The engine refuses an empty answer, and all that is sent with it (TD-5611).
+		expect(answerMessage("s1", [DATABASE], seen)).toMatchObject({ allow: [], deny: ["tc-q"], answers: {} });
 	});
 
 	it("does not send half the answers of one call", () => {
@@ -200,10 +212,19 @@ describe("a question and a plan on the list", () => {
 
 it("counts what the button will do", () => {
 	const set = (...allow: boolean[]): Map<string, Choice> =>
-		new Map([PUBLISH, WRITE].map((ask, i) => [ask.id, { ...newChoice(ask), allow: allow[i] }]));
+		new Map([PUBLISH, WRITE].map((ask, i) => [ask.id, { ...newChoice(ask), allow: allow[i], seen: true }]));
 	expect(goLabel([PUBLISH, WRITE], set(true, true))).toBe("Allow 2 and go on");
 	expect(goLabel([PUBLISH, WRITE, DATABASE], set(false, true))).toBe("Allow 1, refuse 1, go on");
 	expect(goLabel([PUBLISH], set(false))).toBe("Refuse it and go on");
+});
+
+it("sends nothing of what was not in view, and says how much that is (TD-5611)", () => {
+	const seen = new Map([[PUBLISH.id, { ...newChoice(PUBLISH), seen: true }], [WRITE.id, newChoice(WRITE)], [DATABASE.id, newChoice(DATABASE)]]);
+	const list = [PUBLISH, WRITE, DATABASE];
+	expect(goLabel(list, seen)).toBe("Allow 1 and go on");
+	expect(answerMessage("s1", list, seen)).toMatchObject({ allow: ["tc-1"], deny: [], answers: {} });
+	expect(openLine(list, seen)).toBe("2 things have no answer yet and stay on the list.");
+	expect(canGo([WRITE], seen)).toBe(false);
 });
 
 it("names what waits on the Plan pane, behind the card that ends the turn", () => {

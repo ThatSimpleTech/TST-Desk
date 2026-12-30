@@ -7,6 +7,7 @@
 	import { onMount, untrack } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Markdown from './chat/Markdown.svelte';
+	import { cardAnswer } from '../card-answers';
 	import { PLAN_MAX_CHARS, planTitle } from '../plan-review';
 	import { approvePlan, canReview, rejectPlan, type PlanCard } from '../plan-review-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
@@ -23,8 +24,14 @@
 
 	// The bar keys each card by its tool call id: one instance is one plan.
 	let editing = $state(false);
-	let draft = $state(untrack(() => card.plan));
-	let feedback = $state('');
+	// What was changed is kept: the card goes with its chat, and the button would
+	// approve the agent's own plan in the place of the changed one (TD-5611).
+	const kept = untrack(() =>
+		cardAnswer(card.sessionId, `plan:${card.toolCallId}`, card.plan, { draft: '', feedback: '' }),
+	);
+	let draft = $state(untrack(() => kept.was?.draft ?? card.plan));
+	let feedback = $state(kept.was?.feedback ?? '');
+	$effect(() => kept.keep(draft !== card.plan || feedback !== '' ? { draft, feedback } : null));
 
 	let waiting = $derived(canReview(card) ? null : approvalWaitCopy(machineNameFor(card.sessionId) ?? ''));
 	let locked = $derived(card.sent || waiting !== null);

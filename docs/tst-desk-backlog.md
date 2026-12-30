@@ -19444,3 +19444,42 @@ podman's `--entrypoint` as a list, `node -e`, `perl -e`, `tmux send-keys`, and a
 its way to the shell.
 
 **Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review
+
+### TD-5611 — A choice stays what it was, and a button allows only what was seen
+
+On the list at the end a "No" was "Allow" again after a look at another page, and one press allowed what the agent had
+added meanwhile. Around it stood smaller things of the same kind: a strip that named another call than the card, a list
+of chats that could not be tapped behind a card, and a Quit that asked nothing because the engine was silent.
+
+- [x] A No, a pick, a note and a typed answer stay on a card that waits: over another page, another chat and a restart
+      of the window. A second window on the same computer shows them. It holds for the list at the end and for the cards
+      of an approval, a question, a plan, a rule, a schedule and a memory
+- [x] What comes onto the list later has no answer yet, stands there as new, and isn't allowed with the rest. An entry
+      that wasn't on the screen isn't either
+- [x] A list with a question that nobody answered can be sent: the question is left to the agent. The engine had refused
+      the whole answer
+- [x] What is kept leaves the computer's storage as soon as it is sent, when its card is gone, and with its chat. A
+      refused answer is back on its card
+- [x] When the list changes it says so, and a press within half a second of it does nothing on a button that means
+      something else now. One that the change left as it was takes it. The same for what Restore files offers once it
+      has looked, for the buttons of a queued message, and for the second press of a double press on a card that came
+      up under it
+- [x] A press on Send or Stop within half a second of the turn's end or beginning waits until that time is over, and
+      counts then if it still means the same. Typing, pasting and attaching hold nothing back
+- [x] The strip and the update's banner name the call whose card is shown. With several: "2 things need your OK"
+- [x] The list of chats has a narrow window to itself, in the three looks, at 390 px and from 600 px of height. A
+      request for a yes leaves one line there, whose Review leads to it
+- [x] A tap on a chat shows it, from every page and also when it is the open one
+- [x] A refusal that a panel or a card says in its own words isn't said again by a notice with the engine's code. If
+      its place isn't on the screen any more, the notice stays
+- [x] A failure without words of its own is "That didn't work", the engine's sentence, and its code small at the end. A
+      tap anywhere on a notice puts it away
+- [x] Quit, "Stop everything and quit" and an update ask when the engine doesn't answer within three seconds
+- [x] The app starts with the computer only when the person was told so: on a full disk an error stood beside an entry
+      that was on
+- [x] A notice stands above whatever asks for an answer, and wholly on the screen
+- [x] An answer about the computer's permissions that was lost with the connection is no longer waited for
+- [x] On Linux the window finds out whose engine runs without starting a program for each process above it. With many
+      processes, or started from a deep shell, joining another window's engine took more than a second
+
+**Size:** 5 · **Depends on:** TD-5567, TD-5593, TD-5603 · **Status:** In review

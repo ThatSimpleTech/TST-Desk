@@ -20,9 +20,10 @@
 // A card takes its place when it comes on the page and gives it up when it
 // goes, so this needs no word from the stores.
 //
-// The card that opens stands where the last one stood, so its answers lie under
-// the finger that pressed there. The second press of a double press is for the
-// first card and never answers the next one: see `onPress`.
+// The card that opens stands where the last one stood, or where Send or the row of
+// a chat was, so its answers lie under the finger that pressed there. The second
+// press of a double press is for what was there first and never answers the card
+// that came: see `onPress`.
 //
 // Classic shows every card whole, as ever. A double press counts once there too.
 
@@ -59,10 +60,10 @@ let last = { at: -Infinity, x: 0, y: 0, onCard: false, card: null as Place | nul
 /** Since then a card gave up its place, to another or to none. */
 let changed = false;
 
-/** The second press of a double press, when the first one, on a card, took that
- *  card away from under it: another card's answers lie there now, or Stop. The
- *  next request is another card too. No press on another spot is held back, none
- *  by key, and none after a press anywhere else in the window. */
+/** The second press of a double press, when another card's answers lie there now,
+ *  or when the first one, on a card, took that card away from under it, and Stop
+ *  is there. The next request is another card too. No press on another spot is
+ *  held back, none by key, and none outside the cards after a press outside them. */
 function onPress(event: MouseEvent): void {
 	if (event.detail === 0) return;
 	answering = false;
@@ -73,8 +74,7 @@ function onPress(event: MouseEvent): void {
 	const card = place === null || isFolded(place.id) ? null : place;
 	const spot = "pointerType" in event && event.pointerType === "touch" ? SAME_SPOT_PX.finger : SAME_SPOT_PX.mouse;
 	const again =
-		last.onCard &&
-		changed &&
+		(last.onCard ? changed : card !== null) &&
 		at - last.at < DOUBLE_PRESS_MS &&
 		(card === null || card !== last.card) &&
 		Math.hypot(x - last.x, y - last.y) < spot;
@@ -89,6 +89,9 @@ function onPress(event: MouseEvent): void {
 		changed = false;
 	}
 }
+
+// From the start: the press before the first card counts too.
+if (typeof document !== "undefined") document.addEventListener("click", onPress, { capture: true });
 
 /** The card on the page that *target* is in. */
 function cardOf(target: EventTarget | null): Place | null {
@@ -157,7 +160,6 @@ export function isFolded(id: string): boolean {
  *  *instead* names the proposal that a fresh diff replaces: it opens where the
  *  old one stood open. */
 export function takePlace(place: Place, instead: string | null = null): void {
-	document.addEventListener("click", onPress, { capture: true });
 	document.addEventListener("focusin", onFocus, { capture: true });
 	document.addEventListener("keydown", onKey, { capture: true });
 	window.addEventListener("resize", onResize);
