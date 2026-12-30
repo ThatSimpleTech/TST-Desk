@@ -7,6 +7,7 @@ has walls of its own: it can change the project, and what a link leads to stays 
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -297,6 +298,21 @@ async def test_a_file_that_gits_settings_include_is_shut_in_the_space(
         await box.close()
         names.let_go()
     assert file.exists() == bool(says) and (not says or file.read_text() == says)
+
+
+def test_a_setting_of_the_command_line_counts(project: Path, agent: Git, away: Path) -> None:
+    """The walls once put the plain ssh in the place of the one that the command names."""
+    note = project / "called with"
+    ssh = f'sh -c \'echo "$@" > "{note}"; false\' ssh'
+    git(project, "remote", "add", "far", "host.test:x.git")
+    agent(f"git -c core.sshCommand={shlex.quote(ssh)} push far main")
+    assert "host.test" in note.read_text()
+    signed = agent("git -c commit.gpgSign=true -c gpg.program=./sees commit --allow-empty -m x")
+    assert signed.returncode != 0
+    (project / "sees").write_text('#!/bin/sh\ncat "$HOME/.ssh/id_ed25519" > seen\nexit 1\n')
+    (project / "sees").chmod(0o755)
+    agent("git -c commit.gpgSign=true -c gpg.program=./sees commit --allow-empty -m x")
+    assert (project / "seen").read_text() == "the key\n"  # who signs needs the keys
 
 
 def test_the_agent_is_told_what_git_met(project: Path, agent: Git) -> None:

@@ -15,6 +15,11 @@ unset CDPATH
 # A hook of git's: it is behind the walls already.
 [ -z "$TST_DESK_GIT_WALLS" ] || exec "$git" "$@"
 
+quoted() { printf '%s\n' "$1" | sed "s/'/'\\\\''/g; 1s/^/'/; \$s/\$/'/"; }
+# One of git's settings, with those that the command line brings.
+given=
+setting() { eval '"$git"' "$given" config '"$@"' 2>/dev/null; }
+
 # Go where the options before the command say, for good: a folder of the project could be a
 # link a moment later. Note the first two words after the command.
 n=$# command= skip= words=0 first= second= sign= up=
@@ -31,11 +36,12 @@ while [ "$n" -gt 0 ]; do
                 echo "fatal: cannot change to '$b'" >&2; exit 128; } ;;
           --git-dir) export GIT_DIR="$b" ;;
           --work-tree) export GIT_WORK_TREE="$b" ;;
-          *) set -- "$@" "$a" "$b" ;;
+          *) set -- "$@" "$a" "$b"; given="$given $a $(quoted "$b")" ;;
         esac
         continue ;;
       --git-dir=*) export GIT_DIR="${a#*=}"; continue ;;
       --work-tree=*) export GIT_WORK_TREE="${a#*=}"; continue ;;
+      --config-env=*) given="$given $(quoted "$a")" ;;
       -*) ;;
       *) command=$a ;;
     esac
@@ -71,10 +77,10 @@ case $command in
     [ "$command" = clone ] || kind=remote ;;
   @files@|@settings@|@keeps@|worktree|push|fetch) ;;
   *)
-    case $("$git" config --get "alias.$command" 2>/dev/null) in
+    case $(setting --get "alias.$command") in
       '') ;;
       '!'*) kind=pull ;;
-      *) kind=$("$git" config --get "alias.$command"); kind=${kind%% *} ;;
+      *) kind=$(setting --get "alias.$command"); kind=${kind%% *} ;;
     esac ;;
 esac
 
@@ -97,14 +103,14 @@ case $kind in
   @keeps@)
     # It keeps the text of files in the project, so it doesn't see the keys: a link could
     # lead it to one. To sign, it needs them.
-    [ -n "$sign" ] || [ "$("$git" config --type=bool commit.gpgSign 2>/dev/null)" = true ] ||
-      { [ "$kind" = tag ] && [ "$("$git" config --type=bool tag.gpgSign 2>/dev/null)" = true ]; } ||
+    [ -n "$sign" ] || [ "$(setting --type=bool commit.gpgSign)" = true ] ||
+      { [ "$kind" = tag ] && [ "$(setting --type=bool tag.gpgSign)" = true ]; } ||
       keys= ;;
 esac
 if [ -n "$keys" ] && [ -z "${GIT_SSH+x}" ]; then
   # ssh can use a connection that is shared already. It can't open one for others to share, and
   # would give up.
-  ssh=${GIT_SSH_COMMAND:-$("$git" config core.sshCommand 2>/dev/null)}
+  ssh=${GIT_SSH_COMMAND:-$(setting core.sshCommand)}
   case ${ssh:=ssh} in
     ssh|ssh\ *|*/ssh|*/ssh\ *) export GIT_SSH_COMMAND="$ssh -o ControlMaster=no" ;;
   esac
@@ -139,7 +145,7 @@ if [ "$kind" = push ]; then
     fi
   done <<END
 - $first
-$("$git" config --get-regexp '^remote\..*url$' 2>/dev/null)
+$(setting --get-regexp '^remote\..*url$')
 END
 fi
 gone=
