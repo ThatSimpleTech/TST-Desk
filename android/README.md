@@ -35,6 +35,8 @@ the same words.
 
 - **Approve** stands only under a command that is whole in the notice: one line, up to 100 characters. Otherwise there
   are Deny and Open. A command rated dangerous has no buttons; a tap opens the chat.
+- For a call of the browser, the computer or a service each argument stands on a line of its own, up to three:
+  "channel: general". Approve is there when all of them are and mean something to a person (TD-5612).
 - A command too long for one row of the notice rings without a pop-up, because a pop-up can cut it. Unfold the notice:
   the whole command stands there, with the buttons under it. Without the closed-off space this is nearly every command, because
   "Runs on your computer, outside the closed-off space" stands there too.

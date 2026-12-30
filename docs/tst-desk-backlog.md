@@ -19510,6 +19510,12 @@ and replies that lost what the person needed to decide.
 - [x] A second message that is only answered doesn't take the card of the unfinished job, and an alert without a card
       has a text
 - [x] The list tool promises a job of one step no review rounds
+- [x] Such lines about how far the work is go out of an answer about a step too, unless the person has just written
+- [x] An alert and a notice show each argument of a call below its words ("channel: general") and have Approve, when all
+      are short, whole and mean something to a person; else they have Open. So has a call on a site where the person is
+      signed in, which the alert doesn't name
+- [x] A password known by its name alone (`--password x`, `API_KEY=x`, `"password": "x"`) is in no alert, notice, mail,
+      message or card at the end. The agent, the approval card and the list have it whole
 
 **Size:** 5 · **Depends on:** TD-5593, TD-5594, TD-5607 · **Status:** In review
 

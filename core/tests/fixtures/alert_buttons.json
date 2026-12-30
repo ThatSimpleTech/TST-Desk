@@ -211,9 +211,9 @@
       "text": ""
     },
     "summary": "Call note({\"text\":\"\",\"to\":\"x\"})",
-    "approve": false,
+    "approve": true,
     "deny": true,
-    "text": "Use note"
+    "text": "Use note\nto: x\ntext: \"\""
   },
   {
     "name": "a doubled text",
@@ -222,9 +222,9 @@
       "to": "x"
     },
     "summary": "Call move({\"from\":\"x\",\"to\":\"x\"})",
-    "approve": false,
+    "approve": true,
     "deny": true,
-    "text": "Use move"
+    "text": "Use move\nfrom: x\nto: x"
   },
   {
     "name": "outside the closed-off space",
@@ -313,8 +313,332 @@
       "title": "It hangs"
     },
     "summary": "Call github__create_issue({\"owner\":\"ann\",\"title\":\"It hangs\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Use create issue of github\nowner: ann\ntitle: It hangs"
+  },
+  {
+    "name": "a message, all of it",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"Hello\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Use send message of Slack\nchannel: general\ntext: Hello"
+  },
+  {
+    "name": "the whole address",
+    "arguments": {
+      "url": "https://shop.example.com/cart?id=7"
+    },
+    "summary": "Call browser_navigate({\"url\":\"https://shop.example.com/cart?id=7\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Open shop.example.com in the browser\naddress: https://shop.example.com/cart?id=7"
+  },
+  {
+    "name": "an address that is too long",
+    "arguments": {
+      "url": "https://shop.example.com/cart/of/ann/with/many/things/in/it?id=7"
+    },
+    "summary": "Call browser_navigate({\"url\":\"https://shop.example.com/cart/of/ann/with/many/things/in/it?id=7\"})",
     "approve": false,
     "deny": true,
-    "text": "Use create issue of github"
+    "text": "Open shop.example.com in the browser"
+  },
+  {
+    "name": "an address with a key in it",
+    "arguments": {
+      "url": "https://shop.example.com/?key=hunter2"
+    },
+    "summary": "Call browser_navigate({\"url\":\"https://shop.example.com/?key=hunter2\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Open shop.example.com in the browser"
+  },
+  {
+    "name": "a number and a switch",
+    "arguments": {
+      "issue_number": 12,
+      "notify": false,
+      "lock": true
+    },
+    "summary": "Call github__close_issue({\"issue_number\":12,\"lock\":true,\"notify\":false})",
+    "approve": true,
+    "deny": true,
+    "text": "Use close issue of github\nissue number: 12\nnotify: false\nlock: true"
+  },
+  {
+    "name": "a part of a page, which only the agent knows",
+    "arguments": {
+      "ref": "e14"
+    },
+    "summary": "Call browser_click({\"ref\":\"e14\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Click in the browser"
+  },
+  {
+    "name": "a part of a page in words",
+    "arguments": {
+      "target": "the green button"
+    },
+    "summary": "Call browser_pick({\"target\":\"the green button\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Click in the browser\ntarget: the green button"
+  },
+  {
+    "name": "a place on the screen",
+    "arguments": {
+      "x": 10,
+      "y": 20
+    },
+    "summary": "Call desktop_move({\"x\":10,\"y\":20})",
+    "approve": false,
+    "deny": true,
+    "text": "Move the mouse on your computer"
+  },
+  {
+    "name": "an id, which says nothing to a person",
+    "arguments": {
+      "eventId": "7"
+    },
+    "summary": "Call google-calendar__delete_event({\"eventId\":\"7\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use delete event of google-calendar"
+  },
+  {
+    "name": "a nested value beside a short one",
+    "arguments": {
+      "channel": "general",
+      "blocks": [
+        {
+          "text": "Hello"
+        }
+      ]
+    },
+    "summary": "Call Slack__send_message({\"blocks\":[{\"text\":\"Hello\"}],\"channel\":\"general\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "nothing, which may take something away",
+    "arguments": {
+      "issue_number": 12,
+      "assignee": null
+    },
+    "summary": "Call github__assign({\"assignee\":null,\"issue_number\":12})",
+    "approve": false,
+    "deny": true,
+    "text": "Use assign of github"
+  },
+  {
+    "name": "a text of two lines",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello\ntext: Bye"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"Hello\\ntext: Bye\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "a character that turns a text around",
+    "arguments": {
+      "channel": "general",
+      "text": "ab\u202edc"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"ab\u202edc\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "a space at the end, which nobody sees",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello "
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"Hello \"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "100 characters with all lines",
+    "arguments": {
+      "channel": "general",
+      "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Use send message of Slack\nchannel: general\ntext: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+  },
+  {
+    "name": "one character more in the lines",
+    "arguments": {
+      "channel": "general",
+      "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "more lines than a banner shows",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello",
+      "icon": "wave",
+      "mood": "good"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"icon\":\"wave\",\"mood\":\"good\",\"text\":\"Hello\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "a secret that was taken out",
+    "arguments": {
+      "channel": "general",
+      "text": "[REDACTED]"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"[REDACTED]\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "a password by its name",
+    "arguments": {
+      "user": "ann",
+      "password": "correcthorse"
+    },
+    "summary": "Call shop__sign_in({\"password\":\"correcthorse\",\"user\":\"ann\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use sign in of shop"
+  },
+  {
+    "name": "a password in a text",
+    "arguments": {
+      "channel": "general",
+      "text": "API_KEY=hunter2"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"API_KEY=hunter2\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "typed text, which may be a password",
+    "arguments": {
+      "text": "hunter2"
+    },
+    "summary": "Call desktop_type({\"text\":\"hunter2\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Type on your computer"
+  },
+  {
+    "name": "a tool that has no words of its own",
+    "arguments": {
+      "mode": "fast"
+    },
+    "summary": "Call browser_new_one({\"mode\":\"fast\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use the browser"
+  },
+  {
+    "name": "a site where they are signed in",
+    "arguments": {
+      "target": "Buy now"
+    },
+    "summary": "Call browser_pick({\"target\":\"Buy now\"})",
+    "reason": "The model wants to act on example.com, where you are signed in.",
+    "approve": false,
+    "deny": true,
+    "text": "Click in the browser"
+  },
+  {
+    "name": "all of a dangerous one, without buttons",
+    "arguments": {
+      "channel": "general"
+    },
+    "summary": "Call Slack__delete_channel({\"channel\":\"general\"})",
+    "decision_class": "C",
+    "approve": false,
+    "deny": false,
+    "text": "Use delete channel of Slack\nchannel: general"
+  },
+  {
+    "name": "a password behind a flag",
+    "arguments": {
+      "command": "deploy --password correcthorse"
+    },
+    "summary": "Run `deploy --password correcthorse`",
+    "approve": false,
+    "deny": true,
+    "text": "deploy --password [REDACTED]"
+  },
+  {
+    "name": "a key in a variable",
+    "arguments": {
+      "command": "API_KEY=hunter2 npm start"
+    },
+    "summary": "Run `API_KEY=hunter2 npm start`",
+    "approve": false,
+    "deny": true,
+    "text": "API_KEY=[REDACTED] npm start"
+  },
+  {
+    "name": "a variable that is no secret",
+    "arguments": {
+      "command": "NODE_ENV=production npm start"
+    },
+    "summary": "Run `NODE_ENV=production npm start`",
+    "approve": true,
+    "deny": true,
+    "text": "NODE_ENV=production npm start"
+  },
+  {
+    "name": "a helper's message",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello"
+    },
+    "summary": "Worker 1: Call Slack__send_message({\"channel\":\"general\",\"text\":\"Hello\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Worker 1: Use send message of Slack\nchannel: general\ntext: Hello"
+  },
+  {
+    "name": "a name with a line break",
+    "arguments": {
+      "to\nall": 3
+    },
+    "summary": "Call Slack__set_topic({\"to\\nall\": 3})",
+    "approve": false,
+    "deny": true,
+    "text": "Use set topic of Slack"
+  },
+  {
+    "name": "a name with a hidden character",
+    "arguments": {
+      "to\u200b": 3
+    },
+    "summary": "Call Slack__set_topic({\"to\u200b\": 3})",
+    "approve": false,
+    "deny": true,
+    "text": "Use set topic of Slack"
   }
 ]

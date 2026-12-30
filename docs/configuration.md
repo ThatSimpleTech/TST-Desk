@@ -735,6 +735,11 @@ gets them over its own connection to this computer, and nothing goes through
 Google or any other server (TD-5599, "A phone's alerts" in
 [architecture.md](architecture.md)).
 
+A password that no pattern knows goes out of these messages, mails, the phone's alerts, the window's notices and the
+card at the end by the name beside it: `--password x`, `API_KEY=x`, `KEY=x` and `"password": "x"` become `[REDACTED]`,
+where the name has password, passwd, secret, token, API key or key in it. `NODE_ENV=production` and `$API_KEY` stay. The
+chat, the approval card, the list of what waits and what the agent reads have it whole (TD-5612).
+
 A channel counts as on when `enabled` is true, `host` is set and its secret
 is stored (for email: what a send with that `method` needs). With none on,
 the window says so beside a charter's Start, a scheduled job's Create and
@@ -1425,11 +1430,11 @@ the reply, and any other line about a goal above the last one stays part of the 
 a code block is no answer, and neither is a bare "Goal: met" in a turn where the app has not asked (TD-5612). Both stand in the
 reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end, says that the goal is met and
 has changed nothing since: a reply no longer than the report goes, and of a longer one the lines that tell of the checks. When it needs
-you, waits or is not finished, what stands above the line is shown. Out of every reply to that question go the lines that say
+you, waits or is not finished, what stands above the line is shown. Out of every reply to the app, about a step as at the end, go the lines that say
 nothing but how far the work is ("Step 2 of 2 is done and the goal is reached"), in a job of one step too. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
 corrected report below that line. So it does when the report does not name what it made up or assumed (TD-5600). The chat keeps the first one and shows the new one under "This replaces the
 reply above:", and only the new one is sent on. What the agent did after its report is folded below it, under
-"From the last check". What the agent says of its steps before the app has asked is not taken out.
+"From the last check". What the agent says of its steps when the app has asked nothing is not taken out.
 
 - `Goal: met`, also as "Goal met", "The goal is met", "Goal: achieved", "completed" or "done", and
   "Objetivo: cumplido": the turn may end, an approved plan it carried out is closed, and so are the items the app

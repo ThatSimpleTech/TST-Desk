@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 from ..clip_text import one_line
 from ..late import smtplib
 from ..logging import get_logger
+from ..named_secrets import without_named_secrets
 from .email_html import local_when, render_report_html
 
 if TYPE_CHECKING:
@@ -132,9 +133,11 @@ async def send(
     three send the same plain text and the same HTML.
     """
     domain = _domain(to)
+    message, subject = without_named_secrets(message), without_named_secrets(subject)
+    title = without_named_secrets(title or "").strip()
     html_body = render_report_html(
         message,
-        title=title.strip() if title and title.strip() else "Scheduled job",
+        title=title or "Scheduled job",
         when=when if when is not None else datetime.now(UTC),
         timezone_name=timezone_name,
         preset=preset.strip() if preset and preset.strip() else config.active_preset,

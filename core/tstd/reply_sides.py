@@ -51,7 +51,7 @@ _LAST_CHECK = frozenset({"review_started", "compared"})
 #: What of it is kept with the turn, for a log that was shortened meanwhile.
 _PLACE = (
     *("goal", "noted", "spoken", "at_end", "here", "changed", "made", "news", "replied"),
-    "told",
+    *("told", "wrote"),
 )
 #: Where in ``TurnFile.place`` that stands.
 PLACE_KEY = "reply_sides"
@@ -114,6 +114,7 @@ class ReplySides:
         self.at_end = False  # its last question was one of those, and the person wrote nothing
         self.noted = False  # it asked at the job's end, and nobody has spoken since
         self.spoken = False  # the same, and somebody has
+        self.wrote = False  # the person wrote during the turn, and no reply came since
         self.report = 0  # how many letters the report has: the last reply without calls
         self.changed = False  # a file changed since it asked
         self.made = False  # a file changed in this turn
@@ -135,6 +136,7 @@ class ReplySides:
             self.spoken, self.noted, self.news = self.spoken or self.noted, False, True
             if isinstance(event, UserTurn):  # what they ask may be how far the work is
                 self.spoken = self.at_end = False
+                self.wrote = True
 
     def _read(self, event: DaemonEvent) -> None:
         if isinstance(event, AssistantModel | AssistantDelta):
@@ -200,6 +202,7 @@ class ReplySides:
         self.told = self.answered
         if self._saying is not None:
             self._saying, self.report, self.news = None, self._length(), False
+            self.wrote = False
 
     def _length(self) -> int:
         return sum(map(len, self._words))
@@ -230,6 +233,7 @@ class ReplySides:
             made=self.made,
             news=self.news,
             stands=self.report,
+            wrote=self.wrote,
         )
 
     def place(self) -> dict[str, bool | int]:
@@ -508,19 +512,21 @@ def show_again(conversation: Sequence[ChatMessage]) -> None:
     """Say of an older version's saved replies what of them the chat shows.
 
     They hold less than the log does, so only what the app had asked for by name goes: the
-    goal line, and the first line that answers the question about a step.
+    goal line, and what answers the question about a step.
     """
-    goal = step = False
+    goal = step = wrote = False
     for message in conversation:
         if message.role == "assistant":
             text = content_as_text(message.content)
             if message.shown is None and (goal or step) and text:
-                asked = Asked(step=step, goal=goal)
+                asked = Asked(step=step, goal=goal, wrote=wrote)
                 shown = said(sort_reply(text, asked, calls=bool(message.tool_calls)))
                 message.shown = None if shown.strip() == text.strip() else shown
             step = step and not answers_step(text)
+            wrote = wrote and (not text or bool(message.tool_calls))
         elif note := _note(message):
             goal = goal or asks_for_goal(note)
             step = step or _ASKS_STEP in note.lower()
-        elif message.role == "user" and not message.steer:
-            step = False
+        elif message.role == "user":
+            wrote = message.steer
+            step = step and wrote
