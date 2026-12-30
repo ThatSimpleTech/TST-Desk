@@ -28,7 +28,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from .alerts import AlertText, alert_for, goes_on_unattended
 from .approval_record import ApprovalResult, Approver
@@ -64,7 +64,18 @@ TELL_AGAIN_SECONDS = 20 * 60.0
 How = Literal["approved", "denied", "over"]
 Deliver = Callable[[Iterable[tuple[Any, str]]], Awaitable[int]]
 
-_NOBODY_WAITS = "Nobody waits for this answer any more."
+
+class Elsewhere(Protocol):
+    """Where the questions are asked besides the paired phones: ``telegram_alerts.py``."""
+
+    def asks(self, alert_id: str, session_id: str, said: AlertText, event: DaemonEvent) -> None:
+        """This question is open. It may be told again, with the same id."""
+
+    def over(self, alert_id: str, text: str) -> None:
+        """This alert is over, and how."""
+
+
+NOBODY_WAITS = "Nobody waits for this answer any more."
 _WENT_ON = "The chat went on."
 _NEWER = "The chat sent a newer alert."
 _STOPPED = "The work was stopped."
@@ -84,7 +95,7 @@ def approval_end(
 ) -> tuple[How, str]:
     """How an approval ended, and the one sentence that says it."""
     if decided is None:
-        return _QUESTION_ENDS["timed_out"] if timed_out else ("over", _NOBODY_WAITS)
+        return _QUESTION_ENDS["timed_out"] if timed_out else ("over", NOBODY_WAITS)
     result, by = decided
     if result in ("stopped", "timed_out"):
         return _QUESTION_ENDS[result]
@@ -98,6 +109,8 @@ def _where(by: Approver) -> str:
         return " on the computer"
     if by.kind in ("phone", "paired_computer") and by.name:
         return f" on {by.name}"
+    if by.kind == "telegram":
+        return " in Telegram"
     return " on another device" if by.kind == "remote_token" else ""
 
 
@@ -158,6 +171,7 @@ class PhoneAlerts:
         name: Callable[[str], str | None],
         clock: Callable[[], float] = time.monotonic,
         looked: asyncio.Event | None = None,
+        elsewhere: Elsewhere | None = None,
     ) -> None:
         self._deliver = deliver
         #: Whether this is the phone's first alert connection since it was paired.
@@ -167,6 +181,7 @@ class PhoneAlerts:
         self._clock = clock
         #: Set once the engine has found the chats that go on after its start.
         self._looked = looked
+        self._elsewhere = elsewhere
         # What waits for an answer, by chat and call.
         self._questions: dict[tuple[str, str], _Kept] = {}
         # What tells of a chat as a whole: its newest ending, a pause, or that
@@ -250,7 +265,7 @@ class PhoneAlerts:
 
     def _heard(self, session: Session, event: DaemonEvent, charter: bool) -> None:
         if isinstance(event, QuestionAnswered | PlanReviewed):
-            how, text = _QUESTION_ENDS.get(event.outcome, ("over", _NOBODY_WAITS))
+            how, text = _QUESTION_ENDS.get(event.outcome, ("over", NOBODY_WAITS))
             self._end(self._questions.pop((session.id, event.tool_call_id), None), how, text)
             return
         # An answered question has the chat running again before it says how it ended.
@@ -267,7 +282,7 @@ class PhoneAlerts:
         kept = _Kept(_id_of(session.id, said), session.id, said)
         if said.tool_call_id is not None:
             kept.approval = isinstance(event, ApprovalRequest)
-            self._ask(kept, said.tool_call_id)
+            self._ask(kept, said.tool_call_id, event)
         else:
             if isinstance(event, SessionStateEvent):
                 kept.state = "paused"
@@ -287,9 +302,10 @@ class PhoneAlerts:
         with _on_its_own():
             said = alert_for(event)
             if said is not None and said.tool_call_id is not None:
-                self._ask(_Kept(_id_of(session.id, said), session.id, said), said.tool_call_id)
+                kept = _Kept(_id_of(session.id, said), session.id, said)
+                self._ask(kept, said.tool_call_id, event)
 
-    def _ask(self, kept: _Kept, tool_call_id: str) -> None:
+    def _ask(self, kept: _Kept, tool_call_id: str, event: DaemonEvent) -> None:
         key = (kept.session_id, tool_call_id)
         before = self._questions.get(key)
         if before is not None and before.id == kept.id:
@@ -299,6 +315,9 @@ class PhoneAlerts:
         # Its end is not told any more: it is asked again.
         self._over = [over for over in self._over if over.id != kept.id]
         self._questions[key] = kept
+        if self._elsewhere is not None:
+            with _on_its_own():
+                self._elsewhere.asks(kept.id, kept.session_id, kept.said, event)
 
     def _chat_over(self, session: Session, event: DaemonEvent) -> None:
         """Take the alert about the chat away once it needs nobody, or is so no longer."""
@@ -324,7 +343,7 @@ class PhoneAlerts:
         for key, kept in list(self._questions.items()):
             if key[0] == session.id and not kept.approval and key[1] not in waiting:
                 del self._questions[key]
-                self._end(kept, "over", _NOBODY_WAITS)
+                self._end(kept, "over", NOBODY_WAITS)
 
     def approval_over(
         self,
@@ -348,6 +367,9 @@ class PhoneAlerts:
                 self._end(alert, "over", "The chat was deleted.")
 
     def _end(self, kept: _Kept | None, how: How, text: str) -> None:
+        if kept is not None and self._elsewhere is not None:
+            with _on_its_own():
+                self._elsewhere.over(kept.id, text)
         if kept is None or not kept.sent:
             return
         self._forget_read()
