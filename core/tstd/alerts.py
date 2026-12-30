@@ -138,14 +138,18 @@ def _approval(event: ApprovalRequest) -> AlertText:
     warning = sandbox.line if sandbox is not None and sandbox.level != "full" else ""
     class_b = event.decision_class == "B"
     text = ". ".join(filter(None, (_call(summary), warning)))
-    if summary == given:
+    on_a_site = _ON_A_SITE in event.reason or bool(
+        event.always_allow_label and event.always_allow_label.strip()
+    )
+    if on_a_site:
+        whole = False
+    elif summary == given:
         whole = shows_all(event.arguments, summary, warning=warning, diff=event.diff)
     else:
         # What a tool does in plain words says nothing of its arguments, nor of the site for
         # which the yes counts too.
         all_of_it = with_arguments(given, event.arguments)
-        on_a_site = event.reason.startswith(_ON_A_SITE)
-        whole = all_of_it is not None and not (event.diff or warning or on_a_site)
+        whole = all_of_it is not None and not (event.diff or warning)
         text = all_of_it if all_of_it is not None and whole else text
     return AlertText(
         "needs_you",

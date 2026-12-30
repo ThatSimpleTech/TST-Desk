@@ -948,8 +948,15 @@ class ToolDispatcher:
             # TD-5471: a signed-in site's card names the site, and its yes
             # covers the site for the rest of the chat.
             site = request.signed_in_site
-            if site is not None and effect_reason == decision.reason and decision.rule is None:
-                effect_reason = site_reason(site)
+            if site is not None:
+                why_site = site_reason(site)
+                if effect_reason == decision.reason and decision.rule is None:
+                    effect_reason = why_site
+                elif effect_reason:
+                    sep = " " if effect_reason.endswith((".", "!", "?")) else ". "
+                    effect_reason = f"{effect_reason}{sep}{why_site}"
+                else:
+                    effect_reason = why_site
             summary = format_summary(seen_as, seen_with, self.workspace)
             if request.page is not None:
                 # TD-5591: its scripts read the whole folder, so the question says which.

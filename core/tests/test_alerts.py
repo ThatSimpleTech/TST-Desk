@@ -73,7 +73,15 @@ def _question(text: str) -> QuestionRequest:
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
 def test_the_buttons_are_the_windows(case: dict[str, Any]) -> None:
     """The same file of cases as ``os-notify.test.ts``: one rule, in two languages."""
-    given = ("arguments", "summary", "diff", "sandbox", "decision_class", "reason")
+    given = (
+        "arguments",
+        "summary",
+        "diff",
+        "sandbox",
+        "decision_class",
+        "reason",
+        "always_allow_label",
+    )
     said = alert_for(_approval(**{key: case[key] for key in given if key in case}))
     assert said is not None
     assert (said.can_approve, said.can_deny) == (case["approve"], case["deny"])
@@ -89,6 +97,27 @@ def test_a_site_where_they_are_signed_in_is_named_by_the_card_alone() -> None:
     """The yes to such a call counts for that site, which stands in no argument of it."""
     (case,) = [case for case in CASES if "reason" in case]
     assert case["reason"] == site_reason("example.com")
+
+
+def test_signed_in_site_blocks_approve_with_prefixed_rule_or_hook_reason() -> None:
+    """W5A-2: Approve stays off when a workspace rule or hook reason prefixes site_reason."""
+    for reason, label in (
+        (f"policy rule `browser_navigate: **` \u2192 ask. {site_reason('github.com')}", None),
+        (f"A hook asked for approval: check. {site_reason('github.com')}", None),
+        ("policy rule `browser_navigate: **` \u2192 ask", "Always allow on github.com"),
+    ):
+        said = alert_for(
+            _approval(
+                tool_name="browser_navigate",
+                arguments={"url": "https://github.com/settings"},
+                summary='Call browser_navigate({"url":"https://github.com/settings"})',
+                reason=reason,
+                always_allow_label=label,
+            )
+        )
+        assert said is not None
+        assert (said.can_approve, said.can_deny) == (False, True)
+        assert said.text == "Open github.com in the browser"
 
 
 def test_an_approval_asks_with_the_command_alone() -> None:

@@ -51,14 +51,17 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		// What the card warns of stands here too: Approve is below it (TD-5605).
 		const sandbox = event.sandbox && event.sandbox.level !== "full" ? event.sandbox.line : "";
 		const body = [summary, sandbox].filter((text) => text !== "").join(". ");
+		const onASite =
+			event.reason.includes(_ON_A_SITE) || Boolean(event.always_allow_label?.trim());
 		let all: string | null = body;
-		if (summary === said) {
+		if (onASite) {
+			all = null;
+		} else if (summary === said) {
 			if (body.length > WHOLE_CHARS || event.diff || !standsWhole(event.arguments, summary)) all = null;
 		} else {
 			// What a tool does in plain words says nothing of its arguments, nor of the site for
 			// which the yes counts too.
-			const onASite = event.reason.startsWith(_ON_A_SITE);
-			all = event.diff || sandbox || onASite ? null : withArguments(said, event.arguments ?? {});
+			all = event.diff || sandbox ? null : withArguments(said, event.arguments ?? {});
 		}
 		const whole = all !== null;
 		return {
