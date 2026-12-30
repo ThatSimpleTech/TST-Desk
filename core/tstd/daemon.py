@@ -4966,6 +4966,11 @@ class Daemon:
                     "waiting chat survey failed", extra={"extra_fields": {"session_id": sid}}
                 )
             self._start_step(f"checked {done}/{len(order)} chats")
+        # The scheduler opens the chats of its runs at the same time. The start is over once
+        # those are back, too: until then nothing seems to be at work (TD-5587).
+        for opened in list(self._restore_locks.values()):
+            async with opened:
+                pass
         return caught
 
     async def _waiting_row(
