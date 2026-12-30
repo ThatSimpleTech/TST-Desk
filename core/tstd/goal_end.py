@@ -982,10 +982,12 @@ def nothing_to_do(reply: str) -> bool:
 
 #: A whole message that plainly says to go on with the work the chat has. "ok", "yes"
 #: and "do it" may answer something else, also in front of "continue", so they are not
-#: here: the agent is asked. Nor is "adelante" alone, which is "go ahead".
+#: here: the agent is asked. Nor is "adelante" alone, which is "go ahead". "It's finished.
+#: Continue." is what the button of the card "Waiting" sends (TD-5602).
 _WORK = r"(?:it|this|that|(?:the|your)\s+(?:plan|work|rest|job|task|list|(?:next\s+)?steps?))"
 _GO_ON = re.compile(
-    r"\W*(?:(?:yes|please|and|now|just|then|thanks|thank\s+you)\W+)*"
+    r"\W*(?:it(?:['\u2019]s|\s+is)\s+finished\W+)?"
+    r"(?:(?:yes|please|and|now|just|then|thanks|thank\s+you)\W+)*"
     r"(?:(?:continue|go\s+on|keep\s+going|carry\s+on|resume|proceed)"
     rf"(?:\s+with\s+{_WORK}|\s+{_WORK}|\s+(?:from\s+)?where\s+you\s+(?:left\s+off|stopped))?"
     r"|go\s+ahead\s+with\s+(?:the|your)\s+(?:plan|work|rest|job|task|list|(?:next\s+)?steps?)"

@@ -148,7 +148,7 @@ describe("the card at the end of a chat", () => {
     const waits = ended({ outcome: "needs_you", card: card("waiting", "The bank's list comes on Friday.") });
     show(waits);
     button("It's finished, go on")!.click();
-    expect(wire.sent).toEqual([expect.objectContaining({ type: "user_message", content: "Continue" })]);
+    expect(wire.sent).toEqual([expect.objectContaining({ type: "user_message", content: "It's finished. Continue." })]);
     shown.messages = [...shown.messages, { ...shown.messages[0], id: "later" }];
     flushSync();
     expect(button("It's finished, go on")).toBeUndefined();
