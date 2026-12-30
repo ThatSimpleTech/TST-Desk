@@ -450,18 +450,18 @@ MOVE = held("call", "Run `mv old.txt archive/`")
         ),
         ([held("question", "Two", f"I found two. {ASK}")], [], None, f"Needs you | {TWO}"),
         ([held("plan", "Review the plan")], [], None, f"Needs you | {PLAN_READY}"),
-        # Each question of one call waits for an answer of its own (W2B-7).
+        # One number everywhere (W3B-7): count held entries, matching asks_waiting and the list.
         (
             [held("question", "Which day? (+2 more)", ["Which day?", "At what time?", "Who?"])],
             [],
             None,
-            "Needs you | Which day? | 2 more things",
+            "Needs you | Which day?",
         ),
         (
             [MOVE, held("question", "Which day? (+1 more)", ["Which day?", "At what time?"])],
             [],
             None,
-            "Needs you | May the agent run mv old.txt archive/? | 2 more things",
+            "Needs you | May the agent run mv old.txt archive/? | 1 more thing",
         ),
         # The step that waits for the yes, and the goal line that says so, are the same thing.
         (
@@ -512,6 +512,21 @@ def test_the_card_counts_what_the_person_can_press(
     card = make_card("needs_you", needs, [], goal("needs_user", SEND), items, asks)
     assert card is not None
     assert (card.line, card.more) == ("May the agent run mv old.txt archive/?", more)
+
+
+def test_held_card_more_matches_entry_count_for_multi_question_ask() -> None:
+    """TurnCard.more counts held entries, not sub-questions inside one ask_user entry (W3B-7)."""
+    from types import SimpleNamespace
+
+    from tstd.held_asks import HeldAsks
+
+    multi = held("question", "Which color? (+2 more)", ["Which color?", "Which size?", "Font?"])
+    for waiting in ([multi], [multi, MOVE]):
+        card = make_card("needs_you", [], [], held=waiting)
+        assert card is not None
+        assert 1 + card.more == len(waiting)
+        assert card.more == len(waiting) - 1
+        assert HeldAsks.need(SimpleNamespace(waiting=waiting)) is not None  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(

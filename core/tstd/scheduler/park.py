@@ -28,6 +28,7 @@ from typing import Any, Literal
 from ..data_writes import write_off_loop
 from ..in_time import in_time
 from ..logging import get_logger
+from ..named_secrets import without_named_secrets
 from ..protocol import (
     ApprovalRequest,
     CardState,
@@ -165,6 +166,7 @@ def waiting_line(timezone: str | None, slot: str | None, summary: str) -> str:
 
     The clock matches a skipped slot (``7:45 AM``). Run now has no slot.
     """
+    summary = without_named_secrets(summary)
     what = f"your approval: {summary}"
     if summary.startswith(QUESTION_PREFIX):
         what = summary

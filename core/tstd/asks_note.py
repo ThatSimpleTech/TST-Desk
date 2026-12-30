@@ -62,10 +62,30 @@ def asks_for_needed(text: str) -> bool:
     return WAITING_HEAD in text
 
 
+def _parse_needed_body(body: str) -> frozenset[int] | None:
+    """Parse the numbers (or ``none``) of a ``Needed:`` line without range-checking."""
+    body = body.strip().strip("*_`").strip()
+    if not body:
+        return None
+    if _NONE.fullmatch(body):
+        return frozenset()
+    head = _COMMENT.split(body, maxsplit=1)[0].strip().rstrip(".")
+    tokens = _SEP.sub(" ", head).split()
+    if not tokens:
+        return None
+    picked: set[int] = set()
+    for token in tokens:
+        m = _NUM.fullmatch(token.strip("*_`"))
+        if m is None:
+            return None
+        picked.add(int(m.group(1)))
+    return frozenset(picked)
+
+
 def split_needed(text: str) -> tuple[str, str] | None:
-    """Split a leading ``Needed:`` line from *text* as ``(for_app, for_user)``, or None."""
+    """Split a leading ``Needed: <numbers|none>`` line from *text*, or None."""
     found = _NEEDED_LINE.match(text)
-    if found is None:
+    if found is None or _parse_needed_body(found.group(2)) is None:
         return None
     end = found.end(1)
     return text[:end], text[end:]
@@ -86,25 +106,10 @@ def parse_needed(text: str, count: int) -> frozenset[int] | None:
     found = _NEEDED_LINE.match(text)
     if found is None:
         return None
-    body = found.group(2).strip().strip("*_`").strip()
-    if not body:
+    picked = _parse_needed_body(found.group(2))
+    if picked is None or any(number < 1 or number > count for number in picked):
         return None
-    if _NONE.fullmatch(body):
-        return frozenset()
-    head = _COMMENT.split(body, maxsplit=1)[0].strip().rstrip(".")
-    tokens = _SEP.sub(" ", head).split()
-    if not tokens:
-        return None
-    picked: set[int] = set()
-    for token in tokens:
-        m = _NUM.fullmatch(token.strip("*_`"))
-        if m is None:
-            return None
-        number = int(m.group(1))
-        if number < 1 or number > count:
-            return None
-        picked.add(number)
-    return frozenset(picked)
+    return picked
 
 
 def _could_be_needed(probe: str) -> bool:

@@ -8,7 +8,8 @@ does it here. ``tests/test_secrets_before_the_cut.py`` finds a cut that does not
 
 from __future__ import annotations
 
-from .logging import redact_secrets
+from .logging import REDACTED, redact_secrets
+from .named_secrets import secret_spans
 
 #: How much more of a long text is read for secrets than what is kept of it: a file's one line
 #: can have millions of characters. A key that begins in the part that is kept is known by so
@@ -24,7 +25,24 @@ def keep_start(text: str, limit: int, mark: str = "\u2026") -> str:
 def keep_end(text: str, limit: int, mark: str = "") -> str:
     """The end of *text* without its secrets, at most *limit* characters with *mark*."""
     near = _read(text, text[-(limit + _AHEAD) :], limit)
-    return near if len(near) <= limit else mark + near[len(near) - max(0, limit - len(mark)) :]
+    if len(near) <= limit:
+        return near
+    keep = max(0, limit - len(mark))
+    cut = len(near) - keep
+    for match_start, val_start, val_end in secret_spans(near):
+        if match_start < cut < val_end:
+            rest = near[val_end:]
+            head = near[cut : max(cut, val_start)] + REDACTED
+            if len(head) + len(rest) <= keep:
+                return mark + head + rest
+            if len(REDACTED) + len(rest) <= keep:
+                return mark + REDACTED + rest
+            if rest:
+                return mark + rest
+            return mark + (REDACTED[-keep:] if keep else "")
+        if match_start >= cut:
+            break
+    return mark + near[cut:]
 
 
 def one_line(text: str, limit: int, mark: str = "\u2026") -> str:

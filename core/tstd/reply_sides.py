@@ -128,6 +128,8 @@ class ReplySides:
         self.replied = False  # the agent's last response made no call
         self.beside_tick = 0  # how long the report was that stood beside the last tick
         self.told = False  # the person has read an answer in this turn (:attr:`answered`)
+        self._said_before = False  # visible text was already emitted before a restart
+        self._visible_ids: set[str] = set()  # un-retracted response_ids with visible text
 
     def take(self, event: DaemonEvent) -> None:
         """The chat's next event."""
@@ -143,6 +145,8 @@ class ReplySides:
         if isinstance(event, AssistantModel | AssistantDelta):
             self.replied = True
         if isinstance(event, AssistantDelta):
+            if event.delta.strip():
+                self._visible_ids.add(event.response_id or "")
             if event.response_id is not None and event.delta.strip():
                 if event.response_id != self._saying:
                     self._saying, self._words = event.response_id, []
@@ -166,6 +170,7 @@ class ReplySides:
         elif isinstance(event, TaskList):
             self._ticked(event)
         elif isinstance(event, AssistantRetract):
+            self._visible_ids.discard(event.response_id or "")
             if event.response_id == self._saying:
                 self._saying = None
         elif isinstance(event, AssistantModel):
@@ -186,11 +191,16 @@ class ReplySides:
                 if not self.replied and self.beside_tick:
                     self.replied, self.report = True, self.beside_tick
                 self.noted, self.changed = self.replied, False
-            elif event.kind == "sent_back" or event.asks_goal:
+                self.spoken, self.goal, self.here, self.at_end = False, True, True, True
+            elif event.asks_goal:
                 self.noted = False
+                self.spoken, self.goal, self.here, self.at_end = False, True, True, True
+            elif event.kind == "sent_back":
+                # Non-review send-back asks for open steps, not a Goal: line (W3B-9).
+                self.noted = self.spoken = False
+                self.at_end = True
             else:
                 return
-            self.spoken, self.goal, self.here, self.at_end = False, True, True, True
 
     @property
     def answered(self) -> bool:
@@ -198,6 +208,11 @@ class ReplySides:
         Words beside other calls are none, nor is a reply that only says how far the work is or
         what comes next (W2B-8)."""
         return self.told or (self._saying is not None and _answers("".join(self._words)))
+
+    @property
+    def said_any(self) -> bool:
+        """Whether any un-retracted visible text has reached the user in this turn."""
+        return self._said_before or bool(self._visible_ids)
 
     def _said(self) -> None:
         self.told = self.answered
@@ -241,7 +256,12 @@ class ReplySides:
         """It as ``turn.json`` keeps it."""
         report = self.report if self._saying is None else self._length()
         flags = {name: getattr(self, name) for name in _PLACE}
-        so_far = {"told": self.answered, "report": report, "beside_tick": self.beside_tick}
+        so_far = {
+            "told": self.answered,
+            "said_any": self.said_any,
+            "report": report,
+            "beside_tick": self.beside_tick,
+        }
         return {**flags, **so_far}
 
     def put_back(self, place: object) -> None:
@@ -251,6 +271,7 @@ class ReplySides:
             return
         for name in _PLACE:
             setattr(self, name, getattr(self, name) or place.get(name) is True)
+        self._said_before = self._said_before or place.get("said_any") is True
         for name in ("report", "beside_tick"):
             length = place.get(name)
             setattr(self, name, getattr(self, name) or (length if isinstance(length, int) else 0))
@@ -543,6 +564,7 @@ def show_again(conversation: Sequence[ChatMessage]) -> None:
                 message.shown = None if shown.strip() == text.strip() else shown
             step = step and not answers_step(text)
             wrote = wrote and (not text or bool(message.tool_calls))
+            needed = needed and bool(message.tool_calls)
         elif note := _note(message):
             goal = goal or asks_for_goal(note)
             step = step or _ASKS_STEP in note.lower()

@@ -112,7 +112,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
-from .asks_note import parse_needed, split_needed, waiting_note, without_needed
+from .asks_note import asks_for_needed, parse_needed, split_needed, waiting_note, without_needed
 from .before_files import changed_text
 from .branch_log import branch_events
 from .clip_text import keep_start
@@ -307,7 +307,14 @@ _PLACE = (
     *("line_asked", "line_read", "reply_before", "promise_asked", "names_dropped"),
     *("_same_list", "_short_named", "short_told", "older_told", "older_twice", "by_number"),
     *("looks", "change_began", "looked"),
-    *("_asks_before", "_asks_noted", "_asks_noted_at", "_awaiting_needed", "_held_in_turn"),
+    *(
+        "_asks_before",
+        "_asks_noted",
+        "_asks_noted_at",
+        "_awaiting_needed",
+        "_held_in_turn",
+        "_needed_text",
+    ),
 )
 #: The same, for what it knows of single steps.
 _PLACE_MAPS = ("from_before", "reasons", "opened_at", "first_run")
@@ -323,7 +330,7 @@ _ASKED = (
     *("goal_answer", "goal_left", "reason_named", "reply_before", "_ended_before"),
     *("not_done_told", "never_made_told", "short_told", "go_ahead_told", "_short_named"),
     *("_asked_about", "_offered", "looks", "looked"),
-    *("_asks_noted", "_asks_noted_at", "_awaiting_needed"),
+    *("_asks_noted", "_asks_noted_at", "_awaiting_needed", "_needed_text"),
 )
 
 
@@ -791,6 +798,7 @@ class TurnTodoLoop:
         self._asks_noted_at = 0
         self._awaiting_needed = False
         self._held_in_turn = False
+        self._needed_text: str | None = None
         # What the last turn's round left is not this turn's.
         session.quiet_round_open = False
         if retry:
@@ -1076,6 +1084,7 @@ class TurnTodoLoop:
             self._asks_noted = None
             self._asks_noted_at = 0
             self._awaiting_needed = False
+            self._needed_text = None
         if self.session.goal_steps is not None:
             self.session.goal_steps.asked_at_end = False
 
@@ -1347,6 +1356,13 @@ class TurnTodoLoop:
         """Count a batch the dispatcher ran; ask for a list when work began without one."""
         if any(result.error_code == HELD_CODE for result in results):
             self._held_in_turn = True
+        if self._awaiting_needed:
+            for message in reversed(messages):
+                if message.role == "assistant":
+                    text = content_as_text(message.content)
+                    if split_needed(text) is not None:
+                        self._needed_text = text
+                    break
         root = self._root()
         ran = [(name, args, result) for (name, args), result in zip(calls, results, strict=True)]
         changes = [is_change(name, arguments, root) for name, arguments in calls]
@@ -1560,12 +1576,30 @@ class TurnTodoLoop:
         """The reply carrying a ``Needed:`` line since the waiting note, if any."""
         if split_needed(raw_reply) is not None:
             return raw_reply
-        for message in reversed(messages[self._asks_noted_at : -1]):
+        # Check whether _asks_noted_at still points at the waiting note; if turn_fold or
+        # compaction shrank/shifted messages, walk back to the latest waiting note or turn start.
+        body = messages[:-1]
+        if 0 <= self._asks_noted_at < len(body) and asks_for_needed(
+            content_as_text(body[self._asks_noted_at].content)
+        ):
+            window = body[self._asks_noted_at + 1 :]
+        else:
+            start = 0
+            for idx in range(len(body) - 1, -1, -1):
+                msg = body[idx]
+                if msg.role == "user" and (
+                    asks_for_needed(content_as_text(msg.content))
+                    or (not msg.steer and not msg.check)
+                ):
+                    start = idx + 1
+                    break
+            window = body[start:]
+        for message in reversed(window):
             if message.role == "assistant":
                 text = content_as_text(message.content)
                 if split_needed(text) is not None:
                     return text
-        return None
+        return self._needed_text
 
     async def at_held_end(
         self, messages: list[ChatMessage], response_id: str | None = None
@@ -1588,7 +1622,21 @@ class TurnTodoLoop:
         if not waiting:
             return None, raw_reply, False
         visible = without_needed(raw_reply) if self._asks_noted is not None else raw_reply
-        added = self._asks_noted is not None and any(a.id not in self._asks_noted for a in waiting)
+        if self._asks_noted is not None:
+            noted_set = set(self._asks_noted)
+            source = self._needed_source(messages, raw_reply)
+            needed = parse_needed(source, len(self._asks_noted)) if source is not None else None
+            if needed is not None:
+                # Honor Needed: pruning against _asks_noted BEFORE checking whether ask_ahead
+                # added new entries, keeping any newly added entries too (W3B-6).
+                keep_ids = {self._asks_noted[n - 1] for n in needed} | {
+                    a.id for a in waiting if a.id not in noted_set
+                }
+                await self.session.asks.keep(keep_ids)
+                waiting = self._waiting_for_person()
+            added = any(a.id not in noted_set for a in waiting)
+        else:
+            added = False
         if self._asks_noted is None or added:
             if self._asks_noted is not None and not visible.strip() and self.reply_before:
                 await self._withdraw(response_id, "nothing_new")
@@ -1601,18 +1649,15 @@ class TurnTodoLoop:
             self._asks_noted = [a.id for a in waiting]
             self._asks_noted_at = len(messages)
             self._awaiting_needed = True
+            self._needed_text = None
             await add_note(self.session, messages, waiting_note(waiting))
             return "retry", visible, False
-        source = self._needed_source(messages, raw_reply)
-        needed = parse_needed(source, len(self._asks_noted)) if source is not None else None
-        if needed is not None:
-            keep_ids = {self._asks_noted[n - 1] for n in needed}
-            await self.session.asks.keep(keep_ids)
         remaining = [a for a in self.session.asks.waiting if a.kind != "plan"]
         if not remaining:
             self._asks_noted = None
             self._asks_noted_at = 0
             self._awaiting_needed = False
+            self._needed_text = None
             self._held_in_turn = False
             self._asks_before = []
             self._question = None
@@ -1631,6 +1676,7 @@ class TurnTodoLoop:
             self.reply_before = visible
         self._asks_noted = [a.id for a in remaining]
         self._awaiting_needed = False
+        self._needed_text = None
         self._question = None
         self._note_quiet_round()
         return "end", self.reply_before or visible, False

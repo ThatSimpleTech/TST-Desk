@@ -22,6 +22,7 @@ import asyncio
 import base64
 import functools
 import json
+import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -732,7 +733,11 @@ async def _end_of_turn(
     if todo_end == "retry":
         return "goes_on"
     card = _card(session, turn_ending(todo, steps, stop_check))
-    if card is not None and card.line == NO_REPLY and await todo.ask_for_answer(messages):
+    sides = session.reply_sides
+    no_reply = (card is not None and card.line == NO_REPLY) or (
+        card is None and not session.asks.waiting and sides is not None and not sides.said_any
+    )
+    if no_reply and await todo.ask_for_answer(messages):
         return "goes_on"
     checked = await stop_check.at_turn_end(messages)
     if checked == "retry":
@@ -2775,6 +2780,7 @@ async def agent_loop(
     # iteration counter the caps are measured against.
     # An unattended run's go on after a restart (autonomy/kept.py).
     _session_start = session.autonomy_started or time.time()
+    turn_start = time.time()
 
     async def untake_step() -> None:
         """The model call that failed is made again: it stays the same lead step."""
@@ -2786,10 +2792,14 @@ async def agent_loop(
         """Let *wait* for the turn's model server end (server_wait.py), then go
         on with what the chat is set to now and what the person wrote. *held*: it waits for
         an update of TST Desk instead (TD-5603)."""
-        nonlocal config, _session_start
+        nonlocal config, _session_start, turn_start
         waited = await wait
         session.steer_arrived.clear()
         runtime = session.delegate_runtime
+        if held:
+            # TD-5603: an update hold between steps does not count toward scheduled max_run
+            # (spent["lasted"]) after a restart either (W3B-4).
+            turn_start += waited
         if held or not session.autonomy:
             # The clock cap is for work. An autonomous run's charter still
             # counts the hours without a server, and ends the run with its wake-up.
@@ -2968,6 +2978,7 @@ async def agent_loop(
         calls, turns, step = counted
         prompt, words, cached = tracker.turn_words()
         runtime = session.delegate_runtime
+        asked = {"asked": session.model_asked_at} if math.isfinite(session.model_asked_at) else {}
         return {
             **{"calls": calls, "turns": turns, "step": step},
             **{"helpers": runtime.child_calls if runtime is not None else 0},
@@ -2975,6 +2986,7 @@ async def agent_loop(
             **{"prompt": prompt, "words": words, "cached": cached, "cost": tracker.turn_cost()},
             **{"went_on": went_on, "empty_told": empty_told, "attempts": stop_check.attempts},
             **{"consults": session.consult_tally.used},
+            **asked,
         }
 
     async def go_on_from(cut: TurnFile) -> Follows:
@@ -2984,6 +2996,14 @@ async def agent_loop(
         turn_step = int(spent.get("step", 0))
         went_on, empty_told = bool(spent.get("went_on")), bool(spent.get("empty_told"))
         stop_check.attempts = int(spent.get("attempts", 0))
+        asked = spent.get("asked")
+        if isinstance(asked, int | float) and math.isfinite(asked):
+            session.model_asked_at = float(asked)
+        else:
+            for event in reversed(session.event_log.all_events):
+                if isinstance(event, AssistantModel) and event.ts:
+                    session.model_asked_at = event.ts
+                    break
         # The next call is a boundary where a message may join.
         answered = True
         if cut.waiting is not None:
@@ -4056,6 +4076,7 @@ async def agent_loop(
             #     token ratio (TD-5007). A
             #     stall after output began is withdrawn from the window
             #     and the call is made once more (TD-5159).
+            session.model_asked_at = time.time()
             await stands.at("call", n=len(messages))  # with the messages that joined
             turn_step += 1
             reply = await _stream_turn_reply(

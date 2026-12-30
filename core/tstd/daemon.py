@@ -4560,13 +4560,15 @@ class Daemon:
             busy = _stops
         await self._wait_for_open_turns(SHUTDOWN_SETTLE_SECONDS, busy=busy)
         phases = ShutdownPhases()
-        self._logs_until = time.monotonic() + QUIT_EMPTIES_LOGS_SECONDS
         # TD-5574: the turns' own rows first, before anything else takes of the 5 s.
         if self._audit_writer is not None:
             await phases.run("audit_turns", self._audit_writer.settle(held=False))
         try:
             await self._shutdown_subsystems(phases)
         finally:
+            # TD-5603: arm the 0.5 s SQLite WAL budget once no turn works any more, after
+            # runner.cancel (LAST_WORDS_SECONDS = 1.0 s) has finished (W3B-11).
+            self._logs_until = time.monotonic() + QUIT_EMPTIES_LOGS_SECONDS
             # After every chat and summary that was under way: a model call has its row
             # when it is cut off, which went missing when the log was closed first (TD-5574).
             if self._audit_writer is not None:

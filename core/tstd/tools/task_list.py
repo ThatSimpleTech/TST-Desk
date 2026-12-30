@@ -282,6 +282,7 @@ async def task_list(
     from ..kept_rules import file_rules, wrote_since_goal
     from ..session import Session
     from ..task_list import (
+        GOAL_STAYS,
         UNFINISHED,
         ListRefused,
         change_list,
@@ -343,10 +344,13 @@ async def task_list(
     items = marked(merged, older)
     previous = session.work_goal
     new_goal, about_goal = sent_goal or (previous if goes_on else None), ""
-    stays = loop is not None and loop.goal_stays and goes_on
-    if stays and sent_goal and previous and not wrote_since_goal(session):
-        new_goal, about_goal = grown_goal(previous, sent_goal)
-    if not items:
+    stays = loop is not None and loop.goal_stays and goes_on and not wrote_since_goal(session)
+    if stays and previous:
+        if sent_goal:
+            new_goal, about_goal = grown_goal(previous, sent_goal)
+        elif not items:
+            about_goal = GOAL_STAYS
+    elif not items:
         new_goal = None
     about_rules = file_rules(session, rules or (), lifted or ())
     await set_task_list(session, items, new_goal)

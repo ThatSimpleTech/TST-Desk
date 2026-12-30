@@ -31,6 +31,13 @@ class AlertsTest {
         assertEquals(noApprove, alertButtons(question(text = ""), fits = true))
         // What a call does, with each argument on a line of its own (TD-5612).
         assertEquals(all, alertButtons(question(text = LINES), fits = true))
+        assertEquals(
+            "MCP argument name containing a colon keeps Approve (W3B-12)",
+            all,
+            alertButtons(question(text = "Use fetch of svc\nhttp:path: /v1/run"), fits = true),
+        )
+        assertEquals(noApprove, alertButtons(question(text = "Use fetch of svc\n: /v1/run"), fits = true))
+        assertEquals(noApprove, alertButtons(question(text = "Use fetch of svc\nhttp:path: "), fits = true))
         assertEquals("the phone would cut it", noApprove, alertButtons(question(text = LINES), fits = false))
         assertEquals(noApprove, alertButtons(question(text = "$LINES\r"), fits = true))
         assertEquals(noApprove, alertButtons(question(text = "$LINES${"x".repeat(100)}"), fits = true))

@@ -230,12 +230,12 @@ def _kind(path: str) -> int:
 
 def _order(path: str, found: Mapping[str, _Found]) -> tuple[object, ...]:
     """The first page of the job's pages, then what is read, then what is seen, then the rest;
-    the last changed first."""
+    the last changed first. What only tells about the work beside it comes last."""
     parts = path.split("/")
     first = parts[-1].casefold() in _FIRST_PAGES
     changed, kind = found[path]
-    beside = kind == _OTHER and _stem(path) in _ABOUT
-    return (not first, len(parts) if first else 0, kind, beside, -changed, path)
+    beside = _stem(path) in _ABOUT
+    return (beside, not first, len(parts) if first else 0, kind, -changed, path)
 
 
 def told_before(events: Iterable[DaemonEvent], goal: WorkGoal | None, *, goes_on: bool) -> bool:

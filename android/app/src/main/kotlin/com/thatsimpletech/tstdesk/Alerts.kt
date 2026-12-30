@@ -156,7 +156,7 @@ enum class AlertButton(val label: String) { APPROVE("Approve"), DENY("Deny"), OP
 const val WHOLE_CHARS = 100
 
 /** Below what a call does stands each of its arguments on a line of its own (TD-5612). A command has one line. */
-private val ARGUMENT = Regex("[^:]+: .+")
+private val ARGUMENT = Regex("\\S.*: \\S.*")
 
 /**
  * The buttons under an alert. The computer says what may be answered here: a

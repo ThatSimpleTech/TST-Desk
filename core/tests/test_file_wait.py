@@ -9,6 +9,7 @@ may not read is refused as ``fs_read`` refuses it.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import time
@@ -25,13 +26,16 @@ from tests.test_server_wait import _call, _ended, _say, _until
 from tests.test_turn_wait import _UNTIL_GO, _waiting, _waits
 from tstd import file_wait
 from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClassifier
+from tstd.mock import Script
 from tstd.policy import PolicyConfig, PolicyEffect, PolicyRule
 from tstd.protocol import ApprovalRequest, AssistantModel
 from tstd.provider import ChatMessage
 from tstd.session import Session
+from tstd.shell_jobs import ShellJob
 from tstd.tools import create_registry, register_builtin_handlers
 from tstd.tools.boundary import PathGuard
 from tstd.tools.dispatch import ToolDispatcher
+from tstd.tools.wait_for import wait_for
 
 FILE = "inbox/sales.csv"
 _POSIX = pytest.mark.skipif(sys.platform == "win32", reason="POSIX commands")
@@ -391,3 +395,122 @@ async def test_a_rule_over_waiting_holds_for_a_file_too_and_one_over_reads_for_a
     no_reads = _dispatcher(work, _rule("fs_read", "*", "never"))
     waited = await no_reads.dispatch("c2", "wait_for", {"minutes": 0.001}, chat)
     assert waited.status == "success" and _woken(chat) == "time"
+
+
+async def test_job_writing_file_and_exiting_before_poll_reports_file_there(
+    work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W3B-2: waking on job exit refreshes stat before FileWait.said()."""
+    monkeypatch.setattr(file_wait, "LOOK_SECS", 2.0)
+    target = work / "report.txt"
+    chat = Session(str(work))
+    chat.model_asked_at = time.time() - 1.0
+    job = ShellJob(job_id="job-1", command="make report", kill=None)  # type: ignore[arg-type]
+    chat.shell_jobs._jobs["job-1"] = job
+
+    async def finish_fast() -> None:
+        await asyncio.sleep(0.1)
+        target.write_text("complete report\n", encoding="utf-8")
+        job.status = "exited"
+        job.exit_code = 0
+        job.over.set()
+
+    bg = asyncio.create_task(finish_fast())
+    result = await wait_for(
+        session=chat,
+        tool_call_id="tc-wait",
+        why="build report",
+        job_id="job-1",
+        file=str(target),
+    )
+    await bg
+    assert result.startswith("report.txt is there now, but may not be complete yet.\n")
+    assert "is not there yet." not in result
+
+    # Same when an existing file changes just before the job exits.
+    job2 = ShellJob(job_id="job-2", command="update report", kill=None)  # type: ignore[arg-type]
+    chat.shell_jobs._jobs["job-2"] = job2
+    chat.model_asked_at = time.time() + 1.0
+
+    async def update_fast() -> None:
+        await asyncio.sleep(0.1)
+        target.write_text("complete report v2\n", encoding="utf-8")
+        job2.status = "exited"
+        job2.exit_code = 0
+        job2.over.set()
+
+    bg2 = asyncio.create_task(update_fast())
+    result2 = await wait_for(
+        session=chat,
+        tool_call_id="tc-wait-2",
+        why="update report",
+        job_id="job-2",
+        file=str(target),
+    )
+    await bg2
+    assert result2.startswith("report.txt has changed, but may not be complete yet.\n")
+    assert "has not changed." not in result2
+
+
+async def test_cut_batch_restores_model_asked_at_for_file_wait(tmp_path: Path, work: Path) -> None:
+    """W3B-3: a cut tool batch before wait_for persists wait_for restores model_asked_at from
+    turn.json so a file that arrived after the model was asked is recognized immediately,
+    while a pre-existing file is still waited on for a change."""
+    outside = tmp_path / "elsewhere/seed.txt"
+    outside.parent.mkdir()
+    outside.write_text("seed\n", encoding="utf-8")
+
+    old_file = work / "inbox/old.csv"
+    old_file.write_text("old\n", encoding="utf-8")
+    old_ts = time.time() - 10.0
+    os.utime(old_file, (old_ts, old_ts))
+
+    batch = Script(
+        kind="tool_call",
+        tool_batch=(
+            ("fs_read", json.dumps({"path": str(outside)})),
+            ("wait_for", json.dumps({"file": FILE})),
+        ),
+    )
+    async with _daemon(tmp_path / "d", [batch], ask=True) as (daemon, _):
+        first = await _asked(daemon, work, "Read seed then wait for sales.csv.")
+        await _until(lambda: first.state == "awaiting_approval")
+        kept = _place(tmp_path / "d", first.id)
+        assert kept is not None and kept["step"]["at"] == "batch" and kept["wait_for"] is None
+        assert isinstance(kept["spent"].get("asked"), float)
+        copy = _crash(tmp_path / "d", tmp_path / "copy")
+
+    # Target file lands after the model was asked and before restart.
+    (work / FILE).write_text("a,1\n", encoding="utf-8")
+
+    async with _daemon(copy, [_say("Got sales.csv.")], ask=True) as (daemon, _):
+        chat = _chat(daemon, first.id)
+        await _until(lambda: chat.state == "awaiting_approval")
+        assert chat.resolve_approval(_of(chat, ApprovalRequest)[-1].tool_call_id, approved=True)
+        assert not (await _ended(chat, 1)).failed
+        assert _results(chat)[-1] == (f"{FILE} is there now.", None)
+        assert _woken(chat) == "file"
+
+    # Contrast: a file created BEFORE the model was asked is still waited on until it changes.
+    batch_old = Script(
+        kind="tool_call",
+        tool_batch=(
+            ("fs_read", json.dumps({"path": str(outside)})),
+            ("wait_for", json.dumps({"file": "inbox/old.csv"})),
+        ),
+    )
+    async with _daemon(tmp_path / "d2", [batch_old], ask=True) as (daemon, _):
+        first2 = await _asked(daemon, work, "Read seed then wait for old.csv to change.")
+        await _until(lambda: first2.state == "awaiting_approval")
+        copy2 = _crash(tmp_path / "d2", tmp_path / "copy2")
+
+    async with _daemon(copy2, [_say("Got updated old.csv.")], ask=True) as (daemon, _):
+        chat2 = _chat(daemon, first2.id)
+        await _until(lambda: chat2.state == "awaiting_approval")
+        assert chat2.resolve_approval(_of(chat2, ApprovalRequest)[-1].tool_call_id, approved=True)
+        await _waiting(chat2)
+        await _some_looks()
+        assert _waits(chat2)[-1].waiting is not None
+        old_file.write_text("updated\n", encoding="utf-8")
+        assert not (await _ended(chat2, 1)).failed
+        assert _results(chat2)[-1] == ("inbox/old.csv has changed.", None)

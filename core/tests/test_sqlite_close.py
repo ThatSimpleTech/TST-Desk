@@ -209,3 +209,49 @@ def test_what_a_newer_versions_quit_left_in_the_log_is_searched_too(
     assert [hit.session_id for hit in index.search("zoneinfo")] == ["s1"]
     index.close()
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == there
+
+
+async def test_wal_budget_starts_after_slow_runner_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W3B-11: a turn finishing within LAST_WORDS_SECONDS (1.0 s) during runner.cancel must not
+    consume the 0.5 s SQLite WAL checkpoint budget."""
+    import asyncio
+
+    from tstd.session import Session, SessionRunner
+
+    # Avoid host-disk contention flakes so the test measures the _logs_until ordering cleanly.
+    monkeypatch.setattr(os, "fsync", lambda _fd: None)
+    fleet = Fleet(monkeypatch)
+    try:
+        provider = MockProvider(default=Script(kind="text", content="Fine."))
+        daemon = await fleet.start(tmp_path / "d", provider=provider)
+        async with window(daemon) as ws:
+            sid = await _open(ws, tmp_path / "ws")
+            await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
+            await ws.send(json.dumps({"type": "user_message", "session_id": sid, "content": "hi"}))
+            await recv_until(ws, lambda f: f.get("type") == "turn_complete")
+
+        # Register a session whose runner finishes gracefully in 0.65 s (> 0.5 s, < 1.0 s).
+        slow_sess = await daemon.session_registry.create(str(tmp_path / "ws"))
+        started = asyncio.Event()
+        cancel_done_at: list[float] = []
+
+        async def slow_loop(_s: Session) -> None:
+            started.set()
+            await slow_sess.wait_for_cancel()
+            await asyncio.sleep(0.65)
+            cancel_done_at.append(time.monotonic())
+
+        runner = SessionRunner(slow_sess, slow_loop)
+        await daemon.session_registry.register_runner(slow_sess.id, runner)
+        await runner.start()
+        await started.wait()
+
+        await fleet.stop(daemon)
+        assert cancel_done_at and daemon._logs_until is not None
+        assert daemon._logs_until >= cancel_done_at[0]
+        left = {p.name for p in (tmp_path / "d").glob("*.db-wal") if p.stat().st_size}
+        assert left == set(), f"uncheckpointed WAL files left after clean quit: {left}"
+    finally:
+        await fleet.close()
