@@ -247,6 +247,7 @@ from .turn_place import (
     TurnFile,
     calls_left,
     close_cut_calls,
+    close_unasked_approvals,
     cut_reply,
     shown_as,
     told_of_stop,
@@ -643,6 +644,7 @@ async def _emit_turn_complete(
         await close_cut_calls(session)
     await session.workers.stop_all("the turn failed" if failed else "the turn ended")
     await stop_with_the_turn(session)
+    await close_unasked_approvals(session)
     await drop_before(session)
     # What they had goes into the chat now (TD-5574): the next message starts with
     # it, also after a restart, which forgets what no turn was told yet.
@@ -4095,6 +4097,8 @@ async def agent_loop(
             #     token ratio (TD-5007). A
             #     stall after output began is withdrawn from the window
             #     and the call is made once more (TD-5159).
+            if stands.resumed:
+                await close_unasked_approvals(session)
             await stands.at("call", n=len(messages))  # with the messages that joined
             turn_step += 1
             reply = await _stream_turn_reply(

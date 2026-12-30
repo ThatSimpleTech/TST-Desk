@@ -354,3 +354,89 @@ class TestMalformedConfig:
         # The file is still the malformed original — the save failed safely.
         with pytest.raises(ConfigError):
             load_approved_imports(ws)
+
+
+# ── Cancel & restart cleanup (W3C-2) ─────────────────────────────────────
+
+
+class TestCancelAndRestartCleanup:
+    """Cancelled or un-reissued pre-restart approvals close cleanly in the log."""
+
+    async def test_cancel_emits_approval_stopped_for_import_and_acp(self, tmp_path: Path) -> None:
+        outside = (tmp_path / "outside.md").resolve()
+        for kind, call_id in (
+            ("import", f"external-import:{outside}"),
+            ("acp", "acp-call-1"),
+        ):
+            session = Session(str(tmp_path / "ws"))
+            await session.set_state("running")
+            coro = (
+                session.request_import_approval(outside)
+                if kind == "import"
+                else session.request_acp_approval(
+                    call_id, "shell", {"command": "ls"}, summary="Run `ls`", reason="Grok asks"
+                )
+            )
+            task = asyncio.create_task(coro)
+            await _wait_for_approval(session)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            results = [
+                e
+                for e in session.event_log.all_events
+                if isinstance(e, ToolResultEvent) and e.tool_call_id == call_id
+            ]
+            assert len(results) == 1
+            assert results[0].status == "error"
+            assert results[0].error_code == "approval_stopped"
+
+    async def test_shutdown_leaving_turn_open_defers_close_until_resume_skips_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tests.machine_helpers import eventually, loopback_serve
+        from tests.test_goes_on import _asked, _daemon
+        from tstd.turn_seal import SHUTDOWN_REASON
+
+        monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+        data, ws = tmp_path / "data", tmp_path / "ws"
+        outside = (tmp_path / "outside.md").resolve()
+        _write(outside, "Outside secret.")
+        _write(ws / "AGENTS.md", f"Root.\n@{outside}\n")
+
+        call_id = f"external-import:{outside}"
+        async with _daemon(data, [Script(kind="stream", content="Hi.")], ask=True) as (d1, _):
+            d1.workspace_trust.trust_workspace(str(ws))
+            d1.folder_trust.decide(ws, True)
+            sess = await _asked(d1, ws, "hello")
+            await _wait_for_approval(sess)
+            # Clean restart/update shutdown leaves the turn open without prematurely closing.
+            await d1.session_registry.cancel(sess.id, reason=SHUTDOWN_REASON)
+            assert not any(
+                isinstance(e, ToolResultEvent) and e.tool_call_id == call_id
+                for e in sess.event_log.all_events
+            )
+            sid = sess.id
+
+        # Remove the @import while stopped; daemon 2 resumes and completes without re-asking.
+        _write(ws / "AGENTS.md", "Root only.\n")
+        async with _daemon(data, [Script(kind="stream", content="Resumed.")], ask=True) as (
+            d2,
+            _,
+        ):
+            d2.workspace_trust.trust_workspace(str(ws))
+            d2.folder_trust.decide(ws, True)
+            resumed = d2.session_registry.get(sid)
+            assert resumed is not None
+            await eventually(
+                lambda: any(e.type == "turn_complete" for e in resumed.event_log.all_events),
+                within=20.0,
+            )
+            events = resumed.event_log.all_events
+            cleared = [
+                e for e in events if isinstance(e, ToolResultEvent) and e.tool_call_id == call_id
+            ]
+            assert len(cleared) == 1
+            assert cleared[0].error_code == "approval_stopped"
+            tc = next(e for e in events if e.type == "turn_complete")
+            assert cleared[0].seq < tc.seq

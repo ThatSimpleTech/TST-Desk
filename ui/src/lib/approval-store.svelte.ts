@@ -90,6 +90,20 @@ onDaemonEvent((event) => {
       forget(card.toolCallId);
       dismiss(card.toolCallId);
     }
+  } else if (event.type === 'turn_complete') {
+    // A turn that ended has no live approvals left (workers stop before turn_complete).
+    if (event.session_id === boundSessionId) clearAll();
+  } else if (
+    event.type === 'session_state' &&
+    (event.state === 'failed' ||
+      event.state === 'complete' ||
+      (event.state === 'cancelled' &&
+        event.reason !== 'daemon shutdown' &&
+        event.reason !== 'task cancelled'))
+  ) {
+    // A cancelled or finished session drops pending cards; daemon shutdown keeps them
+    // visible so a resumed turn can pick up where it left off (TD-5587).
+    if (event.session_id === boundSessionId) clearAll();
   } else if (event.type === 'error' && event.code === 'machine_unreachable') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
     restoreUndelivered();
@@ -136,6 +150,19 @@ function over(toolCallId: string): void {
   sentRemote.delete(toolCallId);
   if (decided.has(toolCallId) || isPending(toolCallId)) forget(toolCallId);
   dismiss(toolCallId);
+}
+
+/** Drop every pending card and kept answer once the turn or session is over (W3C-2). */
+function clearAll(): void {
+  const ids = new Set<string>([
+    ...pending.map((p) => p.toolCallId),
+    ...decided.keys(),
+    ...sentRemote.keys(),
+  ]);
+  for (const toolCallId of ids) forget(toolCallId);
+  pending.splice(0, pending.length);
+  sentRemote.clear();
+  decided.clear();
 }
 
 function dismiss(toolCallId: string): void {

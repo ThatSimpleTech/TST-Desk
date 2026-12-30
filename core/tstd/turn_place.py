@@ -36,6 +36,7 @@ from .clip_text import keep_start
 from .cost import CallRecord
 from .logging import get_logger
 from .protocol import (
+    ApprovalAnswered,
     ApprovalRequest,
     AssistantDelta,
     AssistantReasoning,
@@ -48,6 +49,7 @@ from .protocol import (
     QuestionRequest,
     ToolCall,
     ToolResult,
+    TurnComplete,
     TurnResumed,
     UserTurn,
 )
@@ -689,19 +691,56 @@ def turn_spend(spent: Mapping[str, Any], events: Sequence[DaemonEvent]) -> CallR
     )
 
 
+#: Output for an unanswered pre-restart approval that is no longer asked after restart.
+APPROVAL_CUT_BY_RESTART = "Not run: TST Desk restarted while this call waited for approval."
+
+
+async def close_unasked_approvals(session: Session) -> None:
+    """Close any main-agent ``approval_request`` in the open turn with no waiter left.
+
+    When a restart resumes a turn and a pre-restart approval (such as ``external_import``
+    whose ``@import`` was removed while stopped) is not re-asked, its ``approval_request``
+    would otherwise remain open in the event log and resurface on every reload.
+    """
+    open_ids: list[str] = []
+    seen: set[str] = set()
+    for event in session.event_log.all_events:
+        if isinstance(event, TurnComplete):
+            open_ids.clear()
+            seen.clear()
+        elif isinstance(event, ApprovalRequest) and event.worker_id is None:
+            if event.tool_call_id not in seen:
+                open_ids.append(event.tool_call_id)
+                seen.add(event.tool_call_id)
+        elif (
+            isinstance(event, ApprovalAnswered | ToolResult)
+            and getattr(event, "worker_id", None) is None
+        ):
+            if event.tool_call_id in seen:
+                seen.remove(event.tool_call_id)
+                open_ids.remove(event.tool_call_id)
+    place = session.turn_place
+    for tool_call_id in open_ids:
+        if session.get_pending_approval(tool_call_id) is not None:
+            continue
+        await _close(session, tool_call_id, APPROVAL_CUT_BY_RESTART, "approval_stopped")
+        if place is not None:
+            await place.card_closed(tool_call_id)
+
+
 async def close_cut_calls(session: Session) -> None:
     """The turn ends before the calls that a restart cut were taken up: each gets its
     answer, or the next request would be refused."""
     open_calls = cut_calls(session.conversation)
-    if not open_calls:
-        return
-    place = session.turn_place
-    for call in open_calls:
-        begun = place is None or place.began(call.id) is not None
-        text, code = (CUT_BY_RESTART, CUT_CODE) if begun else (NOT_BEGUN, NOT_BEGUN_CODE)
-        session.conversation.append(ChatMessage(role="tool", content=text, tool_call_id=call.id))
-        await _close(session, call.id, text, code)
-    await session.conversation_changed()
+    if open_calls:
+        place = session.turn_place
+        for call in open_calls:
+            begun = place is None or place.began(call.id) is not None
+            text, code = (CUT_BY_RESTART, CUT_CODE) if begun else (NOT_BEGUN, NOT_BEGUN_CODE)
+            session.conversation.append(ChatMessage(role="tool", content=text, tool_call_id=call.id))
+            await _close(session, call.id, text, code)
+        await session.conversation_changed()
+    await close_unasked_approvals(session)
 
 
 async def _close(session: Session, tool_call_id: str, text: str, code: str) -> None:

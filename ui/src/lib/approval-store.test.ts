@@ -183,6 +183,23 @@ describe("event stream", () => {
     emit(request("tc-other", { session_id: "s-other" }));
     expect(pending).toHaveLength(0);
   });
+
+  it("clears unclosed approvals on turn_complete and non-shutdown cancel, keeping daemon-shutdown ones (W3C-2)", () => {
+    emit(request("external-import:/outside/secret.md", { tool_name: "external_import", decision_class: "C" }));
+    emit({ type: "session_state", session_id: "s1", state: "cancelled", reason: "daemon shutdown", seq: 9 } as DaemonEventUnion);
+    expect(pending.map((p) => p.toolCallId)).toEqual(["external-import:/outside/secret.md"]);
+
+    emit({ type: "turn_complete", session_id: "s1", tokens: 0, cost: 0, tier: "brain", duration: 1, error_code: "stopped", seq: 10 } as DaemonEventUnion);
+    expect(pending).toEqual([]);
+
+    emit(request("tc-cancel"));
+    emit({ type: "session_state", session_id: "s1", state: "cancelled", reason: "cancelled by user", seq: 11 } as DaemonEventUnion);
+    expect(pending).toEqual([]);
+
+    emit(request("tc-other-chat"));
+    emit({ type: "turn_complete", session_id: "s2", tokens: 0, cost: 0, tier: "brain", duration: 1, seq: 12 } as DaemonEventUnion);
+    expect(pending.map((p) => p.toolCallId)).toEqual(["tc-other-chat"]);
+  });
 });
 
 describe("session bind (TD-1014)", () => {
