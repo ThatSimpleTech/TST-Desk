@@ -518,6 +518,11 @@ async def _fill_index(
         )
 
 
+#: So much older than it is may a file look: its time goes in ticks, on Windows of 16 ms
+#: (as ``file_wait.py``, e4eced7b).
+_TICK_SECS = 0.02
+
+
 def _made_since(workspace: Path, names: list[str], checked_at: float) -> list[str]:
     """Those of *names* that are files made or changed after *checked_at*."""
     made: list[str] = []
@@ -526,7 +531,10 @@ def _made_since(workspace: Path, names: list[str], checked_at: float) -> list[st
             found = (workspace / name).lstat()
         except OSError:
             continue
-        if stat.S_ISREG(found.st_mode) and max(found.st_mtime, found.st_ctime) >= checked_at:
+        if (
+            stat.S_ISREG(found.st_mode)
+            and max(found.st_mtime, found.st_ctime) >= checked_at - _TICK_SECS
+        ):
             made.append(name)
     return made
 

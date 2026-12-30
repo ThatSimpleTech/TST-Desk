@@ -18,6 +18,7 @@ from tstd.autonomy.dod import DodItemResult, DodPoll
 from tstd.autonomy.ledger import DecisionLedger, LedgerEntry
 from tstd.autonomy.supervisor import (
     DriftCheckResult,
+    _made_since,
     _test_output,
     assemble_check_prompt,
     attach_drift_check,
@@ -192,12 +193,13 @@ async def test_the_check_sees_new_files_and_each_change_once(tmp_path: Path) -> 
     session = _session(repo, turns=5)
     assert session.charter is not None
     branch = auto_branch(session.charter.slug)
-    session.autonomy_checked_at = (repo / "before.txt").stat().st_ctime + 0.001
+    session.autonomy_checked_at = (repo / "before.txt").stat().st_ctime + 0.03
     await asyncio.sleep(0.05)
     (repo / "made.py").write_text("made_by_a_tool = 1\n", encoding="utf-8")
     (repo / "a.txt").write_text("base\nedited line\n", encoding="utf-8")
     await commit_checkpoint(repo, branch, [repo / "made.py", repo / "a.txt"])
     (repo / "built.py").write_text("made_by_a_command = 1\n", encoding="utf-8")
+    await asyncio.sleep(0.03)
     prompts = await _capture(session)
 
     await maybe_check_drift(session)
@@ -214,6 +216,19 @@ async def test_the_check_sees_new_files_and_each_change_once(tmp_path: Path) -> 
     await maybe_check_drift(session)
     assert "changed: made.py" in prompts[1] and "+made_by_a_tool = 2" in prompts[1]
     assert "deleted" not in prompts[1] and "built.py" not in prompts[1]
+
+
+@pytest.mark.parametrize(("behind", "seen"), [(0.001, True), (1.0, False)])
+def test_made_since_allows_filesystem_clock_ticks(
+    tmp_path: Path, behind: float, seen: bool
+) -> None:
+    """As ``file_wait.py`` (e4eced7b): a file made right after the check may look a moment
+    older than the wall clock; one a second older was there before."""
+    path = tmp_path / "fresh.py"
+    path.write_text("x = 1\n", encoding="utf-8")
+    there = path.lstat()
+    checked_at = max(there.st_mtime, there.st_ctime) + behind
+    assert ("fresh.py" in _made_since(tmp_path, ["fresh.py"], checked_at)) is seen
 
 
 async def test_the_check_is_held_to_the_validators_budget(tmp_path: Path) -> None:
