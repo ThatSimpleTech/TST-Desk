@@ -25855,3 +25855,29 @@ Left as it was:
   reason stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat
   shows it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then
   stand alone, without the report it belongs to.
+
+## 2026-12-29 — TD-5611: what a person set on a card stays theirs (Class B)
+
+- What is set and not sent is kept in the window's `localStorage`, by chat and card, with a mark of what the card
+  showed. Another text under the same id begins anew. It goes when the card is answered, here or elsewhere. Other
+  option: in the engine, so that a phone and the computer share it. Half-made choices would then travel, and one
+  person's No could change under another's finger.
+- The first list a person sees is preset on "Allow", as before. An entry that comes later is preset on nothing. The
+  button counts what it sends: "Refuse 1 and go on". A question of the first list that is left open goes to the agent
+  as before, one that came later only by "Leave it to the agent".
+- An entry counts as seen when its line with "Allow" and "No" was wholly in view, in one of the windows of this
+  computer. An entry not seen yet is not sent. Other option: count the list as seen when it opens. On a phone the
+  lower half of a long list would then be allowed unread.
+- After a change of the list that the person didn't make, its buttons take no press for 500 ms, by key neither. That is
+  the time of a double press here already. The buttons elsewhere that turn into another one hold only presses of the
+  pointer: a key's button loses the focus when it goes.
+- The second press of a double press is held on a card that came up under it also when the first was for Send or a chat.
+  A single press on a card that has just come still counts at once, as before.
+- With the list of chats over a narrow window the chat's cards are hidden, not closed. Other option: make them lower.
+  At 600 px no room is left for three rows.
+- A silent engine counts as one at work, for Quit and for an update. An update asks then with its dialog and doesn't
+  wait for the step: such an engine doesn't say either when the step is done.
+- The first answer about starting with the computer is written before the entry. Later the entry decides, so switching
+  it off works on a full disk too.
+- A notice goes above the card that asks, on every width. Where the room is too low for it, it lies over the header or
+  the message box, never over the answers.
