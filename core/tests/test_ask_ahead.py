@@ -226,3 +226,23 @@ def test_the_text() -> None:
         "rest of the line needs no yes. After the yes, call each of them by itself without "
         f"`ask_ahead` once the steps before it are {end}"
     )
+
+
+def test_ask_ahead_is_offered_only_where_calls_wait_for_the_end(tmp_path: Path) -> None:
+    from tstd.tools import create_registry
+    from tstd.tools.shell_offer import shell_offered
+
+    defs = create_registry().to_provider_definitions()
+    chat = Session(str(tmp_path))
+
+    def props() -> dict[str, Any]:
+        offered = shell_offered(defs, chat)
+        assert offered is not None
+        shell = next(d.function for d in offered if d.function and d.function.name == "shell")
+        return dict(shell.parameters.get("properties", {}))
+
+    assert "ask_ahead" not in props()
+    chat.permissions = "at_end"
+    assert "ask_ahead" in props()
+    chat.permissions = "free"
+    assert "ask_ahead" not in props()

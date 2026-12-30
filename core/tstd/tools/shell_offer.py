@@ -1,8 +1,10 @@
-"""What the agent is told of ``shell`` where commands run in a closed-off space (TD-5592).
+"""What the agent is told of ``shell`` where commands run in a closed-off space (TD-5592) or
+wait for the end of the turn (TD-5593).
 
 ``outside`` is offered only while the space is on, and not where the computer's settings
-require it for every command. The words change only with the setting, so that the beginning of
-a request stays the same for the provider's cache.
+require it for every command. ``ask_ahead`` is offered only where calls wait for the end of
+the turn. The words change only with the setting, so that the beginning of a request stays
+the same for the provider's cache.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from .. import shell_sandbox
+from ..ask_ahead import ASK_AHEAD
 
 if TYPE_CHECKING:
     from ..provider import ToolDefinition
@@ -41,6 +44,7 @@ def shell_offered(
     section = session.boundary_config.sandbox
     inside = bool(section.enabled) and not session.contained
     may_leave = inside and shell_sandbox.may_leave(section, session.sandbox_defaults)
+    drop = {k for k, keep in ((OUTSIDE, may_leave), (ASK_AHEAD, session.asks_at_end)) if not keep}
     found = []
     for each in definitions:
         shell = each.function
@@ -54,8 +58,8 @@ def shell_offered(
             words += _IN_THE_SPACE.format(network=network, unasked=unasked)
         if may_leave:
             words += _LEAVING
-        else:
-            given = {k: v for k, v in parameters.get("properties", {}).items() if k != OUTSIDE}
+        if drop:
+            given = {k: v for k, v in parameters.get("properties", {}).items() if k not in drop}
             parameters = {**parameters, "properties": given}
         found.append(
             replace(each, function=replace(shell, description=words, parameters=parameters))

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -17,7 +16,7 @@ from tests.test_artifacts import _open, _shutdown
 from tests.test_delegate import _bind_runtime, _parent_dispatcher
 from tests.test_two_daemons import _Steps
 from tests.test_worktree import git, make_repo, on_disk, write_config
-from tstd import worktree_session
+from tstd import worktree_config, worktree_session
 from tstd.config import WorktreeConfig
 from tstd.context.prompt import WORKSPACE_ROOT_LABEL
 from tstd.daemon import Daemon
@@ -422,22 +421,22 @@ async def test_a_checkout_that_fails_while_the_chat_opens_does_not_keep_it_from_
     repo = make_repo(tmp_path / "repo")
     write_config(repo, "caps:\n  spend_usd: 3\n")
     top = tmp_path / "data" / "worktrees"
-    copy, copies = shutil.copy2, 0
+    copy, copies = worktree_config._copy_over, 0
 
     async def broken(_top: Path, _env: Mapping[str, str]) -> None:
         raise WorktreeError("disk full")
 
-    def slow(src: Path, dst: Path) -> object:
+    def slow(src: Path, dst: Path, worktree_top: Path) -> None:
         nonlocal copies
         copies += dst.is_relative_to(top)
         if copies == 2 and dst.is_relative_to(top):  # the first made the worktree
             until = time.monotonic() + 20
             while any(top.iterdir()) and time.monotonic() < until:
                 time.sleep(0.01)
-        return copy(src, dst)
+        copy(src, dst, worktree_top)
 
     monkeypatch.setattr(worktree_session, "check_out", broken)
-    monkeypatch.setattr(shutil, "copy2", slow)
+    monkeypatch.setattr(worktree_config, "_copy_over", slow)
     daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
