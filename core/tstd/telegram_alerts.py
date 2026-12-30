@@ -35,8 +35,10 @@ from typing import TYPE_CHECKING, Any
 
 from .alert_text import message_for
 from .alerts import AlertText
+from .call_words import call_words
+from .clip_text import keep_start
 from .data_version import read_only
-from .logging import get_logger, redact_secrets
+from .logging import get_logger
 from .managed_guard import remote_off
 from .notify import telegram
 from .notify.telegram import Bot, BotError
@@ -195,7 +197,7 @@ class TelegramAlerts:
         new = asked is None
         if asked is None:
             asked = self._asked[alert_id] = _Asked(alert_id)
-        text = _cut(said.text, _TEXT_CHARS)
+        text = keep_start(said.text, _TEXT_CHARS)
         # As on the phone: Approve stands below all that the call does, or not at all.
         approve = said.can_approve and text == said.text
         asked.buttons = "a" * approve + "d" * said.can_deny + "o"
@@ -203,7 +205,7 @@ class TelegramAlerts:
         asked.whole = _whole(event)
         asked.plain = message_for(event) or said.title
         if new:
-            name = _cut(self._name(session_id) or "", _TEXT_CHARS)
+            name = keep_start(self._name(session_id) or "", _TEXT_CHARS)
             asked.text = "\n".join(filter(None, (said.title, text, name and f"\nChat: {name}")))
             self._do(self._send(asked))
 
@@ -662,17 +664,11 @@ def _backoff(tries: int) -> float:
     return min(2.0**tries, _MOST_SECONDS)
 
 
-def _cut(text: str, limit: int) -> str:
-    """*text* without its secrets, and only then cut."""
-    clean = redact_secrets(text.strip())
-    return clean if len(clean) <= limit else f"{clean[: limit - 1].rstrip()}\u2026"
-
-
 def _whole(event: DaemonEvent) -> str:
     """All that somebody needs who looks at it closely, as far as Telegram takes it."""
     text = reveal("\n\n".join(filter(None, _parts(event))))
     for limit in _WHOLE_CHARS:
-        said = _cut(text, limit)
+        said = keep_start(text, limit)
         if len(said.encode("utf-16-le", "replace")) // 2 <= _WHOLE_UNITS:
             break
     if said.endswith("\u2026") and not text.endswith("\u2026"):
@@ -711,10 +707,11 @@ def _call_parts(event: ApprovalRequest) -> list[str]:
         for key, value in given.items()
         if value is not None
     }
+    words = call_words(event.summary)
     sandbox, worker = event.sandbox, event.worker
     return [
-        event.summary,
-        "\n".join(f"{key}: {text}" for key, text in texts.items() if text not in event.summary),
+        words,
+        "\n".join(f"{key}: {text}" for key, text in texts.items() if text not in words),
         "What it changes is shown in TST Desk." if writes else "",
         f"Why it asks: {event.reason}" if event.reason else "",
         sandbox.line if sandbox is not None and sandbox.level != "full" else "",
