@@ -629,7 +629,7 @@ and `waiting` belong to a turn that waits.
 What stands behind such a turn is kept beside it (TD-5587). `queued.json` has the messages
 that waited, and `queued-<id>.json` the pictures of one: they follow when the turn is over,
 unless it was stopped, is paused or had its second crash. `run.json` is an unattended run: its
-charter, its start, its turns and its drift checks (`autonomy/kept.py`). The checks before
+charter, how long it worked, its turns and its drift checks (`autonomy/kept.py`). The checks before
 a run are made again at its return. A scheduled run stands in its job as `running`: the
 chat, the slot and when it began (`scheduler/slot.py`); how long it worked is in
 `turn.json`. At start the scheduler joins that chat's turn, before it looks what is due,
@@ -640,7 +640,7 @@ A run that waited for an approval is parked again with its card. An older versio
 The file goes when the turn has ended, and first of all when the person stops the
 turn. The cut turn is sealed instead when there is no such file (an older version, a
 Grok chat), when it cannot be read or does not fit the conversation, when the folder
-is gone, and for a scheduled run, an autonomous run and `tst run`: each unanswered tool
+is gone, for a scheduled or an unattended run that is over, and for `tst run`: each unanswered tool
 call gets a "Not finished" tool reply, and the log gets a failed `turn_complete` with
 `error_code: interrupted_by_restart` (TD-5018). An older version seals such a turn and
 leaves the file, which is void then: its turn has ended.

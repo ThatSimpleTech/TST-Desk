@@ -25864,9 +25864,9 @@ Left as it was:
 - The pictures of a queued message are in a file of their own, written once. Other option: in the list. Each change of
   the list would write them again.
 - A message that was sent into the running turn joins it again.
-- An unattended run goes on under the charter it was started with, also when the file changed since. Its hours count
-  from its beginning, the time that TST Desk was off included: a person who gives a run eight hours means the clock.
-  For a turn and for the time limit of a scheduled job only the time at work counts.
+- An unattended run goes on under the charter it was started with, also when the file changed since. Only its
+  time at work counts for the hours it may have, as for a turn and for the time limit of a scheduled job: a run that
+  was cut has to finish its work. The time that it waits for its model server counts, for a scheduled job too.
 - Both checks before an unattended run are made again. Without a container it ends with a message, and what is queued
   is dropped, as at any end of a run. A cut check of the goal is done once more.
 - After a restart the chat of an unattended run that was stopped is an ordinary chat.
@@ -25939,6 +25939,6 @@ Left as it was:
   that the engine still had could be sent a second time.
 - An unattended run goes on after a restart, so what a person writes for it during an update is taken like in any chat.
   Only a chat with Grok still keeps it in the queue until the restart, and refuses pictures there.
-- The time that an update holds a scheduled run between two steps doesn't count for its limit.
+- The time that an update holds a scheduled or an unattended run between two steps doesn't count for its limit.
 - "Stop everything" also ends an unattended run between two turns, and a scheduled run that a crash had cut and that was
   not taken up yet.

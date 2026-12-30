@@ -2208,7 +2208,7 @@ same 500 again) counts as a model call of the turn, so the caps you set
 apply to it, and the pause at such a cap names the server. A refused
 connection or a 429 does not count. The time spent
 waiting is not work and does not count toward
-`caps.wall_clock_hours`; a charter's hours do go on. The wait has no end of
+`caps.wall_clock_hours`; an unattended run's hours do go on. The wait has no end of
 its own.
 
 It ends when the server answers, and at once when you press Try now, write
@@ -2268,7 +2268,8 @@ is back (TD-5587). The chat says "TST Desk restarted. The agent goes on." with
 - What waited in the queue follows when the turn is over, pictures too. Until
   then it is shown over the composer, and **Remove from queue** takes it out. After
   a Stop, a pause or a second crash it waits for **Send** or **Resume**.
-- An unattended run goes on, with its hours, calls and turns as they were. Its
+- An unattended run goes on, with its calls and turns as they were. The hours its
+  charter allows are hours at work: those in which TST Desk was off do not count. Its
   container is looked for again: without one the run ends and says so.
 - A scheduled run goes on and has one receipt. Its time limit counts the time it
   worked. One that waits for your approval waits on, with its card. After a second
@@ -4715,7 +4716,7 @@ Budget, pauses it.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14). That includes every audit.db set aside in the data folder (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`) and the file left on disk when a run records in memory, so a set-aside does not reset it either (TD-5420). If any of them cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, an ordinary chat has no spend limit and the title bar does not show a budget. |
-| `wall_clock_hours` | float ≥ 0 | `8.0` | Hours one turn may run before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
+| `wall_clock_hours` | float ≥ 0 | `8.0` | Hours one turn may run before it pauses; an autonomy run counts its whole run (TD-5311). They are hours at work: the time that TST Desk was off does not count, nor does the time that an update held the work (TD-5587). Resume grants another stretch. |
 | `max_iterations` | int ≥ 1 | `200` | Model calls one turn may make, delegated workers' included, before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `shell_memory_mb` | int ≥ 64 \| null | `null` | Memory, in MiB, that one shell command may use: all its processes together in a systemd scope or container, but each process on its own under the `ulimit` fallback (TD-5160). `null` is half of the machine's RAM. A command over it is killed; it does not pause the run. See below. |
 

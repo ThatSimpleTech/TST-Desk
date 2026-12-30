@@ -8018,7 +8018,7 @@ class Daemon:
         between = run is not None and not cut
         if run is not None:
             self._be_unattended(sess, run.charter)
-            run.put_back(sess)
+            run.put_back(sess, loaded.events)
         #: The job's run had its chat, and its message had not come up yet.
         works = job is not None and works_in(job, session_id)
         begins = works and not cut and not any(isinstance(e, UserTurn) for e in events)
@@ -8058,6 +8058,10 @@ class Daemon:
         )
         sess.asks.restore(await asyncio.to_thread(self._session_persist.load_asks, session_id))
         await self._attach_session_runtime(sess)
+        if run is not None and between:
+            # With the time that the log shows, before a line comes after the restart. The
+            # turn that goes on is kept below.
+            await keep_run(sess, between=run.between)
         events = [*loaded.events, *[await sess.event_log.add(line) for line in late]]
         if cut and not goes_on:
             await self._seal_cut_turn(sess)

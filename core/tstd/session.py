@@ -1105,8 +1105,9 @@ class Session:
         # it. The daemon keeps it in the chat's row and says what it means.
         self.permissions: ChatPermissions = "ask"
         self.charter: Charter | None = None
-        # TD-5587: when the run began, its model calls and its helpers' up to the last stop
-        # of TST Desk, and who keeps it for a restart (``autonomy/kept.py``).
+        # TD-5587: when the run would have begun if it had worked ever since, its model calls
+        # and its helpers' up to the last stop of TST Desk, and who keeps it for a restart
+        # (``autonomy/kept.py``).
         self.autonomy_started = 0.0
         self.autonomy_calls = (0, 0)
         self.run_hook: Callable[[dict[str, Any] | None], Awaitable[None]] | None = None
