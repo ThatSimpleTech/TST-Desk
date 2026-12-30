@@ -239,3 +239,21 @@ async def test_a_job_with_nothing_to_open_names_nothing(chat: Chat) -> None:
     build = [write("a = 1\n", "a.py"), listed(*STEPS, goal={**SITE, "request": "Tidy up."})]
     await chat.send("Tidy up.", *build, *met("Checked.", 6))
     assert _results(chat)[0] == ("review_started", 1, [])
+
+
+@pytest.mark.parametrize(
+    ("files", "want"),
+    [
+        (["report.pdf", "chart.png", "part.stl", "README.md"], ["report.pdf"]),
+        (["chart.png", "README.md"], ["chart.png"]),
+        (["part.stl", "CHANGELOG.md", "LICENSE.txt"], ["part.stl"]),
+        (["README.md", "main.py"], ["README.md"]),
+    ],
+)
+def test_readme_changelog_license_never_beat_real_results(
+    tmp_path: Path, files: list[str], want: list[str]
+) -> None:
+    """W3B-8: README.md / CHANGELOG.md / LICENSE.txt are demoted behind docs, visuals, and
+    binary artifacts even when newer, while still returned if no other non-code result exists."""
+    _made(tmp_path, *files)
+    assert _pick(tmp_path, files) == want

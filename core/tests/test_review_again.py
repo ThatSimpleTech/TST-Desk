@@ -369,3 +369,63 @@ async def test_before_the_review_the_agent_may_word_its_goal_anew(chat: Chat) ->
     build = [listed(*STEPS, goal=SITE), _anew(request="Make a small website on tea.")]
     await chat.send("Make a small website.", *build, write(OLD, "index.html"), *met("Done.", 6))
     assert _goals(chat)[-1][:2] == ("goal_changed", "Make a small website on tea.")
+
+
+async def test_empty_task_list_during_review_keeps_goal_and_blocks_shrink(tmp_path: Path) -> None:
+    """W3B-5: R15 goal-only-grows during review cannot be bypassed via task_list(tasks=[])."""
+    from tstd.session import Session
+    from tstd.todo_loop import TurnTodoLoop
+    from tstd.tools.task_list import task_list
+
+    sess = Session(str(tmp_path))
+    loop = TurnTodoLoop(sess, "Build full app")
+    sess.todo_loop = loop
+    orig = {
+        "request": "Build full production app with tests and docs",
+        "quality": "Complete, verified, production-ready",
+        "check": "pytest passes and docs match",
+    }
+    await task_list(tasks=[{"content": "Build app", "status": "done"}], goal=orig, session=sess)
+    loop.review_round = 1
+    assert loop.goal_stays
+
+    r_clear = await task_list(tasks=[], session=sess)
+    assert GOAL_STAYS in r_clear
+    assert sess.work_goal == WorkGoal(**orig)
+
+    shrunk = {"request": "Just a stub", "quality": "Minimal", "check": "none"}
+    await task_list(tasks=[{"content": "Write stub", "status": "done"}], goal=shrunk, session=sess)
+    assert sess.work_goal is not None
+    assert sess.work_goal.request == orig["request"]
+    assert sess.work_goal.quality == orig["quality"]
+
+
+@pytest.mark.parametrize(
+    ("prev_check", "sent_check", "want_check", "want_note"),
+    [
+        ("运行测试。", "运行测试。检查截图。", "运行测试。检查截图。", ""),
+        (
+            "テストを実行\uff01",
+            "テストを実行\uff01画面を確認。",
+            "テストを実行\uff01画面を確認。",
+            "",
+        ),
+        ("运行测试", "检查截图", "运行测试。检查截图", GOAL_STAYS),
+        ("परीक्षण चलाएँ।", "परीक्षण चलाएँ। स्क्रीनशॉट जाँचें।", "परीक्षण चलाएँ। स्क्रीनशॉट जाँचें।", ""),
+        (
+            "شغّل الاختبارات؟",
+            "شغّل الاختبارات؟ تحقق من النتائج.",
+            "شغّل الاختبارات؟ تحقق من النتائج.",
+            "",
+        ),
+    ],
+)
+def test_grown_goal_splits_and_joins_non_latin_checks(
+    prev_check: str, sent_check: str, want_check: str, want_note: str
+) -> None:
+    """W3B-10: non-Latin check clauses split without duplicating or inserting ASCII '. '."""
+    prev = WorkGoal(request="构建应用", quality="干净可靠", check=prev_check)
+    sent = prev.model_copy(update={"check": sent_check})
+    grown, note = grown_goal(prev, sent)
+    assert grown.check == want_check
+    assert note == want_note

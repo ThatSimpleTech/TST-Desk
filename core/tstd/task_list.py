@@ -956,7 +956,13 @@ def goal_from_call(goal: Mapping[str, object]) -> WorkGoal:
     )
 
 
-_SENTENCES = re.compile(r"(?<=[.;!?])\s+")
+_WIDE_BREAK = "\u3002\uff01\uff1f\uff61\uff1b"
+_WIDE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f]")
+_HINDI = re.compile(r"[\u0900-\u097f]")
+_KEEP_END = frozenset("!?…\u061f\u06d4\u0964\u0965")
+_SENTENCES = re.compile(
+    rf"(?<=[.;!?\u2026\u061b\u061f\u06d4\u0964\u0965{_WIDE_BREAK}])\s+|(?<=[{_WIDE_BREAK}])(?=\S)"
+)
 
 #: What the tool's result says of a goal that a review sent anew (TD-5600).
 GOAL_STAYS = "(In a review the goal stays as it was. What you added stands in its check.)"
@@ -964,6 +970,22 @@ GOAL_FULL = (
     "(In a review the goal stays as it was, and its check has no room for all that you added: "
     "put that on the list as items.)"
 )
+
+
+def _join_check(check: str, part: str) -> str:
+    bare = check.rstrip()
+    if not bare:
+        return part
+    last = bare[-1]
+    if last in _WIDE_BREAK:
+        return f"{bare}{part}"
+    if last in _KEEP_END:
+        return f"{bare} {part}"
+    if _WIDE.search(last):
+        return f"{bare}\u3002{part}"
+    if _HINDI.search(last):
+        return f"{bare}\u0964 {part}"
+    return f"{bare.rstrip(' .;')}. {part}"
 
 
 def grown_goal(goal: WorkGoal, sent: WorkGoal) -> tuple[WorkGoal, str]:
@@ -977,9 +999,9 @@ def grown_goal(goal: WorkGoal, sent: WorkGoal) -> tuple[WorkGoal, str]:
 
     check, full = goal.check, False
     for part in _SENTENCES.split(sent.check):
-        if not adds_words(part, check):
+        if not part or not adds_words(part, check):
             continue
-        longer = f"{check.rstrip(' .;')}. {part}"
+        longer = _join_check(check, part)
         if len(longer) <= GOAL_PART_MAX_CHARS:
             check = longer
         else:
