@@ -21,7 +21,7 @@ from tests.test_goes_on import _chat, _crash, _daemon, _ended, _of, _place, _pla
 from tests.test_server_wait import _say, _until
 from tstd.autonomy.breakers import record_file_write
 from tstd.autonomy.dod import DodPoll
-from tstd.autonomy.kept import KeptRun
+from tstd.autonomy.kept import KeptRun, keep_run
 from tstd.autonomy.runner import CANNOT_GO_ON
 from tstd.daemon import Daemon
 from tstd.mock import Script
@@ -105,6 +105,8 @@ async def test_the_turn_that_was_cut_goes_on_and_the_run_after_it(
         record_file_write(first, "a.csv")
         first.note_refusal("Push to the server")
         await _until(lambda: "two" in "".join(e.delta for e in _of(first, AssistantDelta)))
+        # A step of the turn writes them down. This one may have done so before they came.
+        await keep_run(first)
         began = first.autonomy_started
         if how == "crash":
             data = _crash(data, tmp_path / "copy")
