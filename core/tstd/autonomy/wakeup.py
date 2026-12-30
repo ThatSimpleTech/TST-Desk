@@ -11,19 +11,21 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..git_safe import git_command
 from ..logging import get_logger, redact_secrets
-from ..protocol import AutonomySummary
+from ..protocol import AutonomySummary, DaemonEvent
 from ..steering_proposals import pending_paths
 from .checkpoint import auto_branch
+from .kept import forget_run, run_over
 from .ledger import DecisionLedger, format_entry
 
 if TYPE_CHECKING:
     from ..session import Session
+    from .kept import KeptRun
 
 log = get_logger("tstd.autonomy.wakeup")
 
@@ -48,14 +50,33 @@ async def deliver_wakeup(session: Session) -> None:
     if not session.autonomy:
         return
     reason = session.autonomy_stop_reason
-    if reason is None or not should_notify(reason):
-        return
-    event = await build_wakeup_summary(session)
-    stored = await session.event_log.add(event)
-    if not isinstance(stored, AutonomySummary):
-        return
-    if session.autonomy_notify is not None:
+    stored: DaemonEvent | None = None
+    if reason is not None and should_notify(reason):
+        stored = await session.event_log.add(await build_wakeup_summary(session))
+    if reason is not None:
+        # The chat says it: a restart from here on does not take the run up again (TD-5587).
+        await run_over(session)
+    if isinstance(stored, AutonomySummary) and session.autonomy_notify is not None:
         await session.autonomy_notify(format_notify_text(stored))
+
+
+async def tell_cannot_go_on(
+    session: Session, kept: KeptRun, why: str, notify: Callable[[str], Awaitable[None]]
+) -> None:
+    """A run that a stop of TST Desk cut is over, and *why*: said as each end of a run is
+    (TD-5587). *session* is an ordinary chat by now."""
+    from .runner import CANNOT_GO_ON
+
+    kept.put_back(session)
+    session.charter, session.autonomy_stop_reason = kept.charter, f"{CANNOT_GO_ON}: {why}"
+    try:
+        summary = await build_wakeup_summary(session)
+    finally:
+        session.charter = session.autonomy_stop_reason = None
+    stored = await session.event_log.add(summary)
+    await forget_run(session)
+    if isinstance(stored, AutonomySummary):
+        await notify(format_notify_text(stored))
 
 
 async def build_wakeup_summary(session: Session) -> AutonomySummary:

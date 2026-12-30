@@ -681,6 +681,7 @@ async def _child_loop(
     # the charter's network. Set before the child's own wall is built below.
     child.parent_contained = parent.contained
     child.charter = parent.charter
+    child.containers = parent.containers
     # TD-5195: Stop reaches the child's own tools. Its shell and web_search
     # watch the child session, which shares the parent's abort events. A
     # child is never registered, so nothing stops or cancels it by itself.

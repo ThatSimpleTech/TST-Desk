@@ -46,11 +46,15 @@ _CONVERSATION = "conversation.json"
 _EARLIER = "earlier.json"
 # Messages the daemon accepted that no turn has started yet (TD-5155).
 _QUEUED = "queued.json"
+# One of them with its pictures: written once, so that the list stays small (TD-5587).
+_QUEUED_PARTS = "queued-*.json"
 # The ids of the messages the daemon accepted, one a line (TD-5508).
 _ACCEPTED = "accepted_ids.txt"
 # TD-5587: where the open turn stands (turn_place.py). Gone once it has ended.
 _TURN = "turn.json"
 _ASKS = "asks.json"
+# TD-5587: how far an unattended run is (autonomy/kept.py). Gone once it is over.
+_RUN = "run.json"
 # TD-5602: the processes of its background commands, for a start after a crash
 # (left_processes.py). Gone once none runs.
 _JOBS = "jobs.json"
@@ -68,6 +72,12 @@ def _write_all(fd: int, text: str) -> None:
     view = memoryview(text.encode("utf-8"))
     while view:
         view = view[os.write(fd, view) :]
+
+
+def _parts_file(message_id: str) -> str:
+    """The file with a queued message's pictures. The id is whatever its sender named it."""
+    named = hashlib.sha256(message_id.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+    return _QUEUED_PARTS.replace("*", named)
 
 
 def _replace_with(path: Path, text: str) -> None:
@@ -575,7 +585,8 @@ class SessionPersist:
         """Replace the queued-message file; an empty queue removes it (TD-5155).
 
         Under the write lock, through a temp file and a rename, 0600 like
-        the conversation.
+        the conversation. The ``parts`` of an entry go in a file of their
+        own, before the list names it, and go when the list no longer does.
 
         Raises:
             OSError: The file could not be written or removed. Unlike the
@@ -588,15 +599,31 @@ class SessionPersist:
                 if entries:
                     raise FileNotFoundError(f"chat {session_id} was deleted")
                 return
-            if entries:
-                _replace_with(path / _QUEUED, json.dumps(entries))
+            pictures: set[Path] = set()
+            rows = []
+            for entry in entries:
+                if (parts := entry.get("parts")) is not None:
+                    file = path / _parts_file(str(entry["id"]))
+                    if not file.exists():
+                        _replace_with(file, json.dumps(parts))
+                    pictures.add(file)
+                    entry = {name: value for name, value in entry.items() if name != "parts"}
+                rows.append(entry)
+            if rows:
+                _replace_with(path / _QUEUED, json.dumps(rows))
+            else:
+                (path / _QUEUED).unlink(missing_ok=True)
+            if read_only() is not None:  # UPGRADE-02: a newer version's folder
                 return
-            (path / _QUEUED).unlink(missing_ok=True)
+            for file in set(path.glob(_QUEUED_PARTS)) - pictures:
+                with contextlib.suppress(OSError):  # the message is out of the list
+                    file.unlink()
 
     def load_queue(self, session_id: str) -> list[dict[str, Any]]:
         """The queued-message rows on disk, or [] when there are none (TD-5155).
 
-        Rows that are not objects are skipped; the caller checks fields.
+        Rows that are not objects are skipped; the caller checks fields. A row
+        whose pictures are there has them in ``parts``.
         """
         path = self.dir_for(session_id) / _QUEUED
         if not path.is_file():
@@ -616,7 +643,14 @@ class SessionPersist:
             )
             keep_damaged(path, "queue")
             return []
-        return [row for row in raw if isinstance(row, dict)]
+        rows = [row for row in raw if isinstance(row, dict)]
+        for row in rows:
+            if row.get("images_dropped"):
+                # Without them the message goes as text that says what is missing.
+                with contextlib.suppress(OSError, ValueError):
+                    file = path.with_name(_parts_file(str(row.get("id"))))
+                    row["parts"] = json.loads(file.read_text(encoding="utf-8"))
+        return rows
 
     def queue_begins(self, session_id: str) -> bool:
         """Whether a queued message begins by itself after a restart (TD-5603). Only a look:
@@ -638,6 +672,19 @@ class SessionPersist:
             OSError: The file could not be written or removed.
         """
         self._save_row(session_id, _TURN, row)
+
+    def save_run(self, session_id: str, row: dict[str, Any] | None) -> None:
+        """Replace the file that says how far an unattended run is; None removes it (TD-5587).
+
+        Raises:
+            OSError: The file could not be written or removed.
+        """
+        self._save_row(session_id, _RUN, row)
+
+    def load_run(self, session_id: str) -> object:
+        """What that file holds, or None when there is none, it cannot be read, or it is not
+        as it was written: then the run has ended with TST Desk."""
+        return self._load_row(session_id, _RUN)
 
     def save_asks(self, session_id: str, row: dict[str, Any] | None) -> None:
         """Replace the file with what waits for the person at the end; None removes it

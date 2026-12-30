@@ -164,6 +164,72 @@ describe("schedule proposal card", () => {
   });
 });
 
+describe("a proposed change to a job there is", () => {
+  const CHANGE = {
+    ...PROPOSAL,
+    job_id: "j1",
+    instruction: "Check the mail and the calendar.",
+    was: {
+      instruction: "Check the mail.",
+      cadence: "0 7 * * *",
+      next_run: null,
+      timezone: PROPOSAL.timezone ?? null,
+    },
+  } as ScheduleProposal;
+
+  it("shows the job as it would be and as it is, and changes it only on Save", () => {
+    emit(CHANGE);
+    expect(target.textContent).toContain("The agent proposes a change to a scheduled job");
+    expect(target.textContent).toContain("Check the mail and the calendar.");
+    expect(target.textContent).toMatch(/Text until now\s*Check the mail\./);
+    expect(target.textContent).toMatch(/When\s*Weekdays at 8:00 AM/);
+    expect(target.textContent).toMatch(/Time until now.*7:00 AM/);
+    expect(buttons()).toEqual(["Save", "Edit", "Dismiss"]);
+    expect(connection.sent).toEqual([]);
+    click("Save");
+    // The daemon knows which job it is: a message with an id would be the pane's own save.
+    expect(connection.sent[0]).toMatchObject({
+      type: "save_job",
+      proposal_id: PROPOSAL.proposal_id,
+      instruction: "Check the mail and the calendar.",
+      cadence: PROPOSAL.cadence,
+    });
+    expect(connection.sent[0]).not.toHaveProperty("id");
+  });
+
+  it("names nothing as changed that stays", () => {
+    emit({ ...CHANGE, instruction: "Check the mail." });
+    expect(target.textContent).not.toContain("Text until now");
+    expect(target.textContent).toContain("Time until now");
+    expect(target.textContent).not.toContain("goes back to asking");
+  });
+
+  it("says when the job stays paused, and when it no longer works without asking", () => {
+    emit({ ...CHANGE, paused: true, asks_again: true });
+    expect(target.textContent).toContain("The job is paused and stays paused.");
+    expect(target.textContent).toContain("With this other text it goes back to asking.");
+  });
+
+  it("a pause shows the job, has Pause and no Edit, and sends the same Save", () => {
+    // The daemon leaves the text empty, so that an older window shows no wrong card.
+    emit({ ...CHANGE, instruction: "", stop: true, paused: true });
+    expect(target.textContent).toContain("The agent proposes to pause a scheduled job");
+    expect(target.textContent).toContain("Check the mail.");
+    expect(target.textContent).toContain("where you can resume it");
+    expect(target.textContent).not.toContain("stays paused");
+    expect(buttons()).toEqual(["Pause", "Dismiss"]);
+    click("Pause");
+    expect(connection.sent[0]).toMatchObject({
+      type: "save_job",
+      proposal_id: PROPOSAL.proposal_id,
+      proposal_session_id: "s1",
+    });
+    expect(buttons()).toContain("Pause");
+    emit(SAVED);
+    expect(buttons()).toEqual([]);
+  });
+});
+
 describe("schedule proposal model", () => {
   it("a one-off says when, and saves its time and no cadence", () => {
     const card = proposalFromEvent({

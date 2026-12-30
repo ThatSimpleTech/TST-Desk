@@ -76,6 +76,8 @@ VERSION = 1
 CRASHES_AT_ONE_STEP = 2
 
 Kind = Literal["chat", "autonomy", "scheduled", "tst_run"]
+#: Whose turn goes on after a restart. The command behind a ``tst_run`` has ended.
+GOES_ON = frozenset({"chat", "autonomy", "scheduled"})
 At = Literal["start", "call", "reply", "batch"]
 #: Writes ``turn.json`` for the chat, or removes it on None.
 Keep = Callable[[dict[str, Any] | None], Awaitable[None]]
@@ -172,7 +174,7 @@ class TurnPlace:
     @property
     def kept(self) -> bool:
         """Whether a restart goes on with the turn: it stays open when the app stops."""
-        return self._keep is not None and not self._over and self.file.kind == "chat"
+        return self._keep is not None and not self._over and self.file.kind in GOES_ON
 
     @property
     def stands(self) -> bool:
@@ -406,7 +408,7 @@ def cut_reply(messages: Sequence[ChatMessage], stood: TurnFile) -> CutReply | No
 def fits(stood: TurnFile, events: Sequence[DaemonEvent], messages: Sequence[ChatMessage]) -> bool:
     """Whether *stood* is the place of the chat's open turn, and its conversation is there."""
     turn = last_turn(events)
-    if stood.kind != "chat" or (turn is not None and turn.turn_id != stood.turn_id):
+    if stood.kind not in GOES_ON or (turn is not None and turn.turn_id != stood.turn_id):
         return False
     before, step = stood.step.get("n"), stood.step
     if not isinstance(before, int):
@@ -548,6 +550,22 @@ def _in_words(name: str, arguments: str) -> str:
     return words if len(words) <= 120 else f"{words[:119]}…"
 
 
+def count_time(stood: TurnFile, events: Sequence[DaemonEvent]) -> None:
+    """Add the time that the cut step had worked, as far as the log shows it: the limits
+    of a turn hold over a restart. *events* are those before it."""
+    spent = stood.spent
+    seen = int(spent.get("to", stood.step.get("seq", 0)))
+    times = [event.ts for event in events if event.seq > seen and event.ts]
+    more = max(0.0, times[-1] - times[0]) if times else 0.0
+    for name in ("lasted", "worked"):
+        spent[name] = round(float(spent.get(name, 0)) + more, 3)
+    spent["to"] = events[-1].seq if events else seen
+
+
+#: How the reason begins, wherever it is shown.
+CRASHED_TWICE = "TST Desk crashed twice at the same step"
+
+
 def count_cut(
     stood: TurnFile,
     events: Sequence[DaemonEvent],
@@ -562,9 +580,7 @@ def count_cut(
     before = int(stood.cuts.get("count", 0)) if stood.cuts.get("step") == step else 0
     stood.cuts = {"step": step, "count": before + 1}
     if before + 1 >= CRASHES_AT_ONE_STEP:
-        why = (
-            f"TST Desk crashed twice at the same step ({words}). Resume to go on, or stop the turn"
-        )
+        why = f"{CRASHED_TWICE} ({words}). Resume to go on, or stop the turn"
         stood.waiting = {"for": "person", "why": why}
 
 

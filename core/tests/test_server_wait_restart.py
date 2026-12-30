@@ -365,10 +365,11 @@ async def test_retries_turned_off_end_the_wait_at_the_next_start(
 
 
 @pytest.mark.parametrize("kind", ["scheduled_run", "autonomy"])
-async def test_a_job_and_an_autonomous_run_are_not_taken_up(
+async def test_the_turn_of_a_job_or_a_run_that_is_gone_is_not_taken_up(
     tmp_path: Path, work: Path, kind: str
 ) -> None:
-    """A job runs again by itself, and a charter does not survive a restart."""
+    """Nothing on the disk says who sent it. With its job or its charter the turn goes on
+    (test_job_goes_on.py, test_run_goes_on.py)."""
     data = tmp_path / "d"
     async with _daemon(data, DOWN) as (daemon, _):
         raw = await daemon._start_session(str(work))

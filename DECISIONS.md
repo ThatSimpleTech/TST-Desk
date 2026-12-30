@@ -24920,7 +24920,7 @@ Room:
   anything else. So a turn can't be lost, and a stopped one can't come back.
 - What the turn has used counts on, also toward the caps. The hours that TST Desk was off don't.
 - A message that waited in the queue still waits for Send, as after every restart: the person may have changed their
-  mind since.
+  mind since. (Replaced below: it follows by itself.)
 - The note for a cut command now says that it may still be running: a command outlives an engine that crashed, and
   the agent now reads the note within seconds.
 - `tst run` isn't taken up: the command that waited for its answer has ended with the engine.
@@ -24942,6 +24942,30 @@ Room:
   Desk wrote is damaged, whatever is wrong in it.
 - A helper's open card gets its end at the start: "Not run: TST Desk restarted while this call waited for approval."
   So do its other open calls, and an open card of a turn that is closed there.
+
+## 2026-12-29 — TD-5587: the queue, unattended runs and scheduled runs go on (Class B)
+
+- What waited behind a cut turn follows it by itself, as it would have without the restart. This replaces TD-5155's
+  "every message waits for Send after a restart". It waits where nothing goes on: after a Stop, a pause, a second crash
+  and behind a turn that can't be taken up. What was held before stays held.
+- The pictures of a queued message are in a file of their own, written once. Other option: in the list. Each change of
+  the list would write them again.
+- A message that was sent into the running turn joins it again.
+- An unattended run goes on under the charter it was started with, also when the file changed since. Its hours count
+  from its beginning, the time that TST Desk was off included: a person who gives a run eight hours means the clock.
+  For a turn and for the time limit of a scheduled job only the time at work counts.
+- Both checks before an unattended run are made again. Without a container it ends with a message, and what is queued
+  is dropped, as at any end of a run. A cut check of the goal is done once more.
+- After a restart the chat of an unattended run that was stopped is an ordinary chat.
+- Unattended runs and scheduled runs on the Grok engine are not taken up: that engine keeps its own state.
+- A job remembers its open run in its own row, set before the run begins. The scheduler looks for such runs before it
+  looks what is due. So a run has one receipt, and its slot isn't run a second time. An older version ignores the field
+  and runs the slot again, as it did before.
+- A run that waits for a yes keeps its card over a restart, and the next times are missed as before. This replaces
+  TD-3815's "approval never answered" after a restart; a cancelled run still says it.
+- After a second crash at one step the job is parked like one with an open card. Other option: end it as failed. The
+  person would lose a night's work to a crash that Resume may well pass.
+- "Run now" and a job that another one started go on, too.
 
 ## 2026-12-28 — TD-5588: three small leaks of cost (Class B)
 
@@ -25618,6 +25642,25 @@ Room:
   after a restart.
 - `why` is no longer required, since the name of a file says enough. The tool's text asks for it in the other waits.
 
+## 2026-12-29 — TD-5602: a network for the test, an end for the container, and a change to a job (Class B)
+
+- The commands of an unattended run join the network of the oldest background command that runs, and only if both have
+  the same wall. Other option: one container for the whole run. A stopped command could then not be ended for certain,
+  and the memory cap would hold for all of them together.
+- A command waits up to 10 seconds until the container it joins is up, and then runs with a network of its own.
+- `podman rm --force` ends a container, with no time to clear up (`--stop-timeout=0`), as a kill does outside. If podman
+  refuses because another container uses its network, the container is killed and removed later.
+- Hooks don't join: they are the person's, not a part of the test.
+- `stop` pauses a job and never deletes it, so a wrong yes costs nothing. The button says Pause, as the pane does.
+- Save sends no job id: the app knows from its own proposal which job it is. It makes the change on the job as it is by
+  then. What the card showed and the person left alone doesn't count as their edit.
+- A job set to work freely goes back to asking when its text is the agent's: the person let the work go that they knew.
+  Another time or a pause leaves that alone. Who proposed the job in the first place stays as it was.
+- An older window shows no card for a proposed pause: the text of the job is empty there. It would have shown a card
+  for a new job.
+- Other work that a phone without "Skip approvals" saves from the agent's card takes a leave off as an edit in the
+  Scheduled pane does (TD-5586): "Work freely", and an agent's job no longer follows the switch for all chats.
+
 ## 2026-12-29 — TD-5603: agents go on when the window is gone, the outer app (Class B)
 
 - Whose engine it is, a lock on `window.lock` says. Other option: the window's process id in a file. The system gives
@@ -25697,6 +25740,21 @@ Room:
   limit, which leaves the cause.
 - To read such a log SQLite makes a file beside it. In the folder of a newer version nothing may change, so there the
   database and its log are copied to the temporary folder, read into memory, and the copy goes at once.
+
+## 2026-12-29 — TD-5587: the queue after a restart is seen, and joined with TD-5603 (Class B)
+
+- What follows a turn after a restart is listed in `queued_messages` as `following`, beside the held ones. The window
+  shows it over the composer like a message that was just sent. Other option: a bubble in the transcript. It would
+  stand above the rest of the turn that goes on, and move when its own turn begins.
+- `remove_queued` takes such a message out until its turn begins. An older window doesn't know the field and shows the
+  message when its turn begins.
+- A window that saw the engine go keeps "Send now" rows as sent. Before, they became ordinary rows again, and a message
+  that the engine still had could be sent a second time.
+- An unattended run goes on after a restart, so what a person writes for it during an update is taken like in any chat.
+  Only a chat with Grok still keeps it in the queue until the restart, and refuses pictures there.
+- The time that an update holds a scheduled run between two steps doesn't count for its limit.
+- "Stop everything" also ends an unattended run between two turns, and a scheduled run that a crash had cut and that was
+  not taken up yet.
 
 ## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
 

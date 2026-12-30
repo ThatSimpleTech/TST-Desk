@@ -10,6 +10,7 @@ import asyncio
 import fcntl
 import json
 import os
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,14 +32,20 @@ from tests.test_goes_on import (
     _place,
     quiet,
 )
+from tests.test_job_goes_on import SLOT, _at_work, _job, _save
+from tests.test_run_goes_on import SLOW, Check, _kept, _run
 from tests.test_server_wait import _call, _say, _turns, _until
 from tstd import __version__, cli
 from tstd.daemon import Daemon
 from tstd.data_dir_lock import DataDirLock, app_is_open
-from tstd.mock import Script
+from tstd.mock import MockProvider, Script
 from tstd.peer_policy import PeerView
 from tstd.protocol import QueuedMessages, TurnComplete, UserTurn
 from tstd.provider import ChatMessage, content_as_text
+from tstd.scheduler.cut import run_chats
+from tstd.scheduler.history import list_runs
+from tstd.scheduler.slot import CUT_OFF
+from tstd.session import Session
 
 
 @pytest.fixture(autouse=True)
@@ -68,9 +75,14 @@ def app(monkeypatch: pytest.MonkeyPatch) -> App:
 
 @asynccontextmanager
 async def _engine(
-    data: Path, model: Model = _model, *, outlive: bool = True
+    data: Path, model: Model | list[Script] = _model, *, outlive: bool = True
 ) -> AsyncIterator[tuple[Daemon, asyncio.Task[None]]]:
-    daemon = Daemon(data_dir=data, provider=Thinking(model), parent_pid=1, outlive=outlive)
+    mock = (
+        MockProvider(sequences={"test-brain": model})
+        if isinstance(model, list)
+        else Thinking(model)
+    )
+    daemon = Daemon(data_dir=data, provider=mock, parent_pid=1, outlive=outlive)
     daemon.skip_all_approvals = True
     daemon.config = quiet()
     daemon._parent_poll_interval = 0.02
@@ -291,6 +303,105 @@ async def test_a_chat_that_this_engine_has_not_opened_does_not_come_back(
         await _stop_all(daemon)
         await asyncio.wait_for(task, 30)
     await _nothing_comes_back(tmp_path / "copy", chat.id)
+
+
+async def _under_way(data: Path, chat: Session) -> None:
+    """Its turn has its place and its point for the undo: a quit waits for a point that is
+    only half written, on a slow disk longer than an engine may take to end."""
+    await _until(lambda: _place(data, chat.id) is not None, 20)
+    undo = chat.undo
+    assert undo is not None
+    await _until(lambda: undo._turn is not None, 20)
+    await undo.settle()
+
+
+async def _asks_nobody(data: Path, sid: str) -> Session:
+    """The chat as the next start finds it. No model is called for anything."""
+    async with _daemon(data, []) as (daemon, mock):
+        await daemon._ensure_restored(sid)
+        await asyncio.sleep(0.5)
+        chat = _chat(daemon, sid)
+        assert not mock.calls and not chat.at_work and _place(data, sid) is None
+        return chat
+
+
+@pytest.mark.parametrize("where", ["in a turn", "between two turns"])
+async def test_an_unattended_run_ends_too(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    async def tell(_config: object, _message: str) -> None:
+        return None
+
+    monkeypatch.setattr("tstd.daemon.notify_autonomy_stop", tell)
+    data, check = tmp_path / "d", Check(holds=True)
+    model = [SLOW] if where == "in a turn" else [_say("Done.")]
+    async with _engine(data, model) as (daemon, task):
+        run = await _run(daemon, work, check, max_iterations=9)
+        await (
+            _under_way(data, run) if where == "in a turn" else _until(lambda: check.began == 1, 20)
+        )
+        assert _kept(data, run.id) is not None
+        await _stop_all(daemon)
+        await asyncio.wait_for(task, 30)
+    assert _kept(data, run.id) is None
+    chat = await _asks_nobody(data, run.id)
+    assert not chat.autonomy and len(_of(chat, UserTurn)) == 1
+
+
+async def test_a_scheduled_run_ends_too(tmp_path: Path, work: Path) -> None:
+    data = tmp_path / "d"
+    data.mkdir()
+    _save(data, work)
+    async with _engine(data, [SLOW]) as (daemon, task):
+        run = await _at_work(daemon, data)
+        await _under_way(data, run)
+        await _stop_all(daemon)
+        await asyncio.wait_for(task, 30)
+    await _the_job_is_over(data, run.id, "stopped before it finished")
+
+
+async def test_a_scheduled_run_that_was_cut_is_not_taken_up_after_it(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person ends all work before the new engine has looked for it."""
+    data, copy = tmp_path / "d", tmp_path / "copy"
+    data.mkdir()
+    _save(data, work)
+    async with _engine(data, [SLOW]) as (daemon, _):
+        run = await _at_work(daemon, data)
+        await _under_way(data, run)
+        _crash(data, copy)
+    assert _job(copy).running is not None
+    ends = threading.Event()
+
+    def looks_long(folder: Path) -> list[str]:
+        ends.wait(30)
+        return run_chats(folder)
+
+    async def surveys_long(self: Daemon) -> int:
+        await self._shutdown_event.wait()
+        return 0
+
+    with monkeypatch.context() as slow:
+        slow.setattr("tstd.daemon.run_chats", looks_long)
+        slow.setattr(Daemon, "_survey_waiting", surveys_long)
+        daemon = Daemon(data_dir=copy, provider=Thinking(_model))
+        daemon.config = quiet()
+        task = asyncio.create_task(daemon.run())
+        await _until(lambda: daemon.ws_server.port != 0 and run.id in daemon._restore_pending)
+        await _stop_all(daemon)
+        ends.set()
+        await asyncio.wait_for(task, 30)
+    await _the_job_is_over(copy, run.id, CUT_OFF)
+
+
+async def _the_job_is_over(data: Path, sid: str, summary: str) -> None:
+    """The run has one line, which says how it ended, and its time isn't run again."""
+    assert _job(data).running is None
+    await _asks_nobody(data, sid)
+    job = _job(data)
+    assert (job.next_run != SLOT, job.running, job.last_summary) == (True, None, summary)
+    assert [line.summary for line in list_runs(data, job.id)] == [summary]
 
 
 async def test_a_plain_shutdown_still_leaves_the_work_to_the_next_start(

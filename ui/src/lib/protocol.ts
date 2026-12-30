@@ -219,7 +219,7 @@ export interface SendQueued extends ClientMessage {
   queued_id: string;
 }
 
-/** Drop a message a restart left held, unsent (TD-5155). */
+/** Drop a message a restart left, held or following, unsent (TD-5155). */
 export interface RemoveQueued extends ClientMessage {
   type: "remove_queued";
   session_id: string;
@@ -2832,8 +2832,8 @@ export interface UserMessageAccepted extends DaemonEvent {
 /** One message a restart left held (TD-5155).
  *
  *  `content` is the text the `user_turn` will show. `images_dropped` counts attached images
- *  that were not kept: image bytes are never written to the queue file, so a held message
- *  goes out without them. */
+ *  that were not kept: the message goes out without them. They are kept, unless their file
+ *  is gone, an older version wrote the queue, or the chat is on the Grok engine. */
 export interface QueuedMessageEntry {
   queued_id: string;
   content: string;
@@ -2843,13 +2843,14 @@ export interface QueuedMessageEntry {
 /** The session's held messages, in order, whole each time (TD-5155).
  *
  *  A message the daemon accepted but no turn had started when it stopped comes back here
- *  instead of being sent: the person picks `send_queued` or `remove_queued`. Logged when
- *  the list changes and after a restart that left any, so the latest one in a replay is the
- *  list. */
+ *  instead of being sent: the person picks `send_queued` or `remove_queued`. In `following`
+ *  are those that begin by themselves. Logged when the list changes and after a restart
+ *  that left any, so the latest one in a replay is the list. */
 export interface QueuedMessages extends DaemonEvent {
   type: "queued_messages";
   session_id: string;
   messages: QueuedMessageEntry[];
+  following?: QueuedMessageEntry[];
 }
 
 /** A streamed chunk of assistant output.
@@ -4567,6 +4568,14 @@ export interface SteeringFileDiff {
   after?: string | null;
 }
 
+/** A scheduled job before a change that the agent proposes (TD-5602). */
+export interface JobAsItIs {
+  instruction: string;
+  cadence?: string | null;
+  next_run?: string | null;
+  timezone?: string | null;
+}
+
 /** The agent proposed a scheduled job; nothing is scheduled yet (TD-5263).
  *
  *  The card shows `instruction` whole, when it would run and the `workspace`, which is the
@@ -4584,6 +4593,11 @@ export interface ScheduleProposal extends DaemonEvent {
   next_run?: string | null;
   timezone?: string | null;
   next_runs?: string[];
+  job_id?: string | null;
+  stop?: boolean;
+  paused?: boolean;
+  asks_again?: boolean;
+  was?: JobAsItIs | null;
 }
 
 /** How a schedule proposal ended (TD-5263).

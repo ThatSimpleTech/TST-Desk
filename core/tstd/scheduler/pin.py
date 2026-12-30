@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
@@ -53,6 +53,10 @@ class ScheduledPin:
     timezone: str | None = None
     # TD-5579: where its report goes.
     deliver_to: str | None = None
+    # TD-5587: the chat of a run that a restart cut, which goes on in it; else who writes
+    # down which chat the run works in.
+    joins: str | None = None
+    opened: Callable[[str], Awaitable[None]] | None = None
 
 
 # None, not a shared ScheduledPin(): ContextVar defaults must not be a
@@ -60,7 +64,12 @@ class ScheduledPin:
 _PIN: ContextVar[ScheduledPin | None] = ContextVar("tstd_scheduled_pin", default=None)
 
 
-def bind_scheduled_pin(job: Job) -> Token[ScheduledPin | None]:
+def bind_scheduled_pin(
+    job: Job,
+    *,
+    joins: str | None = None,
+    opened: Callable[[str], Awaitable[None]] | None = None,
+) -> Token[ScheduledPin | None]:
     """Bind *job*'s pin for the current task. Reset with the token."""
     return _PIN.set(
         ScheduledPin(
@@ -72,6 +81,8 @@ def bind_scheduled_pin(job: Job) -> Token[ScheduledPin | None]:
             job_id=job.id,
             timezone=job.timezone,
             deliver_to=job.deliver_to,
+            joins=joins,
+            opened=opened,
         )
     )
 

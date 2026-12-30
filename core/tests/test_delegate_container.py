@@ -79,6 +79,13 @@ def _bind_mount(run: dict[str, Any]) -> str:
     return str(argv[argv.index("--mount") + 1])
 
 
+def _apart(argv: list[str]) -> tuple[list[str], list[str]]:
+    """The container's name, and the rest of what the runtime was started with."""
+    return [a for a in argv if a.startswith("--name=")], [
+        a for a in argv if not a.startswith("--name=")
+    ]
+
+
 def _assert_clean(run: dict[str, Any]) -> None:
     """Neither the runtime's environment nor its argv holds a key of the parent's."""
     assert not set(SECRETS) & set(run["env"])
@@ -124,7 +131,10 @@ async def test_a_helpers_shell_runs_as_its_parents_does(
     assert "Ran it." in str(getattr(out, "text", out))
     assert not (ws / "here").exists()  # nothing ran on this computer
     [childs, parents] = _runs(tmp_path)
-    assert childs["argv"] == parents["argv"]
+    # All but the container's own name (TD-5602).
+    own, same = zip(*(_apart(r["argv"]) for r in (parents, childs)), strict=True)
+    assert same[0] == same[1]
+    assert own[0] != own[1]
     assert childs["env"] == parents["env"]
     assert childs["argv"][:3] == ["run", "--rm", "--network=none"]
     assert _bind_mount(childs) == f"type=bind,src={ws.resolve()},dst=/workspace"

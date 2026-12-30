@@ -295,10 +295,12 @@ _UUID = r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
 #: turn waits for its model server. What waited before goes in first, so messages are
 #: read in the order they came. A pause at a cap waits for `resume`. The message is
 #: written to the session's `queued.json` before the handler returns and leaves it once
-#: its `user_turn` is saved, so a restart before the turn starts brings it back held
-#: (TD-5155). A message that cannot be written is refused with `message_not_saved` and
-#: not queued; a window from TD-5158 on puts its text back in the composer, and the
-#: daemon's text makes no such claim, since older windows and APKs do not (TD-5160).
+#: its `user_turn` is saved, so a restart before the turn starts loses nothing (TD-5155):
+#: the message follows the turn that was cut, when that goes on by itself (TD-5587), and
+#: comes back held otherwise. A message that cannot be written is refused with
+#: `message_not_saved` and not queued; a window from TD-5158 on puts its text back in the
+#: composer, and the daemon's text makes no such claim, since older windows and APKs do
+#: not (TD-5160).
 #: With `only_if_idle: true` (additive; `tst run` into an existing session sets it) a
 #: session that already owes a turn refuses it with `session_busy`, checked in the same
 #: step that queues it (TD-5160). With `wait_for_server: false` (additive; `tst run`
@@ -438,10 +440,10 @@ class SendQueued(ClientMessage):
     queued_id: str
 
 
-#: @guide Drop a message a restart left held, unsent (TD-5155). An id that is no longer
-#: held is `queued_not_found`.
+#: @guide Drop a message a restart left, unsent (TD-5155): a held one, or one that waits
+#: for its turn (TD-5587). An id that is neither, as its turn began, is `queued_not_found`.
 class RemoveQueued(ClientMessage):
-    """Drop a message a restart left held, unsent (TD-5155)."""
+    """Drop a message a restart left, held or following, unsent (TD-5155)."""
 
     type: Literal["remove_queued"] = "remove_queued"
     session_id: str
@@ -3194,6 +3196,8 @@ class GetCodeFeed(ClientMessage):
 #: pause. A proposal that a phone without `approval_switches` saves is stored with
 #: `allow_skip_all` off, and an agent's job whose `instruction` or `workspace` such a
 #: phone changes loses it (TD-5586).
+#: With `proposal_id` of a proposal that changes a job, that change is saved, with the
+#: `instruction` and the `cadence` as the person edited them on the card (TD-5602).
 class SaveJob(ClientMessage):
     """Create or replace a scheduled job (TD-3805, TD-3810).
 
@@ -4246,8 +4250,9 @@ class QueuedMessageEntry(BaseModel):
     """One message a restart left held (TD-5155).
 
     ``content`` is the text the ``user_turn`` will show. ``images_dropped``
-    counts attached images that were not kept: image bytes are never
-    written to the queue file, so a held message goes out without them.
+    counts attached images that were not kept: the message goes out without
+    them. They are kept, unless their file is gone, an older version wrote the
+    queue, or the chat is on the Grok engine.
     """
 
     queued_id: str
@@ -4258,22 +4263,27 @@ class QueuedMessageEntry(BaseModel):
 #: @always messages
 #: @guide The messages a restart left held, in order, whole each time (TD-5155):
 #: `queued_id`, `content` (what the `user_turn` will show) and `images_dropped`
-#: (attached images the queue file did not keep). Logged after a restart that left any
+#: (attached images that are not there any more). Nothing in it is sent until the person
+#: picks Send. `following` names in the same way those that wait for a turn that goes on
+#: after the restart, or that came while TST Desk was about to restart: each begins by
+#: itself, and is no longer waiting once a `user_turn` has its id (TD-5587).
+#: `remove_queued` takes one out before that. Logged after a restart that left any
 #: and on every `send_queued` or `remove_queued`, and logged again when the log window
-#: trimmed the last one away, so the latest in a replay is the list. Nothing in it is
-#: sent until the person picks Send.
+#: trimmed the last one away, so the latest in a replay is the list.
 class QueuedMessages(DaemonEvent):
     """The session's held messages, in order, whole each time (TD-5155).
 
     A message the daemon accepted but no turn had started when it stopped
-    comes back here instead of being sent: the person picks ``send_queued``
-    or ``remove_queued``. Logged when the list changes and after a restart
-    that left any, so the latest one in a replay is the list.
+    comes back here instead of being sent: the person picks ``send_queued`` or
+    ``remove_queued``. In ``following`` are those that begin by themselves.
+    Logged when the list changes and after a restart that left any, so the
+    latest one in a replay is the list.
     """
 
     type: Literal["queued_messages"] = "queued_messages"
     session_id: str
     messages: list[QueuedMessageEntry] = Field(default_factory=list)
+    following: list[QueuedMessageEntry] = Field(default_factory=list)
 
 
 #: @guide A streamed chunk of assistant output. Additive `response_id` names the model
@@ -6732,6 +6742,15 @@ class SteeringFileDiff(BaseModel):
     after: str | None = None
 
 
+class JobAsItIs(BaseModel):
+    """A scheduled job before a change that the agent proposes (TD-5602)."""
+
+    instruction: str
+    cadence: str | None = None
+    next_run: str | None = None
+    timezone: str | None = None
+
+
 #: @guide The agent proposed a scheduled job with `schedule_propose`; nothing is
 #: scheduled. Carries `proposal_id`, the whole `instruction`, `cadence` or `next_run`,
 #: `timezone`, `next_runs` (the next few times, UTC) and `workspace`, which is the
@@ -6739,7 +6758,12 @@ class SteeringFileDiff(BaseModel):
 #: model, `timezone` is the one the person's last message was sent from (TD-5534). Only
 #: the person's Save creates the job, by sending `save_job` with `proposal_id` and
 #: `proposal_session_id`; the daemon then marks the job `origin: agent` itself, and such
-#: a job does not run under skip-all (TD-5263).
+#: a job does not run under skip-all (TD-5263). With `job_id` it changes that job of the
+#: same project instead (TD-5602): the fields are the job as it would be, `was` is the job
+#: as it is, `paused` whether it would be paused, and `asks_again` that its `permissions`
+#: go from `free` back to `ask`, because the agent gives it other work. `stop` pauses it
+#: and changes nothing else; `instruction` is empty then, and `was` has it. Save is the
+#: same message, without an `id`.
 class ScheduleProposal(DaemonEvent):
     """The agent proposed a scheduled job; nothing is scheduled yet (TD-5263).
 
@@ -6760,6 +6784,11 @@ class ScheduleProposal(DaemonEvent):
     next_run: str | None = None
     timezone: str | None = None
     next_runs: list[str] = Field(default_factory=list)
+    job_id: str | None = None
+    stop: bool = False
+    paused: bool = False
+    asks_again: bool = False
+    was: JobAsItIs | None = None
 
 
 #: @guide How a schedule proposal ended: `saved` (with `job_id`), `dismissed`, or

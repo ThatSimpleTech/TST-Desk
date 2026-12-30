@@ -1600,7 +1600,8 @@
         "content": "Look at this\n\n[Images attached: shot.png (2048 bytes)]",
         "images_dropped": 1
       }
-    ]
+    ],
+    "following": []
   },
   "assistant_delta": {
     "type": "assistant_delta",
@@ -4018,7 +4019,12 @@
     "timezone": "Europe/London",
     "next_runs": [
       "2026-11-23T08:00:00Z"
-    ]
+    ],
+    "job_id": null,
+    "stop": false,
+    "paused": false,
+    "asks_again": false,
+    "was": null
   },
   "schedule_proposal_decision": {
     "type": "schedule_proposal_decision",

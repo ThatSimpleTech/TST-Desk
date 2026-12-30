@@ -399,7 +399,7 @@
    ]
   },
   "RemoveQueued": {
-   "description": "Drop a message a restart left held, unsent (TD-5155).",
+   "description": "Drop a message a restart left, held or following, unsent (TD-5155).",
    "type": "object",
    "properties": {
     "type": {
@@ -6756,7 +6756,7 @@
    ]
   },
   "QueuedMessageEntry": {
-   "description": "One message a restart left held (TD-5155).\n\n`content` is the text the `user_turn` will show. `images_dropped` counts attached images that were not kept: image bytes are never written to the queue file, so a held message goes out without them.",
+   "description": "One message a restart left held (TD-5155).\n\n`content` is the text the `user_turn` will show. `images_dropped` counts attached images that were not kept: the message goes out without them. They are kept, unless their file is gone, an older version wrote the queue, or the chat is on the Grok engine.",
    "type": "object",
    "properties": {
     "queued_id": {
@@ -6779,7 +6779,7 @@
    ]
   },
   "QueuedMessages": {
-   "description": "The session's held messages, in order, whole each time (TD-5155).\n\nA message the daemon accepted but no turn had started when it stopped comes back here instead of being sent: the person picks `send_queued` or `remove_queued`. Logged when the list changes and after a restart that left any, so the latest one in a replay is the list.",
+   "description": "The session's held messages, in order, whole each time (TD-5155).\n\nA message the daemon accepted but no turn had started when it stopped comes back here instead of being sent: the person picks `send_queued` or `remove_queued`. In `following` are those that begin by themselves. Logged when the list changes and after a restart that left any, so the latest one in a replay is the list.",
    "type": "object",
    "properties": {
     "type": {
@@ -6806,6 +6806,13 @@
      "type": "string"
     },
     "messages": {
+     "items": {
+      "$ref": "#/$defs/QueuedMessageEntry"
+     },
+     "type": "array",
+     "default": []
+    },
+    "following": {
      "items": {
       "$ref": "#/$defs/QueuedMessageEntry"
      },
@@ -12464,6 +12471,51 @@
     "diff"
    ]
   },
+  "JobAsItIs": {
+   "description": "A scheduled job before a change that the agent proposes (TD-5602).",
+   "type": "object",
+   "properties": {
+    "instruction": {
+     "type": "string"
+    },
+    "cadence": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "next_run": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "timezone": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "instruction"
+   ]
+  },
   "ScheduleProposal": {
    "description": "The agent proposed a scheduled job; nothing is scheduled yet (TD-5263).\n\nThe card shows `instruction` whole, when it would run and the `workspace`, which is the proposing session's project and never the model's choice. Only the person's Save creates the job, by sending `save_job` with this `proposal_id`. `next_runs` are the next few times it would run, UTC.",
    "type": "object",
@@ -12543,6 +12595,40 @@
      },
      "type": "array",
      "default": []
+    },
+    "job_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "stop": {
+     "default": false,
+     "type": "boolean"
+    },
+    "paused": {
+     "default": false,
+     "type": "boolean"
+    },
+    "asks_again": {
+     "default": false,
+     "type": "boolean"
+    },
+    "was": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/JobAsItIs"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [

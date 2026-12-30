@@ -258,14 +258,17 @@ async def test_a_restart_with_nothing_queued_logs_no_list(tmp_path: Path) -> Non
         await _stop(daemon)
 
 
-async def test_a_stale_list_in_the_log_is_cleared(tmp_path: Path) -> None:
+@pytest.mark.parametrize("where", ["messages", "following"])
+async def test_a_stale_list_in_the_log_is_cleared(tmp_path: Path, where: str) -> None:
     """The log's last list named a message the queue file no longer has."""
-    stale = QueuedMessages(session_id=SID, messages=[{"queued_id": "q-x", "content": "x"}], seq=1)
+    gone = {where: [{"queued_id": "q-x", "content": "x"}]}
+    stale = QueuedMessages.model_validate({"session_id": SID, "seq": 1, **gone})
     daemon = await _restored(tmp_path, [], [stale])
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None
-        assert _lists(sess)[-1].messages == []
+        assert _lists(sess)[-1] is not stale
+        assert _lists(sess)[-1].messages == _lists(sess)[-1].following == []
     finally:
         await _stop(daemon)
 
@@ -273,7 +276,7 @@ async def test_a_stale_list_in_the_log_is_cleared(tmp_path: Path) -> None:
 # ── The queue file itself ────────────────────────────────────────────
 
 
-def test_images_are_not_kept_and_the_model_is_told() -> None:
+def test_images_that_are_gone_are_counted_and_the_model_is_told() -> None:
     parts: list[dict[str, Any]] = [
         {"type": "text", "text": "what is in this?"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
@@ -282,6 +285,10 @@ def test_images_are_not_kept_and_the_model_is_told() -> None:
         display="what is in this?\n\n[Images attached: a.png]", provider=parts
     )
     (row,) = queue_rows([message])
+    # TD-5587: with its pictures it comes back as it was, and is written the same again.
+    (whole,) = messages_from_rows([row])
+    assert whole == message and queue_rows([whole]) == [row]
+    assert row.pop("parts") == parts  # in a file of their own (``save_queue``)
     assert "base64" not in json.dumps(row)
     assert row["images_dropped"] == 1
     assert row["provider"] == f"what is in this?\n\n{dropped_note(1)}"
@@ -331,6 +338,17 @@ async def test_held_messages_trimmed_from_the_log_are_logged_again(tmp_path: Pat
     lists = _lists(session)
     assert len(lists) == 1
     assert [m.content for m in lists[0].messages] == ["kept"]
+
+
+async def test_so_are_messages_that_wait_for_their_turn(tmp_path: Path) -> None:
+    session, message = Session(str(tmp_path)), QueuedUserMessage.plain("next")
+    await session.restore_queue([], [message])
+    session.follow_turn([message])
+    await keep_held_visible(session)
+    (told,) = _lists(session)
+    assert [m.content for m in told.following] == ["next"] and told.messages == []
+    assert await session.wait_for_user_message() == message
+    assert session.following_messages == []
 
 
 # ── Review notes (TD-5158) ──────────────────────────────────────────────

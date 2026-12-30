@@ -32,6 +32,16 @@ class AutonomyStartResult:
     notes: str
 
 
+async def may_go_on(workspace: str | Path, config: AutonomyConfig | ModelConfig) -> str | None:
+    """Why a run that a restart cut may not go on here, or None: what its start asked is
+    asked again (TD-5587)."""
+    return (
+        await checkpoint_start_error(workspace)
+        or await charter_start_error(workspace)
+        or await sandbox_start_error(config)
+    )
+
+
 async def run_autonomy_start(
     workspace: str | Path,
     *,

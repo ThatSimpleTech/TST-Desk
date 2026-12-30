@@ -21,6 +21,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
@@ -189,6 +190,27 @@ class JobDraft(BaseModel):
     skip_match: str | None = None
 
 
+class CutRun(BaseModel):
+    """The run whose turn works now, for the start after a stop in the middle (cut.py)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    session_id: str = Field(min_length=1)
+    started_at: str
+    #: The time it is for. None for Run now and after another job.
+    slot: str | None = None
+    #: What began it: its time, Run now, or the job before it.
+    trigger: Literal["schedule", "manual", "chained"] = "schedule"
+    #: Of a run after another job: its history note, and its place in the chain.
+    note: str | None = None
+    depth: int = 0
+
+    @field_validator("started_at")
+    @classmethod
+    def _started_iso(cls, value: str) -> str:
+        return normalize_next_run(value)
+
+
 class Job(BaseModel):
     """A persisted scheduled job.
 
@@ -277,6 +299,8 @@ class Job(BaseModel):
     # ``last_status`` and ``last_session_id``; these two are not on the wire.
     parked_session_id: str | None = None
     parked_started_at: str | None = None
+    # TD-5587: the run whose turn works now (cut.py). Disk only.
+    running: CutRun | None = None
     # TD-5263: who wrote the job. ``agent`` is one the person saved from the
     # agent's proposal card; the daemon sets it, never a client. Such a job
     # does not run under skip-all unless ``allow_skip_all`` is set: its
@@ -293,6 +317,16 @@ class Job(BaseModel):
     def _known_permissions(cls, value: object) -> ChatPermissions:
         # A newer build's word must not make the whole job unreadable.
         return read_permissions(value)
+
+    @field_validator("running", mode="wrap")
+    @classmethod
+    def _readable_run(cls, value: object, read: ValidatorFunctionWrapHandler) -> CutRun | None:
+        # A mark that cannot be read ends the run it was for, not the job.
+        try:
+            found: CutRun | None = read(value)
+        except ValueError:
+            return None
+        return found
 
     @field_validator("id")
     @classmethod

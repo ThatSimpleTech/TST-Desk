@@ -6,7 +6,7 @@
 
 import { endSafeStart, holdsAutoBind } from "./safe-start.svelte.js";
 import type { BranchSnaps } from "./chat-fork";
-import { applyHeldList, clearHeldPending } from "./chat-held";
+import { applyHeldList, clearHeldPending, hasBegun } from "./chat-held";
 import {
   applyHistory,
   applyHistoryPart,
@@ -410,6 +410,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       // A turn starts only once the loop is free: no review is running.
       state.reviewRunning = false;
+      hasBegun(state, event.turn_id);
       if (event.steer == null) {
         state.review = null;
         ctx.appAsk.clear();
@@ -517,9 +518,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       const held = applyHeldList(state, ctx.sending, event);
       for (const sent of held) ctx.queue.settle(sent);
-      for (const row of event.messages) ctx.delivery.heldThere(row.queued_id);
+      for (const row of [...state.held, ...state.following]) ctx.delivery.heldThere(row.id);
       // It waits for the person's Send now, so no turn is coming (TD-5508).
-      if (held.length > 0 && !isLive(state)) wait.end();
+      if (held.length > 0 && state.following.length === 0 && !isLive(state)) wait.end();
       return;
     }
     case "user_message_accepted":
@@ -803,8 +804,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       } else if (state.serverWait !== null && event.reason === ENGINE_STOPPED) {
         // The turn goes on waiting when the engine is back, so the card stays
         // and what comes then is still this reply. One that cannot go on gets
-        // its turn_complete.
-        ctx.queue.release();
+        // its turn_complete. So does a Send now that waits: see below.
         return;
       } else {
         state.turnState = event.state;
@@ -815,8 +815,13 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       }
       if (isTerminal(event.state)) {
         sealInFlightAssistant(state, clockOf(event));
-        // A Send now still waiting (TD-5112) will never run now.
-        ctx.queue.release();
+        // A Send now still waiting (TD-5112) will never run now. One that the
+        // engine had when it stopped will: its next start lists it, or tells
+        // its turn, and an ordinary row here would be sent once more (TD-5587).
+        if (event.reason !== ENGINE_STOPPED) {
+          ctx.queue.release();
+          state.following = [];
+        }
       }
       return;
     }
@@ -858,7 +863,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // A held row's verb was refused (TD-5155): the row stays held, and
         // no composer text is involved. The toast says why.
         if (event.session_id != null && event.session_id !== state.sessionId) return;
-        clearHeldPending(state.held);
+        clearHeldPending(state);
         if (event.in_reply_to === "send_queued") wait.end();
         return;
       }

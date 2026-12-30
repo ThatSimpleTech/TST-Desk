@@ -2271,11 +2271,17 @@ is back (TD-5587). The chat says "TST Desk restarted. The agent goes on." with
   that.
 - A turn that waited with `wait_for` goes on waiting until the same time and for the same file. What happened to
   the file meanwhile counts.
-- A message that waited in the queue still waits for **Send**.
+- What waited in the queue follows when the turn is over, pictures too. Until
+  then it is shown over the composer, and **Remove from queue** takes it out. After
+  a Stop, a pause or a second crash it waits for **Send** or **Resume**.
+- An unattended run goes on, with its hours, calls and turns as they were. Its
+  container is looked for again: without one the run ends and says so.
+- A scheduled run goes on and has one receipt. Its time limit counts the time it
+  worked. One that waits for your approval waits on, with its card. After a second
+  crash the job waits for you, as with an open card.
 
-These end instead, as they did before: a chat on the Grok engine, a scheduled
-run, an autonomous run, `tst run`, and a chat whose folder is gone. **Continue**
-in the chat goes on with the first and the last.
+These end instead, as they did before: a chat on the Grok engine, `tst run`, and
+a chat whose folder is gone. **Continue** in the chat goes on.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -3141,6 +3147,14 @@ host allowlist omits that flag so Podman slirp can work, and never
 TD-5160). The argv never bind-mounts `$HOME`, `~/.ssh`, cloud
 creds, the OS keychain, or the user-data-dir; there is no extra-mount
 API. Firecracker is a follow-up, not this key.
+
+Each command has a container of its own, with a name (`tst-desk-...`).
+While a command runs in the background, the later ones and those of the
+run's helpers share its network (`--network=container:<name>`), so a test
+reaches on `localhost` the server the agent started, and the outside
+stays as shut as the charter has it. A command that is stopped, or that
+runs out of its time, has its container removed (`rm --force`), because
+ending `podman run` alone leaves it running (TD-5602).
 
 A helper the run starts (`delegate`, and every `workflow` task and
 checker) is under the same wall (TD-5506): its shell and its hooks run in

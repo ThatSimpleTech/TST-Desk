@@ -56,6 +56,9 @@ export interface ChatState {
   /** Messages a restart left held (TD-5155): the daemon's latest
    *  `queued_messages` list. They wait for Send or Remove; see chat-held.ts. */
   held: HeldMessage[];
+  /** What follows the turn that goes on after a restart, from the same list
+   *  (TD-5587): each begins by itself, and Remove takes it out before. */
+  following: HeldMessage[];
   /** Set between a user send and the first assistant_delta — the "Working…"
    *  shimmer's window (TD-1607). Only a local send arms it (TD-1714): the
    *  daemon's "running" means the session loop is alive, not that a turn is
@@ -227,6 +230,7 @@ export function createChatState(): ChatState {
     messages: [],
     queued: [],
     held: [],
+    following: [],
     awaitingFirstToken: false,
     turnStalled: false,
     awaitingSince: null,
@@ -363,7 +367,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   /** One verb on one held row. Marked pending until the daemon's next list,
    *  so a second click cannot ask twice. */
   function actOnHeld(type: "send_queued" | "remove_queued", id: string): boolean {
-    const row = state.held.find((r) => r.id === id);
+    const rows = type === "send_queued" ? state.held : [...state.held, ...state.following];
+    const row = rows.find((r) => r.id === id);
     if (state.sessionId === null || row === undefined || row.pending) return false;
     const sent = deps.send({ type, session_id: state.sessionId, queued_id: id });
     if (!sent) return false;
@@ -636,7 +641,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       if (isBridged(state.sessionId)) hold.sessionId = state.sessionId;
       // A Send or Remove may have died with the old socket (TD-5155): the
       // rows can be clicked again, and the daemon refuses one it settled.
-      clearHeldPending(state.held);
+      clearHeldPending(state);
       clearLoading(state);
       onLoaded.clear();
       delivery.reconnected();
@@ -667,6 +672,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       state.messages = [];
       state.userTurnBase = 0;
       state.held = [];
+      state.following = [];
       resetDisclosures();
       queue.clear();
       wait.end();

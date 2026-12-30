@@ -6350,7 +6350,7 @@ files, vitest 1428, svelte-check 713 files 0 errors 0 warnings.
       become ok or failed with the final summary, and that outcome is
       delivered once. A denial is failed. Cancel, or a daemon restart,
       resolves the park as failed `approval never answered`. Nothing
-      parked remains
+      parked remains (since TD-5587 a restart keeps the park and its card)
 - [x] While a previous run is still parked, the next slot does not
       start a session. It is `missed` with `previous run still waiting
       for approval`, and the cadence still advances. Grace does not
@@ -18645,9 +18645,17 @@ was the end of the work. Only a turn that was waiting for its model server went 
       Send. A message sent into a running turn counts too
 - [x] What one helper found isn't lost because another one was still at work. A helper's open card goes when its run is
       gone, and a crash in what the person approved for a helper counts as one
-- [ ] An unattended run and a scheduled run go on, too. Their turns are written down with their `kind`, and closed as
-      before until then
-- [ ] An update waits for the end of the step
+- [x] What waited in the queue behind a cut turn follows it by itself, in its order and with its pictures. After a
+      Stop, a pause or a second crash it waits
+- [x] Until its turn begins the window shows it over the composer as sent, once, and the person can take it out
+- [x] An unattended run goes on with its charter, its start, its turns and its drift checks. Both checks before a run
+      are made again; without a container the run ends with a message that says so
+- [x] A scheduled run goes on in its chat, by itself at start, and has one receipt. One that waits for a yes waits on
+      with its card. After a second crash the job waits for its person
+- [x] Whole jobs: three messages behind a killed turn, also after a Stop, a pause and a second crash; an unattended run
+      cut in a question to the model, in a command, before a command and twice; a scheduled job that asks at the end,
+      one in an action, one that waits for a yes, one after two crashes and one with a quit
+- [x] An update waits for the end of the step (TD-5603)
 
 **Size:** 8 · **Depends on:** TD-5018, TD-5579 · **Status:** In review
 
@@ -19131,9 +19139,25 @@ so it asked again and again, or ended its turn with a promise that nothing kept.
       scheduled run that starts a server
 
 **Still open:** a background command does not outlive a restart of the engine itself. After a crash, a command whose
-first process is gone while its children live on is not found. In a container the kill is still the plain one.
+first process is gone while its children live on is not found.
 
-**Size:** 13 · **Depends on:** TD-5137, TD-5574, TD-5587, TD-5603, TD-5607 · **Status:** In review
+In an unattended run every command had a container and a network of its own: a server that
+the agent started could not be reached by the test it was started for. A command that was stopped left its container
+running. And the agent could propose a new scheduled job but no other hour for one there was, so it proposed a second.
+
+- [x] A container of an unattended run has a name. While a background command runs, the next commands join its network
+      (`--network=container:<name>`): a test reaches the server on localhost, and the outside stays shut
+- [x] A command that ends by a Stop, by its time limit or by the agent takes its container with it (`podman rm --force`),
+      and so does the next start after a crash
+- [x] `schedule_propose` takes the `job_id` of a job in the same project, with what changes, or `stop`. The card shows
+      the job as it would be and as it is, and only the person's Save (Pause, for a stop) changes it
+- [x] What the person edited in the Scheduled pane meanwhile stays. A job that was deleted is not made anew
+- [x] A job that works freely goes back to asking when the agent rewrites its text, and the card says so
+- [x] Whole job: another hour and a pause, each proposed, refused once and saved
+
+**Still open:** tried with a stand-in for podman that has real network walls, not with podman itself.
+
+**Size:** 21 · **Depends on:** TD-5137, TD-5263, TD-5574, TD-5587, TD-5603, TD-5607 · **Status:** In review
 
 ### TD-5603 — Agents go on when the window is gone (the outer app)
 
@@ -19179,8 +19203,8 @@ could also take so long on a busy disk that the engine was killed in the middle 
 - [x] An update waits between two steps: no new step begins, and what runs is waited for. A chat takes messages
       meanwhile, and their turns begin after the restart by themselves, or at once when it doesn't come
 - [x] A turn that waits can still be stopped, and takes up what the person writes for it
-- [x] Chats whose turns don't go on after a restart (Grok, unattended) take plain words meanwhile. These wait in the
-      queue and begin by themselves
+- [x] A chat whose turns don't go on after a restart (Grok) takes plain words meanwhile. These wait in the queue and
+      begin by themselves
 - [x] A quit no longer begins an answer in its last second that would be cut and paid for twice
 - [x] **Stop everything and quit** and the new `tst stop` end each turn as Stop does. Nothing goes on after the next
       start, also not in chats that the engine had not opened yet. A message that waited behind a turn waits for Send
@@ -19189,7 +19213,7 @@ could also take so long on a busy disk that the engine was killed in the middle 
       the same
 - [x] Killed at any moment of an update or a quit, no message, no answer and no point of undo is lost, and no step is
       done twice
-- [ ] After the restart the window shows a message that waits behind a turn (now it is seen when its own turn begins)
+- [x] After the restart the window shows a message that waits behind a turn, and it can be taken out (TD-5587)
 - [ ] The packaged app doesn't bring the `tst` command, so `tst stop` runs from a source checkout only
 - [ ] Tried on macOS and Windows
 

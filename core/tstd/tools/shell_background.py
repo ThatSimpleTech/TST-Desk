@@ -21,6 +21,7 @@ import logging
 from typing import Any
 
 from .. import shell_sandbox
+from ..autonomy import containers
 from ..full_output import FullOutput
 from ..proc_lifecycle import reap_subprocess, retain_subprocess_transport
 from ..session import Session
@@ -42,6 +43,8 @@ from .shell import (
 from .shell_output import StreamCapture
 
 _REAP_SECS = 5.0
+#: Told in an unattended run, whose commands have a container each (``autonomy/containers.py``).
+SERVES = "While it runs, your other commands reach what it serves on localhost."
 _log = logging.getLogger(__name__)
 
 
@@ -57,6 +60,8 @@ def _new_job(session: Session, command: str, proc: asyncio.subprocess.Process) -
     jobs = session.shell_jobs
     job = jobs.new_job(command, lambda: _kill_and_reap(proc), running_call(), proc.pid)
     job.full = FullOutput(session.scratch_path, job.job_id)
+    containers.stays(proc)
+    job.container = containers.row(proc)
     return job
 
 
@@ -137,6 +142,8 @@ async def start_job(
     )
     await session.shell_jobs.add(job)
     sandbox = f"\n{sandbox_note(session)}" if sandboxed else ""
+    if session.contained:
+        sandbox = f"\n{SERVES}"
     return (
         f"started background job {job.job_id} (pid {proc.pid}).\n"
         f"Read its output with shell_job_output job_id={job.job_id}; wait for its end with "

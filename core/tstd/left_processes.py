@@ -5,8 +5,8 @@ its port, and nobody reads or stops it any more. So the chat keeps the number of
 background command's process, and what tells that process from a later one that got the same
 number: when it began. The next start ends exactly those that are still the same process.
 
-Leaf module: it imports nothing from ``tstd`` but the logger, and the Windows kill when it
-is needed.
+Leaf module: it imports nothing from ``tstd`` but the logger, and what ends a container or
+a Windows process when it is needed.
 """
 
 from __future__ import annotations
@@ -79,6 +79,11 @@ def end_left(row: object) -> int:
     rows = row.get("jobs") if isinstance(row, dict) else None
     left = [LeftProcess.read(one) for one in (rows if isinstance(rows, list) else [])]
     ended = sum(one.end() for one in left if one is not None)
+    for one in rows if isinstance(rows, list) else []:
+        if isinstance(one, dict) and (container := one.get("container")) is not None:
+            from .autonomy.containers import remove_left
+
+            remove_left(container)  # an unattended run's: ending its process leaves it
     if ended:
         log.info("ended what a crash left running", extra={"extra_fields": {"commands": ended}})
     return ended

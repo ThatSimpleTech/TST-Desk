@@ -67,7 +67,7 @@ def _with_picture() -> QueuedUserMessage:
     )
 
 
-async def test_killed_at_every_write_a_picture_is_seen_or_counted_as_lost(
+async def test_killed_at_every_write_a_picture_is_seen_or_waits_with_its_message(
     tmp_path: Path, work: Path, moments: Moments
 ) -> None:
     def model(messages: list[ChatMessage]) -> Script:
@@ -89,18 +89,22 @@ async def test_killed_at_every_write_a_picture_is_seen_or_counted_as_lost(
             await daemon._ensure_restored(sid)
             chat = _chat(daemon, sid)
             shown = [e for e in _of(chat, UserTurn) if e.content == "Which colour?"]
-            if chat.held_messages:
-                how = "held" if chat.held_messages[0].images_dropped == 1 and not shown else "bad"
+            held = list(chat.held_messages)
+            if held:  # TD-5587: with its picture, for the person's Send
                 told = _of(chat, QueuedMessages)[-1].messages
-                assert [m.images_dropped for m in told] == [1]
-            elif not shown:
+                assert [m.images_dropped for m in told] == [0] and not shown
+                assert await chat.send_held(held[0].id)
+            if not (held or shown):
                 how = "never accepted"
             else:
                 await _ended(chat, 2)
+                shown = [e for e in _of(chat, UserTurn) if e.content == "Which colour?"]
                 read = chat.conversation
                 chips = [a.name for a in shown[0].attachments or []]
                 whole = (_said(read, "Which colour?"), _pictures(read), len(shown), chips)
-                how = "seen" if whole == (1, 1, 1, ["red.png"]) else f"bad {whole}"
+                how = "held" if held else "seen"
+                if whole != (1, 1, 1, ["red.png"]):
+                    how = f"bad {whole}"
                 if mock.calls and _pictures(mock.calls[-1].messages) != 1:
                     how = "bad: the model did not get it"
             found[how] = found.get(how, 0) + 1
@@ -111,7 +115,7 @@ async def test_killed_at_every_write_a_picture_is_seen_or_counted_as_lost(
 
 
 @pytest.mark.parametrize("wrote", ["words", "picture"])
-async def test_killed_at_every_write_a_message_into_the_turn_is_read_or_waits(
+async def test_killed_at_every_write_a_message_into_the_turn_is_read_once(
     tmp_path: Path, work: Path, moments: Moments, wrote: str
 ) -> None:
     def model(messages: list[ChatMessage]) -> Script:
@@ -133,27 +137,25 @@ async def test_killed_at_every_write_a_message_into_the_turn_is_read_or_waits(
         sid, answer = session.id, content_as_text(session.conversation[-1].content)
     assert answer == good
     wrong: list[str] = []
-    found: set[str] = set()
+    waited = 0
     for number, (what, copy) in enumerate(moments.taken):
         _moved(copy, work)
         (work / "go").touch()
         async with _daemon(copy / "d", model, config=sees()) as (daemon, _):
             await daemon._ensure_restored(sid)
             chat = _chat(daemon, sid)
-            held = [(m.id, m.images_dropped) for m in chat.held_messages]
+            # TD-5587: one that still waited joins the turn that goes on.
+            waited += any(isinstance(e, QueuedMessages) for e in chat.event_log.all_events)
             end = await _ended(chat, 1)
             shown = [e for e in _of(chat, UserTurn) if e.turn_id == message.id]
             points = [e.steer.turn_id for e in shown if e.steer is not None]
             first = next(e.turn_id for e in _of(chat, UserTurn) if e.steer is None)
             answer = content_as_text(chat.conversation[-1].content)
-            lost = 1 if wrote == "picture" else 0
-            waits = held == [(message.id, lost)] and not shown and answer.startswith("Heard 0")
-            read = not held and points == [first] and answer == good
-            found.add("waits" if waits else "read")
-            if end.failed or not (waits or read):
+            held = chat.held_messages
+            if end.failed or held or points != [first] or answer != good:
                 wrong.append(f"{number} before {what}: {held} {points} {answer!r}")
     assert not wrong, "\n".join(wrong)
-    assert found == {"waits", "read"}
+    assert 0 < waited < len(moments.taken)
 
 
 async def test_killed_at_every_write_a_goal_is_set_or_its_message_waits(

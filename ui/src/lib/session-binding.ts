@@ -133,6 +133,7 @@ export function applyBind(
   state.userTurnBase = 0;
   // Held rows (TD-5155) are the session's; its replay brings its own list.
   state.held = [];
+  state.following = [];
   ctx.onUnbind?.();
   // Queued text belongs to the session it was composed against; carrying it
   // across would deliver it to a conversation that never asked for it.
