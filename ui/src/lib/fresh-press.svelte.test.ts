@@ -99,6 +99,16 @@ describe("Cancel and Restore, in one place", () => {
 		tap(restore, 700);
 		expect(heard).toHaveBeenCalledOnce();
 	});
+
+	it("Cancel itself counts at once: it does the same in both", () => {
+		rewind.turnId = "turn-1";
+		rewind.preview = fixtures.files_restore_preview as FilesRestorePreview;
+		rewind.phase = "ready";
+		app = mount(RestoreFilesDialog, { target: document.body });
+		flushSync();
+		tap(button("Cancel"), 100);
+		expect(rewind.phase).toBe("closed");
+	});
 });
 
 describe("the buttons of a queued message", () => {
