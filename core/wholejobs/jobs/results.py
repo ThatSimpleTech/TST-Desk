@@ -178,7 +178,8 @@ async def good_enough_ends_it(j: Job) -> None:
     end = await window.end()
     equal(end["error_code"], "stopped", "how the turn ended")
     line = "cards.html was changed after the first version."
-    equal(end["card"], {"state": "unchecked", "line": line, "more": 0}, "its card")
+    card = {"state": "unchecked", "line": line, "more": 0, "wakes": False}
+    equal(end["card"], card, "its card")
     equal((end["result"], end["changed_count"]), (["cards.html"], 4), "what it shows")
     await window.say("How many are there?")
     equal(window.answer(), "Twelve cards.", "the next answer")
