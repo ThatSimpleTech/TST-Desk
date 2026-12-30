@@ -326,8 +326,13 @@ def _locations(update: dict[str, Any]) -> list[str]:
     return found
 
 
-def _is_repeat_reply(reply: str, *, compares: bool, prev_reply: str, notes: Sequence[str]) -> bool:
-    return bool(compares and prev_reply) and says_nothing_new(reply, prev_reply, "\n".join(notes))
+def _is_repeat_reply(
+    reply: str, *, compares: bool, prev_replies: Sequence[str], notes: Sequence[str]
+) -> bool:
+    if not (compares and prev_replies):
+        return False
+    joined_notes = "\n".join(notes)
+    return any(says_nothing_new(reply, prior, joined_notes) for prior in prev_replies)
 
 
 class _PromptStream:
@@ -916,7 +921,7 @@ async def grok_loop(
                 first_point = after_initial
                 prev_look_point: str | None = None
                 cur_look_point: str | None = after_initial
-                prev_reply = raw_reply
+                prev_replies: list[str] = [raw_reply] if raw_reply.strip() else []
                 notes_sent: list[str] = []
                 review_round = 0
                 outcome: TurnOutcome | None = None
@@ -976,16 +981,6 @@ async def grok_loop(
                             assert next_note is not None
                             note = next_note
                             next_note = None
-                            await session.event_log.add(
-                                TodoLoop(
-                                    session_id=session.id,
-                                    kind="sent_back",
-                                    round=review_round,
-                                    round_limit=round_limit,
-                                    asks_goal=compares,
-                                    seq=1,
-                                )
-                            )
 
                         notes_sent.append(note)
                         session.conversation.append(
@@ -995,7 +990,7 @@ async def grok_loop(
                         repeat_fn = partial(
                             _is_repeat_reply,
                             compares=compares,
-                            prev_reply=prev_reply,
+                            prev_replies=tuple(prev_replies),
                             notes=tuple(notes_sent),
                         )
                         try:
@@ -1039,7 +1034,7 @@ async def grok_loop(
                         if r_after_pt is not None:
                             cur_look_point = r_after_pt
                         if r_raw.strip() and not repeat_fn(r_raw):
-                            prev_reply = r_raw
+                            prev_replies.append(r_raw)
 
                         at_limit = round_limit > 0 and review_round >= round_limit
 
@@ -1336,6 +1331,12 @@ async def grok_loop(
                     if interrupted_end == "cancelled":
                         break
                     if interrupted_end == "stopped":
+                        if (
+                            session.conversation
+                            and session.conversation[-1].role == "user"
+                            and session.conversation[-1].check
+                        ):
+                            session.conversation.pop()
                         card: TurnCard | None = None
                         left = Left()
                         if session.good_enough:
@@ -1375,7 +1376,25 @@ async def grok_loop(
                         await session.conversation_changed()
                         continue
                     if interrupted_end == "followup":
+                        if (
+                            session.conversation
+                            and session.conversation[-1].role == "user"
+                            and session.conversation[-1].check
+                        ):
+                            session.conversation.pop()
+                        if total_tokens or total_cost:
+                            session_cost += total_cost
+                            await session.event_log.add(
+                                CostUpdate(
+                                    session_id=session.id,
+                                    turn_cost=total_cost,
+                                    session_cost=session_cost,
+                                    total_cost=session_cost,
+                                    seq=1,
+                                )
+                            )
                         await session.close_cu_session()
+                        await session.conversation_changed()
                         continue
 
                     card = make_card(
