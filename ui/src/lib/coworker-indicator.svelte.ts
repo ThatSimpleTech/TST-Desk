@@ -152,7 +152,7 @@ function listenDocumentVisibility(): () => void {
 async function listenHostVisibility(): Promise<() => void> {
 	try {
 		const { listen } = await import("@tauri-apps/api/event");
-		return listen<boolean>(WINDOW_VISIBILITY_EVENT, (ev) => {
+		return await listen<boolean>(WINDOW_VISIBILITY_EVENT, (ev) => {
 			setWindowHidden(!ev.payload);
 		});
 	} catch {
