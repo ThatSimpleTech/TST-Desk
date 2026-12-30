@@ -34,6 +34,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .autonomy.classifier import DecisionClass
+from .clip_text import one_line
 from .config import ConfigError
 from .data_version import tolerated
 from .logging import get_logger
@@ -372,8 +373,7 @@ def _named(rule: PolicyRule) -> str:
 
 
 def _on(text: str) -> str:
-    one_line = " ".join(text.split())
-    return one_line if len(one_line) <= 80 else one_line[:79] + "…"
+    return one_line(text, 80)
 
 
 def _decide(

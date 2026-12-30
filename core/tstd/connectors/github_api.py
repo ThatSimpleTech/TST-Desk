@@ -12,6 +12,7 @@ import base64
 from collections.abc import Callable
 from typing import Any
 
+from ..clip_text import keep_start
 from ..config import GithubConnectorConfig
 from .github_http import api_json
 from .github_models import (
@@ -85,7 +86,7 @@ def _repo(owner: str, repo: str) -> str:
 def _clip(text: str) -> str:
     if len(text) <= _MAX_TEXT:
         return text
-    return text[:_MAX_TEXT] + "\n(truncated)"
+    return keep_start(text, _MAX_TEXT, "") + "\n(truncated)"
 
 
 def _lines(rows: list[str], cap: int) -> str:

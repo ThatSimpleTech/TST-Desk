@@ -38,7 +38,8 @@ function rows(logins: readonly BrowserLoginRow[]): BrowserLoginRow[] {
 	return logins.map(({ site, url, username }) => ({ site, url, username }));
 }
 
-export function reduceBrowserLogins(event: DaemonEventUnion): void {
+/** True when *event* is a refusal that this panel now shows. */
+export function reduceBrowserLogins(event: DaemonEventUnion): boolean {
 	if (event.type === "browser_logins") {
 		browserLogins.logins = rows(event.logins);
 		browserLogins.loaded = true;
@@ -54,7 +55,9 @@ export function reduceBrowserLogins(event: DaemonEventUnion): void {
 	} else if (event.type === "error" && VERBS.has(event.in_reply_to ?? "")) {
 		browserLogins.importing = false;
 		browserLogins.error = event.message;
+		return true;
 	}
+	return false;
 }
 
 export function loadBrowserLogins(): void {

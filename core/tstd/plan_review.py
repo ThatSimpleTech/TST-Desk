@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .clip_text import keep_start
 from .in_time import in_time
 from .protocol import (
     DaemonEvent,
@@ -129,7 +130,7 @@ def plan_review_text(event: PlanReview) -> str:
     """One line for a notification: the plan's first line, markup trimmed."""
     first = next((line.strip() for line in event.plan.splitlines() if line.strip()), "")
     first = first.lstrip("#*- ").strip()
-    return first[:117] + "..." if len(first) > 120 else first
+    return keep_start(first, 120, "...")
 
 
 def resolve_all(session: Session, outcome: PlanOutcomeKind) -> None:

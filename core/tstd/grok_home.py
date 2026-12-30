@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .clip_text import keep_start
 from .desktop.factory import OVERLAY_ENV
 from .logging import get_logger
 
@@ -129,7 +130,7 @@ def _read_summary(path: Path, session_dir: Path) -> tuple[float, dict[str, str]]
         stamp = path.stat().st_mtime
     return stamp, {
         "id": session_id,
-        "title": title[:200],
+        "title": keep_start(title, 200, ""),
         "cwd": cwd,
         "updated_at": str(updated),
     }
@@ -332,7 +333,7 @@ def _mcp_from_toml(path: Path) -> list[dict[str, str]]:
         command = str(spec.get("command") or "")
         enabled = spec.get("enabled", True)
         detail = command if enabled else f"disabled · {command}"
-        items.append({"kind": "mcp", "name": str(name), "detail": detail[:200]})
+        items.append({"kind": "mcp", "name": str(name), "detail": keep_start(detail, 200, "")})
     return items
 
 

@@ -154,7 +154,7 @@ def test_a_stop_a_second_try_and_an_end_that_goes_on_ring_nobody() -> None:
         ),
         (TurnCard(state="waiting", line="The parcel."), "ended", "Waiting", "The parcel."),
         (TurnCard(state="done"), "ended", "Done", ""),
-        (None, "ended", "Turn complete", ""),
+        (None, "ended", "Turn complete", "The agent finished a turn"),
     ],
 )
 def test_an_ending_says_what_its_card_says(

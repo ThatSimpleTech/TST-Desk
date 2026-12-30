@@ -6,6 +6,7 @@ import json
 import os
 import re
 import signal
+from typing import Any
 
 from wholejobs import (
     WOKEN,
@@ -217,6 +218,96 @@ async def the_computer_sleeps_while_it_waits(j: Job) -> None:
     equal((await window.end())["failed"], False, "how the turn ended")
     equal(window.answer(), "They come to 15.", "the answer")
     equal(_woken(window), ["file"], "what woke the agent")
+
+
+RELEASE, TOTAL = "Write release.md while the build runs", "Write sales.md"
+BESIDE = "sh build.sh"
+CHECK = "sh check.sh"
+
+
+async def _approving(window: Window) -> dict[str, object]:
+    """The person approves what the agent asks for, until it waits; what it waits for."""
+    while True:
+        message = await window.wait("approval_request", "turn_wait")
+        if message["type"] == "approval_request":
+            await window.approve(message)
+        elif message["waiting"] is not None:
+            return dict(message["waiting"])
+
+
+async def _builds_beside(
+    j: Job, *, code: int = 0, read: bool = True, quit_after: bool = False
+) -> Any:
+    """A page is written while a build runs, then one with the sales of a colleague. The build
+    ends with *code* while the agent waits, for both or, when it does not *read* how the build
+    went, for the sales alone. How the turn ended."""
+    waits_for_both = (
+        call("wait_for", job_id="job-1", file=SALES, why="The build has to finish."),
+        call("wait_for", file=SALES, asked=f"job-1: exited with code {code}"),
+    )
+    j.put("build.sh", f"until [ -e go ]; do sleep 0.1; done\necho built\nexit {code}\n")
+    j.put("check.sh", "test -s release.md && grep -q 15 sales.md\n")
+    j.model.will(
+        todo((RELEASE, "in_progress"), (TOTAL, "pending"), goal="Both pages are there"),
+        call("shell", command=BESIDE, background=True),
+        call("fs_write", path="release.md", content="Faster\n", asked="background job job-1"),
+        *(waits_for_both if read else [call("wait_for", file=SALES)]),
+        call("fs_read", path=SALES, asked=f"{SALES} is there now."),
+        call("fs_write", path="sales.md", content="15\n", asked="row 5"),
+        call("shell", command=CHECK),
+        todo((RELEASE, "done", "it is there"), (TOTAL, "done", "check.sh passed")),
+        say("Yes, check.sh passed.\n\nBoth pages are there.", asked="You marked"),
+        call("shell", command=CHECK, asked="Review round 1"),
+        say("Goal: met", asked="exit code: 0"),
+    )
+    if code:
+        j.model.will(say("Goal: met", asked=f"`{BESIDE}`: exited with code {code}"))
+    window = await j.open_chat()
+    await window.write("Build it, and write both pages. The sales come from my colleague.")
+    waits = await _approving(window)
+    if read:
+        equal((waits["job_id"], waits["file"]), ("job-1", SALES), "what it waits for first")
+        j.put("go", "")
+        waits = await _approving(window)
+    equal((waits["job_id"], waits["file"]), (None, SALES), "what it waits for then")
+    if not read:
+        j.put("go", "")
+        await window.wait("shell_jobs", fits=lambda m: m["jobs"][0]["status"] == "exited")
+    if quit_after:
+        await j.saved()
+        await j.engine.end()
+        await j.start()
+        await window.come_back()
+    j.put(SALES, "".join(f"row {row}\n" for row in range(1, 6)))
+    return await window.end(approving=True)
+
+
+@job(
+    "A build ends well while the agent waits for it and for a file, and pages are written before "
+    "and after that: the job is done, and nothing is said to be open."
+)
+async def a_build_beside_the_work(j: Job) -> None:
+    end = await _builds_beside(j)
+    equal((end["card"]["state"], end["needs"]), ("done", []), "how the turn ended")
+
+
+@job("The same when the agent waits for the file alone and never reads how the build went.")
+async def a_build_that_nobody_reads(j: Job) -> None:
+    end = await _builds_beside(j, read=False)
+    equal((end["card"]["state"], end["needs"]), ("done", []), "how the turn ended")
+
+
+@job("The same with the app quit once the build has ended.", may_swap=WOKEN)
+async def a_build_beside_the_work_and_a_restart(j: Job) -> None:
+    end = await _builds_beside(j, quit_after=True)
+    equal((end["card"]["state"], end["needs"]), ("done", []), "how the turn ended")
+
+
+@job("A build that fails beside the work is named with its exit code, whatever passed since.")
+async def a_build_that_fails_beside_the_work(j: Job) -> None:
+    end = await _builds_beside(j, code=1)
+    left = [{"kind": "unsettled", "text": BESIDE, "reason": "exited with code 1"}]
+    equal((end["card"]["state"], end["needs"]), ("not_finished", left), "how the turn ended")
 
 
 @job("Stop while the agent waits ends the turn and the command, and nothing wakes the chat.")

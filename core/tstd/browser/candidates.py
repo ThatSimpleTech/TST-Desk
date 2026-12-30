@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..autonomy.judgment import JudgmentBackend, JudgmentKind, JudgmentQuestion
+from ..clip_text import keep_start
 from ..logging import get_logger
 
 log = get_logger("tstd.candidates")
@@ -92,10 +93,7 @@ def render_candidates(candidates: list[Candidate], max_chars: int) -> str:
         f"at ({c.box[0]:g},{c.box[1]:g} {c.box[2]:g}x{c.box[3]:g})"
         for c in candidates
     ]
-    text = "\n".join(lines)
-    if len(text) > max_chars:
-        text = text[: max_chars - 1] + "…"
-    return text
+    return keep_start("\n".join(lines), max_chars)
 
 
 async def select_candidate(

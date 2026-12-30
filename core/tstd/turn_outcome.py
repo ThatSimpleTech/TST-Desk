@@ -16,11 +16,12 @@ neither do plan mode, unattended steps and helpers, which have their own ends.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from .clip_text import keep_end, keep_start, one_line
 from .goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY
 from .protocol import TaskListItem, TurnNeed, TurnOutcome
 from .unmerged import UNMERGED
@@ -63,11 +64,13 @@ def turn_ending(
     if router is not None and router.plan_mode:
         return None
     work = todo.work
+    todo.take_ends()
     never_made = _never_made(todo)
     asked = stop_check.outcome or steps.gave_up_on_goal
     unmerged = _unmerged(todo, todo.unmerged.left)
     merged = bool(unmerged) and todo.unmerged.worked
-    if not (work.edited or never_made or todo.touched or asked or merged):
+    mine = todo.mine()
+    if not (work.edited or never_made or todo.touched or asked or merged or mine):
         # It only answered, and did not say whether the older work was asked for; or it
         # worked where the app sees no file change, and ended without a clear answer.
         only = [*_unclear(todo), *_own_plan(todo)]
@@ -76,11 +79,11 @@ def turn_ending(
             older = [*_left("check", work.failing), *unmerged, *older]
         return TurnEnding(None, only, older) if only or older else None
     work.set_gone_aside()
-    needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
+    needs = [*_goal(steps), *_items(mine, todo.let_go()), *_checks(todo, stop_check)]
     settled = stop_check.outcome == "passed" and stop_check.ran_command
     open_checks = [] if settled else work.unsettled
     unsettled = _left("unsettled", open_checks)
-    counts = todo.left_named()
+    counts = [item for item in todo.left_named() if item not in mine]
     left = [*_unclear(todo), *never_made, *unmerged, *_let_go(todo), *_still_open(counts)]
     dropped = _dropped(todo)
     short = _short(steps, [*needs, *dropped])
@@ -92,7 +95,7 @@ def turn_ending(
     before = [
         *_left("check", (check for check in work.from_before if not check.unsettled)),
         *_left("unsettled", (check for check in work.from_before if check.unsettled)),
-        *_older(todo, [item for item in todo.older_open() if item not in counts]),
+        *_older(todo, [i for i in todo.older_open() if i not in counts and i not in mine]),
         *_unmerged(todo, todo.unmerged.older),
         *_older_short(todo, steps),
     ]
@@ -138,19 +141,20 @@ def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
     ]
 
 
-def _items(todo: TurnTodoLoop) -> list[TurnNeed]:
-    """The steps of this turn that are not done, when it worked from the list."""
-    if not todo.touched:
-        return []
-    items = todo.session.task_list
-    blocked = [
-        TurnNeed(kind="blocked", text=item.content, reason=blocked_reason(item))
-        for item in items
-        if item.status == "blocked" and item.content not in todo.older
-    ]
+def _items(mine: Iterable[TaskListItem], let_go: Container[TaskListItem]) -> list[TurnNeed]:
+    """The steps of this turn that are not done: those that wait for something, then the rest."""
+    left = [item for item in mine if item.status == "blocked" or item not in let_go]
     return [
-        *blocked,
-        *(TurnNeed(kind="open", text=item.content, reason=item.note) for item in todo.own_open()),
+        *(
+            TurnNeed(kind="blocked", text=item.content, reason=blocked_reason(item))
+            for item in left
+            if item.status == "blocked"
+        ),
+        *(
+            TurnNeed(kind="open", text=item.content, reason=item.note)
+            for item in left
+            if item.status != "blocked"
+        ),
     ]
 
 
@@ -185,7 +189,7 @@ def _never_made(todo: TurnTodoLoop) -> list[TurnNeed]:
     if not todo.goal_unsettled:
         return []
     return [
-        TurnNeed(kind="left", text=file[:NEED_TEXT_CHARS], reason=NEVER_MADE)
+        TurnNeed(kind="left", text=keep_start(file, NEED_TEXT_CHARS, ""), reason=NEVER_MADE)
         for file in todo.never_made
     ]
 
@@ -199,7 +203,7 @@ def _unmerged(todo: TurnTodoLoop, conflicts: Iterable[Path]) -> list[TurnNeed]:
 
 
 def _first_line(plan: str) -> str:
-    return plan.strip().split("\n")[0].lstrip("# ")[:_REASON_CHARS]
+    return keep_start(plan.strip().split("\n")[0].lstrip("# "), _REASON_CHARS, "")
 
 
 def _unclear(todo: TurnTodoLoop) -> list[TurnNeed]:
@@ -212,21 +216,22 @@ def _unclear(todo: TurnTodoLoop) -> list[TurnNeed]:
     named = [_missing(todo.goal_left)] if todo.goal_left else []
     why = todo.no_answer_why if todo.goal_answer == "unanswered" else ""
     if why or not named:
-        named.append(TurnNeed(kind="unclear", text=NO_ANSWER, reason=why[:_REASON_CHARS] or None))
+        why = keep_start(why, _REASON_CHARS, "")
+        named.append(TurnNeed(kind="unclear", text=NO_ANSWER, reason=why or None))
     return named
 
 
 def _missing(missing: str) -> TurnNeed:
-    long = len(missing) > NEED_TEXT_CHARS
-    cut = missing[: NEED_TEXT_CHARS - 1] + "\u2026" if long else missing
-    return TurnNeed(kind="unclear", text=cut, reason=missing if cut != missing else None)
+    whole = keep_start(missing, _REASON_CHARS, "")
+    cut = keep_start(whole, NEED_TEXT_CHARS)
+    return TurnNeed(kind="unclear", text=cut, reason=whole if cut != whole else None)
 
 
 def _short(steps: TurnGoalSteps, needs: list[TurnNeed]) -> list[TurnNeed]:
     """The steps left as done though they fell short; what else is said of one says why too."""
     said = {need.text for need in needs}
     return [
-        TurnNeed(kind="short", text=name, reason=" ".join(step.why.split())[:_REASON_CHARS])
+        TurnNeed(kind="short", text=name, reason=one_line(step.why, _REASON_CHARS, ""))
         for name, step in steps.short.items()
         if name not in said
     ]
@@ -235,7 +240,7 @@ def _short(steps: TurnGoalSteps, needs: list[TurnNeed]) -> list[TurnNeed]:
 def _older_short(todo: TurnTodoLoop, steps: TurnGoalSteps) -> list[TurnNeed]:
     """The same of an earlier job, named once like its open steps."""
     left = [
-        TurnNeed(kind="short", text=name, reason=" ".join(step.why.split())[:_REASON_CHARS])
+        TurnNeed(kind="short", text=name, reason=one_line(step.why, _REASON_CHARS, ""))
         for name, step in steps.older_short.items()
     ]
     told = todo.told_steps() if left else {}
@@ -288,7 +293,9 @@ def _checks(todo: TurnTodoLoop, stop_check: TurnStopCheck) -> list[TurnNeed]:
     if stop_check.outcome == "failed":
         items = [
             TurnNeed(
-                kind="check", text=item[:NEED_TEXT_CHARS], reason=detail[-_REASON_CHARS:] or None
+                kind="check",
+                text=keep_start(item, NEED_TEXT_CHARS, ""),
+                reason=keep_end(detail, _REASON_CHARS) or None,
             )
             for item, detail in stop_check.failing
         ]

@@ -128,6 +128,10 @@ if TYPE_CHECKING:
 
 log = get_logger("tstd.session")
 
+#: So long a cancelled chat's loop has to end by itself: to write down what its open call came
+#: to. The agent reads that when the turn goes on after a restart (TD-5602).
+LAST_WORDS_SECONDS = 1.0
+
 #: What the person says to a card of the agent's own.
 _Said = TypeVar("_Said", QuestionAnswered, PlanReviewed)
 
@@ -3112,10 +3116,13 @@ class SessionRunner:
             )
 
     async def cancel(self, reason: str = "cancelled by user") -> None:
-        """Cancel the session and its loop."""
+        """Cancel the session and its loop, which ends by itself when it can."""
         await self.session.cancel(reason)
         if self._task and not self._task.done():
-            self._task.cancel()
+            try:
+                await asyncio.wait({self._task}, timeout=LAST_WORDS_SECONDS)
+            finally:
+                self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
 

@@ -13,7 +13,7 @@
 // An answer this window asked for opens no panel: a button that wants one
 // opens it itself, and it may be closed again before the answer is there.
 
-import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { onConnectionState, onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { isTauri } from "./open-file";
 import { isBridged } from "./bridged-id";
 import type { AgentBrowser, CuPermissions, DaemonEventUnion } from "./protocol";
@@ -66,9 +66,16 @@ export function startCuPermissions(): () => void {
 	if (started) return () => {};
 	started = true;
 	const off = onEvent(reduce);
+	const offState = onConnectionState((state) => {
+		if (state === "connected") return;
+		// The answers were lost with the connection (TD-5611).
+		asked = 0;
+		cuPermissions.probing = false;
+	});
 	return () => {
 		started = false;
 		off();
+		offState();
 	};
 }
 

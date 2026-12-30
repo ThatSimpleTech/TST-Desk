@@ -266,6 +266,34 @@ class TestSessionRunner:
         assert s.state == "cancelled"
         assert runner.is_running is False
 
+    async def test_a_loop_that_ends_by_itself_writes_down_how_far_it_came(self) -> None:
+        """TD-5602: what a call came to was lost when that took longer than the cancel did."""
+        s = Session("/tmp/test")
+        said: list[str] = []
+
+        async def loop(sess: Session) -> None:
+            await sess.wait_for_turn_abort()
+            await asyncio.sleep(0.1)  # a busy disk
+            said.append("what it had found")
+
+        runner = SessionRunner(s, loop_factory=loop)
+        await runner.start()
+        await runner.cancel()
+        assert said == ["what it had found"]
+        assert s.state == "cancelled" and not runner.is_running
+
+    async def test_a_loop_that_does_not_end_is_ended(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("tstd.session.LAST_WORDS_SECONDS", 0.05)
+        s = Session("/tmp/test")
+
+        async def deaf(sess: Session) -> None:
+            await asyncio.sleep(60)
+
+        runner = SessionRunner(s, loop_factory=deaf)
+        await runner.start()
+        await asyncio.wait_for(runner.cancel(), 5)
+        assert s.state == "cancelled" and not runner.is_running
+
     async def test_loop_failure_sets_failed_state(self) -> None:
         s = Session("/tmp/test")
 

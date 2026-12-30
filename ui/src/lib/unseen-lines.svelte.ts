@@ -50,6 +50,59 @@ export class UnseenLines {
 	};
 }
 
+/** How *part* of a card came into view: with the card, because the person
+ *  scrolled to it, or because something made room for it. */
+export type CameBy = "card" | "scroll" | "room";
+
+/** Calls *seen* once, when the end of *part* has been in view. */
+export function onceInView(seen: (by: CameBy) => void): Attachment<HTMLElement> {
+	return (part) => {
+		const look = (by: CameBy): void => {
+			const at = part.getBoundingClientRect();
+			// Without a layout, as in a test, all of it is in view.
+			if (at.height === 0 && typeof ResizeObserver !== "undefined") return;
+			const { top, end } = shownBetween(part);
+			if (at.bottom < top || at.bottom > end + 1) return;
+			stop();
+			seen(by);
+		};
+		const onScroll = (): void => look("scroll");
+		// A card that has just come moves up a little.
+		const onRoom = (): void => look("room");
+		const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onRoom);
+		const bar = part.closest("article")?.parentElement;
+		const stop = (): void => {
+			sizes?.disconnect();
+			bar?.removeEventListener("animationend", onRoom);
+			document.removeEventListener("scroll", onScroll, { capture: true });
+		};
+		for (const each of [part, bar]) if (each) sizes?.observe(each);
+		bar?.addEventListener("animationend", onRoom);
+		document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+		look("card");
+		return stop;
+	};
+}
+
+/** The part of the window in which *part* of a card can be seen: inside all that
+ *  scrolls around it, and over the answers that stand still in front of it. */
+function shownBetween(part: HTMLElement): { top: number; end: number } {
+	const at = part.getBoundingClientRect();
+	let top = 0;
+	let end = window.innerHeight;
+	for (let outer = part.parentElement; outer !== null; outer = outer.parentElement) {
+		if (getComputedStyle(outer).overflowY === "visible") continue;
+		const box = outer.getBoundingClientRect();
+		top = Math.max(top, box.top);
+		end = Math.min(end, box.bottom);
+	}
+	for (const each of answersOf(part)) {
+		const foot = each.getBoundingClientRect();
+		if (foot.left < at.right && foot.right > at.left) end = Math.min(end, foot.top);
+	}
+	return { top, end };
+}
+
 /** How far down its text a box shows it, on the page as it stands, and whether
  *  the answers of its card are there too. */
 function inView(box: HTMLElement): { down: number; answers: boolean } {

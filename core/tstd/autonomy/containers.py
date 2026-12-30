@@ -23,6 +23,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..clip_text import keep_start
 from ..config import AutonomyConfig
 from ..logging import get_logger
 from ..proc_lifecycle import finish_subprocess
@@ -245,4 +246,4 @@ def _told(runtime: str, *args: str) -> str | None:
         return None
     said = done.stderr.decode("utf-8", errors="replace").strip()
     log.warning("container runtime refused", extra={"extra_fields": {"args": args, "said": said}})
-    return said[:200] or f"exit {done.returncode}"
+    return keep_start(said, 200, "") or f"exit {done.returncode}"

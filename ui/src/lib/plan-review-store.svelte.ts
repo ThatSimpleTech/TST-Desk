@@ -9,7 +9,9 @@
 // A sent review keeps its card until the daemon says the review ended: a
 // refusal (`bad_plan`) comes back to the same card as a notice.
 
+import { answersBack, answersFor, answersSent, forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 import { sessionMachineUp } from "./machines.svelte.js";
 import { approveMessage, planFromEvent, rejectMessage, type PendingPlan } from "./plan-review";
 import type { ReviewPlan } from "./protocol";
@@ -40,7 +42,7 @@ onDaemonEvent((event) => {
   } else if (event.type === "turn_complete") {
     // A plan review never outlives its turn.
     if (event.session_id !== boundSessionId) return;
-    pending.splice(0, pending.length);
+    for (const card of [...pending]) remove(card.toolCallId);
   } else if (event.type === "error" && event.in_reply_to === "review_plan") {
     if (event.session_id != null && event.session_id !== boundSessionId) return;
     const target = lastSent;
@@ -54,9 +56,15 @@ onDaemonEvent((event) => {
     if (card !== undefined) {
       card.sent = false;
       card.notice = event.message;
+      claimInline(event);
+      answersBack(boundSessionId, [cardOf(target)]);
     }
+  } else if (event.type === "replay_done" && event.session_id === boundSessionId) {
+    answersFor(boundSessionId, "plan", pending.map((card) => card.toolCallId));
   }
 });
+
+const cardOf = (toolCallId: string): string => `plan:${toolCallId}`;
 
 /** Point the cards at a session, or at nothing. Same session: no-op. */
 export function bindPlanReviews(sessionId: string | null): void {
@@ -73,6 +81,7 @@ function indexOf(toolCallId: string): number {
 function remove(toolCallId: string): void {
   const idx = indexOf(toolCallId);
   if (idx !== -1) pending.splice(idx, 1);
+  forgetAnswers(boundSessionId, [cardOf(toolCallId)]);
 }
 
 /** False while the card's session is on a computer that isn't connected. */
@@ -87,6 +96,7 @@ function send(card: PlanCard, build: (live: PlanCard) => ReviewPlan): void {
     live.notice = NOT_SENT;
     return;
   }
+  answersSent(live.sessionId, [cardOf(live.toolCallId)]);
   live.sent = true;
   live.notice = null;
   lastSent = live.toolCallId;

@@ -7,6 +7,7 @@
 	// While approvals are off for all chats, a new job has the tick that lets it
 	// follow that, empty: without the person's own tick the job asks.
 	import AlertChannelNote from './AlertChannelNote.svelte';
+	import { cardAnswer } from '../card-answers';
 	import { tickClosed } from '../chat-permissions.svelte.js';
 	import { dismissProposal, forget, save } from '../schedule-proposal-store.svelte.js';
 	import {
@@ -36,7 +37,19 @@
 	const folded = $derived(isFolded(proposal.proposalId));
 	let card: HTMLElement | undefined = $state();
 
-	let editing = $state<ScheduleEdit | null>(null);
+	// It is kept: the card goes with its chat, and Save would stand for the job as
+	// it was proposed (TD-5611).
+	const kept = untrack(() =>
+		cardAnswer<ScheduleEdit>(
+			proposal.sessionId,
+			`schedule:${proposal.proposalId}`,
+			[proposal.instruction, proposal.cadence, proposal.workspace],
+			{ instruction: '', cadence: '' },
+		),
+	);
+	let editing = $state<ScheduleEdit | null>(kept.was);
+	let picked = $state(false);
+	$effect(() => kept.keep(editing));
 	const draft = $derived(proposal.open ? editing : null);
 	const oneOff = $derived(proposal.cadence === null);
 	const title = $derived(titleCopy(proposal));
@@ -44,7 +57,6 @@
 	const pause = $derived(proposal.change?.stop ?? false);
 	const hasTick = $derived(proposal.open && proposal.change === null && settings.skipAllApprovals);
 	const mayTick = $derived(tickClosed() === '');
-	let picked = $state(false);
 	const ticked = $derived(hasTick ? picked && mayTick : undefined);
 
 	// The live region is on the page before its text, so it is read.

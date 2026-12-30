@@ -172,7 +172,8 @@ more, it shows a window. "Stop everything and quit" sends `shutdown` with `stop_
 that is only starting; if none runs it starts one for it, which would else go on with the turns that
 it finds on the disk at the next start. The question names the scheduled jobs.
 "Restart to update" waits for the step that runs, or asks first with a daemon that can't stop between
-two steps. `--background` starts the host with its windows hidden, and `--keep-working` beside it goes
+two steps. A daemon that doesn't answer `list_sessions` within 3 s may be at work: Quit and the
+update ask then as well (TD-5611). `--background` starts the host with its windows hidden, and `--keep-working` beside it goes
 on with "Keep working" after an update. "Start with the computer" writes the
 system's own login entry with `--background`. The host also exposes the
 daemon's port and token to the webview through a Tauri command, so the window never reads the

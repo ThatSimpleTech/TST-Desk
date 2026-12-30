@@ -56,15 +56,57 @@ pub fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<Autostart, 
 
 fn set(enabled: bool) -> Result<Autostart, String> {
     let data_dir = crate::daemon::data_dir();
-    if enabled {
-        system::write(&entry_text(&program()?))?;
-    } else {
-        system::remove()?;
-    }
+    let entry = match enabled {
+        true => Some(entry_text(&program()?)),
+        false => None,
+    };
+    change(&data_dir, enabled, || match &entry {
+        Some(text) => system::write(text),
+        None => system::remove(),
+    })?;
     log::info!("start with the computer: {enabled}");
-    std::fs::write(answer_file(&data_dir), format!("enabled: {enabled}\n"))
-        .map_err(|e| format!("The answer could not be saved: {e}"))?;
     Ok(state(&data_dir))
+}
+
+/// *entry* changes the system's list. The first answer is written before it: on a
+/// full disk the person read an error, and the app started with the computer all
+/// the same (TD-5611).
+fn change(
+    data_dir: &Path,
+    enabled: bool,
+    entry: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let file = answer_file(data_dir);
+    let answer = format!("enabled: {enabled}\n");
+    let first = !file.is_file();
+    if first {
+        write_whole(&file, &answer).map_err(|e| format!("The answer could not be saved: {e}"))?;
+    }
+    if let Err(e) = entry() {
+        if first {
+            let _ = std::fs::remove_file(&file);
+        }
+        return Err(e);
+    }
+    // The person was asked before, and the entry says what holds now.
+    if !first {
+        if let Err(e) = write_whole(&file, &answer) {
+            log::warn!("start with the computer: the answer could not be saved: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// All of it, or what stood there before: a full disk cuts a file short.
+fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
+    // A link that the person put there stays one.
+    let file = &file.canonicalize().unwrap_or_else(|_| file.into());
+    let new = unfinished(file);
+    let written = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    written
 }
 
 /// At each start: the app may have been moved, or renamed with its version.
@@ -100,6 +142,12 @@ fn state(data_dir: &Path) -> Autostart {
         asked: answer_file(data_dir).is_file(),
         enabled: matches!(system::read(), Entry::On(_)),
     }
+}
+
+fn unfinished(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".new");
+    name.into()
 }
 
 fn answer_file(data_dir: &Path) -> PathBuf {
@@ -306,7 +354,7 @@ mod system {
         let file = file().ok_or("There is no home folder.")?;
         let folder = file.parent().unwrap_or(&file);
         std::fs::create_dir_all(folder)
-            .and_then(|()| std::fs::write(&file, text))
+            .and_then(|()| super::write_whole(&file, text))
             .map_err(|e| format!("{} could not be written: {e}", file.display()))
     }
 
@@ -374,6 +422,74 @@ mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder of the test's own, and whether the system starts the app.
+    fn person() -> (PathBuf, std::cell::Cell<bool>) {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("tst-autostart-{}-{n}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        (folder, std::cell::Cell::new(false))
+    }
+
+    /// On a full disk the person read an error, and the app started with the
+    /// computer all the same (TD-5611). A folder that is gone fails alike.
+    #[test]
+    fn it_is_on_only_when_the_person_was_told_so() {
+        let (folder, on) = person();
+        std::fs::remove_dir(&folder).unwrap();
+        let put = |enabled: bool| {
+            on.set(enabled);
+            Ok(())
+        };
+        let said = change(&folder, true, || put(true));
+        assert!(said.unwrap_err().contains("could not be saved"));
+        assert!(!on.get(), "switched on behind an error");
+    }
+
+    /// The entry that can't be written leaves the question open.
+    #[test]
+    fn an_entry_that_was_not_written_was_no_answer() {
+        let (folder, _) = person();
+        change(&folder, true, || Err("No room.".into())).unwrap_err();
+        assert!(!answer_file(&folder).exists());
+        change(&folder, true, || Ok(())).unwrap();
+        change(&folder, false, || Err("Not allowed.".into())).unwrap_err();
+        let kept = std::fs::read_to_string(answer_file(&folder)).unwrap();
+        assert_eq!(kept, "enabled: true\n");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_entry_stays_a_link() {
+        let (folder, _) = person();
+        let (theirs, link) = (folder.join("theirs"), folder.join("link"));
+        std::fs::write(&theirs, "old").unwrap();
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+        write_whole(&link, "new").unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "new");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Once the person was asked, the file has nothing to decide.
+    #[test]
+    fn it_goes_off_though_the_answer_cannot_be_saved() {
+        let (folder, on) = person();
+        on.set(true);
+        // Stands where the new answer is written first.
+        std::fs::write(answer_file(&folder), "enabled: true\n").unwrap();
+        std::fs::create_dir(unfinished(&answer_file(&folder))).unwrap();
+        let off = change(&folder, false, || {
+            on.set(false);
+            Ok(())
+        });
+        assert_eq!(off, Ok(()));
+        assert!(!on.get() && answer_file(&folder).is_file());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn a_desktop_entry_starts_any_path() {

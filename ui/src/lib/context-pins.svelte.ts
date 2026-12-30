@@ -4,6 +4,8 @@
 // the wall check is the daemon's.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { projectInView } from "./projects.svelte.js";
+import { claimInline } from "./inline-errors";
 import type { ContextPinEntry, DaemonEventUnion } from "./protocol";
 
 export const contextPins = $state({
@@ -43,6 +45,9 @@ export function resetContextPins(): void {
 	contextPins.dropped = [];
 }
 
+/** Others are refused with the same code. */
+const PIN_VERBS: ReadonlySet<string> = new Set(["add_pin", "remove_pin"]);
+
 function reduce(event: DaemonEventUnion): void {
 	if (event.type === "context_pins") {
 		if (contextPins.workspacePath !== event.workspace_path) return;
@@ -58,6 +63,7 @@ function reduce(event: DaemonEventUnion): void {
 	// TD-5015: an error tagged `machine` came from another computer.
 	if (event.type === "error" && !event.machine && event.code === "outside_workspace") {
 		contextPins.error = event.message;
+		if (PIN_VERBS.has(event.in_reply_to ?? "") && projectInView(contextPins.workspacePath)) claimInline(event);
 	}
 }
 

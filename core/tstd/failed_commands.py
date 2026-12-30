@@ -41,6 +41,7 @@ def failed_commands(
     runs = runs_of(with_helpers(events))
     work = JobChecks(session)
     work.track(runs, root)
+    work.track([], root)  # what has ended since in the background
     work.set_gone_aside()
     ran = {_key(str(arguments.get("command") or "")) for _, arguments, _ in runs}
     # What the job that runs knows of a run that the log no longer has.

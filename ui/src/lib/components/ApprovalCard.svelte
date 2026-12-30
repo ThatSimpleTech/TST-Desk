@@ -29,6 +29,7 @@
 		workerLine
 	} from '../approval';
 	import { isBridged } from '../bridged-id';
+	import { cardAnswer } from '../card-answers';
 	import { alwaysAllow, alwaysAllowTool, approve, canDecide, deny } from '../approval-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
 	import { above } from '../chat-permissions.svelte.js';
@@ -65,11 +66,21 @@
 	let offer = $derived(alwaysAllowOffer(approval, toolAllowable));
 	// TD-5015: another computer's call waits for that computer to be reachable.
 	let waiting = $derived(canDecide(approval) ? null : approvalWaitCopy(machineNameFor(approval.sessionId) ?? ''));
-	let note = $state('');
+	// What was typed and ticked is kept: the card goes with its view and its chat.
+	const kept = untrack(() =>
+		cardAnswer(
+			approval.sessionId,
+			`approval:${approval.toolCallId}`,
+			[approval.toolName, approval.summary, approval.arguments, approval.diff ?? null, approval.workerId ?? null],
+			{ note: '', scope: null as 'call' | 'tool' | null },
+		),
+	);
+	let note = $state(kept.was?.note ?? '');
 	// "Always allow" is a scope on the approval, not a third verb: ticking it
 	// turns Approve into the rule-writing form of itself. A tool from outside
 	// has two scopes, this call and the whole tool (TD-5586); one holds.
-	let scope = $state<'call' | 'tool' | null>(null);
+	let scope = $state<'call' | 'tool' | null>(kept.was?.scope ?? null);
+	$effect(() => kept.keep(note !== '' || scope !== null ? { note, scope } : null));
 	let remember = $derived((scope === 'call' && alwaysAllowable) || (scope === 'tool' && toolAllowable));
 	let cardEl: HTMLElement | undefined;
 	let arming = $state(newArming());

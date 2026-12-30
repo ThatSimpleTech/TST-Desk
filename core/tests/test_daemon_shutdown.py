@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from typing import Any
 import pytest
 
 from tests.machine_helpers import ask, eventually, window
+from tests.test_two_daemons import _open
 from tstd import session_store
 from tstd.cli import daemon_argv
 from tstd.daemon import Daemon
@@ -30,6 +32,7 @@ from tstd.logging import LOG_FILE_NAME, log_directory, user_data_dir
 from tstd.mock import MockProvider, Script
 from tstd.protocol import SessionState, TurnComplete
 from tstd.provider import ChatMessage
+from tstd.session import Session
 from tstd.session_persist import SessionPersist
 from tstd.session_store import SessionStore
 from tstd.shutdown_budget import SHUTDOWN_BUDGET_SECONDS, ShutdownBudget
@@ -387,6 +390,35 @@ class TestShutdownReason:
         states = [e for e in loaded.events if isinstance(e, SessionState)]
         assert states[-1].state == "cancelled"
         assert states[-1].reason == "daemon shutdown"
+
+
+class TestTheWaitsOfAQuit:
+    async def test_chats_that_do_not_end_by_themselves_fit_into_the_budget(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A step gets time to finish (TD-5023), then each loop to write down how far it came
+        (TD-5602), and the outer app kills the engine after 5 s. The chats share both."""
+        provider = MockProvider(default=Script(kind="stream", content="a " * 600, chunk_delay=0.1))
+        daemon = Daemon(data_dir=tmp_path / "d", provider=provider, shutdown_budget=_quiet_budget())
+        runner = asyncio.create_task(daemon.run())
+        await eventually(lambda: daemon.ws_server.port > 0 or runner.done(), within=10)
+
+        async def deaf(self: Session) -> None:
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(Session, "wait_for_turn_abort", deaf)
+        monkeypatch.setattr(Session, "cancel_requested", property(lambda self: False))
+        async with window(daemon) as ws:
+            for _ in range(4):
+                sid = await _open(ws, tmp_path / "ws")
+                message = {"type": "user_message", "session_id": sid, "content": "hello"}
+                await ws.send(json.dumps(message))
+        chats = daemon.session_registry.all_sessions()
+        await eventually(lambda: sum(chat.in_a_step for chat in chats) >= 4, within=10)
+        began = time.monotonic()
+        daemon._shutdown_event.set()
+        await asyncio.wait_for(runner, timeout=20)
+        assert time.monotonic() - began < SHUTDOWN_BUDGET_SECONDS
 
 
 class TestNothingOutlivesTheStop:

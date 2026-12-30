@@ -16,19 +16,20 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .autonomy.dod import shell_exit_code
 from .check_commands import CheckName, printed_code, read_line
+from .clip_text import keep_end, one_line
 from .file_changes import WRITES, FileChanges, resolved
 from .look_only import looks_only
 from .no_page import says_no_page
 from .page_checks import CHECK, PageChecks, acts_in_page
 from .scratch import SCRATCH_PARTS
 from .shell_edits import ShellEdits, changes_files, shell_edits
-from .shell_jobs import JOB_READERS
+from .shell_jobs import JOB_READERS, NEW_OUTPUT, ShellJob
 from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
 from .turn_seal import CUT_CODE
@@ -38,6 +39,9 @@ if TYPE_CHECKING:
     from .protocol import ToolResult as ToolResultEvent
     from .session import Session
     from .tools.results import ToolResult
+
+    #: A tool call that ran: its name, its arguments and what it returned.
+    Run = tuple[str, Mapping[str, Any], ToolResult]
 
 #: Tools whose call changes the work. ``shell`` is a change unless the
 #: fixed read-only list (TD-5103) covers the whole command line, or every
@@ -179,8 +183,16 @@ def own_code(command: str, code: int | None, output: str) -> tuple[str, int | No
 _JOB_STARTED = re.compile(r"\bbackground job (job-\d+)\b")
 
 
-#: How a job's output begins once the job has ended.
-_JOB_ENDED = re.compile(r"job-\d+: exited with code (-?\d+)\b")
+#: How a read says that a job has ended. A wait for a file too says first how that stands.
+_JOB_ENDED = re.compile(r"^(job-\d+): exited with code (-?\d+)$", re.M)
+
+
+def read_of(job: ShellJob) -> Run:
+    """The call that would read *job* to its end, for one that nobody read."""
+    from .tools.results import ToolResult  # here: tools -> work_checks would cycle
+
+    result = ToolResult("", "shell_job_output", "success", job.as_read())
+    return "shell_job_output", {"job_id": job.job_id}, result
 
 
 class ShellChecks:
@@ -224,13 +236,24 @@ class ShellChecks:
 
         A restart forgets the job; what the call returned still says how it ended.
         """
-        job = self._session.shell_jobs.get(str(arguments["job_id"]))
+        job_id = str(arguments["job_id"])
+        job = self._session.shell_jobs.get(job_id)
         if job is None:
-            ended = _JOB_ENDED.match(result.output)
-            return int(ended.group(1)) if ended is not None else None
+            said = _JOB_ENDED.findall(result.output.partition(NEW_OUTPUT)[0])
+            return next((int(code) for name, code in said if name == job_id), None)
         if job.exit_code is not None:
             self._read.add(job.job_id)
         return job.exit_code
+
+    def ended(self, root: Path | None, also: Collection[str] = ()) -> list[ShellJob]:
+        """The tests, builds and the like among them, and among the jobs *also*, that ended by
+        themselves and that nobody read (TD-5602). Nobody has to: their exit codes are known.
+        What else ran, such as a server that somebody killed, says nothing of the work."""
+        jobs = map(self._session.shell_jobs.get, (self._jobs | set(also)) - self._read)
+        ended = [job for job in jobs if job is not None and job.status == "exited"]
+        lines = {job.job_id: read_line(job.command, root) for job in ended}
+        ended = [job for job in ended if (line := lines[job.job_id]) and line.plain]
+        return sorted(ended, key=lambda job: job.ended_at or 0)
 
     def unread(self) -> set[str]:
         """The checks begun as jobs that still run, or whose end nobody has read."""
@@ -314,39 +337,53 @@ class WorkChecks:
         """The files edited after the last check that passed, or None when there are none."""
         return named_files(list(self._since_pass or ()), _COMMAND_CHARS)
 
-    def track(
-        self,
-        ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]],
-        root: Path | None,
-    ) -> bool:
-        """Take in the calls that *ran*; True when a check was among them."""
+    def track(self, ran: Sequence[Run], root: Path | None) -> bool:
+        """Take in the calls that *ran*, and before them the checks that ended in the background
+        meanwhile; True when a check was among them."""
         checked = False
-        for name, arguments, result in ran:  # in the order they ran (TD-5500)
-            self._output = result.output
-            if not took_effect(result):
-                continue
-            if name in EDIT_TOOLS:
-                self._wrote_with(name, arguments, root)
-            elif name == "shell":
-                checked = self._ran(arguments, result, root) or checked
-            elif self._counts(name, arguments, root):
-                how = result.check_code or 0
-                # A look that shows nothing has opened its page all the same.
-                by = self._pages.name(name, arguments, how, root)
-                if shows_the_work(name, result):
-                    checked = True
-                    self._checked(how, by)
-            elif self._shell.reads(name, arguments):
-                command = self._commands.get(str(arguments["job_id"]), name)
-                code = self._shell.job_exit_code(arguments, result)
-                checked = checked or code is not None  # read to its end
-                edits = self.files.by_job(arguments, command, root)
-                self._ended(code, command, edits, root)
-                self._wrote(edits.after if code is not None else self.files.unsaid(arguments), root)
-            elif self._rereads(name, arguments, root):
-                checked = True
-                self._checked(0, name)
+        for call in (*self.unread_ends(ran, root), *ran):  # in the order they ran (TD-5500)
+            checked = self._take_in(call, root) or checked
         return checked
+
+    def unread_ends(self, ran: Sequence[Run], root: Path | None) -> list[Run]:
+        """The checks that ended in the background and that nobody read, nor one of the calls
+        that *ran*, as if somebody had (TD-5602)."""
+        read = {arguments.get("job_id") for name, arguments, _ in ran if name in JOB_READERS}
+        ended = self._shell.ended(root, self._begun_before())
+        return [read_of(job) for job in ended if job.job_id not in read]
+
+    def _begun_before(self) -> Collection[str]:
+        """Checks that still run and that began before the last edit, or in another turn."""
+        return ()
+
+    def _take_in(self, call: Run, root: Path | None) -> bool:
+        """Take in a call that ran; True when it was a check."""
+        name, arguments, result = call
+        self._output = result.output
+        if not took_effect(result):
+            return False
+        if name in EDIT_TOOLS:
+            self._wrote_with(name, arguments, root)
+        elif name == "shell":
+            return self._ran(arguments, result, root)
+        elif self._counts(name, arguments, root):
+            how = result.check_code or 0
+            # A look that shows nothing has opened its page all the same.
+            by = self._pages.name(name, arguments, how, root)
+            if shows_the_work(name, result):
+                self._checked(how, by)
+                return True
+        elif self._shell.reads(name, arguments):
+            command = self._commands.get(str(arguments["job_id"]), name)
+            code = self._shell.job_exit_code(arguments, result)
+            edits = self.files.by_job(arguments, command, root)
+            self._ended(code, command, edits, root)
+            self._wrote(edits.after if code is not None else self.files.unsaid(arguments), root)
+            return code is not None  # read to its end
+        elif self._rereads(name, arguments, root):
+            self._checked(0, name)
+            return True
+        return False
 
     def _wrote_with(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> None:
         """A file tool, a helper or a workflow ran."""
@@ -489,7 +526,7 @@ def named_files(files: Sequence[str], chars: int, most: int = _FILES_NAMED) -> s
         text = ", ".join(files[:shown]) + more
         if len(text) <= chars:
             return text
-    return f"…{text[1 - chars :]}"
+    return keep_end(text, chars, "…")
 
 
 def _command(name: str, arguments: Mapping[str, Any]) -> str:
@@ -500,5 +537,4 @@ def _command(name: str, arguments: Mapping[str, Any]) -> str:
 
 def shown_command(command: str) -> str:
     """The check as a person knows it, on one line."""
-    line = " ".join(command.split())
-    return line if len(line) <= _COMMAND_CHARS else line[: _COMMAND_CHARS - 1] + "…"
+    return one_line(command, _COMMAND_CHARS)

@@ -21,6 +21,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 }));
 
 import SteeringProposalBar from "./components/SteeringProposalBar.svelte";
+import { forgetChatAnswers } from "./card-answers";
 import fixtures from "./protocol-fixtures.json";
 import type { Error as DaemonError, SteeringDecision, SteeringProposal } from "./protocol";
 import { bindSteeringProposal } from "./steering-proposal-store.svelte.js";
@@ -36,6 +37,8 @@ let target: HTMLElement;
 let component: ReturnType<typeof mount> | null = null;
 
 beforeEach(() => {
+  // What the last test set on a card with the same id (TD-5611).
+  forgetChatAnswers("s1");
   connection.sent.length = 0;
   bindSteeringProposal(null);
   bindSteeringProposal("s1");

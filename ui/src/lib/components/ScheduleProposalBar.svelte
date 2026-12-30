@@ -10,7 +10,7 @@
 </script>
 
 {#if pending.length > 0}
-	<footer class="schedule-bar" data-part={folded ? 'schedule-card-bar bar-folded' : 'schedule-card-bar bar'} aria-label="Scheduled job proposals">
+	<footer class="schedule-bar" data-part={folded ? 'schedule-card-bar bar-folded' : 'schedule-card-bar bar'} aria-label="Scheduled job proposals" data-toasts-above>
 		{#each pending as proposal (proposal.proposalId)}
 			<ScheduleProposalCard {proposal} />
 		{/each}

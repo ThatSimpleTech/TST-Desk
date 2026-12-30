@@ -23,6 +23,7 @@ from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
 from .autonomy.judgment import Judgment, JudgmentBackend, JudgmentKind, JudgmentQuestion
+from .clip_text import keep_start
 from .logging import get_logger
 
 log = get_logger("tstd.cu_verify")
@@ -114,9 +115,7 @@ def _desktop_state(driver: object) -> str | None:
 
 
 def _cap(text: str, max_chars: int) -> str:
-    if len(text) <= max_chars:
-        return text
-    return text[: max_chars - 1] + "…"
+    return keep_start(text, max_chars)
 
 
 # Argument keys whose values can carry user content or credentials.  The

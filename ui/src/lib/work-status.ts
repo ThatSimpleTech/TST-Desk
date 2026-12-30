@@ -88,6 +88,18 @@ export type WorkInput = Pick<
 	| "messages"
 >;
 
+/** What waits for the person's answer (waiting-cards.svelte.ts). */
+export interface Asked {
+	count: number;
+	/** The first of them: with one alone, the card on the screen. */
+	card: { kind: "call"; name: string; arguments: Record<string, unknown> } | { kind: "question" } | { kind: "plan" };
+}
+
+/** Several cards wait: one line can't name them all. */
+export function askedCount(asked: Asked): string {
+	return `${asked.count} things need your OK`;
+}
+
 function lastReply(messages: readonly ChatMessage[]): ChatMessage | undefined {
 	const last = messages[messages.length - 1];
 	return last?.role === "assistant" && !last.complete ? last : undefined;
@@ -96,12 +108,6 @@ function lastReply(messages: readonly ChatMessage[]): ChatMessage | undefined {
 /** The call that has no result yet; the newest, when several run at once. */
 export function runningCall(messages: readonly ChatMessage[]): ToolBlock | undefined {
 	return lastReply(messages)?.tools?.findLast((tool) => tool.status === undefined);
-}
-
-/** "round 1 of up to 5" */
-export function roundWords(review: ReviewRound): string {
-	const of = review.limit > 0 ? ` of up to ${review.limit}` : "";
-	return `round ${review.round}${of}`;
 }
 
 function liveStep(input: WorkInput): string {
@@ -113,13 +119,24 @@ function liveStep(input: WorkInput): string {
 	return "Thinking";
 }
 
-function waitStep(input: WorkInput): string {
+/** The call that asks, as far as the chat's own list says: with several that
+ *  have no result yet it doesn't. */
+function onlyCall(messages: readonly ChatMessage[]): Asked | null {
+	const open = lastReply(messages)?.tools?.filter((tool) => tool.status === undefined) ?? [];
+	if (open.length !== 1) return null;
+	const [{ name, arguments: args }] = open;
+	const kind = name === "ask_user" ? "question" : name === "exit_plan_mode" ? "plan" : null;
+	return { count: 1, card: kind === null ? { kind: "call", name, arguments: args } : { kind } };
+}
+
+function waitStep(input: WorkInput, asked: Asked | null): string {
 	if (input.turnState === "paused") return "Paused";
-	const call = runningCall(input.messages);
-	if (call === undefined) return "";
-	if (call.name === "ask_user") return "A question for you";
-	if (call.name === "exit_plan_mode") return "A plan to read";
-	return `Your OK for: ${stepWords(call.name, call.arguments)}`;
+	const now = asked ?? onlyCall(input.messages);
+	if (now === null) return "";
+	if (now.count > 1) return askedCount(now);
+	if (now.card.kind === "question") return "A question for you";
+	if (now.card.kind === "plan") return "A plan to read";
+	return `Your OK for: ${stepWords(now.card.name, now.card.arguments)}`;
 }
 
 function status(state: WorkState, step: string, live: boolean, line?: string): WorkStatus {
@@ -144,11 +161,12 @@ function atEnd(card: CardState): WorkStatus {
 }
 
 /** The status, or null when there is nothing true to say: no turn has run,
- *  or the engine does not have the message yet (TD-5508 says that). */
-export function workStatus(input: WorkInput): WorkStatus | null {
+ *  or the engine does not have the message yet (TD-5508 says that). *asked*:
+ *  what the cards on the screen ask. */
+export function workStatus(input: WorkInput, asked: Asked | null = null): WorkStatus | null {
 	const { turnState, review } = input;
 	if (turnState === "awaiting_approval" || turnState === "paused") {
-		return status("waiting", waitStep(input), true);
+		return status("waiting", waitStep(input, asked), true);
 	}
 	if (turnState === "running" || input.awaitingFirstToken) {
 		if (input.serverWait !== null) return status("waiting_server", "", true);
@@ -159,8 +177,7 @@ export function workStatus(input: WorkInput): WorkStatus | null {
 		if (input.undelivered) return null;
 		const step = liveStep(input);
 		if (review === null) return status("working", step, true);
-		const round = roundWords(review);
-		return status("checking", round, true, `Checking the work, ${round} · ${step}`);
+		return status("checking", step, true, `Checking the work · ${step}`);
 	}
 	if (input.reviewRunning) return status("checking", "Reading the changes once more", true);
 	if (turnState === "failed") return status("failed", "", false);

@@ -1419,13 +1419,15 @@ These lines are between the agent and the app (TD-5607). Once the app has asked,
 nor the first line that answers a question about a step is in the chat, in a chat opened again, in a copied reply or
 one read aloud, in the search, a notice, a mail, Telegram or the report of a scheduled job. The same goes for a reply
 that begins with `Goal: met` or `Goal: not met`, alone on the first line and with the report below it. The app still reads only the end of
-the reply, and any other line about a goal above the last one stays part of the report. Both stand in the
-reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end and
-has changed nothing since. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
+the reply, and any other line about a goal above the last one stays part of the report. A line behind a sentence or in
+a code block is no answer, and neither is a bare "Goal: met" in a turn where the app has not asked (TD-5612). Both stand in the
+reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end, says that the goal is met and
+has changed nothing since: a reply no longer than the report goes, and of a longer one the lines that tell of the checks. When it needs
+you, waits or is not finished, what stands above the line is shown. Out of every reply to that question go the lines that say
+nothing but how far the work is ("Step 2 of 2 is done and the goal is reached"), in a job of one step too. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
 corrected report below that line. So it does when the report does not name what it made up or assumed (TD-5600). The chat keeps the first one and shows the new one under "This replaces the
 reply above:", and only the new one is sent on. What the agent did after its report is folded below it, under
-"From the last check". What the agent says of its steps in its own words, anywhere else, is not taken out: it is
-asked not to.
+"From the last check". What the agent says of its steps before the app has asked is not taken out.
 
 - `Goal: met`, also as "Goal met", "The goal is met", "Goal: achieved", "completed" or "done", and
   "Objetivo: cumplido": the turn may end, an approved plan it carried out is closed, and so are the items the app
@@ -1461,7 +1463,7 @@ asked not to.
 - `Goal: waiting, <what>`: nothing is left to do now, and what is missing comes without you, such as a letter. The
   job ends in the same way. The card "Waiting" says what for, or "Write to me when it is finished." when the agent
   named nothing. Nothing in the app wakes the agent for it, so the card has the button "It's finished, go on", which
-  sends "Continue". Only a background command that the chat waits for wakes it (`wait_for`).
+  sends "It's finished. Continue." Only a background command that the chat waits for wakes it (`wait_for`).
 - A blocked step has its reason in `note` and one sentence to you: `ask` says what you are to decide, give or do,
   `waits_for` what else it waits for. The card says that sentence.
 - An item that stayed done though it fell short (see `goal_check`) is named in that question with its
@@ -1509,7 +1511,7 @@ blocked one still waits. A step that your message seems to name, with all of its
 comparison. Whether you ask for it, or say to leave it, is for the agent to say: it does the step, or says
 `Goal: met` and the step is named as from before like the others. Without either the job ends at best as "Done, not checked". Their goal is not the new job's either: the agent writes
 one for your message, or the app does. "Continue", "yes, continue", "keep going",
-"finish it" and the like, or "sigue" and "continúa con el trabajo" in Spanish, as the whole message, make them this turn's work, with an approved plan that
+"finish it" and the like, "It's finished. Continue." from the button of the card "Waiting", or "sigue" and "continúa con el trabajo" in Spanish, as the whole message, make them this turn's work, with an approved plan that
 is still open and what a job left without a clear end. A message you type into a chat that paused over
 repeated calls counts the same way: "continue" goes on with the open steps, any other is what the turn is about from there. After any
 other message that the agent only answered, in fewer than three calls, it is asked, out of sight,
@@ -1530,11 +1532,17 @@ plan with no step on the list is named as "Left open" too.
 
 | Title | When | The sentence |
 |---|---|---|
-| Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more |
+| Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more. What was held for the end comes first, as "May the agent run `npm publish`?", and then only what you can answer there counts (TD-5612) |
 | Not finished | the goal is not met, a check fails, a file has two versions, a file was never written, or steps are open | what is missing in the agent's words, or one of the app's own, such as "A test still fails, so it may not work." |
 | Waiting | what is missing comes without you (`waits_for`) | what it waits for, or "Write to me when it is finished." when the agent named nothing; with "It's finished, go on", unless a background command wakes the agent |
 | Done, not checked | nothing shows that the result is right | why, such as "notes.md was changed after the last test." |
 | Done | a check passed after the last change | none, or "One part was left out." or "An older test still fails." |
+
+The sentence is the agent's whole one, also behind a dash or a "but". Several short ones are joined with semicolons as
+long as they fit in about 160 characters. Else the first one ends with "…", and the Plan pane has them all. A job that
+is done and showed you nothing is asked for its answer once, and when none comes the sentence is "The agent wrote no
+answer." When you write while a job runs and it is stuck, the agent goes on with your message. If it only answers
+that, the card still names the job's open steps and the test that fails (TD-5612).
 
 A plain answer has no card. A turn that failed, was cut off or was stopped says so as before. The card names no
 step and repeats neither the goal nor a reason of the app's own. All of that is one tap on the title away, in the
@@ -3285,7 +3293,8 @@ When a server says `notifications/tools/list_changed` (on a newer server
 TST Desk asks for it with `subscriptions/listen`; an older one sends it
 on its stream), TST Desk lists the tools again and swaps that server's
 tools in every open session: the next model call is offered the new set,
-and a dropped tool is gone. Saving MCP settings reloads the servers;
+and a dropped tool is gone. It lists them once more when the server begins to tell of changes, since a tool that came
+before that was announced to nobody. Saving MCP settings reloads the servers;
 sessions already open keep the tools they had and stop following
 changes until they are reopened.
 
@@ -5138,6 +5147,9 @@ same time and for the same file. A command that ends by itself while the agent d
 its next step. When the turn is over by then, the app starts one with the exit code and the last
 lines, so that the agent goes on with what waited for it: not after Stop, a turn that failed or a cap,
 where the agent reads it with your next message, and not for a command that you or the agent stopped.
+A test or a build in the background counts with the exit code it ended with, also when the agent never read it, and as if
+it had ended before what was changed while it ran. A server counts for nothing, and a command still running at the end of
+the turn is named on the card.
 A chat whose turn ended with the card "Waiting" and that a command will wake has no mark in the list of
 chats and is not under "Needs attention", and TST Desk asks before it quits, since the command would end
 with it. No notice, alert or mail tells of that end of the turn; the turn that the command starts is told when
@@ -5338,6 +5350,12 @@ lets the agent go on.
   corrects it. A plan is reviewed on the list, and plan mode stays on until then.
 - What you do not answer goes on waiting, over a restart too (`sessions/<id>/asks.json` in the
   user data dir). Workers' calls are on the same list.
+- What you set on the list and have not sent stays set: over another page, another chat and a
+  restart of the window, and it shows in a second window on the same computer (TD-5611). A phone
+  keeps its own. So does what you typed or picked on any other card that waits.
+- What the agent adds to a list you have already seen starts without an answer, marked "new". The
+  button names what it sends, and an entry without an answer stays on the list. When the list
+  changes it says so, and a press that was already on its way counts for nothing.
 - A scheduled job with this choice does not stand still on a card. Its run ends as "Needs you",
   and the list is in its chat.
 - `never` rules, the project's fence and the caps hold as in every chat. The switch for all

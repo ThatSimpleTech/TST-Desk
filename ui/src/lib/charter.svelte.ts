@@ -4,6 +4,8 @@
 // messages, never a tool.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { projectInView } from "./projects.svelte.js";
+import { claimInline } from "./inline-errors";
 import { charterFromEvent, charterPayload, emptyCharterDraft } from "./charter";
 import type { CharterFields, DaemonEventUnion } from "./protocol";
 
@@ -79,6 +81,7 @@ function reduce(event: DaemonEventUnion): void {
 		charter.error = event.message;
 		charter.saving = false;
 		charter.starting = false;
+		if (projectInView(charter.workspacePath)) claimInline(event);
 	}
 }
 

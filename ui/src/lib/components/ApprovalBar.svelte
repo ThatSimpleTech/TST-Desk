@@ -3,7 +3,8 @@
 	// approval card. Renders nothing while there is nothing to decide, so the
 	// panes keep the full height; a card appearing reserves the footer space.
 	// JOURNEY2-10: off the chat surface the bar is a named chip that opens
-	// the chat, never live Approve and Deny for a chat not on screen.
+	// the chat, never live Approve and Deny for a chat not on screen. So it is
+	// while the list of chats lies over a narrow window (TD-5611).
 	import { tick } from 'svelte';
 	import { pending } from '../approval-store.svelte.js';
 	import { chatInView, chatLabel } from '../approval-context';
@@ -12,7 +13,7 @@
 	import { sessions } from '../sessions.svelte.js';
 	import ApprovalCard from './ApprovalCard.svelte';
 
-	let inView = $derived(chatInView(projects.surface));
+	let inView = $derived(chatInView(projects.surface) && !projects.listOut);
 	let waitingIn = $derived(
 		pending.length > 0 ? chatLabel(pending[0].sessionId, sessions.rows) : ''
 	);
@@ -29,7 +30,7 @@
 
 {#if pending.length > 0}
 	{#if inView}
-		<footer class="approval-bar" data-part={folded ? 'approval-bar bar-folded' : 'approval-bar bar'} aria-label="Pending approvals">
+		<footer class="approval-bar" data-part={folded ? 'approval-bar bar-folded' : 'approval-bar bar'} aria-label="Pending approvals" data-toasts-above>
 			{#each pending as approval, index (approval.toolCallId)}
 				<ApprovalCard
 					{approval}
@@ -39,7 +40,7 @@
 			{/each}
 		</footer>
 	{:else}
-		<footer class="approval-chip" data-part="approval-strip bar" aria-label="Pending approvals">
+		<footer class="approval-chip" data-part="approval-strip bar" aria-label="Pending approvals" data-toasts-above>
 			<p class="chip-text" data-part="approval-strip-text" role="status">
 				{waitingIn} is waiting for approval{pending.length > 1 ? ` (${pending.length})` : ''}
 			</p>

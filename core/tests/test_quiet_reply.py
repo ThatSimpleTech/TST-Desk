@@ -9,6 +9,7 @@ from __future__ import annotations
 import random
 from collections import Counter
 from time import process_time
+from typing import Any
 
 import pytest
 
@@ -316,7 +317,14 @@ CASES: list[tuple[str, dict[str, bool], str, int, int, str]] = [
     ("Done. below the line", dict(goal=True), "Ready.\n\nGoal: met\nDone.", 0, 0, "Ready."),
     ("a rule below and above", dict(goal=True), "Ready.\n\n---\nGoal: met\n---", 0, 0, "Ready."),
     ("not done: nothing", dict(goal=True), "Ready.\nGoal: met\nNot done: nothing", 0, 0, "Ready."),
-    ("in a code block of its own", dict(goal=True), "Ready.\n```\nGoal: met\n```", 0, 0, "Ready."),
+    (
+        "in a code block of its own",
+        dict(goal=True),
+        "Ready.\n```\nGoal: met\n```",
+        0,
+        0,
+        "Ready.\n```\nGoal: met\n```",
+    ),
     (
         "behind a real code block",
         dict(goal=True),
@@ -350,7 +358,7 @@ CASES: list[tuple[str, dict[str, bool], str, int, int, str]] = [
         "The site is ready. Goal: met",
         0,
         0,
-        "The site is ready.",
+        "The site is ready. Goal: met",
     ),
     (
         "met the team",
@@ -474,7 +482,7 @@ CASES: list[tuple[str, dict[str, bool], str, int, int, str]] = [
         "It is ready. **Goal: met**",
         0,
         0,
-        "It is ready.",
+        "It is ready. **Goal: met**",
     ),
     (
         "in a code block with a language",
@@ -482,7 +490,7 @@ CASES: list[tuple[str, dict[str, bool], str, int, int, str]] = [
         "Ready.\n```text\nGoal: met\n```",
         0,
         0,
-        "Ready.",
+        "Ready.\n```text\nGoal: met\n```",
     ),
     (
         "inside a code block that holds more",
@@ -490,7 +498,7 @@ CASES: list[tuple[str, dict[str, bool], str, int, int, str]] = [
         "```\nRun it.\nGoal: met\n```",
         0,
         0,
-        "```\nRun it.\n```",
+        "```\nRun it.\nGoal: met\n```",
     ),
     (
         "an older answer behind a sentence",
@@ -498,10 +506,17 @@ CASES: list[tuple[str, dict[str, bool], str, int, int, str]] = [
         "Ready. Goal: not met, the photo\nGoal: met",
         0,
         0,
-        "Ready.",
+        "Ready. Goal: not met, the photo",
     ),
     ("the line twice", dict(goal=True), "Ready.\n\nGoal: met\n\nGoal: met", 0, 0, "Ready."),
-    ("cut behind a full stop", dict(goal=True), "Ready. Goal: not m", 0, 1, "Ready."),
+    (
+        "cut behind a full stop",
+        dict(goal=True),
+        "Ready. Goal: not m",
+        0,
+        1,
+        "Ready. Goal: not m",
+    ),
     ("new reply, and then only the line", END, "New reply:\nGoal: met", 0, 0, ""),
 ]
 
@@ -565,6 +580,8 @@ _PARTS = (
         "> x",
     ),
     *("I was wrong about the price.", "No. 3 is done. Goal: needs the user, which day?", "**"),
+    *("Step 2 of 2 is done and the goal is reached.", "All steps are done. The photo is old."),
+    *("How each item was checked:", "- The hours: confirmed by a fresh look.", "- 1. Lamp"),
 )
 
 
@@ -579,6 +596,160 @@ _ALONE = (
 )
 
 
+#: The app asked at the job's end, and the reply is the report (TD-5594), or one came before it.
+AT_END = dict(goal=True, at_end=True)
+_NEEDS = "\n\nGoal: needs the user, the new phone number"
+_HOURS = (
+    "The hours are in the footer. The old number rings at another shop, so I left a gap for yours."
+)
+#: Name, how the reply is asked, the reply, what the person must read of it (TD-5612).
+FOR_THEM: list[tuple[str, dict[str, bool | int], str, str]] = [
+    # What they need to decide stays, also beside words about a check.
+    (
+        "one word about a check",
+        END,
+        f"{_HOURS} I checked both.{_NEEDS}",
+        f"{_HOURS} I checked both.",
+    ),
+    (
+        "with the goal named in it",
+        END,
+        f"The goal is met except for the number: only you have it.{_NEEDS}",
+        "The goal is met except for the number: only you have it.",
+    ),
+    (
+        "what is missing, told as checked",
+        END,
+        "I checked the mail again: it bounces.\n\nGoal: not met, the mail does not arrive",
+        "I checked the mail again: it bounces.",
+    ),
+    (
+        "what it waits for",
+        END,
+        "The build passed its tests and is still uploading.\n\nGoal: waiting, the upload",
+        "The build passed its tests and is still uploading.",
+    ),
+    (
+        "one item of a list of checks",
+        END,
+        "Review round 1, each item checked again:\n- The hours: confirmed in the page.\n"
+        f"- The number: not there, only you have it.\n- The photo: verified, unchanged.{_NEEDS}",
+        "- The number: not there, only you have it.",
+    ),
+    (
+        "beside a line of progress",
+        END,
+        f"Step 2 of 3 is done.\n{_HOURS}\nAll other steps are done.{_NEEDS}",
+        _HOURS,
+    ),
+    (
+        "news in a longer check of a job that is met",
+        SHORT,
+        "I compared the page with your notes again.\nNot done: the prices are made up, "
+        "please put in your own.\n\nGoal: met",
+        "I compared the page with your notes again.\nNot done: the prices are made up, "
+        "please put in your own.",
+    ),
+    (
+        "news without a word to them",
+        SHORT,
+        "I compared the page with the notes again.\nThe prices are made up, not the shop's own.\n\n"
+        "Goal: met",
+        "The prices are made up, not the shop's own.",
+    ),
+    # Progress talk goes, in a job of one step as in one with a review.
+    (
+        "one step",
+        AT_END,
+        "The copy is copy.txt, next to the plan.\n\nStep 1 of 1 is done and the goal is reached: "
+        "the request asked for a copy of the plan, so nothing is missing.\n\nGoal: met",
+        "The copy is copy.txt, next to the plan.",
+    ),
+    (
+        "above the report",
+        AT_END,
+        "All three steps are done.\n\nThe menu has 18 dishes.\n\nGoal: met",
+        "The menu has 18 dishes.",
+    ),
+    ("nothing else", AT_END, "Both items on the list are done. Nothing is missing.\nGoal: met", ""),
+    (
+        "Spanish",
+        AT_END,
+        "La copia es copia.txt.\nEl objetivo est\u00e1 cumplido y no falta nada.\n\nGoal: met",
+        "La copia es copia.txt.",
+    ),
+    (
+        "German",
+        AT_END,
+        "Die Kopie hei\u00dft kopie.txt.\nSchritt 1 von 1 ist fertig.\n\nGoal: met",
+        "Die Kopie hei\u00dft kopie.txt.",
+    ),
+    # What only sounds like it is the report's own.
+    *(
+        (f"kept: {text[:40]}", AT_END, f"{text}\n\nGoal: met", text)
+        for text in (
+            "All five steps are done, but the mail does not arrive.",
+            "The club's goal is met: 500 euros came in. The list of givers is in givers.md.",
+            "Step 3 is the slow one: the dough rests for an hour.",
+            "All tasks are done? Not in Ben's list: he has two left.",
+            "I checked the total again: 119 euros.",
+            "```\nStep 1 of 2 is done.\n```",
+            "## All steps are done\nThe page is page.html.",
+            "How each item was checked:\n- The hours: confirmed by the sign.",
+        )
+    ),
+    # Somebody spoke after the app's question: the rest of the reply is for them.
+    (
+        "a new report after a call that is held",
+        dict(goal=True, spoken=True, at_end=True, stands=80),
+        "New reply:\nThe push waits for your yes.\n\nGoal: needs the user, a yes to the push",
+        "The push waits for your yes.",
+    ),
+    (
+        "an answer to them, told as checked",
+        dict(goal=True, spoken=True, at_end=True, stands=80),
+        "I checked the total again: 119 euros.\n\nGoal: met",
+        "I checked the total again: 119 euros.",
+    ),
+    # In a turn where the app has not asked, a bare "Goal: met" belongs to a text they wanted.
+    (
+        "a form that ends so",
+        dict(goal=True, earlier=True),
+        "Copy this line to the end of each report:\n\nGoal: met",
+        "Copy this line to the end of each report:\n\nGoal: met",
+    ),
+    (
+        "a form that begins so",
+        dict(goal=True, earlier=True),
+        "Goal: met\n\nThat is the line you asked for.",
+        "Goal: met\n\nThat is the line you asked for.",
+    ),
+    (
+        "out of habit, with a need",
+        dict(goal=True, earlier=True),
+        "I need the day.\n\nGoal: needs the user, which day is it?",
+        "I need the day.",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("asked", "reply", "read"), [row[1:] for row in FOR_THEM], ids=[row[0] for row in FOR_THEM]
+)
+def test_what_they_need_stays_and_talk_of_progress_goes(
+    asked: dict[str, Any], reply: str, read: str
+) -> None:
+    whole = sort_reply(reply, Asked(**asked))
+    assert said(whole).strip() == read
+    # No letter is lost, and none is told twice.
+    assert _letters(said(whole) + _hidden(whole)) == _letters(reply)
+    for size in (1, 7, 400):
+        assert said(_streamed(reply, Asked(**asked), size)).strip() == read
+
+
+_FLAGS = ("step", "goal", "last_check", "changed", "at_end", "spoken", "earlier")
+
+
 def test_a_streamed_reply_is_sorted_like_the_whole_one() -> None:
     """Made-up replies of all of these, in pieces of any size."""
     draw = random.Random(5607)
@@ -588,7 +759,7 @@ def test_a_streamed_reply_is_sorted_like_the_whole_one() -> None:
             lines = [draw.choice(_ALONE), *lines]
         reply = "".join(line + draw.choice(("\n", "\n", "\n\n", " ")) for line in lines)
         reply = reply if draw.random() < 0.3 else reply.rstrip()
-        flags = {name: draw.random() < 0.5 for name in ("step", "goal", "last_check", "changed")}
+        flags = {name: draw.random() < 0.5 for name in _FLAGS}
         flags["stands"] = draw.choice((0, 18, 400))
         asked = Asked(**flags, made=draw.random() < 0.7, news=draw.random() < 0.5)
         calls, cut = draw.random() < 0.3, draw.random() < 0.3
@@ -669,7 +840,7 @@ def test_a_reply_cut_anywhere_is_told_once_and_whole() -> None:
         reply = "".join(line + draw.choice(("\n", "\n", "\n\n", " ")) for line in lines).strip()
         if len(reply) < 3:
             continue
-        flags = {name: draw.random() < 0.5 for name in ("step", "goal", "last_check", "changed")}
+        flags = {name: draw.random() < 0.5 for name in _FLAGS}
         asked = Asked(**flags, made=draw.random() < 0.7, news=draw.random() < 0.5)
         cuts = sorted(draw.sample(range(1, len(reply)), draw.choice((1, 1, 2))))
         size = draw.choice((1, 2, 3, 5, 8, 13, 40))
@@ -688,7 +859,7 @@ def test_a_reply_cut_anywhere_is_told_once_and_whole() -> None:
         twice = (_letters(said(out)) - _letters(reply)).total()
         # What stood behind "Goal: met, but" is out when the reply is cut, and the whole line is
         # shown should more follow below it. A first line may turn out to be no answer.
-        sure = "goal" not in reply.casefold() and not asked.step and not asked.last_check
+        sure = "goal" not in reply.casefold() and not asked.step and not asked.replaces
         assert twice < (1 if sure else 60), case
 
 
