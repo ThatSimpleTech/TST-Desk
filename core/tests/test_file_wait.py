@@ -164,6 +164,17 @@ async def test_a_file_that_came_while_the_model_answered_is_news(
         assert _results(chat) == [(f"{FILE} is there now.", None)]
 
 
+@pytest.mark.parametrize(("behind", "news"), [(0.001, True), (1.0, False)])
+def test_the_clock_of_the_files_goes_in_ticks(work: Path, behind: float, news: bool) -> None:
+    """A file that came right after the model was asked may look a moment older than that: 16 of
+    5,000 did here. What is a second older was there before."""
+    (work / FILE).write_text("a,1\n")
+    there = (work / FILE).stat()
+    asked = max(there.st_mtime, there.st_ctime) + behind
+    wait = file_wait.begin(str(work / FILE), str(work), None, asked)
+    assert (wait.first is None) is news
+
+
 @_POSIX
 @pytest.mark.parametrize("first", ["file", "job"])
 async def test_the_first_of_a_command_and_a_file_ends_it(

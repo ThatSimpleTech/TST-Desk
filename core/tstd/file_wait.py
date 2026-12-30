@@ -18,6 +18,8 @@ from typing import Any
 LOOK_SECS = 2.0
 #: So many looks in a row have to find it as it was.
 _STILL = 2
+#: So much older than it is may a file look: its time goes in ticks, on Windows of 16 ms.
+_TICK_SECS = 0.02
 
 #: Size, time of the last change in ns, and which file it is.
 Seen = tuple[int, int, int]
@@ -87,7 +89,7 @@ def begin(path: str, workspace: str, kept: Mapping[str, Any] | None, asked: floa
         )
     else:
         # ``st_ctime``: when it got its name, except on Windows.
-        news = found is not None and max(found.st_mtime, found.st_ctime) > asked
+        news = found is not None and max(found.st_mtime, found.st_ctime) > asked - _TICK_SECS
         was = None if news else now
     return FileWait(path, _name(path, workspace), was, now)
 
