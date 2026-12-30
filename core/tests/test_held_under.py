@@ -217,6 +217,8 @@ async def test_after_yes_or_no_nothing_of_held_under_remains(tmp_path: Path, dec
         say("Waiting."),
         run(py_run),
         say("Done."),
+        run(py_run),
+        say("After turn."),
     )
     async with at_end(tmp_path / "data", folder, model) as (d, chat):
         chat.policy.rules.append(PolicyRule(tool="shell", args="python3 *", effect="auto"))
@@ -227,8 +229,18 @@ async def test_after_yes_or_no_nothing_of_held_under_remains(tmp_path: Path, dec
         [entry] = listed(chat)
         await answer(d, chat, **{decision: [entry.id]})
         await ended(chat, 2)
-        assert codes(chat) == [HELD_CODE, HELD_CODE, None]
-        assert (folder / "ran.txt").read_text(encoding="utf-8") == "RAN\n"
+        if decision == "allow":
+            assert codes(chat) == [HELD_CODE, HELD_CODE, None]
+            assert (folder / "ran.txt").read_text(encoding="utf-8") == "RAN\n"
+        else:
+            # W5A-3: in the answer turn itself, the user's No still blocks inline wrappers
+            # (approval_denied, not held_under); on the next user turn nothing remains.
+            assert codes(chat) == [HELD_CODE, HELD_CODE, "approval_denied"]
+            assert not (folder / "ran.txt").exists()
+            await chat.add_user_message("Run it after all.")
+            await ended(chat, 3)
+            assert codes(chat) == [HELD_CODE, HELD_CODE, "approval_denied", None]
+            assert (folder / "ran.txt").read_text(encoding="utf-8") == "RAN\n"
 
 
 async def test_git_push_held_under_python_leaves_git_status_free(tmp_path: Path) -> None:

@@ -427,7 +427,15 @@ def _id_of(session_id: str, said: AlertText) -> str:
     once for it. One that says something else is another question."""
     if said.tool_call_id is None:
         return f"al_{secrets.token_hex(8)}"
-    asked = "\0".join((session_id, said.tool_call_id, said.title, said.text))
+    asked = "\0".join(
+        (
+            session_id,
+            said.tool_call_id,
+            said.title,
+            said.text,
+            "a" * said.can_approve + "d" * said.can_deny,
+        )
+    )
     return f"al_{hashlib.sha256(asked.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}"
 
 

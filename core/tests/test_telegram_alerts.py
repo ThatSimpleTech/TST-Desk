@@ -61,7 +61,14 @@ async def test_the_buttons_are_those_of_the_phones_own_alert(
 ) -> None:
     more = {
         key: case[key]
-        for key in ("arguments", "summary", "diff", "decision_class", "reason")
+        for key in (
+            "arguments",
+            "summary",
+            "diff",
+            "decision_class",
+            "reason",
+            "always_allow_label",
+        )
         if key in case
     }
     if "sandbox" in case:

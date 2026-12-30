@@ -707,3 +707,89 @@ async def test_default_shell_flags_dedup_and_no_holds_in_work_freely(
         res = await disp.dispatch(f"f{i}", "shell", args, sess)
         assert res.status == "error" and res.error_code == "approval_denied", (args, res)
         assert not (folder / "x1.txt").exists(), args
+
+
+async def test_no_holds_in_work_freely_across_wrappers_braces_redirects_and_spacing(
+    tmp_path: Path, folder: Path
+) -> None:
+    """W5A-3: sh -c, bash -c, braces, env/command/exec, redirects, and extra spaces stay refused."""
+    from tstd.approval_record import Approver
+    from tstd.autonomy.classifier import Boundary, DecisionClassifier
+    from tstd.policy import PolicyConfig
+    from tstd.protocol import AnswerHeldAsks
+    from tstd.tools.boundary import PathGuard
+    from tstd.tools.dispatch import ToolDispatcher
+    from tstd.tools.registry import create_registry
+
+    class _AsyncClassifier:
+        def __init__(self, inner: DecisionClassifier) -> None:
+            self._inner = inner
+
+        async def classify(self, req: Any) -> Any:
+            return self._inner.classify(req)
+
+        def plan_mode_refuses(self, req: Any) -> bool:
+            return False
+
+    ran: list[str] = []
+
+    async def fake_shell(**kwargs: Any) -> str:
+        ran.append(str(kwargs["command"]))
+        return "ok"
+
+    reg = create_registry()
+    sess = Session(str(folder))
+    sess.permissions = "at_end"
+    disp = ToolDispatcher(
+        reg,
+        classifier=_AsyncClassifier(DecisionClassifier(Boundary(workspace_root=folder))),  # type: ignore[arg-type]
+        path_guard=PathGuard(Boundary(workspace_root=folder)),
+        policy=PolicyConfig(),
+        approval_handler=sess.request_approval,
+        workspace=folder,
+    )
+    disp.register_handler("shell", fake_shell)
+    disp.asks_at_end_fn = lambda: sess.asks_at_end
+    disp.held_asks_fn = lambda: sess.asks
+    disp.answers = sess.asks
+    disp.works_freely_fn = lambda: sess.permissions == "free"
+
+    # Hold both a normal command and an extra-spaced command, then deny both.
+    await disp.dispatch("h1", "shell", {"command": "rm -rf build"}, sess)
+    await disp.dispatch("h2", "shell", {"command": "rm  -rf  dist"}, sess)
+    ans = sess.asks.answer(
+        AnswerHeldAsks(session_id=sess.id, deny=[a.id for a in sess.asks.waiting]),
+        Approver("window"),
+    )
+    assert not isinstance(ans, str)
+    await sess.asks.take(ans[0])
+    sess.permissions = "free"
+
+    variants = [
+        "sh -c 'rm -rf build'",
+        'bash -c "rm -rf build"',
+        "{ rm -rf build; }",
+        "env rm -rf build",
+        "env FOO=1 rm -rf build",
+        "command rm -rf build",
+        "exec rm -rf build",
+        "rm  -rf build",
+        "rm\t-rf   build",
+        "/bin/rm -rf build",
+        "eval 'rm -rf build'",
+        "rm -rf 'build'",
+        "rm -rf build >/dev/null 2>&1",
+        "echo 'rm -rf build' | sh",
+        "bash <<< 'rm -rf build'",
+        "sh -c '{ env rm  -rf build; }'",
+        "python3 -c \"import subprocess; subprocess.run(['rm', '-rf', 'build'])\"",
+        "rm -rf dist",
+    ]
+    for idx, cmd in enumerate(variants):
+        res = await disp.dispatch(f"v{idx}", "shell", {"command": cmd}, sess)
+        assert res.status == "error" and res.error_code == "approval_denied", (cmd, res)
+    assert ran == []
+
+    # Unrelated commands still run freely.
+    ok = await disp.dispatch("ok1", "shell", {"command": "echo safe"}, sess)
+    assert ok.status == "success" and ran == ["echo safe"]

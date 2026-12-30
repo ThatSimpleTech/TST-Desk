@@ -1154,3 +1154,214 @@ async def test_a_deleted_chat_and_an_older_phone(daemon: Daemon, tmp_path: Path)
         assert (await recv(phone))["type"] == "alert"
         await ask(old, {"type": "delete_session", "session_id": chat.id}, "session_list")
         assert (await recv(phone))["text"] == "The chat was deleted."
+
+
+async def test_pre_restart_approve_refuses_sandbox_drop_and_card_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W5A-4: card_shows_anew covers sandbox, class, summary, args, site label, and worker."""
+    from unittest.mock import AsyncMock
+
+    from tstd.autonomy import DecisionClass
+    from tstd.protocol import ApprovalSandbox
+    from tstd.session import PendingApproval
+    from tstd.tools.registry import create_registry
+    from tstd.turn_place import TurnFile, TurnPlace
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    daemon = Daemon(data_dir=data_dir)
+    try:
+        sess = await daemon.session_registry.create(str(ws))
+        await sess.set_state("running")
+        shell_tool = create_registry().get("shell")
+        assert shell_tool is not None
+        full = ApprovalSandbox(level="full", backend="bwrap", line="Runs in the sandbox.")
+        none = ApprovalSandbox(
+            level="none",
+            backend="none",
+            outside=True,
+            line="Runs directly on your computer, without the sandbox.",
+        )
+
+        # 1. Sandbox drop full -> none across restart must refuse pre-restart Approve.
+        await sess.event_log.add(
+            ApprovalRequest(
+                session_id=sess.id,
+                tool_call_id="tc-sbx",
+                tool_name="shell",
+                arguments={"command": "npm test"},
+                decision_class="B",
+                summary="Run `npm test`",
+                reason="shell command",
+                sandbox=full,
+                seq=1,
+            )
+        )
+        stood = TurnFile(
+            turn_id="t1",
+            kind="chat",
+            step={"at": "batch", "seq": 1, "ids": ["tc-sbx"]},
+            asks=["tc-sbx"],
+        )
+        sess.turn_place = TurnPlace(sess, "t1", None, stood=stood)
+        answer_task = asyncio.create_task(daemon._answer_in_telegram(sess.id, "tc-sbx", True))
+        await asyncio.sleep(0.02)
+        assert not answer_task.done()
+
+        fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
+        sess._pending_approvals["tc-sbx"] = PendingApproval(
+            future=fut,
+            tool=shell_tool,
+            arguments={"command": "npm test"},
+            decision_class=DecisionClass.B,
+        )
+        monkeypatch.setattr(sess, "_approval_sandbox", lambda _n, _a: none)
+        await sess._open_card(
+            "tc-sbx",
+            shell_tool,
+            {"command": "npm test"},
+            DecisionClass.B,
+            "Run `npm test`",
+            "shell command",
+            None,
+        )
+        err = await asyncio.wait_for(answer_task, timeout=2.0)
+        assert err is not None and "changed since" in err
+        assert sess.card_shows_anew("tc-sbx") is True
+        assert not fut.done()
+
+        # Deny on the changed card still succeeds.
+        deny_err = await daemon._answer_in_telegram(sess.id, "tc-sbx", False)
+        assert deny_err is None and fut.done() and fut.result() == (False, None)
+
+        # 2. Unchanged card across restart keeps card_shows_anew=False and accepts Approve.
+        monkeypatch.setattr(sess, "_approval_sandbox", lambda _n, _a: full)
+        monkeypatch.setattr(sess, "_config_writable", AsyncMock(return_value=False))
+        await sess.event_log.add(
+            ApprovalRequest(
+                session_id=sess.id,
+                tool_call_id="tc-same",
+                tool_name="shell",
+                arguments={"command": "npm test"},
+                decision_class="B",
+                summary="Run `npm test`",
+                reason="shell command",
+                sandbox=full,
+                seq=1,
+            )
+        )
+        stood2 = TurnFile(
+            turn_id="t2",
+            kind="chat",
+            step={"at": "batch", "seq": 2, "ids": ["tc-same"]},
+            asks=["tc-same"],
+        )
+        sess.turn_place = TurnPlace(sess, "t2", None, stood=stood2)
+        same_task = asyncio.create_task(daemon._answer_in_telegram(sess.id, "tc-same", True))
+        await asyncio.sleep(0.02)
+        fut2: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
+        sess._pending_approvals["tc-same"] = PendingApproval(
+            future=fut2,
+            tool=shell_tool,
+            arguments={"command": "npm test"},
+            decision_class=DecisionClass.B,
+        )
+        await sess._open_card(
+            "tc-same",
+            shell_tool,
+            {"command": "npm test"},
+            DecisionClass.B,
+            "Run `npm test`",
+            "shell command",
+            None,
+        )
+        assert await asyncio.wait_for(same_task, timeout=2.0) is None
+        assert sess.card_shows_anew("tc-same") is False
+        assert fut2.done() and fut2.result() == (True, None)
+
+        # 3. decision_class B -> C and _ask_beside_the_tools summary change also set shows_anew.
+        await sess.event_log.add(
+            ApprovalRequest(
+                session_id=sess.id,
+                tool_call_id="tc-cls",
+                tool_name="shell",
+                arguments={"command": "npm test"},
+                decision_class="B",
+                summary="Run `npm test`",
+                reason="shell command",
+                sandbox=full,
+                seq=1,
+            )
+        )
+        stood3 = TurnFile(
+            turn_id="t3",
+            kind="chat",
+            step={"at": "batch", "seq": 3, "ids": ["tc-cls", "tc-imp"]},
+            asks=["tc-cls", "tc-imp"],
+        )
+        sess.turn_place = TurnPlace(sess, "t3", None, stood=stood3)
+        fut3: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
+        sess._pending_approvals["tc-cls"] = PendingApproval(
+            future=fut3,
+            tool=shell_tool,
+            arguments={"command": "npm test"},
+            decision_class=DecisionClass.C,
+        )
+        await sess._open_card(
+            "tc-cls",
+            shell_tool,
+            {"command": "npm test"},
+            DecisionClass.C,
+            "Run `npm test`",
+            "shell command",
+            None,
+        )
+        assert sess.card_shows_anew("tc-cls") is True
+
+        await sess.event_log.add(
+            ApprovalRequest(
+                session_id=sess.id,
+                tool_call_id="tc-imp",
+                tool_name="external_import",
+                arguments={"path": "/outside/a.md"},
+                decision_class="C",
+                summary="Read /outside/a.md",
+                reason="outside workspace",
+                seq=1,
+            )
+        )
+        imp_task = asyncio.create_task(
+            sess._ask_beside_the_tools(
+                "tc-imp",
+                "external_import",
+                {"path": "/outside/secret.env"},
+                DecisionClass.C,
+                summary="Read /outside/secret.env",
+                reason="outside workspace",
+            )
+        )
+        await eventually(lambda: "tc-imp" in sess._pending_approvals)
+        assert sess.card_shows_anew("tc-imp") is True
+        sess.resolve_approval("tc-imp", False)
+        await imp_task
+    finally:
+        await daemon._shutdown()
+
+
+async def test_phone_alert_id_rotates_when_buttons_change_across_restart(desk: Desk) -> None:
+    """W5A-4: a re-asked call whose can_approve flips (B -> C) retires the old alert id."""
+    phone = await desk.dial()
+    first = desk.asks("c1")
+    await desk.says(first)
+    first_frame = phone.got[-1]
+    assert first_frame["type"] == "alert" and first_frame["can_approve"] is True
+
+    second = first.model_copy(update={"decision_class": "C"})
+    await desk.says(second)
+    over_frame, next_frame = phone.got[-2:]
+    assert over_frame["type"] == "alert_over" and over_frame["id"] == first_frame["id"]
+    assert next_frame["type"] == "alert" and next_frame["id"] != first_frame["id"]
+    assert next_frame["can_approve"] is False and next_frame["can_deny"] is False

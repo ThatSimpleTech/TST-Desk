@@ -178,6 +178,26 @@ describe("noticeFor", () => {
 		if (one.text !== undefined && one.summary.startsWith("Call ")) expect(noticeFor(event)?.body).toBe(one.text);
 	});
 
+	it("offers Open, not Approve, for a signed-in site even with a rule/hook reason or always_allow_label (W5A-2)", () => {
+		const siteEvent = (over: Record<string, unknown>) =>
+			noticeFor({
+				...approval(),
+				tool_name: "browser_navigate",
+				arguments: { url: "https://github.com/settings" },
+				summary: 'Call browser_navigate({"url":"https://github.com/settings"})',
+				...over,
+			} as DaemonEventUnion);
+		for (const over of [
+			{ reason: "policy rule `browser_navigate: **` → ask. The model wants to act on github.com, where you are signed in." },
+			{ reason: "A hook asked for approval: check. The model wants to act on github.com, where you are signed in." },
+			{ reason: "policy rule `browser_navigate: **` → ask", always_allow_label: "Always allow on github.com" },
+		]) {
+			const notice = siteEvent(over);
+			expect(notice?.actions?.map((a) => a.title)).toEqual(["Open", "Deny"]);
+			expect(notice?.body).toBe("Open github.com in the browser");
+		}
+	});
+
 	it("does not put Approve on a class-C card — those open the window", () => {
 		const n = noticeFor({ ...approval(), decision_class: "C" } as DaemonEventUnion);
 		expect(n?.actions).toBeUndefined();

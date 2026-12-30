@@ -640,5 +640,16 @@
     "approve": false,
     "deny": true,
     "text": "Use set topic of Slack"
+  },
+  {
+    "name": "a signed-in site with always_allow_label",
+    "arguments": {
+      "url": "https://github.com/settings"
+    },
+    "summary": "Call browser_navigate({\"url\":\"https://github.com/settings\"})",
+    "always_allow_label": "Always allow on github.com",
+    "approve": false,
+    "deny": true,
+    "text": "Open github.com in the browser"
   }
 ]
