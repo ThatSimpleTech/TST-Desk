@@ -94,12 +94,15 @@ pub(super) async fn restart<I: Install>(update: &I, now: bool) -> Result<(), Str
     }
     let daemon = update.app().daemon();
     let work = daemon.work_at_stake().await;
-    if daemon.stops_between_steps() && matches!(work, AtStake::Agents(1..)) {
-        wait_for_the_step(update, daemon);
-        return Ok(());
-    }
-    // An engine that doesn't answer doesn't say either when its step is done.
-    let go = quit_question::may_update(update.app(), work).await;
+    let go = match work {
+        AtStake::Agents(0) if daemon.stops_between_steps() => true,
+        AtStake::Agents(_) if daemon.stops_between_steps() => {
+            wait_for_the_step(update, daemon);
+            return Ok(());
+        }
+        // An engine that doesn't answer doesn't say when its step is done.
+        _ => quit_question::may_update(update.app(), work).await,
+    };
     let installed = if go { install(update).await } else { Ok(()) };
     if !go || installed.is_err() {
         update.wait().set(State::NotAsked);

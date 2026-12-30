@@ -37,10 +37,7 @@ impl DaemonHandle {
     }
 
     /// `None`: the engine is another window's, or there is none.
-    async fn count(
-        &self,
-        count: fn(&serde_json::Value) -> usize,
-    ) -> Result<Option<usize>, Silent> {
+    async fn count(&self, count: fn(&serde_json::Value) -> usize) -> Result<Option<usize>, Silent> {
         let asked = async {
             if live_port_file(&self.data_dir).is_some() {
                 // Quit in the first moment of the app: the engine that is

@@ -121,7 +121,10 @@ async fn an_update_asks_when_the_engine_says_nothing() {
             restart(&update, false).await.unwrap();
             assert_eq!(update.app.asked.lock().unwrap().len(), 1, "{version}");
             assert_eq!(update.installed(), installed, "{version} {answer}");
-            assert!(!update.wait.is_on(), "it waits for an engine that is silent");
+            assert!(
+                !update.wait.is_on(),
+                "it waits for an engine that is silent"
+            );
             quits(&update).await;
         }
     }

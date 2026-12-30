@@ -36,9 +36,7 @@ fn still_working(work: AtStake) -> Option<String> {
         AtStake::Agents(0) => None,
         AtStake::Agents(1) => Some("An agent is still working.".into()),
         AtStake::Agents(n) => Some(format!("{n} agents are still working.")),
-        AtStake::Unknown => {
-            Some("The engine doesn't answer. Agents may still be working.".into())
-        }
+        AtStake::Unknown => Some("The engine doesn't answer. Agents may still be working.".into()),
     }
 }
 
@@ -48,7 +46,9 @@ fn quit_text(work: AtStake, jobs: &[String], with_tray: bool) -> Option<String> 
     let mut text = still_working(work)?;
     let puts_away = if with_tray { "closes" } else { "minimises" };
     text.push_str(&match work {
-        AtStake::Agents(1) => format!(" Keep working {puts_away} the window and quits when it is done."),
+        AtStake::Agents(1) => {
+            format!(" Keep working {puts_away} the window and quits when it is done.")
+        }
         _ => format!(" Keep working {puts_away} the windows and quits when they are done."),
     });
     if !jobs.is_empty() {
