@@ -27,6 +27,7 @@ from tstd.boundary_config import BoundaryConfig, CapsSection
 from tstd.config import ModelConfig
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
+from tstd.policy import PolicyRule
 from tstd.protocol import (
     AnswerQuestion,
     ApprovalRequest,
@@ -523,6 +524,47 @@ async def test_an_answer_counts_that_comes_before_the_card_is_open_again(
         # The next click on it finds nothing, as ever.
         late = await daemon._handle_message(frame, window)
         assert late is not None and json.loads(late)["code"].startswith("no_pending_")
+
+
+@pytest.mark.parametrize("changed", [True, False])
+async def test_a_yes_for_an_older_card_is_none_for_the_file_as_it_is_now(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, changed: bool
+) -> None:
+    """The person allows the change that the old card shows; the file has changed since."""
+    data, gate, window = tmp_path / "d", asyncio.Event(), _Window()
+    run = ToolDispatcher.dispatch_many
+    gate.set()
+
+    async def asks(self: ToolDispatcher, *args: Any, **more: Any) -> Any:
+        await gate.wait()
+        for chat in (a for a in (*args, *more.values()) if isinstance(a, Session)):
+            chat.policy.rules[:] = [PolicyRule(tool="fs_write", effect="ask")]
+        return await run(self, *args, **more)
+
+    monkeypatch.setattr(ToolDispatcher, "dispatch_many", asks)
+    (work / "a.txt").write_text("mine\n")
+    edit = _call("fs_write", path="a.txt", content="agent\n")
+    async with _daemon(data, [_call("fs_read", path="a.txt"), edit], ask=True) as (daemon, _):
+        first = await _asked(daemon, work, "Go.")
+        await _until(lambda: bool(_of(first, ApprovalRequest)))
+        (old,) = _of(first, ApprovalRequest)
+    if changed:
+        (work / "a.txt").write_text("mine\nand more of mine\n")
+    gate.clear()
+    async with _daemon(data, [_say("Done.")], ask=True) as (daemon, _):
+        session = _chat(daemon, first.id)
+        yes = {"type": "approve", "session_id": session.id, "tool_call_id": old.tool_call_id}
+        assert await daemon._handle_message(json.dumps(yes), window) is None
+        gate.set()
+        if changed:
+            await _until(lambda: [m["code"] for m in window.got] == ["no_pending_approval"])
+            new = _of(session, ApprovalRequest)[-1]
+            assert "+agent" in (new.diff or "") and "-and more of mine" in (new.diff or "")
+            assert (work / "a.txt").read_text().endswith("more of mine\n")
+            # A yes for the new card counts.
+            assert await daemon._handle_message(json.dumps(yes), window) is None
+        await _ended(session, 1)
+        assert (work / "a.txt").read_text() == "agent\n" and len(window.got) == changed
 
 
 @pytest.fixture

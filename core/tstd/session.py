@@ -51,6 +51,7 @@ from .policy import (
     rule_summary,
     stricter_rule,
 )
+from .protocol import ApprovalRequest as ApprovalRequestEvent
 from .protocol import (
     ApprovalWorker,
     AssistantDelta,
@@ -125,7 +126,7 @@ if TYPE_CHECKING:
 log = get_logger("tstd.session")
 
 #: What the person says to a card of the agent's own.
-_Said = TypeVar("_Said", QuestionAnswered, PlanReviewed)
+_Said = TypeVar("_Said", QuestionAnswered, PlanReviewed, ApprovalRequestEvent)
 
 
 @dataclass(frozen=True)
@@ -236,6 +237,9 @@ class PendingApproval:
     #: a rule for the whole workspace, so it is never offered from, nor
     #: saved for, a child's call.
     from_worker: bool = False
+    #: The card shows something else than the one of this call from before a restart: the
+    #: file has changed since, or it is another page (TD-5593).
+    shows_anew: bool = False
     #: How it was decided and by whom, set by whoever resolves it (TD-5421).
     decided: tuple[ApprovalResult, Approver] | None = None
     #: Which of the things the turn does at the same time asks (strands.py).
@@ -1783,7 +1787,7 @@ class Session:
         worker: ApprovalWorker | None,
     ) -> None:
         """Log the card and park the session on it."""
-        from .protocol import ApprovalRequest as ApprovalRequestEvent
+        from .logging import redact_secrets
         from .tools.diff_preview import preview_write_diff
 
         # The rule "always allow" would write (TD-803), surfaced on the
@@ -1814,27 +1818,31 @@ class Session:
         site = self.browser_site_cards.get(tool_call_id) if worker is None else None
         if site is not None:
             proposed = None
-        await self.note_card(tool_call_id)
-        await self.event_log.add(
-            ApprovalRequestEvent(
-                session_id=self.id,
-                tool_call_id=tool_call_id,
-                tool_name=tool.name,
-                arguments=arguments,
-                decision_class=cast(Any, decision_class.value),
-                summary=summary,
-                reason=reason,
-                proposed_always_allow=rule_summary(proposed) if proposed is not None else None,
-                always_allow_label=f"Always allow on {site}" if site is not None else None,
-                proposed_allow_tool=rule_summary(whole_tool) if whole_tool is not None else None,
-                worker=worker,
-                worker_id=worker.id if worker is not None else None,
-                parent_call_id=worker.parent_call_id or None if worker is not None else None,
-                sandbox=self._approval_sandbox(tool.name, arguments),
-                diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
-                seq=1,
-            )
+        card = ApprovalRequestEvent(
+            session_id=self.id,
+            tool_call_id=tool_call_id,
+            tool_name=tool.name,
+            arguments=arguments,
+            decision_class=cast(Any, decision_class.value),
+            summary=summary,
+            reason=reason,
+            proposed_always_allow=rule_summary(proposed) if proposed is not None else None,
+            always_allow_label=f"Always allow on {site}" if site is not None else None,
+            proposed_allow_tool=rule_summary(whole_tool) if whole_tool is not None else None,
+            worker=worker,
+            worker_id=worker.id if worker is not None else None,
+            parent_call_id=worker.parent_call_id or None if worker is not None else None,
+            sandbox=self._approval_sandbox(tool.name, arguments),
+            diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
+            seq=1,
         )
+        before = self.said_before(ApprovalRequestEvent, tool_call_id)
+        if before is not None and (record := self._pending_approvals.get(tool_call_id)):
+            # The log hides what looks like a key.
+            shows = [redact_secrets(text) for text in (card.diff or "", card.reason)]
+            record.shows_anew = shows != [before.diff or "", before.reason]
+        await self.note_card(tool_call_id)
+        await self.event_log.add(card)
         if self._state != "awaiting_approval":
             await self.set_state("awaiting_approval", reason=reason)
 
@@ -1956,7 +1964,6 @@ class Session:
         reason: str,
     ) -> ApprovalOutcome:
         """:meth:`request_approval` for what no tool of the engine does: an import, Grok's call."""
-        from .protocol import ApprovalRequest as ApprovalRequestEvent
 
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
         record = PendingApproval(
@@ -2127,6 +2134,11 @@ class Session:
         if pending is None or pending.future.done():
             return None
         return pending
+
+    def card_shows_anew(self, tool_call_id: str) -> bool:
+        """The open card shows something else than the one of this call from before a restart."""
+        record = self._pending_approvals.get(tool_call_id)
+        return record is not None and record.shows_anew
 
     def resolve_approval(
         self,

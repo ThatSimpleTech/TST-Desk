@@ -908,6 +908,7 @@ _INDEXED_KINDS = frozenset(
 # A chat in one of these cannot go on without the person (TD-5523).
 _WAITS_FOR_PERSON = frozenset({"awaiting_approval", "paused"})
 # What the person says to a card, a question or a plan.
+_Allows = Approve | AlwaysAllow | AlwaysAllowTool
 _CardAnswer = Approve | Deny | AlwaysAllow | AlwaysAllowTool | AnswerQuestion | ReviewPlan
 # How an open turn goes on after a restart: its work, or its wait for the model server.
 GoesOn = Literal["works", "waits"]
@@ -5752,8 +5753,17 @@ class Daemon:
         again (TD-5587): the answer counts as soon as it is there."""
         assert session.turn_place is not None
         await session.turn_place.asked_again(msg.tool_call_id)
-        # Whoever sent it was let through already, and may have closed the window since.
-        reply = await self._dispatch_parsed(msg, None, by=by)
+        if isinstance(msg, _Allows) and session.card_shows_anew(msg.tool_call_id):
+            # The yes was for what the old card showed (TD-5593).
+            reply: str | None = build_error(
+                "no_pending_approval",
+                "What this call would do has changed since. Look at its new card.",
+                session_id=msg.session_id,
+                tool_call_id=msg.tool_call_id,
+            )
+        else:
+            # Whoever sent it was let through already, and may have closed the window since.
+            reply = await self._dispatch_parsed(msg, None, by=by)
         if reply is not None and connection is not None:
             with contextlib.suppress(websockets.exceptions.ConnectionClosed):
                 await connection.send(

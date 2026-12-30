@@ -28,7 +28,7 @@ import {
 import { isBridged } from './bridged-id';
 import { onDaemonEvent, sendToDaemon } from './connection-status.svelte.js';
 import { sessionMachineUp } from './machines.svelte.js';
-import type { ClientMessageUnion } from './protocol';
+import type { ApprovalRequest, ClientMessageUnion } from './protocol';
 
 export const pending = $state<PendingApproval[]>([]);
 
@@ -41,8 +41,9 @@ const sentRemote = new Map<string, PendingApproval>();
 
 /** Calls decided here that have no result yet. After a restart the turn asks
  *  for a card's call again, and takes the decision that came before it did
- *  (TD-5587): the card doesn't come back for it. */
-const decided = new Set<string>();
+ *  (TD-5587): the card doesn't come back for it. What was asked again is kept:
+ *  when it shows something else by then, the decision doesn't count (TD-5593). */
+const decided = new Map<string, ApprovalRequest | null>();
 
 // The array is mutated (never reassigned) so `pending` can stay an exported
 // `$state` binding: Svelte 5 deep-proxies the array, so push/splice invalidate
@@ -50,14 +51,18 @@ const decided = new Set<string>();
 onDaemonEvent((event) => {
   if (event.type === 'approval_request') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
-    if (pending.some((p) => p.toolCallId === event.tool_call_id)) return;
-    if (decided.has(event.tool_call_id)) return;
-    pending.push(approvalFromEvent(event));
+    // Asked again after a restart: the file may have changed since (TD-5593).
+    const shown = pending.findIndex((p) => p.toolCallId === event.tool_call_id);
+    if (shown !== -1) pending[shown] = approvalFromEvent(event);
+    else if (decided.has(event.tool_call_id)) decided.set(event.tool_call_id, event);
+    else pending.push(approvalFromEvent(event));
   } else if (event.type === 'turn_resumed') {
     // A decision from before this restart may have been lost with it.
     if (event.session_id === boundSessionId) decided.clear();
   } else if (event.type === 'error' && event.code === 'no_pending_approval') {
+    const again = decided.get(event.tool_call_id ?? '');
     decided.clear();
+    if (again && again.session_id === boundSessionId) pending.push(approvalFromEvent(again));
   } else if (event.type === 'tool_result') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
     sentRemote.delete(event.tool_call_id);
@@ -120,7 +125,7 @@ function decide(approval: PendingApproval, msg: ClientMessageUnion): void {
   if (!isPending(approval.toolCallId) || !canDecide(approval)) return;
   if (!sendToDaemon(msg)) return;
   if (isBridged(approval.sessionId)) sentRemote.set(approval.toolCallId, approval);
-  decided.add(approval.toolCallId);
+  decided.set(approval.toolCallId, null);
   dismiss(approval.toolCallId);
 }
 
