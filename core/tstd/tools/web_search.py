@@ -42,6 +42,7 @@ from ..in_time import in_time
 from ..logging import redact_secrets
 from ..net import direct_transport
 from ..net_log import REQUEST_HOOKS
+from ..steady_connect import SteadyBackend
 from .results import HandlerRefusal
 from .search_bind import bind_search, current_search, reset_search
 from .unpack import ACCEPTED, PIECE, Unpacker
@@ -283,7 +284,7 @@ async def _system_resolve(host: str, port: int) -> list[tuple[Any, ...]]:
     return list(await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM))
 
 
-class _GuardedBackend(httpcore.AnyIOBackend):
+class _GuardedBackend(SteadyBackend):
     """Connect-time half of the wall (TD-4814).
 
     ``web_fetch``'s pre-check resolves the host and refuses private

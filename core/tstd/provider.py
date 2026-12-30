@@ -1538,13 +1538,19 @@ class ProviderClient:
         # TD-5517: the API this client's model entry names. None is Chat
         # Completions, until the server says a model needs another one.
         self.api: ModelApi | None = None
-        self._client = client or httpx.AsyncClient(
-            timeout=self.timeout.to_httpx_timeout(),
-            follow_redirects=True,
-            # A local model's prompts never ride a proxy (TD-5181).
-            transport=direct_transport(self.base_url),
-            event_hooks=REQUEST_HOOKS,
-        )
+        if client is None:
+            from .steady_connect import steady
+
+            client = steady(
+                httpx.AsyncClient(
+                    timeout=self.timeout.to_httpx_timeout(),
+                    follow_redirects=True,
+                    # A local model's prompts never ride a proxy (TD-5181).
+                    transport=direct_transport(self.base_url),
+                    event_hooks=REQUEST_HOOKS,
+                )
+            )
+        self._client = client
 
         log.info(
             "provider client created",

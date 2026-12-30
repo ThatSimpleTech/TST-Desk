@@ -113,11 +113,14 @@ class HttpMcpClient:
             # TD-5424: a hosted server takes network.proxy unless it says
             # use_proxy: false; a loopback one never does.
             from ..net import is_loopback_url
+            from ..steady_connect import steady
 
             proxied = self._use_proxy and not is_loopback_url(self._url)
-            self._http = httpx.AsyncClient(
-                timeout=self._timeout + 5.0,
-                transport=None if proxied else httpx.AsyncHTTPTransport(),
+            self._http = steady(
+                httpx.AsyncClient(
+                    timeout=self._timeout + 5.0,
+                    transport=None if proxied else httpx.AsyncHTTPTransport(),
+                )
             )
 
     async def start(self) -> None:
