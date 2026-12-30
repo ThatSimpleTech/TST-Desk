@@ -84,6 +84,7 @@ from ..proc_lifecycle import (
 )
 from ..protocol import ShellOutput
 from ..sandbox import Enforcement, current_status, reprobe
+from ..sandbox.git_outside import has_walls
 from ..scratch import ensure_scratch
 from ..session import Session
 from ..shell_read_only import run_env
@@ -583,19 +584,7 @@ def _open_shell_process(
             env["BASH_ENV"] = watch.at
         if sandboxed:
             return session.space.start(command, env, cap, tool_call_id)
-        return asyncio.create_subprocess_shell(
-            shell_memory.host_command(cap, command),
-            cwd=session.workspace_path,
-            env=env,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-            executable=None if sys.platform == "win32" else host_shell(),
-            # OR is a no-op off Windows: both flags are 0 there.
-            # CREATE_NO_WINDOW stops cmd.exe flashing a console per call.
-            creationflags=_CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
-        )
+        return _start_outside(session, shell_memory.host_command(cap, command), env)
     from ..autonomy.sandbox import SandboxError, autonomy_shell_argv
 
     cfg = session.config
@@ -623,6 +612,34 @@ def _open_shell_process(
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
         creationflags=_CREATE_NEW_PROCESS_GROUP,
+    )
+
+
+async def _start_outside(
+    session: Session, command: str, env: dict[str, str]
+) -> asyncio.subprocess.Process:
+    """Start *command* on the computer itself.
+
+    Where a chat's closed-off space is or was, it finds a ``git`` that keeps to the project
+    (TD-5592).
+    """
+    workspace = session.workspace_path
+    if has_walls(workspace):
+        folder = await asyncio.to_thread(session.space.git, workspace)
+        if folder is not None:
+            env["PATH"] = os.pathsep.join([str(folder), env.get("PATH", os.defpath)])
+    return await asyncio.create_subprocess_shell(
+        command,
+        cwd=workspace,
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+        executable=None if sys.platform == "win32" else host_shell(),
+        # OR is a no-op off Windows: both flags are 0 there.
+        # CREATE_NO_WINDOW stops cmd.exe flashing a console per call.
+        creationflags=_CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
     )
 
 

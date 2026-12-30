@@ -13,6 +13,10 @@ with it (``box_names``): an empty folder, a ``config.worktree`` with a remark in
 A chat's own copy (a linked worktree) keeps its commits in the repository it came from. Of
 that one the objects, the branches and their logs are open, and the copy's own folder.
 
+Those settings can name more files to take settings from (``include.path``), often one of the
+project that everybody shares. Such a file is shut too, wherever ``.git`` lies
+(:func:`taken_in`).
+
 A link is the way out that no mount can shut: git outside follows one in ``logs/HEAD`` and
 writes into the file it leads to. Git makes none itself, so a new one is taken away
 (:func:`links_in`).
@@ -23,15 +27,14 @@ from __future__ import annotations
 import contextlib
 import os
 import stat
+import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+HELD_TEXT = "# Held by TST Desk while its closed-off space is open.\n"
 #: What a missing file says while it is held.
-HELD_FILES = {
-    "commondir": ".\n",
-    "config.worktree": "# Held by TST Desk while its closed-off space is open.\n",
-}
+HELD_FILES = {"commondir": ".\n", "config.worktree": HELD_TEXT}
 HELD_FOLDERS = ("hooks", "worktrees", "modules")
 
 
@@ -122,6 +125,83 @@ def git_walls(project: Path) -> GitWalls | None:
     )
 
 
+def above(folder: Path) -> Path | None:
+    """The top of the repository that *folder* lies in."""
+    return next((p for p in (folder, *folder.parents) if os.path.lexists(p / ".git")), None)
+
+
+def common_folder(top: Path) -> Path | None:
+    """The git folder that *top* says it has, and that all copies of it share."""
+    mark = top / ".git"
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        if mark.is_dir():
+            return mark.resolve()
+        line = mark.read_text(encoding="utf-8").strip()
+        if line.startswith("gitdir:"):
+            private = (top / line.removeprefix("gitdir:").strip()).resolve()
+            common = private / "commondir"
+            return (private / common.read_text().strip()).resolve() if common.exists() else private
+    return None
+
+
+@dataclass(frozen=True)
+class Taken:
+    """The files of a project that its git takes settings from, there or not."""
+
+    files: tuple[Path, ...] = ()
+    #: The folders on the way to them, outermost first: renamed, one could make room for another.
+    ways: tuple[Path, ...] = ()
+
+    @property
+    def missing(self) -> list[Path]:
+        """What can be held in its place until the space ends."""
+        return [p for p in self.files if not os.path.lexists(p) and _is_folder(p.parent)]
+
+
+def taken_in(project: Path) -> Taken:
+    """What the settings of git in *project* include that a command in there could write."""
+    project = project.resolve()
+    top = above(project)
+    common = common_folder(top) if top is not None else None
+    if common is None:
+        return Taken()
+    files: dict[Path, None] = {}
+    look = [common / "config", project / ".git" / "config.worktree"]
+    while look:
+        file = look.pop()
+        for name in _includes(file):
+            path = Path(os.path.normpath(file.parent / Path(name).expanduser()))
+            # A link on the way there can't be held in its place.
+            if path in files or not path.is_relative_to(project) or path.resolve() != path:
+                continue
+            files[path] = None
+            look.append(path)
+    ways = {way for path in files for way in path.parents if way != project}
+    return Taken(
+        tuple(files),
+        tuple(sorted((way for way in ways if way.is_relative_to(project)), key=lambda w: w.parts)),
+    )
+
+
+def _includes(file: Path) -> list[str]:
+    """The names of the files that the settings in *file* include, under a condition too."""
+    from ..git_safe import git_command  # it puts these walls in front of git
+
+    with contextlib.suppress(OSError):
+        if b"include" not in file.read_bytes().lower():
+            return []
+        names = r"^include(if\..*)?\.path$"
+        said = subprocess.run(
+            git_command("config", "--file", str(file), "-z", "--get-regexp", names),
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        rows = os.fsdecode(said.stdout).split("\0")
+        return [row.partition("\n")[2] for row in rows if "\n" in row]
+    return []
+
+
 def _entries(folder: Path, deep: bool) -> Iterator[os.DirEntry[str]]:
     folders = [os.fspath(folder)]
     while folders:
@@ -143,4 +223,15 @@ def links_in(walls: GitWalls) -> set[str]:
     }
 
 
-__all__ = ["HELD_FILES", "HELD_FOLDERS", "GitWalls", "git_walls", "links_in"]
+__all__ = [
+    "HELD_FILES",
+    "HELD_FOLDERS",
+    "HELD_TEXT",
+    "GitWalls",
+    "Taken",
+    "above",
+    "common_folder",
+    "git_walls",
+    "links_in",
+    "taken_in",
+]

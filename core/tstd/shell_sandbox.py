@@ -51,7 +51,7 @@ from .host_shell import host_shell
 from .logging import user_data_dir
 from .policy_shell import split_command
 from .sandbox import BackendStatus, Enforcement, current_status
-from .sandbox.git_walls import git_walls
+from .sandbox.git_walls import git_walls, taken_in
 
 if TYPE_CHECKING:
     from .autonomy.classifier import DecisionClass
@@ -577,6 +577,19 @@ def _git_binds(real_ws: Path) -> list[str] | None:
     return argv
 
 
+def _taken_binds(real_ws: Path) -> list[str]:
+    """The mounts that shut what git's settings include from the project (TD-5592)."""
+    taken = taken_in(real_ws)
+    argv: list[str] = []
+    for way in taken.ways:
+        if way.is_dir() and any(path.is_file() and way in path.parents for path in taken.files):
+            argv += ["--bind", str(way), str(way)]
+    for path in taken.files:
+        if path.is_file():
+            argv += ["--ro-bind", str(path), str(path)]
+    return argv
+
+
 @dataclass(frozen=True)
 class SpaceFolders:
     """What a chat's lasting space keeps on the disk, outside the project (TD-5592)."""
@@ -694,6 +707,8 @@ def build_plan(
     for path in around:
         argv += ["--perms", _PASS_THROUGH, "--tmpfs", str(path)]
     argv += ["--bind", str(real_ws), str(real_ws)]
+    if lasting is not None:
+        argv += _taken_binds(real_ws)
     for pin in _pins(real_ws, git_open=git is not None):
         argv += ["--ro-bind", str(pin), str(pin)]
     argv += git or []

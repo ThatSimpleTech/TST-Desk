@@ -2,7 +2,8 @@
 
 ``<data>/box/<project>/`` holds ``caches/``, what package managers download, for all chats of
 the project, and ``tmp/<chat>/``, the ``/tmp`` of one chat. That one outlives a space: when a
-new one has to be opened, only what was running is gone.
+new one has to be opened, only what was running is gone. ``git/`` is for commands that run
+outside (:mod:`.git_outside`); nothing in a space sees it.
 
 The home folder is read-only in there, and that is where package managers keep their
 downloads, so each is told of a place of its own (:data:`CACHE_ENV`). A tool that finds what
@@ -107,9 +108,10 @@ def take_away(folder: Path) -> None:
 
 def set_aside(data_dir: Path) -> Path | None:
     """At the engine's start, before a chat opens a space: the ``/tmp`` of each chat that the
-    last engine left, moved where nobody finds it, for :func:`clear_out` to delete."""
+    last engine left, and each ``git`` it made for commands outside, moved where nobody finds
+    them, for :func:`clear_out` to delete."""
     box = data_dir / FOLDER_NAME
-    old = [*box.glob("*/tmp"), *box.glob(f"{_GONE}*")]
+    old = [*box.glob("*/tmp"), *box.glob("*/git"), *box.glob(f"{_GONE}*")]
     if not old:
         return None
     gone = Path(tempfile.mkdtemp(prefix=_GONE, dir=box))

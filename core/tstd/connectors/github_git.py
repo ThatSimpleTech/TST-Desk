@@ -61,12 +61,12 @@ def git_argv(
     require_owner(repo)
     helper = "!" + shlex.quote(executable) + " -m tstd.connectors.github_credential"
     url = f"https://{web_host}/{owner}/{repo}.git"
-    prefix = git_command("-c", "credential.helper=", "-c", f"credential.helper={helper}")
+    prefix = ("-c", "credential.helper=", "-c", f"credential.helper={helper}")
     if action == "clone":
-        return [*prefix, "clone", "--", url, dest]
+        return git_command(*prefix, "clone", "--", url, dest)
     if action == "fetch":
-        return [*prefix, "-C", dest, "fetch", "--", url]
-    return [*prefix, "-C", dest, "push", "--", url, "HEAD"]
+        return git_command(*prefix, "-C", dest, "fetch", "--", url)
+    return git_command(*prefix, "-C", dest, "push", "--", url, "HEAD")
 
 
 def contain_dest(workspace: Path, dest: str) -> Path:

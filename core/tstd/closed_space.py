@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import os
 import shutil
 import tempfile
 from collections.abc import Mapping
@@ -24,9 +26,15 @@ from typing import TYPE_CHECKING
 
 from .data_version import read_only
 from .logging import get_logger
-from .sandbox import egress, reprobe
+from .sandbox import egress, git_outside, reprobe
 from .sandbox.chat_box import BoxEnded, ChatBox
-from .sandbox.space_folders import CACHE_ENV, space_folders, take_away
+from .sandbox.space_folders import (
+    CACHE_ENV,
+    FOLDER_NAME,
+    project_folder,
+    space_folders,
+    take_away,
+)
 from .shell_sandbox import SandboxPlan, SpaceFolders, build_plan, network_allowed
 
 if TYPE_CHECKING:
@@ -85,6 +93,19 @@ class ClosedSpace:
             self._data_dir(), Path(session.workspace_path), session.scratch_id, Path.home()
         )
 
+    def git(self, workspace: str) -> Path | None:
+        """The folder with the ``git`` for commands that run outside in *workspace*, None where
+        the computer's own will do. Blocking.
+
+        Raises:
+            OSError: It can't be made.
+        """
+        if not git_outside.has_walls(workspace):
+            return None
+        folder = project_folder(self._data_dir(), Path(workspace))
+        name = hashlib.sha256(os.fsencode(workspace)).hexdigest()[:12]
+        return git_outside.shim_folder(workspace, folder / "git" / name, folder / "caches")
+
     def _hosts(self) -> frozenset[str]:
         """The websites it reaches: the person's list, and the project's own."""
         session = self._session
@@ -96,6 +117,7 @@ class ClosedSpace:
         session = self._session
         workspace, section = session.workspace_path, session.boundary_config.sandbox
         scratch, data, own = session.scratch_path, self._data_dir(), self.folders()
+        git_outside.opens(data / FOLDER_NAME, workspace)
 
         def walls(command: str, bridge: Sequence[str], fds: tuple[int, ...]) -> SandboxPlan:
             return build_plan(

@@ -10,7 +10,8 @@ opens, and shut like a real one. Git passes over an empty ``.git``, and
 ``git init`` outside fills it. It goes again with the last space that needs it.
 
 Of a ``.git`` that is open in there (:mod:`.git_walls`), the same goes for each
-name in it that is shut and missing.
+name in it that is shut and missing, and for a file of the project that git's
+settings include.
 
 A steering file can't be held so, since an empty one would show up in the
 project. It is looked at instead: after a command, before the next one, and
@@ -27,7 +28,7 @@ import tempfile
 from pathlib import Path
 
 from ..shell_sandbox import guard_restore, guard_snapshot
-from .git_walls import HELD_FILES, git_walls, links_in
+from .git_walls import HELD_FILES, HELD_TEXT, git_walls, links_in, taken_in
 
 _FOLDERS = (".git", ".tst")
 
@@ -73,18 +74,21 @@ class Names:
 
     def __init__(self, workspace: str) -> None:
         self._workspace = workspace
-        self._held: list[tuple[int, Path]] = []
+        self._held: list[tuple[int, Path, str | None]] = []
         for name in _FOLDERS:
             self._hold(Path(workspace) / name)
         self._git = git_walls(Path(workspace))
         if self._git is not None:
             for path in self._git.shut:
                 self._hold(path)
+        # Git passes over such a file that isn't there; made from inside it would be read.
+        for path in taken_in(Path(workspace)).missing:
+            self._hold(path, HELD_TEXT)
         self._links = links_in(self._git) if self._git is not None else set()
         self._seen = guard_snapshot(workspace)
 
-    def _hold(self, path: Path) -> None:
-        says = HELD_FILES.get(path.name)
+    def _hold(self, path: Path, says: str | None = None) -> None:
+        says = says or HELD_FILES.get(path.name)
         while True:
             # Where it can't be made, a command can't make it either.
             with contextlib.suppress(OSError):
@@ -101,7 +105,7 @@ class Names:
             with contextlib.suppress(OSError):
                 fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             if _same(fd, path):
-                self._held.append((fd, path))
+                self._held.append((fd, path, says))
                 return
             os.close(fd)  # the last space took it away just now
 
@@ -163,10 +167,9 @@ class Names:
     def let_go(self) -> None:
         """Take what is held away again, if it is still as made and nobody else needs it."""
         held, self._held = self._held, []
-        for fd, path in held:
+        for fd, path, says in held:
             with contextlib.suppress(OSError):  # another space holds it, or it is in use now
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                says = HELD_FILES.get(path.name)
                 if _same(fd, path) and _as_made(fd, says):
                     path.rmdir() if says is None else path.unlink()
             os.close(fd)

@@ -121,6 +121,16 @@ def _no_open_undo_stores() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_spaces_of_other_tests() -> Iterator[None]:
+    """git has walls outside where a test opened a closed-off space (TD-5592), in that test."""
+    yield
+    from tstd.sandbox import git_outside
+
+    git_outside._projects.clear()
+    git_outside._shared.clear()
+
+
+@pytest.fixture(autouse=True)
 def _known_secrets() -> Iterator[None]:
     """A key that a test saved is known only in that test (TD-5571).
 

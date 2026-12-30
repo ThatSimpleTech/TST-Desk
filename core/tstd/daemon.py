@@ -739,7 +739,7 @@ from .replay_frames import replay_parts
 from .request_adapt import RefusedSettings
 from .rewind_handlers import preview_restore, restore_files
 from .router import TierRouter
-from .sandbox import Enforcement, egress, space_folders
+from .sandbox import Enforcement, egress, git_outside, space_folders
 from .sandbox import current_status as sandbox_status
 from .sandbox import reprobe as sandbox_reprobe
 from .sandbox.proxy import EgressDecision
@@ -4452,6 +4452,7 @@ class Daemon:
         if engaged:
             self.set_computer_use_killed(True, write_file=False)
             self._cu_reason = reason
+        await asyncio.to_thread(git_outside.load, self.data_dir / space_folders.FOLDER_NAME)
         old_spaces = None
         if read_only() is None:  # a newer version's folder is left as it is
             old_spaces = await asyncio.to_thread(space_folders.set_aside, self.data_dir)
