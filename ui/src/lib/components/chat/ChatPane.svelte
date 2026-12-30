@@ -42,7 +42,7 @@
 	import { parsePlanCommand, type PlanCommand } from "../../plan-review";
 	import { greetingForHour, SUGGESTIONS, withSuggestion } from "../../greeting";
 	import { workingVerb } from "../../working-flavor";
-	import { createAnnouncer } from "../../reply-announce";
+	import { createAnnouncer, cutTurnLine } from "../../reply-announce";
 	import Composer from "./Composer.svelte";
 	import MessageList from "./MessageList.svelte";
 	import BackgroundHost from "../backgrounds/BackgroundHost.svelte";
@@ -211,6 +211,7 @@
 			agentWait: chat.agentWait,
 			error: chat.lastTurnError,
 			card: chat.lastTurnCard,
+			engine: session.engine,
 			undelivered,
 			caughtUp: chat.caughtUp && ws.state === "connected",
 		});
@@ -313,9 +314,11 @@
 					<span class="elapsed" data-part="chat-status-time">for {formatTurnDuration(waitElapsedMs / 1000)}</span>
 				{/if}
 			{:else if chat.lastTurnError === "interrupted_by_restart"}
-				<!-- TD-5019: the daemon sealed a turn a restart cut off. Continue
-				     is an ordinary message the user sends; nothing resumes alone. -->
-				<span class="cut" data-part="chat-status-cut">Cut off by a restart</span>
+				<!-- TD-5019 / TD-5604: the daemon sealed a turn a restart cut off.
+				     Continue is an ordinary message the user sends; Grok chats say
+				     plainly that Grok can't go on by itself. -->
+				{@const cutLine = cutTurnLine(session.engine)}
+				<span class="cut" data-part="chat-status-cut" title={whole(cutLine)}>{cutLine}</span>
 				<button class="chip continue" data-part="chat-continue button" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
@@ -492,6 +495,7 @@
 	/* Continue sits in the fixed-height turn-status slot, so it is a chip
 	   with less vertical padding. */
 	.continue {
+		flex-shrink: 0;
 		margin-left: var(--space-3);
 		padding: var(--space-1) var(--space-3);
 	}
@@ -502,6 +506,10 @@
 	}
 
 	.cut {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		color: var(--color-ink-secondary);
 	}
 

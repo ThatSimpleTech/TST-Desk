@@ -447,8 +447,18 @@ async def test_what_grok_changed_is_the_chats(tmp_path: Path) -> None:
     fake = FakeAcp()
 
     async def works(session_id: str, text: str, images: Any = None) -> dict[str, Any]:
-        (top / "old.txt").unlink()
-        (top / "new.txt").write_text("by Grok\n")
+        if (top / "old.txt").exists():
+            (top / "old.txt").unlink()
+            (top / "new.txt").write_text("by Grok\n")
+        elif fake._update is not None:
+            await fake._update(
+                {
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Goal: met"},
+                    }
+                }
+            )
         return {"stopReason": "end_turn"}
 
     fake.prompt = works  # type: ignore[method-assign]

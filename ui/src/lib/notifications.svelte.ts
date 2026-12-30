@@ -151,7 +151,8 @@ export function notifyEvent(event: DaemonEventUnion): void {
 			// TD-5530: the chat shows a card with the reason and its fix. A second
 			// message about it would only name the way through Settings.
 			if (!event.failure) {
-				const spec = turnFailureCopy(event.error_code);
+				const engine = event.session_id === session.sessionId ? session.engine : null;
+				const spec = turnFailureCopy(event.error_code, engine);
 				if (spec !== null) notify(`turn:${event.error_code}`, spec);
 			}
 			break;
