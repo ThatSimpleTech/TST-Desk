@@ -30,7 +30,7 @@ from ..autonomy import (
     DecisionRequest,
     LedgerEntry,
 )
-from ..autonomy.classifier import NETWORK_OFF
+from ..autonomy.classifier import NETWORK_OFF, PAGE_WITH_NET_OFF
 from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
@@ -446,10 +446,16 @@ class ToolDispatcher:
         """*request* with what only the browser knows.
 
         That is the signed-in site it acts on, when that must ask (TD-5471), and of
-        a page from the disk the folder it is served from (TD-5591).
+        a page from the disk the folder it is served from (TD-5591). Of a shell command,
+        whether it runs unasked in the chat's closed-off space (TD-5592).
         """
         if request.provenance is not None:
             return request
+        if request.tool_name == "shell" and isinstance(session, Session):
+            section, given = session.boundary_config.sandbox, request.arguments
+            inside = shell_sandbox.runs_unasked(section, given, autonomy=session.contained)
+            if inside and not shell_sandbox.leaves(section, session.sandbox_defaults, given):
+                return replace(request, in_space=True)
         if self.browser_page is not None:
             page = await self.browser_page(request.tool_name, request.arguments, session)
             if page is not None:
@@ -572,7 +578,8 @@ class ToolDispatcher:
                 tool_call_id=tool_call_id,
                 name=name,
                 status="error",
-                output=NETWORK_OFF.format(name=name),
+                output=NETWORK_OFF.format(name=name)
+                + (PAGE_WITH_NET_OFF if name.startswith("browser_") else ""),
                 error_code="policy_denied",
                 decision_class=decision_class,
             )
@@ -1231,6 +1238,8 @@ class ToolDispatcher:
             return decision
         command = arguments.get("command")
         section = session.boundary_config.sandbox
+        if shell_sandbox.leaves(section, session.sandbox_defaults, arguments):
+            return decision  # TD-5592: it runs on the computer, so the usual rules hold
         if (
             not session.contained
             and isinstance(command, str)

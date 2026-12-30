@@ -35,6 +35,7 @@ from pathlib import Path
 
 from .git_safe import git_command
 from .proc_lifecycle import finish_subprocess
+from .sandbox.git_outside import index_folder
 
 _GIT_TIMEOUT = 30.0
 
@@ -90,7 +91,7 @@ async def checked_git(
 @contextlib.contextmanager
 def temp_index(prefix: str) -> Iterator[str]:
     """A path for a throwaway index file, removed afterwards."""
-    fd, path = tempfile.mkstemp(prefix=prefix)
+    fd, path = tempfile.mkstemp(prefix=prefix, dir=index_folder())
     os.close(fd)
     # Git must create the index itself: a zero-byte file reads as corrupt.
     os.unlink(path)

@@ -65,7 +65,7 @@ describe("approvalFromEvent", () => {
       level: "partial" as const,
       backend: "bwrap",
       gaps: ["pins: nested namespaces"],
-      line: "Runs in the sandbox (bwrap, partial: pins not enforced)",
+      line: "Runs in the closed-off space (bwrap, partial: pins not enforced)",
     };
     expect(approvalFromEvent(request({ tool_name: "shell", sandbox })).sandbox).toEqual(sandbox);
   });

@@ -35,6 +35,7 @@ from .tools.typed_text import mask_typed_json
 from .turn_card import with_cards
 from .turn_seal import began_before, ends_by_cancel
 from .valid_text import valid_json, valid_json_text
+from .yes_seal import YesSeal
 
 log = get_logger("tstd.session_persist")
 
@@ -386,6 +387,7 @@ class SessionPersist:
         log_max_events: int | None = None,
     ) -> None:
         self._root = data_dir / "sessions"
+        self._yes_seal = YesSeal(data_dir)
         # Zero/None is a missing cap, not "keep forever".
         if log_max_events is None or log_max_events < 1:
             log_max_events = DEFAULT_LOG_MAX_EVENTS
@@ -693,6 +695,8 @@ class SessionPersist:
         Raises:
             OSError: The file could not be written or removed.
         """
+        if row is not None:
+            row = self._yes_seal.seal(session_id, row)
         self._save_row(session_id, _ASKS, row)
 
     def save_jobs(self, session_id: str, row: dict[str, Any] | None) -> None:
@@ -725,8 +729,9 @@ class SessionPersist:
 
     def load_asks(self, session_id: str) -> object:
         """What waits for the person at the end; None when nothing does, the file cannot be
-        read, or it is not as it was written: the agent asks again when it needs it."""
-        return self._load_row(session_id, _ASKS)
+        read, or it is not as the app wrote it: the agent asks again when it needs it."""
+        row = self._load_row(session_id, _ASKS)
+        return self._yes_seal.judged(session_id, row) if isinstance(row, dict) else None
 
     def load_jobs(self, session_id: str) -> object:
         """Which processes a crash left; None when TST Desk ended them itself, or the file is

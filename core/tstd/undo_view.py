@@ -9,6 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
+from .held_folder import put
 from .own_files import without_own_lines
 from .undo_git import head
 from .undo_index import Index, Row, State
@@ -203,7 +204,7 @@ class View:
             return self.held.big.copy_out(int(state.obj[1:]), target)
         content = self.content(state) if state is not None and state.obj[:1] == SMALL else None
         if content is not None:
-            target.write_bytes(content)
+            put(target.parent, target.name, content)
         return content is not None
 
     def look(self, point: int, path: str) -> Kept | None:

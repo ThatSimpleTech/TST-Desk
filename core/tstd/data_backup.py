@@ -29,6 +29,7 @@ from pathlib import Path
 
 from .data_version import STAMP_NAME, _write_stamp
 from .logging import get_logger
+from .sandbox.space_folders import FOLDER_NAME as BOX_FOLDER
 from .undo_room import FOLDER_NAME as UNDO_FOLDER
 
 log = get_logger("tstd.data_backup")
@@ -70,13 +71,14 @@ def _snapshot(root: Path) -> tuple[Entry, ...]:
     """Every file, link and empty folder under *root*, with each file's size now.
 
     But for what undo keeps (TD-5585): that is a second copy of the projects
-    themselves, and it can be larger than all the rest.
+    themselves, and it can be larger than all the rest. And for what the closed-off spaces
+    keep (TD-5592): downloads that can be had again, and temporary files.
     """
     found: list[Entry] = []
     for dirpath, dirs, names in os.walk(root, followlinks=False):
         here = Path(dirpath)
-        if here == root and UNDO_FOLDER in dirs:
-            dirs.remove(UNDO_FOLDER)
+        if here == root:
+            dirs[:] = [name for name in dirs if name not in (UNDO_FOLDER, BOX_FOLDER)]
         for name in sorted(dirs):
             path = here / name
             if path.is_symlink():

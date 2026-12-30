@@ -579,6 +579,18 @@ export interface SetAwakeOnBattery extends ClientMessage {
   enabled: boolean;
 }
 
+/** Turn the closed-off space for commands on or off, or save its websites (TD-5592).
+ *
+ *  Machine-wide, no session. On writes `sandbox.default`, `auto_allow` and `network` in
+ *  config.yaml, and the app's list of websites when there is none yet; off writes `default`
+ *  only. The daemon answers with `setup_state`. Only the computer itself may send it. */
+export interface SetClosedSpace extends ClientMessage {
+  type: "set_closed_space";
+  enabled?: boolean | null;
+  /** The whole list: names as in `pypi.org`, or `name:port`. */
+  websites?: string[] | null;
+}
+
 /** Turn hold-to-talk dictation on or off (TD-4701).
  *
  *  Machine-wide, no session. Writes `speech.enabled` in config.yaml, which the microphone
@@ -1023,7 +1035,7 @@ export interface SaveCharter extends ClientMessage {
 /** Sign the charter and start an autonomous run (TD-4003). Human path.
  *
  *  Optional `charter` is the same loose mapping `save_charter` takes: write, then commit,
- *  then refuse unless the charter gate and the sandbox are both live. Does not open an
+ *  then refuse unless the charter gate and the container are both live. Does not open an
  *  interactive session. */
 export interface StartAutonomy extends ClientMessage {
   type: "start_autonomy";
@@ -1704,6 +1716,16 @@ export interface GetUndoSize extends ClientMessage {
   type: "get_undo_size";
 }
 
+/** Before the window opens `localhost:<port>` for a chat (TD-5592).
+ *
+ *  With commands in a closed-off space, their servers listen in there. The answer is
+ *  `server_reached`. Only the computer itself may send it: the port is one of its own. */
+export interface ReachServer extends ClientMessage {
+  type: "reach_server";
+  session_id: string;
+  port: number;
+}
+
 /** Forget everything that undo keeps, for all projects (TD-5585).
  *
  *  Answered by `undo_size` with `freed_bytes`. */
@@ -2324,6 +2346,7 @@ export type ClientMessageUnion =
   | SetLoadGlobalMemory
   | SetCoworker
   | SetAwakeOnBattery
+  | SetClosedSpace
   | SetVoice
   | SetCuIndicators
   | SetCuPolicy
@@ -2420,6 +2443,7 @@ export type ClientMessageUnion =
   | PlanDataBackup
   | ContinueWithBackup
   | GetUndoSize
+  | ReachServer
   | FreeUpUndo
   | ExportUsage
   | GetAuditRows
@@ -3110,9 +3134,10 @@ export interface ApprovalWorker {
 
 /** What a shell command on an approval card would run in (TD-5294).
  *
- *  `level` `none` with `outside` true: the sandbox is off for this workspace or the command
- *  is excluded, so it runs on the computer. `level` `none` without it: the sandbox applies
- *  but cannot run here, so the command is refused. `line` is the card's own sentence. */
+ *  `level` `none` with `outside` true: the closed-off space is off for this workspace or
+ *  the command is excluded, so it runs on the computer. `level` `none` without it: the
+ *  closed-off space applies but cannot run here, so the command is refused. `line` is the
+ *  card's own sentence. */
 export interface ApprovalSandbox {
   level: "full" | "partial" | "none";
   backend: string;
@@ -4732,7 +4757,7 @@ export interface CharterDocument extends DaemonEvent {
 
 /** Reply to `start_autonomy` (TD-4003). Connection-scoped.
  *
- *  `ready` is true only when the charter is signed and the sandbox is live. When ready,
+ *  `ready` is true only when the charter is signed and the container is live. When ready,
  *  `session_id` is the daemon-owned unattended run (TD-4101). Interactive sessions are not
  *  this event. Seq stays connection-scoped (fixed at 1); `session_id` is the run to attach. */
 export interface AutonomyStart extends DaemonEvent {
@@ -5257,6 +5282,12 @@ export interface SetupState extends DaemonEvent {
   /** TD-5598: the computer stays awake on battery too while an agent works. Additive; null
    *  from an engine that never keeps it awake. */
   awake_on_battery?: boolean | null;
+  /** TD-5592: commands run in a closed-off space. Additive; null from an engine without it. */
+  closed_space?: boolean | null;
+  /** The websites commands reach from there; before it was ever on, what they will be. */
+  closed_space_websites?: string[];
+  /** Why it can't be turned on here, as a sentence; empty when it can. */
+  closed_space_missing?: string;
   /** TD-3402: Screen-pane glow / agent cursor. Additive, default on. */
   cu_glow?: boolean;
   cu_agent_cursor?: boolean;
@@ -6050,6 +6081,14 @@ export interface UndoSize extends DaemonEvent {
   type: "undo_size";
   size_bytes: number;
   freed_bytes?: number | null;
+}
+
+/** The port of this computer for a server in the chat's space. This connection only. */
+export interface ServerReached extends DaemonEvent {
+  type: "server_reached";
+  session_id: string;
+  port: number;
+  at?: number | null;
 }
 
 /** Response to `get_usage` (TD-1706): every bucket, split by tier.
@@ -7063,6 +7102,7 @@ export type DaemonEventUnion =
   | DataBackupPlan
   | DataBackupDone
   | UndoSize
+  | ServerReached
   | UsageExported
   | AuditRows
   | AuditExported

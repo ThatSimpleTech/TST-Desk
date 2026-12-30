@@ -740,6 +740,10 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                         "enum": ["kill", "background"],
                         "description": "kill: end it then instead",
                     },
+                    "outside": {
+                        "type": "boolean",
+                        "description": "Run it on the computer, not in the closed-off space",
+                    },
                 },
                 "required": ["command"],
             },

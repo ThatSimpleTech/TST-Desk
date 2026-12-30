@@ -143,14 +143,14 @@ describe("noticeFor", () => {
 		expect(asks({ command: "cp a a", cwd: "a" }, "Run `cp a a`")).toEqual(["Open", "Deny"]);
 	});
 
-	it("says that a command runs outside the sandbox, as the card does (TD-5605)", () => {
-		const line = "Runs on your computer, outside the sandbox";
+	it("says that a command runs outside the closed-off space, as the card does (TD-5605)", () => {
+		const line = "Runs on your computer, outside the closed-off space";
 		const notice = (sandbox: object, command = "npm test") =>
 			noticeFor({ ...approval(), arguments: { command }, summary: `Run \`${command}\``, sandbox } as DaemonEventUnion);
 		const none = { level: "none", backend: "none", outside: true, gaps: [], line };
 		expect(notice(none)?.body).toBe(`Run \`npm test\`. ${line}`);
 		expect(notice(none)?.actions?.[0]?.title).toBe("Approve");
-		expect(notice({ ...none, level: "full", outside: false, line: "Runs in the sandbox" })?.body).toBe("Run `npm test`");
+		expect(notice({ ...none, level: "full", outside: false, line: "Runs in the closed-off space" })?.body).toBe("Run `npm test`");
 		// Together they have to fit, or the end of the words is not on the banner.
 		expect(notice(none, "npm run build -- --mode production --out dist/site --quiet")?.actions?.[0]?.title).toBe("Open");
 	});

@@ -587,6 +587,7 @@ async def _shell_under_live_allowlist(
     allowlist: Callable[[], tuple[str, ...] | None],
     background: bool = False,
     on_timeout: OnTimeout = "background",
+    outside: bool = False,
 ) -> str:
     """``run_shell`` with the allowlist read at the call, not at registration."""
     policy = ShellPolicy(allowed_commands=allowlist())
@@ -598,6 +599,7 @@ async def _shell_under_live_allowlist(
         policy=policy,
         background=background,
         on_timeout=on_timeout,
+        outside=outside,
     )
 
 

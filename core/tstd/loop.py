@@ -235,6 +235,7 @@ from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
 from .tools.pictures import with_compact_pictures
 from .tools.results import ToolResult as DispatchResult
+from .tools.shell_offer import shell_offered
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
 from .turn_card import NO_REPLY, goal_answer, make_card
@@ -648,6 +649,7 @@ async def _emit_turn_complete(
     session.reasoning_echo.end_turn()
     # TD-5593: what waited for the end, in the chat before the turn's end is.
     await session.asks.turn_ended()
+    await session.rest_space()
     if not failed and error_code is None:
         ending = waits_for_answer(ending, session.asks.need())
     duration = time.time() - turn_start
@@ -3619,7 +3621,7 @@ async def agent_loop(
                 config.loop.review,
             )
             tool_definitions = steps.offered(
-                offered_tools(turn_tool_definitions, tier, config.consult)
+                offered_tools(shell_offered(turn_tool_definitions, session), tier, config.consult)
             )
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
             if (

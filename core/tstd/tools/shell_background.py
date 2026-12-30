@@ -18,9 +18,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .. import shell_sandbox
 from ..autonomy import containers
 from ..full_output import FullOutput
 from ..proc_lifecycle import reap_subprocess, retain_subprocess_transport
@@ -37,10 +36,14 @@ from .shell import (
     _Route,
     sandbox_note,
     shell_env,
+    space_tmp,
     spawn_shell,
     watched,
 )
 from .shell_output import StreamCapture
+
+if TYPE_CHECKING:
+    from ..closed_space import ClosedSpace
 
 _REAP_SECS = 5.0
 #: Told in an unattended run, whose commands have a container each (``autonomy/containers.py``).
@@ -70,7 +73,7 @@ async def _watch(
     job: ShellJob,
     proc: asyncio.subprocess.Process,
     work: asyncio.Future[Any],
-    guard: shell_sandbox.GuardSnapshot | None = None,
+    guard: ClosedSpace | None = None,
     watch: ShellWatch | None = None,
 ) -> None:
     """Wait for the command to end by itself, then mark the job exited.
@@ -84,7 +87,7 @@ async def _watch(
     finally:
         retain_subprocess_transport(proc)
         if guard is not None:
-            for note in shell_sandbox.guard_restore(session.workspace_path, guard):
+            for note in guard.look():
                 _log.warning("%s", note)
                 await job.add(f"\n[{note}]\n")
     if watch is not None:
@@ -102,14 +105,14 @@ async def start_job(
 ) -> str:
     """Start *command* as a background job and return the job id line.
 
-    *sandboxed* runs it in the interactive shell sandbox (TD-5138).
+    *sandboxed* runs it in the chat's closed-off space (TD-5592).
     """
     refusal = session.shell_jobs.refusal()
     if refusal is not None:
         raise HandlerRefusal("shell_job_refused", refusal)
-    guard = shell_sandbox.guard_snapshot(session.workspace_path) if sandboxed else None
+    guard = session.space if sandboxed else None
     cap = await shell_memory.plan_cap(session, shell_env(session))
-    watch = watched(session, command)
+    watch = watched(session, command, await space_tmp(session, sandboxed))
     try:
         proc = await spawn_shell(
             session,
@@ -161,7 +164,7 @@ async def adopt_job(
     route: _Route,
     timeout_secs: int,
     *,
-    guard: shell_sandbox.GuardSnapshot | None = None,
+    guard: ClosedSpace | None = None,
     watch: ShellWatch | None = None,
 ) -> str:
     """Move a command that outlived its time to a job. Returns the result header.

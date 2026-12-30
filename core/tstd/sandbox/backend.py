@@ -11,7 +11,7 @@ from typing import Protocol
 # the keys it does not enforce as gaps; one gap makes the level partial.
 PROMISES: dict[str, str] = {
     "writes": "writes land only in the workspace and a private temp folder",
-    "pins": "steering files, .tst and .git cannot be changed, replaced or renamed away",
+    "pins": "steering files, .tst and git's settings and hooks cannot be changed or replaced",
     "hidden": "keys, credentials and TST Desk's own data cannot be read",
     "keychain": "the system keychain cannot be asked for a secret",
     "daemon": "TST Desk's data folder and its port cannot be reached",
@@ -46,11 +46,11 @@ class BackendStatus:
     def card_line(self) -> str:
         """The approval card's one line for a command that runs in it."""
         if self.enforcement is Enforcement.FULL:
-            return f"Runs in the sandbox ({self.backend}, full)"
+            return f"Runs in the closed-off space ({self.backend}, full)"
         if self.enforcement is Enforcement.PARTIAL:
             keys = ", ".join(key for key, _ in self.gaps)
-            return f"Runs in the sandbox ({self.backend}, partial: {keys} not enforced)"
-        return "The sandbox cannot run here, so this command will be refused"
+            return f"Runs in the closed-off space ({self.backend}, partial: {keys} not enforced)"
+        return "The closed-off space cannot open here, so this command will be refused"
 
 
 class SandboxBackend(Protocol):
@@ -114,7 +114,7 @@ def approval_view(
     """(level, backend, outside, gaps, line) for an approval card, or None
     when the probe has not answered yet."""
     if not applies:
-        return ("none", "none", True, [], "Runs on your computer, outside the sandbox")
+        return ("none", "none", True, [], "Runs on your computer, outside the closed-off space")
     if status is None:
         return None
     gaps = [f"{PROMISES.get(k, k)}: {why}" for k, why in status.gaps]

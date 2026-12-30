@@ -26,17 +26,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import os
 import re
 import secrets
 import stat
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .git_eol import checkout_eol, eol_config, path_attributes
 from .git_raw import GitRawError, checked_git, read_blobs, repo_top, temp_index
+from .held_folder import held
 
 _CHUNK = 256
 _LITERAL = "--literal-pathspecs"
@@ -116,46 +118,60 @@ def _remove(top: Path, rel: str) -> bool:
     of the tree; a folder at *rel* itself is left (a submodule, say).
     """
     parts = _checked_parts(rel)
-    folders = [top]
-    for part in parts[:-1]:
-        folder = folders[-1] / part
-        try:
-            st = os.lstat(folder)
-        except FileNotFoundError:
-            return False
-        if not stat.S_ISDIR(st.st_mode):
-            return False
-        folders.append(folder)
-    target = folders[-1] / parts[-1]
     try:
-        st = os.lstat(target)
-    except FileNotFoundError:
+        with _folder(top, parts[:-1]) as folder:
+            if stat.S_ISDIR(os.lstat(folder / parts[-1]).st_mode):
+                return False
+            os.unlink(folder / parts[-1])
+    except (FileNotFoundError, NotADirectoryError):
         return False
-    if stat.S_ISDIR(st.st_mode):
-        return False
-    os.unlink(target)
-    for folder in reversed(folders[1:]):
+    for n in range(len(parts) - 1, 0, -1):
         try:
-            os.rmdir(folder)
+            with _folder(top, parts[: n - 1]) as folder:
+                os.rmdir(folder / parts[n - 1])
         except OSError:
             break  # not empty: it holds something else
     return True
 
 
-def _parent(top: Path, rel: str) -> Path:
-    """The folder *rel* goes in, made as needed; never through a symlink."""
-    parts = _checked_parts(rel)
+@contextlib.contextmanager
+def _folder(top: Path, parts: Sequence[str], *, make: bool = False) -> Iterator[Path]:
+    """The folder *parts* of *top*, under a name to use until the end; never through a link."""
     folder = top
-    for part in parts[:-1]:
+    for part in parts:
         folder = folder / part
         try:
             st = os.lstat(folder)
         except FileNotFoundError:
+            if not make:
+                raise
             os.mkdir(folder)
             continue
         if not stat.S_ISDIR(st.st_mode):
-            raise GitRawError(f"cannot restore '{rel}': '{folder}' is not a folder")
-    return folder
+            raise NotADirectoryError(errno.ENOTDIR, "not a folder", str(folder))
+    with held(folder, top) as name:
+        yield name
+
+
+@contextlib.contextmanager
+def _place(top: Path, rel: str) -> Iterator[Path]:
+    """Where to write *rel*: its folder is made as needed, and never reached through a link."""
+    parts = _checked_parts(rel)
+    with contextlib.ExitStack() as stack:
+        try:
+            folder = stack.enter_context(_folder(top, parts[:-1], make=True))
+        except NotADirectoryError as e:
+            raise GitRawError(f"cannot restore '{rel}': '{e.filename}' is not a folder") from None
+        try:
+            yield folder / parts[-1]
+        except _InTheWay:
+            raise GitRawError(
+                f"cannot restore '{top / rel}': a folder that is not empty is in the way"
+            ) from None
+
+
+class _InTheWay(Exception):
+    """A folder that is not empty lies where a file must go."""
 
 
 def _replace(target: Path, fill: Callable[[Path], None]) -> None:
@@ -164,9 +180,7 @@ def _replace(target: Path, fill: Callable[[Path], None]) -> None:
         try:
             os.rmdir(target)  # an empty folder holds nothing to lose
         except OSError:
-            raise GitRawError(
-                f"cannot restore '{target}': a folder that is not empty is in the way"
-            ) from None
+            raise _InTheWay from None
     tmp = target.with_name(f".{target.name}.tstd-{secrets.token_hex(4)}")
     try:
         fill(tmp)
@@ -271,6 +285,23 @@ async def restore_blobs(
     lfs = any(a.get("filter") == "lfs" for a in attrs.values())
     store = await _lfs_store(top, env) if lfs else None
 
+    def write_one(rel: str, mode: str, data: bytes, target: Path) -> bool:
+        """Whether only the pointer to an object of git-lfs could be written."""
+        if mode == "120000":
+            _write_link(target, data, symlinks)
+            return False
+        executable = mode == "100755"
+        pointer = lfs_pointer(data) if attrs.get(rel, {}).get("filter") == "lfs" else None
+        if pointer is not None and store is not None:
+            lfs_oid, size = pointer
+            source = store / lfs_oid[:2] / lfs_oid[2:4] / lfs_oid
+            if _copy_verified(target, source, lfs_oid, size, executable):
+                return False
+            _write_bytes(target, data, executable)
+            return True
+        _write_bytes(target, checkout_eol(data, attrs.get(rel, {}), cfg), executable)
+        return False
+
     def write_all() -> RestoreResult:
         restored: list[str] = []
         pointers: list[str] = []
@@ -278,22 +309,8 @@ async def restore_blobs(
         for rel, (mode, oid) in entries.items():
             if mode == "160000":
                 continue  # a submodule commit; checkout-index skips it too
-            target = _parent(top, rel) / PurePosixPath(rel).name
-            data = blobs[oid]
-            if mode == "120000":
-                _write_link(target, data, symlinks)
-                restored.append(rel)
-                continue
-            executable = mode == "100755"
-            pointer = lfs_pointer(data) if attrs.get(rel, {}).get("filter") == "lfs" else None
-            if pointer is not None and store is not None:
-                lfs_oid, size = pointer
-                source = store / lfs_oid[:2] / lfs_oid[2:4] / lfs_oid
-                if not _copy_verified(target, source, lfs_oid, size, executable):
-                    _write_bytes(target, data, executable)
-                    pointers.append(rel)
-            else:
-                _write_bytes(target, checkout_eol(data, attrs.get(rel, {}), cfg), executable)
+            with _place(top, rel) as target:
+                pointers += [rel] if write_one(rel, mode, blobs[oid], target) else []
             restored.append(rel)
         return RestoreResult(tuple(restored), tuple(pointers), tuple(removed))
 

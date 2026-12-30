@@ -7,6 +7,7 @@ the file tools' folder rules govern (the owner's second guardrail).
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import sys
@@ -31,6 +32,35 @@ def local_address(url: str, *, windows: bool = sys.platform == "win32") -> str:
         return url
     path = Path(url).expanduser()
     return path.as_uri() if path.is_absolute() else url
+
+
+def own_port(url: str) -> int | None:
+    """The port of this computer that a web address opens, or None for any other address."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    name = parts.hostname.rstrip(".")
+    if name != "localhost" and not name.endswith(".localhost"):
+        try:
+            address = ipaddress.ip_address(name)
+        except ValueError:
+            return None
+        # A browser takes the address for "any" for this computer too.
+        if not (address.is_loopback or address.is_unspecified):
+            return None
+    return port if port is not None else {"http": 80, "https": 443}[parts.scheme]
+
+
+def with_port(url: str, port: int) -> str:
+    """*url*, one of this computer's, at *port*."""
+    parts = urlsplit(url.strip())
+    who, at, host = parts.netloc.rpartition("@")
+    name = host[: host.index("]") + 1] if host.startswith("[") else host.partition(":")[0]
+    return parts._replace(netloc=f"{who}{at}{name}:{port}").geturl()
 
 
 def in_folder(asked: str, folder: str | Path, *, windows: bool = sys.platform == "win32") -> str:

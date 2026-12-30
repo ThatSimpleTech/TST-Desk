@@ -225,7 +225,10 @@ def _server(name: str, raw: Any) -> ImportServer:
     not_imported = tuple(sorted(str(k) for k in raw if k not in _KNOWN_KEYS))
     notes: list[str] = []
     if "sandbox" in raw or "sandboxEnabled" in raw:
-        notes.append("The snippet expects a sandbox. TST Desk will not put this server in one.")
+        notes.append(
+            "The snippet asks for a closed-off space (sandbox). "
+            "TST Desk will not put this server in one."
+        )
     url = raw.get("url")
     if url is not None or kind in _HTTP_TYPES:
         if not isinstance(url, str) or not url.strip():

@@ -44,6 +44,7 @@ from ..page_checks import CHECK
 from ..screen.frames import persist_screen_frame, save_for_model
 from .browser_check import browser_check
 from .browser_defs import register_browser_tools
+from .browser_reach import reached
 from .browser_sign_in import browser_sign_in
 from .results import HandlerRefusal
 
@@ -172,16 +173,18 @@ async def browser_navigate(
 ) -> str:
     if (url is None) == (go is None):
         raise HandlerRefusal("bad_request", "Give either url, or go (back, forward or reload).")
+    moved = ""
     try:
         if url is None:
             page = await _page(session, driver)
             result = await page.go(go or "reload")
         else:
-            page, result = await _open(session, driver, local_address(url))
+            address, moved = await reached(session, local_address(url))
+            page, result = await _open(session, driver, address)
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return await _answer(page, json.dumps(result))
+    return await _answer(page, json.dumps(result) + (f"\n\n{moved}" if moved else ""))
 
 
 async def _open(

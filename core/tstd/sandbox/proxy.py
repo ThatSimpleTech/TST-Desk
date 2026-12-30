@@ -16,9 +16,10 @@ check; the namespace with no other route is the boundary.
   answer that is loopback, link-local, unspecified, multicast or one of
   this computer's own addresses is refused, so a listed name cannot be
   pointed at the daemon or another local service.
-- Each command has its own token (``ProxyGrant``); a request without a
-  known one is answered 407. That keeps another local process, or another
-  command, from borrowing a command's grant.
+- Whoever hands a connection in says what it may reach (``ProxyGrant``): a
+  sandbox's own channel is the proof, so its commands need no key, and npm 9,
+  which leaves out the one in a proxy address, works (TD-5592). A connection
+  handed in without a grant needs the grant's token, else it is answered 407.
 - Every allow and deny is reported to ``on_decision``, which the daemon
   writes to the audit log with the tool call id.
 
@@ -37,7 +38,7 @@ import ipaddress
 import secrets
 import socket
 import time
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Iterator
 from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import urlsplit
@@ -86,6 +87,8 @@ class ProxyGrant:
     session_id: str
     tool_call_id: str
     hosts: frozenset[str]
+    #: Where it was asked to go and may not, for the result of the command.
+    refused: set[str] = field(default_factory=set, compare=False)
 
 
 class Refused(Exception):
@@ -160,14 +163,27 @@ def refused_address(address: str, own: Collection[str]) -> str | None:
     return None
 
 
-def own_addresses() -> frozenset[str]:
-    """This computer's own addresses, as far as its name resolves."""
-    found: set[str] = set()
-    for name in {socket.gethostname(), socket.getfqdn()}:
-        with contextlib.suppress(OSError):
-            for info in socket.getaddrinfo(name, None):
-                found.add(str(info[4][0]).split("%")[0])
-    return frozenset(found)
+class OwnAddresses(Collection[str]):
+    """This computer's addresses as they are when asked: in the home network, a VPN, any.
+
+    Its name resolves to few of them. But only an address of its own can be bound to.
+    """
+
+    def __contains__(self, address: object) -> bool:
+        ip = _ip(str(address))
+        if ip is None:
+            return False
+        family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
+        with contextlib.suppress(OSError), socket.socket(family, socket.SOCK_DGRAM) as trial:
+            trial.bind((str(ip), 0))
+            return True
+        return False
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(())
+
+    def __len__(self) -> int:
+        return 0
 
 
 async def _resolve(host: str, port: int) -> list[str]:
@@ -195,7 +211,7 @@ class EgressProxy:
         self._on_decision = on_decision
         self._resolve = resolve
         self._connect = connect
-        self._own = frozenset(own) if own is not None else own_addresses()
+        self._own: Collection[str] = frozenset(own) if own is not None else OwnAddresses()
         self._grants: dict[str, ProxyGrant] = {}
 
     # ── grants ─────────────────────────────────────────────────────────
@@ -215,10 +231,18 @@ class EgressProxy:
 
     # ── one connection ────────────────────────────────────────────────
 
-    async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        """Answer one client connection, then close it. Never raises."""
+    async def serve(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        grant: ProxyGrant | None = None,
+    ) -> None:
+        """Answer one client connection, then close it. Never raises.
+
+        *grant* when it is known whose connection this is; else the request names it.
+        """
         try:
-            await self._serve(reader, writer)
+            await self._serve(reader, writer, grant)
         except Exception as exc:  # the connection is the client's; the daemon carries on
             log.warning(
                 "egress proxy connection failed", extra={"extra_fields": {"error": str(exc)}}
@@ -228,7 +252,12 @@ class EgressProxy:
                 writer.close()
                 await writer.wait_closed()
 
-    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _serve(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        grant: ProxyGrant | None,
+    ) -> None:
         try:
             head = await in_time(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT)
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError):
@@ -242,7 +271,7 @@ class EgressProxy:
         except ValueError as exc:
             await _answer(writer, 400, str(exc))
             return
-        grant = self._grants.get(_token(headers) or "")
+        grant = grant or self._grants.get(_token(headers) or "")
         if grant is None:
             await _answer(writer, 407, "This proxy needs the command's own token.", auth=True)
             return
@@ -276,9 +305,10 @@ class EgressProxy:
             raise Refused(400, f"Port {port} is not a port.", host=name, port=port)
         if not listed(name, port, grant.hosts):
             where = name if port in WEB_PORTS else f"{name}:{port}"
+            grant.refused.add(where)
             raise Refused(
                 403,
-                f"{where} is not on this workspace's network allowlist (boundary.network).",
+                f"{where} is not on the list of websites that commands here may reach.",
                 host=name,
                 port=port,
             )

@@ -129,6 +129,7 @@ from .dispatch import ToolDispatcher
 from .pictures import with_compact_pictures
 from .registry import Tool, ToolRegistry
 from .results import HandlerFailed, HandlerOutput, HandlerRefusal
+from .shell_offer import shell_offered
 from .typed_text import mask_typed_json
 
 # The child's kinds, tools and cap live in ``delegate_child``; they are
@@ -670,6 +671,8 @@ async def _child_loop(
     child.browser_sites = parent.browser_sites
     child.trust_store = parent.trust_store
     child.sandbox_defaults = parent.sandbox_defaults
+    child.space_websites = parent.space_websites
+    child.space_of = parent if worktree is None else None
     child.config_view = parent.config_view
     # TD-5134: the parent's hooks, whose runs land on the parent's audited log.
     child.hooks = parent.hooks
@@ -770,7 +773,7 @@ async def _child_loop(
     ]
 
     provider = await _provider_for(runtime.provider_factory, worker_cfg)
-    tool_defs = child_registry.to_provider_definitions()
+    tool_defs = shell_offered(child_registry.to_provider_definitions(), child) or []
     # TD-5195: children run at the session's effort when their tier takes it.
     router = parent.router
     extra_body = worker_cfg.extra_body

@@ -19,6 +19,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .held_folder import held
 from .logging import get_logger
 from .restore_diff import is_name_only
 from .scratch import SCRATCH_PARTS, ensure_scratch
@@ -56,7 +57,8 @@ async def changed_text(session: Session, points: JobPoints) -> str:
     older = [change.path for change in changes if _may_lie_there(change)]
     if not older:
         return text
-    folder = await asyncio.to_thread(_made_anew, session.scratch_path)
+    top = Path(session.workspace_path)
+    folder = await asyncio.to_thread(_made_anew, session.scratch_path, top)
     if folder is None or not await points.lay_out(points.last_look, older, folder):
         return text
     shown = "/".join((*SCRATCH_PARTS, session.scratch_id, FOLDER))
@@ -76,31 +78,37 @@ def _may_lie_there(change: Change) -> bool:
 async def drop_before(session: Session) -> None:
     """Take the older files away: the turn is over. A helper's end leaves its chat's alone."""
     if session.delegate_depth < 1:
-        await asyncio.to_thread(_drop, session.scratch_path)
+        await asyncio.to_thread(_drop, session.scratch_path, Path(session.workspace_path))
 
 
-def _drop(scratch: Path) -> bool:
+def _drop(scratch: Path, top: Path | None = None) -> bool:
     """Whether the folder is gone. Never through a link that somebody put in its place."""
-    folder = scratch / FOLDER
+    if not os.path.lexists(scratch):
+        return True
+    root = top if top is not None else scratch.parent.parent.parent
     try:
-        if folder.is_symlink() or folder.is_file():
-            folder.unlink()
-        elif folder.exists():
-            shutil.rmtree(folder)
+        with held(scratch, root) as base:
+            folder = base / FOLDER
+            if folder.is_symlink() or folder.is_file():
+                folder.unlink()
+            elif folder.exists():
+                shutil.rmtree(folder)
     except OSError as e:
         log.warning("older files stay", extra={"extra_fields": {"error": type(e).__name__}})
         return False
     return True
 
 
-def _made_anew(scratch: Path) -> Path | None:
+def _made_anew(scratch: Path, top: Path | None = None) -> Path | None:
     """The folder, empty; None when it can't be made, or would lie somewhere else."""
     if not ensure_scratch(scratch) or Path(os.path.realpath(scratch)) != scratch:
         return None
-    if not _drop(scratch):
+    root = top if top is not None else scratch.parent.parent.parent
+    if not _drop(scratch, root):
         return None
     try:
-        (scratch / FOLDER).mkdir()
+        with held(scratch, root) as base:
+            (base / FOLDER).mkdir()
     except OSError:
         return None
     return scratch / FOLDER

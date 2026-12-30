@@ -1046,6 +1046,24 @@ class SetAwakeOnBattery(ClientMessage):
     enabled: bool
 
 
+#: @guide Whether commands run in a closed-off space (Linux), and the websites they reach
+#: from there. Machine-wide; writes `sandbox` and `closed_space.websites` in config.yaml,
+#: and open chats follow. A field left out stays as it is. Acked with `setup_state`, refused
+#: where bubblewrap can't hold every wall. Loopback only (TD-5592).
+class SetClosedSpace(ClientMessage):
+    """Turn the closed-off space for commands on or off, or save its websites (TD-5592).
+
+    Machine-wide, no session. On writes ``sandbox.default``, ``auto_allow`` and ``network`` in
+    config.yaml, and the app's list of websites when there is none yet; off writes ``default``
+    only. The daemon answers with ``setup_state``. Only the computer itself may send it.
+    """
+
+    type: Literal["set_closed_space"] = "set_closed_space"
+    enabled: bool | None = None
+    #: The whole list: names as in ``pypi.org``, or ``name:port``.
+    websites: list[str] | None = None
+
+
 #: @guide Turn hold-to-talk dictation on or off. Machine-wide; writes `speech.enabled`
 #: in config.yaml, the setting the microphone reads (TD-5538). Default off. Acked with
 #: `setup_state` (TD-4701).
@@ -1758,7 +1776,7 @@ class SaveCharter(ClientMessage):
     notes: str = ""
 
 
-#: @guide Sign the charter (commit), refuse unless the sandbox is live, then launch the
+#: @guide Sign the charter (commit), refuse unless the container is live, then launch the
 #: unattended run. Human path. Does not open an interactive chat session (TD-4003,
 #: TD-4101). From a paired phone this is the phone permission `unattended_runs`
 #: (TD-5298).
@@ -1767,7 +1785,7 @@ class StartAutonomy(ClientMessage):
 
     Optional ``charter`` is the same loose mapping ``save_charter``
     takes: write, then commit, then refuse unless the charter gate and
-    the sandbox are both live. Does not open an interactive session.
+    the container are both live. Does not open an interactive session.
     """
 
     type: Literal["start_autonomy"] = "start_autonomy"
@@ -2828,6 +2846,20 @@ class GetUndoSize(ClientMessage):
     """
 
     type: Literal["get_undo_size"] = "get_undo_size"
+
+
+#: @guide Ask for the port of this computer that leads to a server which a command started
+#: in the chat's closed-off space (TD-5592): answered by `server_reached`. Loopback only.
+class ReachServer(ClientMessage):
+    """Before the window opens ``localhost:<port>`` for a chat (TD-5592).
+
+    With commands in a closed-off space, their servers listen in there. The answer is
+    ``server_reached``. Only the computer itself may send it: the port is one of its own.
+    """
+
+    type: Literal["reach_server"] = "reach_server"
+    session_id: str
+    port: int = Field(ge=1, le=65535)
 
 
 #: @guide Forget everything that undo keeps, for all projects (TD-5585): answered by
@@ -4668,9 +4700,9 @@ class ApprovalWorker(BaseModel):
 class ApprovalSandbox(BaseModel):
     """What a shell command on an approval card would run in (TD-5294).
 
-    ``level`` ``none`` with ``outside`` true: the sandbox is off for this
+    ``level`` ``none`` with ``outside`` true: the closed-off space is off for this
     workspace or the command is excluded, so it runs on the computer.
-    ``level`` ``none`` without it: the sandbox applies but cannot run here,
+    ``level`` ``none`` without it: the closed-off space applies but cannot run here,
     so the command is refused. ``line`` is the card's own sentence.
     """
 
@@ -6893,7 +6925,7 @@ class CharterDocument(DaemonEvent):
 class AutonomyStart(DaemonEvent):
     """Reply to ``start_autonomy`` (TD-4003). Connection-scoped.
 
-    ``ready`` is true only when the charter is signed and the sandbox
+    ``ready`` is true only when the charter is signed and the container
     is live. When ready, ``session_id`` is the daemon-owned unattended
     run (TD-4101). Interactive sessions are not this event. Seq stays
     connection-scoped (fixed at 1); ``session_id`` is the run to attach.
@@ -7509,7 +7541,8 @@ class ReadAloudInfo(BaseModel):
 #: @own this_device_full_trust
 #: @guide Onboarding state, and the ack for `set_api_key` / `set_preset` / `set_engine`
 #: / `set_tier_slug` / `refresh_model_cards` / `set_skip_all_approvals` /
-#: `set_load_global_memory` / `set_coworker` / `set_awake_on_battery` / `set_voice` /
+#: `set_load_global_memory` / `set_coworker` / `set_awake_on_battery` /
+#: `set_closed_space` / `set_voice` /
 #: `set_cu_indicators` /
 #: `set_workspace_pin` / `set_remote_attach` / `rotate_remote_token` / `cancel_pairing`
 #: / `remove_remote_device` / `set_mcp_server` / `delete_mcp_server` / `set_mcp_secret`
@@ -7615,6 +7648,12 @@ class SetupState(DaemonEvent):
     #: TD-5598: the computer stays awake on battery too while an agent works. Additive;
     #: null from an engine that never keeps it awake.
     awake_on_battery: bool | None = None
+    #: TD-5592: commands run in a closed-off space. Additive; null from an engine without it.
+    closed_space: bool | None = None
+    #: The websites commands reach from there; before it was ever on, what they will be.
+    closed_space_websites: list[str] = Field(default_factory=list)
+    #: Why it can't be turned on here, as a sentence; empty when it can.
+    closed_space_missing: str = ""
     #: TD-3402: Screen-pane glow / agent cursor. Additive, default on.
     cu_glow: bool = True
     cu_agent_cursor: bool = True
@@ -8423,8 +8462,8 @@ class DiagnosticCheck(BaseModel):
 
 #: @always checks
 #: @guide Doctor results: one row per check, with a fix when it failed. The `skills` row
-#: names each skill's ignored frontmatter keys (TD-5107). The `sandbox` row is the shell
-#: sandbox's backend and level, probed afresh: `ok` full, `warn` partial with its gaps,
+#: names each skill's ignored frontmatter keys (TD-5107). The `closed_space` row is the
+#: closed-off space's backend and level, probed afresh: `ok` full, `warn` partial with its gaps,
 #: `skip` when it cannot run here (TD-5294). The `audit` row is the audit log's chain
 #: check (TD-5420): `ok` intact with the key in the OS keychain, `warn` when the key is
 #: the data folder's `audit.key` ("integrity key not in the OS keychain") or writes are
@@ -8582,6 +8621,18 @@ class UndoSize(DaemonEvent):
     seq: int = 1
     size_bytes: int
     freed_bytes: int | None = None
+
+
+#: @guide The port that leads to the server `reach_server` asked for (TD-5592). `at` is null
+#: when the chat has no server of that port in a closed-off space: then the port as it is.
+class ServerReached(DaemonEvent):
+    """The port of this computer for a server in the chat's space. This connection only."""
+
+    type: Literal["server_reached"] = "server_reached"
+    seq: int = 1
+    session_id: str
+    port: int
+    at: int | None = None
 
 
 #: @always rows
@@ -9802,6 +9853,7 @@ ClientMessageT = Annotated[
     | SetLoadGlobalMemory
     | SetCoworker
     | SetAwakeOnBattery
+    | SetClosedSpace
     | SetVoice
     | SetCuIndicators
     | SetCuPolicy
@@ -9898,6 +9950,7 @@ ClientMessageT = Annotated[
     | PlanDataBackup
     | ContinueWithBackup
     | GetUndoSize
+    | ReachServer
     | FreeUpUndo
     | ExportUsage
     | GetAuditRows
@@ -10065,6 +10118,7 @@ DaemonEventT = Annotated[
     | DataBackupPlan
     | DataBackupDone
     | UndoSize
+    | ServerReached
     | UsageExported
     | AuditRows
     | AuditExported
@@ -10203,6 +10257,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_judgments",
         "set_coworker",
         "set_awake_on_battery",
+        "set_closed_space",
         "set_voice",
         "set_cu_indicators",
         "set_cu_policy",
@@ -10299,6 +10354,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "plan_data_backup",
         "continue_with_backup",
         "get_undo_size",
+        "reach_server",
         "free_up_undo",
         "export_usage",
         "get_audit_rows",
@@ -10464,6 +10520,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "data_backup_plan",
         "data_backup_done",
         "undo_size",
+        "server_reached",
         "usage_report",
         "usage_exported",
         "audit_rows",

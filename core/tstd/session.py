@@ -106,6 +106,7 @@ from .workspace_trust import TrustStore, WorkspaceConfigView
 from .worktree import SessionWorktree
 
 if TYPE_CHECKING:
+    from .closed_space import ClosedSpace
     from .compaction_model import CompactionSummarizer
     from .config import ModelConfig, SandboxDefaults
     from .context.memory_loader import MemoryLoad
@@ -936,6 +937,12 @@ class Session:
         self.trust_store: TrustStore | None = None
         # TD-5295: the user-level sandbox settings; None off the daemon.
         self.sandbox_defaults: SandboxDefaults | None = None
+        # TD-5592: the websites on the person's list for the closed-off space, and the space.
+        # A helper that works in its chat's folder works in its chat's space.
+        self.space_websites: tuple[str, ...] = ()
+        self.space_of: Session | None = None
+        self._space: ClosedSpace | None = None
+        self._space_changing: asyncio.Task[None] | None = None
         self.config_view: WorkspaceConfigView | None = None
         # TD-5139: the language-server problems this session's model was
         # last told, per (server, file), so a write reports only new ones.
@@ -1327,6 +1334,40 @@ class Session:
         return self.worktree.project if self.worktree is not None else self.workspace_path
 
     @property
+    def space(self) -> ClosedSpace:
+        """The closed-off space for its commands (TD-5592), made when first asked for: only
+        Linux has what it needs."""
+        if self.space_of is not None:
+            return self.space_of.space
+        if self._space is None:
+            from .closed_space import ClosedSpace
+
+            self._space = ClosedSpace(self)
+        return self._space
+
+    async def way_to(self, port: int) -> int | None:
+        """The port of this computer that leads to a server at *port* in the chat's space, None
+        when there is none (TD-5592)."""
+        if self.space_of is not None:
+            return await self.space_of.way_to(port)
+        return await self._space.way_to(port) if self._space is not None else None
+
+    async def rest_space(self) -> None:
+        """The turn is over: a space with nothing alive in it closes until the next one."""
+        if self._space is not None:
+            await self._space.turn_ended()
+
+    def space_settings_changed(self) -> None:
+        """What a space may do changed: one with the old walls or websites doesn't stay."""
+        if self._space is not None and self._space.open:
+            self._space_changing = asyncio.create_task(self._space.settings_changed())
+
+    async def close_space(self) -> None:
+        """End the space, if it has one of its own, with everything that runs in it."""
+        if self._space is not None:
+            await self._space.close()
+
+    @property
     def scratch_id(self) -> str:
         """Whose scratch folder this is: a delegate worker uses its chat's (TD-5479)."""
         return self.parent_id or self.id
@@ -1454,6 +1495,7 @@ class Session:
         quits = reason == SHUTDOWN_REASON
         await self.shell_jobs.stop_all("lost" if quits else "stopped")
         await self.workers.stop_all("TST Desk quit" if quits else "the session was cancelled")
+        await self.close_space()
         # Wake a loop parked in wait_for_resume so it observes cancellation.
         self._resume_event.set()
 
@@ -1980,7 +2022,10 @@ class Session:
         command = arguments.get("command")
         if tool_name != "shell" or self.contained or not isinstance(command, str):
             return None
-        applies = shell_sandbox.applies(self.boundary_config.sandbox, command, autonomy=False)
+        section = self.boundary_config.sandbox
+        applies = shell_sandbox.applies(
+            section, command, autonomy=False
+        ) and not shell_sandbox.leaves(section, self.sandbox_defaults, arguments)
         view = approval_view(cached_status(), applies=applies)
         if view is None:
             return None
@@ -3204,6 +3249,7 @@ class SessionRegistry:
         # A session with no runner was never cancelled; its jobs still end.
         if session is not None:
             await session.shell_jobs.stop_all()
+            await session.close_space()
 
     async def list_sessions(self) -> list[Session]:
         """Return all registered sessions."""

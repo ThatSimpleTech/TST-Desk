@@ -227,7 +227,7 @@
     "text": "Use move"
   },
   {
-    "name": "outside the sandbox",
+    "name": "outside the closed-off space",
     "arguments": {
       "command": "npm test"
     },
@@ -237,14 +237,14 @@
       "backend": "none",
       "outside": true,
       "gaps": [],
-      "line": "Runs on your computer, outside the sandbox"
+      "line": "Runs on your computer, outside the closed-off space"
     },
     "approve": true,
     "deny": true,
-    "text": "npm test. Runs on your computer, outside the sandbox"
+    "text": "npm test. Runs on your computer, outside the closed-off space"
   },
   {
-    "name": "in the sandbox",
+    "name": "in the closed-off space",
     "arguments": {
       "command": "npm test"
     },
@@ -254,7 +254,7 @@
       "backend": "bubblewrap",
       "outside": false,
       "gaps": [],
-      "line": "Runs in the sandbox"
+      "line": "Runs in the closed-off space"
     },
     "approve": true,
     "deny": true,
@@ -271,7 +271,7 @@
       "backend": "none",
       "outside": true,
       "gaps": [],
-      "line": "Runs on your computer, outside the sandbox"
+      "line": "Runs on your computer, outside the closed-off space"
     },
     "approve": false,
     "deny": true

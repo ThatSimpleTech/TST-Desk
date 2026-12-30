@@ -26126,3 +26126,102 @@ Left as it was:
   own, asked later over the same open steps, has none, as before.
 - A call of the browser, the computer or a service with arguments has "Open" and not "Approve" on an alert, since the
   plain words no longer show what it would do.
+
+## 2026-12-29 — TD-5592: commands of a chat in the closed-off space, its walls, its network and the switch (Class B)
+
+- The switch writes `sandbox.default: on`, `auto_allow: true` and `network: allowlist`, and the list of websites the
+  first time. Off sets `default: off` only. Other option: a key of its own for the whole. Then `sandbox:` and the switch
+  could say different things, and an administrator's `lock: sandbox.default` wouldn't hold it.
+- The list stands in a section of its own, `closed_space.websites`, not in `sandbox`. `sandbox` refuses unknown keys, so
+  an older version would run at its most restrictive setting after a downgrade; an unknown section it passes over.
+- The switch can be changed on the computer itself only, not from a phone, like the other settings that decide what may
+  run there.
+- 15 websites: npm's and yarn's registry, PyPI and its files, crates.io (2), Go's proxy and checksums, RubyGems (2),
+  GitHub and its four download addresses. They are those that installing needs. Not Maven, Gradle, Docker Hub, the
+  headers of Node, or a CDN. A name counts for itself: no wildcards, because `*.github.io` is everybody's.
+- One space for a chat, and its helpers share it, because a helper is asked to test the server that the chat started. A
+  helper with a copy of its own has its own.
+- At the end of a turn a space with nothing alive in it is closed. Opening one takes about a fifth of a second (measured), `/tmp` and
+  the downloads are on the disk, and nobody has to find a time limit. While a server runs it stays.
+- When it had to be opened anew, the result of the next command says why and what stopped. It isn't said in the chat.
+- 30 seconds to open the space or to start a command in it, then one more try, then the command fails with the reason.
+  Other option: no limit. A runner that was stopped from outside would hold the chat for good.
+- In there, what the walls hold is no reason to ask: another folder, `sudo`, a key, a package for the whole computer,
+  the project's own steering files and git's hooks. TD-5294 let every command of class C ask, but a yes let nothing out: the command failed
+  all the same. `/tmp` in there is the chat's own, so nothing in it asks. What no wall holds still asks: deleting the
+  whole project, `git clean`, the original's `.git` that a chat's own copy shares, a forced push where nothing may
+  leave, an `AGENTS.md` or a repository's hooks further down in the project, and files in the project that run something
+  outside later (`.envrc`, an editor's tasks). These asked before too; no question is new.
+  Other option: nothing asks in there, as the plan's words can be read. "Restore files to here" brings most of a deleted
+  project back, but not `.tst`, and it can't take back what an `.envrc` ran.
+  This counts for everybody whose `sandbox:` lines say `auto_allow: true`.
+- `outside: true` is an argument of the command and part of what a yes is for: a yes inside is none outside. Other
+  option: a tool of its own. Rules, hooks and the words a person knows would have to be made twice.
+- `git push` leaves by itself, since it can't work in there and everybody means it so. `git fetch` and `pull` over https
+  work, as GitHub is on the list. A push inside a script isn't seen and fails in there.
+- Under `sandbox.default: require` nothing leaves and the argument isn't offered: who set that wants no way round it.
+- `.git` is open but for `config`, `config.worktree`, `hooks`, `commondir`, `worktrees` and `modules`: what starts a
+  program or leads git elsewhere. Other option: `.git` shut as a whole, as before, with `git commit` on the list of
+  what leaves. That is the card that everybody gets.
+- Links in the parts of `.git` that git writes to without looking are taken away after each command and when the last
+  program ends. A program that still runs can put one there until then. Linux has no wall for that: the right to make
+  links can only be taken for a whole tree, and npm needs them beside it. What that means for git
+  outside is in the entry below.
+- In a project that is a subfolder of a repository, or a submodule, `.git` lies outside the project and stays shut.
+- Downloads: `<data>/box/<project>/caches`, for all chats of a project, by the variables each tool reads. Other option:
+  the person's own caches, writable. A command could put a changed package there for every other project. They are
+  deleted when the engine starts and the project has no chat any more.
+- `~/.npmrc` is laid over with a copy without its tokens. It can't be hidden as a whole: it names the registry.
+- Added to what can't be read: `.config/tst-secrets`, `.config/git/credentials`, `.config/containers/auth.json`,
+  `.pypirc`, and the credentials of cargo and gem. They are sign-ins like those that were on the list.
+- The address of the way to the websites has no key in it. The connection itself comes out of the space and carries what
+  it may do. Other option: keep the key. npm and others write the address into their logs.
+- A port of the space is led out only when somebody opens it: the side panel, a link in the chat, the agent's browser or
+  the page check. Other option: every port at once. A program in there could then stand in for a service of this
+  computer whose number is free just now.
+- A saved "yes" has the app's signature (HMAC with the key of the audit log), for every chat, whatever the switch says.
+  A row whose signature is wrong is dropped. Without the key from the key store only the yes is dropped and the
+  question stays. A program that can read the key, or that puts back an older signed file of the same chat, isn't
+  stopped by it.
+- With the switch off, a chat that works freely gets no walls round the app's folder. Tried: a space whose only wall is
+  that folder. In it `ssh` refuses its own settings, `sudo` doesn't work, and a program can't make a sandbox of its
+  own. Docker and the user's systemd get round it. So it would break ordinary work and hold nobody.
+- The page check in a run with the network off opens a page of the project in a second Chrome. Its proxy, and every
+  name, lead nowhere, for servers of this computer too, and a call's datagrams are off. Other option: stop each request
+  in the driver. It doesn't see sockets, calls and what is fetched ahead.
+
+## 2026-12-29 — TD-5592: git outside, and what the app writes itself, keep to the project (Class B)
+
+A program in the space can put a link anywhere in the project that it may write, and swap it in a loop. Git outside then
+appended a commit's message to the start file of a shell, and the next shell ran it.
+
+- Git outside runs behind walls of its own (bubblewrap): the computer is read-only for it, the project is not, and its
+  settings, hooks and steering files are shut in there again. Other options: a look before the command, which loses
+  against a loop; the app's git inside the space, where a push has neither keys nor network, and a chat without a space
+  has none; `git -c core.logAllRefUpdates=false`, which still appends to a log that exists.
+- This holds where a space was open once, also after a restart and with the switch off again, because the link stays.
+  The list of those projects is in the app's data folder. Every other project's git is started as before.
+- Only the project's own top and what is shut there are mounted, never a folder further down: that could be a link by
+  the time of the mount, and then the wall itself would open what it leads to.
+- A command that writes files of the project can't write git's settings, and one that writes the settings can't write
+  the project's files. A file of the project could else be led to where the settings are.
+- What keeps the text of files in the project's git (`add`, `commit`, `stash` and others) doesn't see the keys that the
+  space hides, unless it signs: a link in the project could bring a key into a commit.
+- The agent's commands that run outside find a small `git` first on their `PATH`, which sets the walls and starts the
+  computer's own. Other option: wrap the whole command. `docker`, `sudo` and a global install need what the walls take.
+  A command that names git by its full path, or sets a `PATH` of its own, gets round it, and the user was asked for it.
+- `ssh` gets copies of the files that the computer's ssh settings include, since it refuses root's own files behind the
+  walls, and `ControlMaster=no`: it can use a shared connection and can't open one.
+- A push to a repository in a folder of this computer may write there, but not to its settings and hooks.
+- A file of the project that git's settings include is shut in the space, and held by a remark where it is missing.
+- The app's own writes in the project (file tools, restore, results of a copy, the log of decisions, notes, screenshots)
+  open the way part by part and never through a link. Where a project had a space, the app's own files in `.tst` are not
+  written through a link out of the project any more, a person's own link too: a commit can bring the same link, and
+  nothing tells them apart. Rules, pins and notes say so when they are saved; templates are left out.
+- What is kept while a repository's own check runs lies beside the copy now, not in its git folder. A command could
+  write such a list itself, and the app put the files back wherever it said.
+- Not covered: the person's own git in a terminal, and what the user has started outside themselves. A hook that is a
+  file of the project can't write outside at a push, but it reads the keys, as in the person's own terminal.
+- Every text that a person reads says "closed-off space". Doctor's row is `closed_space`, and a file that is moved
+  aside ends in `.blocked-<time>`. "Sandbox" stays in the names of settings, in Chrome's own error texts and for the
+  frame that shows a page.

@@ -26,16 +26,17 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import shutil
 from collections.abc import Container, Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from . import kept_edits
 from .clip_text import keep_end
 from .data_writes import write_off_loop
 from .git_raw import GitRawError, checked_git, filter_pins, run_git
 from .git_stage import IndexCheck, commit_on_head
+from .held_folder import copy_entry, held
 from .memory_store import memory_dir
 from .proc_lifecycle import finish_subprocess
 from .worktree_commits import WorkLine, work_lines
@@ -395,8 +396,8 @@ def _copy_files(src_top: Path, dst_top: Path, rels: list[str]) -> int:
         src, dst = src_top / rel, dst_top / rel
         if os.path.lexists(dst) or not os.path.lexists(src):
             continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst, follow_symlinks=False)
+        with held(src.parent, src_top) as come, held(dst.parent, dst_top, make=True) as go:
+            copy_entry(come / src.name, go / dst.name)
         copied += 1
     return copied
 
@@ -484,6 +485,7 @@ async def remove(wt: SessionWorktree, env: Mapping[str, str], *, delete_branch: 
             detail = err.decode("utf-8", "replace").strip()
             raise WorktreeError(f"git worktree remove failed: {detail}")
     await run_git(top, "worktree", "prune", env=env)
+    await write_off_loop(kept_edits.drop, kept_edits.folder_for(Path(wt.path)))
     if delete_branch:
         rc, _out, err = await run_git(top, "branch", "-D", wt.branch, env=env)
         if rc != 0 and b"not found" not in err:

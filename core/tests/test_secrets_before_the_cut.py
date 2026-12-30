@@ -216,7 +216,8 @@ FINE = {
         mcp_values.py:entry_for_name note_merge.py:_both notify/email_markdown.py:_table
         policy_shell_words.py:_expand_braces policy_shell_words.py:deny_readings
         read_aloud_engine.py:trim remote_devices.py:display_code
-        remote_devices.py:sanitize_device_name scheduler/history.py:_write_capped
+        remote_devices.py:sanitize_device_name sandbox/space_folders.py:project_folder
+        scheduler/history.py:_write_capped
         screen/frames.py:png_size sent_files.py:_cut_utf8 session_index.py:match_expression
         shell_jobs.py:_prune task_list.py:_with_kept task_list.py:change_list
         task_list.py:merge_left_out tools/browser_check.py:_shown

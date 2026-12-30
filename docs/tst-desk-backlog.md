@@ -18836,13 +18836,10 @@ The space itself, used by nothing yet:
 - [x] The packaged app is its own runner (`tstd --box-runner`), so no Python is needed for that
 - [x] A command no longer dies with "Bad file descriptor" when its way to the listed websites has file number 9
 
-Still to come: the shell tool uses it, one for each chat; `.git` open but for its settings; caches of its own; the
-list of websites; the switch in Settings.
+The shell tool, `.git`, the caches, the list of websites and the switch are in its second part, at the end of this
+file.
 
-- [ ] Commands of a chat run in its space, and a new one is opened when it ended or no longer fits
-- [ ] Settings, Permissions: "Run commands in a closed-off space"
-
-**Size:** 8 · **Depends on:** TD-5138, TD-5306, TD-5116 · **Status:** In progress
+**Size:** 8 · **Depends on:** TD-5138, TD-5306, TD-5116 · **Status:** In review
 
 ### TD-5593 — A refused step ends nothing, and a chat can ask once, at the end
 
@@ -19512,3 +19509,55 @@ and replies that lost what the person needed to decide.
 - [x] The list tool promises a job of one step no review rounds
 
 **Size:** 5 · **Depends on:** TD-5593, TD-5594, TD-5607 · **Status:** In review
+
+### TD-5592, second part — Commands of a chat run in the closed-off space, and only what must leave asks
+
+Who lets the agent ask gets a card for nearly every command. Who lets it work freely gives each command the whole
+computer: the keys, the other projects, and the app's own folder, where a program could write a "yes" for the next
+start. The space of the first part is a third way: commands run without asking because they can't get anywhere.
+
+- [x] Settings, Policy: "Run commands in a closed-off space", off for everybody. On changes three lines of
+      `config.yaml` and nothing else in it. Where it can't work (Windows, macOS, no bubblewrap, walls with a gap) it is
+      grey and says why. Open chats follow at once
+- [x] All commands of a chat run in one space, those of its helpers too. A new one is opened when it ended or when its
+      walls no longer fit, and the agent is told what stopped with it. It closes with the chat, and after a turn when
+      nothing runs in it
+- [x] Commands in there don't ask, also those that the walls stop anyway and those in `/tmp`, which is the chat's own.
+      Still asked: deleting the whole project, `git clean`, a file in the project that runs something outside later or
+      steers the agent from a subfolder
+- [x] What must leave asks: `outside: true` in the shell tool, offered only while the
+      space is on, goes the way of any other command: a card, the list at the end, or no question in a free chat. A
+      `git push` leaves by itself. Under `sandbox.default: require` nothing leaves
+- [x] `git add`, `commit`, `switch`, `merge` and `stash` work in there, also in a chat's own copy. Git's settings and
+      hooks, `commondir` and the name `.git` are shut, and links left where git writes are taken away
+- [x] npm, pip, uv, cargo, go and others keep their downloads per project in the app's data folder. `/tmp` is the
+      chat's until it ends
+- [x] The websites: public package registries and GitHub's downloads, shown under the switch and editable. "A listed
+      site can also receive data." A command that asked for another one is told which, and how to ask for it
+- [x] A server in there opens at its usual `localhost` address in the side panel, from a link in the chat, in the
+      agent's browser and in the page check. Where the number is taken, at another one, and the agent is told
+- [x] The app's data folder can't be read or written from in there. In every chat, a saved "yes" that the app didn't
+      write itself counts for nothing at the next start
+- [x] 72 ways out, tried one by one from outside: three get out, and all three are written down below
+- [x] A whole job (`core/wholejobs/jobs/closed_space.py`): install, server, page check, commit, push, with one card
+- [x] An ordinary job (npm, a virtual environment, tests, a server, two commits, a push): 9 cards before, 1 after
+- [x] An unattended run with the network off can look at a page of the project, in a browser that reaches nothing else
+- [x] Git outside the space (the app's own, `git push`, `outside: true`) can write in the project and, for a push to
+      a folder of this computer, in that repository. A link that a program inside swaps in a loop leads nowhere.
+      Tried at 13 places in `.git`, before and after, with at least 500 commits and 500 pushes each
+- [x] What the app writes in the project itself never goes through a link out of it, also one that came with a commit
+- [x] A file of the project that git's settings include is read-only in the space
+- [x] Every text that a person reads says "closed-off space"
+
+**Still open:**
+
+- [ ] A hook that is a file of the project (`core.hooksPath`, as with husky) runs at a push outside. It can't write
+      outside the project, but it can read the user's files and use the network
+- [ ] Git behind the walls can't keep what it learns: a new host in `known_hosts`, a new password in `credential.helper
+      store`. It works, and says so each time
+- [ ] The user's own git in a terminal is not behind the walls and writes through such a link
+- [ ] Tokens in the environment that the app was started with are passed on, as before
+- [ ] With the switch off, a chat that works freely still reaches the app's data folder
+- [ ] `git init` in a project without `.git`, and git in a project that is a subfolder of a repository
+
+**Size:** 13 · **Depends on:** TD-5592, TD-5593, TD-5586, TD-5591 · **Status:** In review

@@ -36,8 +36,8 @@ the same words.
 - **Approve** stands only under a command that is whole in the notice: one line, up to 100 characters. Otherwise there
   are Deny and Open. A command rated dangerous has no buttons; a tap opens the chat.
 - A command too long for one row of the notice rings without a pop-up, because a pop-up can cut it. Unfold the notice:
-  the whole command stands there, with the buttons under it. Without the sandbox this is nearly every command, because
-  "Runs on your computer, outside the sandbox" stands there too.
+  the whole command stands there, with the buttons under it. Without the closed-off space this is nearly every command, because
+  "Runs on your computer, outside the closed-off space" stands there too.
 - On a locked phone Approve asks for your finger, face or PIN. For Deny, Android decides. The app looks at the lock
   itself too: a watch or another program that may read your notices can't approve while the phone is locked.
 - Android's settings list the alerts as three kinds: "Needs you", "Needs you, longer commands" and "Finished or
