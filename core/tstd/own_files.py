@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .held_folder import held
 from .logging import get_logger
 
 log = get_logger("tstd.own_files")
@@ -63,8 +64,10 @@ def leave_out_of_commits(workspace: str | Path) -> None:
         if not missing:
             return
         start = "\n" if text and not text.endswith("\n") else ""
-        exclude.parent.mkdir(exist_ok=True)
-        with exclude.open("a", encoding="utf-8", newline="\n") as f:
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        with held(exclude.parent, git, make=True) as folder:
+            fd = os.open(folder / exclude.name, flags, 0o666)
+        with open(fd, "a", encoding="utf-8", newline="\n") as f:
             f.write(start + "\n".join([_LEAD, *missing]) + "\n")
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         fields = {"extra_fields": {"error": str(exc)}}

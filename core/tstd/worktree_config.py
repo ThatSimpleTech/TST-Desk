@@ -18,12 +18,12 @@ skips its ``worktree.setup``.
 from __future__ import annotations
 
 import hashlib
-import shutil
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .boundary_config import workspace_config_path
+from .held_folder import held, put
 from .workspace_trust import TrustStore, same_workspace
 from .worktree import SessionWorktree
 
@@ -50,6 +50,12 @@ def carry_trust(project: str, root: Path, trust: TrustStore | None) -> None:
         trust.record(root, digest, "trusted" if state == "trusted" else "declined")
 
 
+def _copy_over(src: Path, dst: Path) -> None:
+    """Copy the settings over what is at *dst*: over a link that a commit brought, too."""
+    with held(dst.parent, dst.parent.parent, make=True) as folder:
+        put(folder, dst.name, src.read_bytes())
+
+
 def carry_config(project: str, root: Path, trust: TrustStore | None) -> bool:
     """Copy an untracked workspace config into a new worktree, with its trust.
 
@@ -59,8 +65,7 @@ def carry_config(project: str, root: Path, trust: TrustStore | None) -> bool:
     src, dst = workspace_config_path(project), workspace_config_path(root)
     tracked = dst.exists()
     if not tracked and src.is_file():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        _copy_over(src, dst)
     carry_trust(project, root, trust)
     return tracked
 
@@ -76,8 +81,7 @@ def refresh_config(wt: SessionWorktree, trust: TrustStore | None) -> None:
         return
     src, dst = workspace_config_path(wt.project), workspace_config_path(wt.root)
     if src.is_file():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        _copy_over(src, dst)
     elif dst.is_file():
         dst.unlink()
     carry_trust(wt.project, wt.root, trust)

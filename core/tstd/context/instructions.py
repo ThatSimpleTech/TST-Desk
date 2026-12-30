@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from ..held_folder import write_own
 from .discover import SteeringFileResolver
 
 InstructionKind = Literal["agents", "claude", "rule"]
@@ -90,9 +91,8 @@ def create_rule_file(workspace: str | Path, name: str) -> Path:
         raise FileNotFoundError(f"Workspace path is not a directory: {root}")
     filename = normalize_rule_name(name)
     dest = root / ".tst" / "rules" / filename
-    dest.parent.mkdir(parents=True, exist_ok=True)
     if not dest.exists():
-        dest.write_text(RULE_TEMPLATE, encoding="utf-8")
+        write_own(dest, root, RULE_TEMPLATE)
         # The person made this rule in TST Desk (TD-5395). An existing file
         # is someone else's and is left to the card.
         from .. import folder_trust

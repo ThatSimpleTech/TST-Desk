@@ -17,10 +17,13 @@ from pathlib import Path
 from typing import Any
 
 from ..data_writes import write_off_loop
+from ..held_folder import held
 from ..protocol import ScreenFrame
 from ..scratch import ensure_scratch
 
 _SCREENS = "screens"
+_ANEW = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+_ANEW |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
 
 
 def png_size(data: bytes) -> tuple[int, int]:
@@ -87,14 +90,16 @@ async def persist_screen_frame(
 def _write_copy(scratch: Path, name: str, png: bytes) -> str | None:
     if not ensure_scratch(scratch):
         return None
-    target = scratch / _SCREENS / name
     try:
-        target.parent.mkdir(exist_ok=True)
-        target.write_bytes(png)
+        # The agent's commands can write there too (TD-5592).
+        with held(scratch / _SCREENS, scratch, make=True) as folder:
+            fd = os.open(folder / name, _ANEW, 0o666)
+        with open(fd, "wb") as file:
+            file.write(png)
     except OSError:
         return None
     # ``<workspace>/.tst/scratch/<chat id>`` is the folder's fixed shape.
-    return target.relative_to(scratch.parents[2]).as_posix()
+    return (scratch / _SCREENS / name).relative_to(scratch.parents[2]).as_posix()
 
 
 async def save_for_model(session: object, frame: dict[str, Any], png: bytes) -> str | None:

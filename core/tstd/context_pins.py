@@ -15,6 +15,7 @@ import yaml
 from pydantic import Field
 
 from .context.tokens import heuristic_count
+from .held_folder import write_own
 from .late_model import BaseModel
 from .logging import get_logger
 from .store_recovery import keep_damaged
@@ -90,9 +91,8 @@ def _keep_damaged(path: Path) -> None:
 def save_pins(workspace: Path, pins: list[PinRecord]) -> None:
     path = pins_file(workspace)
     _keep_damaged(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"pins": [p.model_dump() for p in pins]}
-    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    write_own(path, workspace, yaml.safe_dump(payload, sort_keys=False))
 
 
 def resolve_inside(workspace: Path, raw: str) -> Path:

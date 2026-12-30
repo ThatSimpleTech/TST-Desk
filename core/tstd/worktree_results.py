@@ -36,7 +36,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import stat
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -46,6 +45,7 @@ from pathlib import Path
 from .data_writes import write_off_loop
 from .git_raw import checked_git, read_blobs
 from .git_stage import blob_ids, tracked_blobs
+from .held_folder import copy_entry, held, put
 from .logging import redact_secrets
 from .own_files import LEFT_OUT
 
@@ -542,7 +542,7 @@ def _write_given(top: Path, entries: list[str], given_file: Path) -> None:
         for rel in found.files:
             with contextlib.suppress(OSError):  # gone meanwhile
                 given[rel] = _stamp((top / rel).lstat())
-    given_file.write_text(json.dumps(given), encoding="utf-8")
+    put(given_file.parent, given_file.name, json.dumps(given).encode())
 
 
 async def record_given(top: Path, entries: list[str], env: Mapping[str, str]) -> None:
@@ -580,19 +580,18 @@ def _copy_all(rels: Iterable[str], top: Path, main_top: Path) -> bool:
             dst = main_top / rel
             if os.path.lexists(dst):  # the same file, or it would not fit
                 continue
-            missing = [p for p in dst.parents if not os.path.lexists(p)]
-            for folder in reversed(missing):
-                folder.mkdir()
-                folders.append(folder)
-            files.append(dst)
-            shutil.copy2(top / rel, dst, follow_symlinks=False)
+            folders += [p for p in reversed(dst.parents) if not os.path.lexists(p)]
+            source = top / rel
+            with held(source.parent, top) as come, held(dst.parent, main_top, make=True) as go:
+                files.append(dst)
+                copy_entry(come / source.name, go / dst.name)
     except OSError:
         for made in reversed(files):
-            with contextlib.suppress(OSError):
-                made.unlink()
-        for folder in reversed(folders):
-            with contextlib.suppress(OSError):
-                folder.rmdir()
+            with contextlib.suppress(OSError), held(made.parent, main_top) as folder:
+                (folder / made.name).unlink()
+        for made in reversed(folders):
+            with contextlib.suppress(OSError), held(made.parent, main_top) as folder:
+                (folder / made.name).rmdir()
         return False
     return True
 

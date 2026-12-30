@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import folder_trust
 from .data_version import guard_write, read_only
+from .held_folder import write_own
 
 MEMORY_DIRNAME = Path(".tst") / "memory"
 
@@ -122,8 +123,7 @@ def replace_memory_file(path: Path, content: str, max_lines: int, *, by_user: bo
     """
     guard_write("replace_memory_file")
     check_memory_write(path, content, max_lines, replace_at_cap=True)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    write_own(path, path.parent.parent.parent, content)
     folder_trust.note_written(path.parent.parent.parent, path, by_user=by_user)
 
 
@@ -175,6 +175,6 @@ def scaffold_workspace_memory(workspace: str | Path) -> list[Path]:
         if path.exists():
             continue
         # A shipped template loads by its content; nothing to record.
-        path.write_text(_TEMPLATES[name], encoding="utf-8")
+        write_own(path, Path(workspace), _TEMPLATES[name])
         written.append(path)
     return written

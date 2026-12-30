@@ -9,7 +9,6 @@ agent began are no results, so such a copy still closes without a question.
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -394,11 +393,11 @@ async def test_merge_back_keeps_a_copy_when_a_file_cannot_be_copied(
     wt = await opened(repo, tmp_path)
     put(wt.path, "build/flyer.pdf", "flyer\n")
 
-    def full(_src: Path, dst: Path, *, follow_symlinks: bool) -> None:
+    def full(_src: Path, dst: Path) -> None:
         Path(dst).write_text("fl", encoding="utf-8")
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(worktree_results.shutil, "copy2", full)
+    monkeypatch.setattr(worktree_results, "copy_entry", full)
     note = await close(wt, "merge", title="t")
 
     assert "stays" in note and "build/flyer.pdf" in note
@@ -413,15 +412,15 @@ async def test_a_folder_that_cannot_be_copied_whole_leaves_nothing_behind(
     wt = await opened(repo, tmp_path)
     for name in ("a.pdf", "deep/b.pdf", "z.pdf"):
         put(wt.path, f"build/{name}", f"{name}\n")
-    real, copied = shutil.copy2, []
+    real, copied = worktree_results.copy_entry, []
 
-    def fills_up(src: Path, dst: Path, *, follow_symlinks: bool) -> None:
+    def fills_up(src: Path, dst: Path) -> None:
         if len(copied) == 2:
             raise OSError(28, "No space left on device")
-        real(src, dst, follow_symlinks=follow_symlinks)
+        real(src, dst)
         copied.append(dst)
 
-    monkeypatch.setattr(worktree_results.shutil, "copy2", fills_up)
+    monkeypatch.setattr(worktree_results, "copy_entry", fills_up)
     note = await close(wt, "merge", title="t")
 
     assert len(copied) == 2 and "stays" in note
