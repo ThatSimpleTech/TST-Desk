@@ -73,6 +73,7 @@
 		Most commands of a chat no longer ask. They can change the project, and nothing else on this computer, and
 		reach only the websites on the list. What needs more still asks: another website, another folder,
 		docker, git push. A token in the environment that TST Desk was started with is passed on to them.
+		While a program is still running inside, your own git in a terminal can still be misled by a link it plants in .git.
 	</p>
 	{#if on}
 		<label class="field" data-part="settings-field form-field">

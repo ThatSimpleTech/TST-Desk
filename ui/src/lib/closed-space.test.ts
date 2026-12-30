@@ -90,6 +90,7 @@ describe("the switch", () => {
 		expect(toggle().getAttribute("aria-checked")).toBe("false");
 		expect(told(toggle())).toContain("no longer ask");
 		expect(told(toggle())).toContain("another website, another folder, docker, git push");
+		expect(told(toggle())).toContain("While a program is still running inside");
 		expect(document.querySelector("textarea")).toBeNull();
 		toggle().click();
 		expect(mocks.sent).toEqual([{ type: "set_closed_space", enabled: true }]);

@@ -5846,21 +5846,28 @@ In the closed-off space:
   so a command cannot plant a hook or `core.fsmonitor` that your next `git status` on the host
   runs, and `.git` cannot be renamed. The same goes for the shared git folder of a linked copy.
   `git config`, `git remote add` and `git submodule` therefore need to run outside. A file of the
-  project that git's settings include (`include.path`) is read-only too. A link that a command
-  leaves where git writes is removed, and the result says `blocked:`. Where the workspace is a
+  project that git's settings include (`include.path`) is read-only too. A new link that a command
+  leaves in `.git` leading out of it is moved aside to `<name>.blocked-<time>` at the top of `.git`
+  (and what it replaced is put back where it still exists) after each command, when a background
+  command ends, and when the space closes, and the result says `blocked:`. Where the workspace is a
   subfolder of a repository, or a submodule, `.git` stays read-only as a whole.
 - **Git outside keeps to the project.** A program in the space could still swap a link into the
   project while git runs outside, and git would write wherever it leads. So once a project had a
   space, everything but the project is read-only for the git that TST Desk runs, and for the git of
   the agent's commands that run outside; a push also writes to a repository on this computer that it
-  goes to. Your own git in a terminal is as it was. What you may notice in the agent's git:
+  goes to. Your own git in a terminal runs without those walls, so while a program inside is still
+  running, a link it plants in `.git` can still mislead it until that program ends or the space
+  closes. What you may notice in the agent's git:
   - `git push` over ssh to a server that is not in `~/.ssh/known_hosts` goes on as your ssh settings
     say, but the server isn't added: connect to it once yourself.
   - A password that a push asked a credential helper for isn't stored. One that is stored is used.
     `credential.helper store` says `fatal: unable to get credential storage lock` at every push over
     https, and the push is done all the same.
   - A hook can read your files and use the network, and can write only in the project, in TST
-    Desk's caches and in its own temp folder. One that writes into your home folder fails.
+    Desk's caches and in its own temp folder. One that writes into your home folder fails. A hook
+    that lives in the project itself (such as through `core.hooksPath`) stays as it is at a push: a
+    command in the space can still edit it, and on a push it can read your keys and use the network
+    as in your own terminal.
   - Signing with gpg needs its agent to be running.
   - `git archive -o` or `git format-patch -o` to another folder fails: use `>` instead.
   - A new submodule can't be set up by the agent; those that are there work.

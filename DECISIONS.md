@@ -26261,3 +26261,21 @@ appended a commit's message to the start file of a shell, and the next shell ran
   except where a phone without "Skip approvals" gives the job another text or folder (TD-5586).
 - The default in the job's record stays on: it says how the jobs of the person's own behave, and rows without the field
   are read by it.
+
+## 2026-12-30 — TD-5592: outbound links planted in `.git` moved aside, never deleted (Class B)
+
+- New symlinks under an open `.git` (`logs`, `refs`, `objects`, `info`, `rebase-merge`, `rebase-apply`, `sequencer`,
+  `reftable`, `rr-cache`, and top-level `.git` entries such as `HEAD`, `index`, `packed-refs`) that lead outside the
+  writable `.git` folder (or into its shut settings/hooks) are moved aside after each foreground command, at the end of
+  a background command, and when the space closes (`sandbox/git_links.py`).
+- Moved links go to the top of the git folder as `<flattened>.blocked-<time>` (hashed when over 200 bytes so `rename`
+  never fails with `ENAMETOOLONG`). Other option: rename in place as `refs/heads.blocked-<time>`. Tried in
+  `aside/where.sh`: `git gc --prune=now` still follows and deletes files through `refs/heads.blocked-...` and
+  `refs/remotes.blocked-...` in place, whereas top-of-`.git` names are untouched by git.
+- Pre-existing symlinks (including `git-new-workdir` layouts and legacy symlink `HEAD`) stay untouched as long as both
+  their raw target and resolved destination remain unchanged, and are restored if tampered with. What a planted link
+  replaced is put back: remembered tips for `HEAD` and `refs/...`, or the original file/folder by inode (regular file or
+  directory only, never a symlink) if it still lies in `.git`, so `git reflog` keeps its entries.
+- A project's own hook at a push (`core.hooksPath`) stays as it is (documented in `docs/configuration.md`); formatters
+  and language servers stay outside in this release; the setting and guide note in one sentence that the person's own
+  git in a terminal remains open only while a program inside is running.
