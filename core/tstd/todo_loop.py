@@ -1835,6 +1835,13 @@ class TurnTodoLoop:
             unmade = self.never_made and self.goal_answer is None and self._so_far().works
             if end == "end" and unmade:
                 await self._name_never_made()
+            elif (
+                end == "end"
+                and self.compares
+                and self.goal_answer is None
+                and not session_has_list(self.session)
+            ):
+                await self._unreviewed(asked.reply)
         finally:
             self._quiet = False
         return end

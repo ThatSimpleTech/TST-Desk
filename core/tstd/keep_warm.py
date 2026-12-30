@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -105,6 +105,7 @@ class KeepWarm:
         worker_id: str | None = None,
         parent_call_id: str | None = None,
         stop_reason: Callable[[float], str] | None = None,
+        on_cost: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         self._session = session
         self._tracker = tracker
@@ -112,6 +113,7 @@ class KeepWarm:
         self._worker_id = worker_id
         self._parent_call_id = parent_call_id
         self._stop_reason = stop_reason
+        self._on_cost = on_cost
         self._last: _Answered | None = None
         self.spent = 0.0
 
@@ -243,6 +245,8 @@ class KeepWarm:
             parent_call_id=self._parent_call_id,
         )
         self.spent += cost
+        if self._on_cost is not None:
+            await self._on_cost(cost)
         if self._worker_id is None and self._tracker.full_reads is not None:
             self._tracker.full_reads.answering(last.server, last.request.model, ended)
         await self._session.event_log.add(self._tracker.emit_cost_update(self._session.id))

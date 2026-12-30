@@ -229,12 +229,15 @@ async def test_a_helper_with_its_own_request_takes_every_step(tmp_path: Path) ->
     assert "Review round 1" in _last(mock, 6)
     assert len(mock.calls) == 8
     assert report == "Both are there.\n\nOutcome: checked."
-    # The chat has the answer to each call, and nothing of the helper's list and rounds.
+    # The chat has the answer to each workspace call, and nothing of the helper's
+    # internal list, goal-gate refusals, or review rounds (TD-5604).
     events = parent.event_log.all_events
+    tool_calls = [e for e in events if isinstance(e, ToolCall)]
     results = [e for e in events if isinstance(e, ToolResult)]
-    assert [r.error_code for r in results[:2]] == [GATE_CODE, None]
-    calls = [e.tool_call_id for e in events if isinstance(e, ToolCall)]
-    assert calls == [r.tool_call_id for r in results]
+    assert not any(c.name == "task_list" for c in tool_calls)
+    assert not any(r.error_code == GATE_CODE for r in results)
+    assert [c.tool_call_id for c in tool_calls] == [r.tool_call_id for r in results]
+    assert [c.name for c in tool_calls] == ["fs_read", "fs_write", "fs_write", "shell", "shell"]
     assert not any(isinstance(e, TaskList | TodoLoop) for e in events)
     assert parent.task_list == [] and parent.todo_loop is None
 

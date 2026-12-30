@@ -900,3 +900,216 @@ async def test_helper_keep_warm_respects_background_spend_limit_and_unmatched_ru
     assert provider_lim.small_calls() == []
     assert done.stopped is not None and "spend ceiling" in done.stopped
     keep_warm._OFF.clear()
+
+
+# ── 8. Wave 5b check-b mends (W5B-3, W5B-6, W5B-8, W5B-10, W5B-11) ──────
+
+
+async def test_research_helper_reports_unchecked_on_comparison_error_or_cap(
+    tmp_path: Path,
+) -> None:
+    """W5B-3: ProviderError or max_iterations during research comparison reports not checked."""
+    from tstd.config import DelegateConfig
+
+    ws = _workspace(tmp_path)
+    (ws / "data.txt").write_text("value=42\n", encoding="utf-8")
+
+    # 1. ProviderError during comparison.
+    parent = Session(str(ws))
+    mock = MockProvider(
+        sequences={
+            "test-worker": [
+                _call("fs_read", path="data.txt"),
+                _say("Found value=42 in data.txt."),
+                Script(
+                    kind="error",
+                    content="bad request 400",
+                    error_code="bad_request",
+                    status_code=400,
+                ),
+            ]
+        }
+    )
+    rt = _bind_runtime(parent, _parent_dispatcher(ws), mock)
+    rt.config.loop = LoopConfig()
+    done = await run_child_task(parent, ChildTask(task="Read data.txt.", kind="research"))
+    assert "Found value=42 in data.txt." in done.summary
+    assert "Outcome: not checked." in done.summary
+
+    # 2. max_iterations hit during comparison.
+    parent2 = Session(str(ws))
+    mock2 = MockProvider(
+        sequences={
+            "test-worker": [
+                _call("fs_read", path="data.txt"),
+                _say("Found value=42 in data.txt."),
+            ]
+        }
+    )
+    rt2 = _bind_runtime(parent2, _parent_dispatcher(ws), mock2)
+    rt2.config.loop = LoopConfig()
+    rt2.config.delegate = DelegateConfig(max_iterations=2)
+    done2 = await run_child_task(parent2, ChildTask(task="Read data.txt.", kind="research"))
+    assert "Found value=42 in data.txt." in done2.summary
+    assert "Outcome: not checked." in done2.summary
+
+
+async def test_coding_helper_hides_task_list_and_goal_required_from_parent_and_steps(
+    tmp_path: Path,
+) -> None:
+    """W5B-6: helper internal task_list calls and goal_required refusals never leak into
+    parent.event_log or done.steps."""
+    from tstd.goal_steps import GATE_CODE
+    from tstd.protocol import ToolCall, ToolResult
+
+    ws = _workspace(tmp_path)
+    parent = Session(str(ws))
+    mock = MockProvider(
+        sequences={
+            "test-worker": [
+                _call("fs_write", **PAGE),  # refused by goal gate
+                _list("in_progress", goal=GOAL),
+                _call("fs_write", **PAGE),
+                _call("shell", command="cat page.html"),
+                _list("done"),
+                _say("Yes, wrote page.html.\n\nCreated page.html."),
+                _call("shell", command="test -s page.html"),
+                _say("Goal: met"),
+            ]
+        }
+    )
+    rt = _bind_runtime(parent, _parent_dispatcher(ws), mock)
+    rt.config.loop = LoopConfig()
+    done = await run_child_task(parent, ChildTask(task="Write page.html.", parent_call_id="p1"))
+    events = parent.event_log.all_events
+    assert not any(isinstance(e, ToolCall) and e.name == "task_list" for e in events)
+    assert not any(isinstance(e, ToolResult) and e.error_code == GATE_CODE for e in events)
+    assert not any(s.tool == "task_list" for s in done.steps)
+    assert not any(
+        s.kind == "tool_result" and s.status == "error" and "write the goal first" in s.text
+        for s in done.steps
+    )
+    assert "Created page.html." in done.summary and "Outcome: checked." in done.summary
+
+
+async def test_helper_strips_voluntary_goal_line_and_never_falls_back_to_progress_talk(
+    tmp_path: Path,
+) -> None:
+    """W5B-8: voluntary Goal: line before comparison is stripped; empty visible report does
+    not fall back to raw_last_text progress talk."""
+    from tstd.config import DelegateConfig
+
+    ws = _workspace(tmp_path)
+    (ws / "a.txt").write_text("hello\n", encoding="utf-8")
+
+    # 1. Voluntary Goal: met on first reply before comparison.
+    parent = Session(str(ws))
+    mock = MockProvider(
+        sequences={
+            "test-worker": [
+                _call("fs_read", path="a.txt"),
+                _say("Found hello in a.txt.\n\nGoal: met"),
+                _say("Goal: met"),
+            ]
+        }
+    )
+    rt = _bind_runtime(parent, _parent_dispatcher(ws), mock)
+    rt.config.loop = LoopConfig()
+    done = await run_child_task(parent, ChildTask(task="Read a.txt.", kind="research"))
+    assert "Goal:" not in done.summary
+    assert all("Goal:" not in s.text for s in done.steps if s.kind == "reply")
+
+    # 2. Pure progress talk stripped; ask_for_answer hits cap -> no progress talk leaked.
+    parent2 = Session(str(ws))
+    mock2 = MockProvider(
+        sequences={
+            "test-worker": [
+                _list("in_progress", goal=GOAL),
+                _call("fs_write", **PAGE),
+                _call("shell", command="cat page.html"),
+                _list("done"),
+                _say("Yes, page.html exists."),
+                _call("shell", command="test -s page.html"),
+                _say("All items on the list are checked and verified.\n\nGoal: met"),
+            ]
+        }
+    )
+    rt2 = _bind_runtime(parent2, _parent_dispatcher(ws), mock2)
+    rt2.config.loop = LoopConfig()
+    rt2.config.delegate = DelegateConfig(max_iterations=7)
+    done2 = await run_child_task(parent2, ChildTask(task="Write page.html."))
+    assert "All items on the list are checked" not in done2.summary
+
+
+async def test_coding_helper_stops_immediately_when_gave_up_on_goal(tmp_path: Path) -> None:
+    """W5B-10: coding helper checks rules.steps.gave_up_on_goal after rules.after_calls instead
+    of burning all child_max iterations."""
+    from tstd.config import DelegateConfig
+
+    ws = _workspace(tmp_path)
+    parent = Session(str(ws))
+    mock = MockProvider(sequences={"test-worker": [_call("fs_write", **PAGE) for _ in range(8)]})
+    rt = _bind_runtime(parent, _parent_dispatcher(ws), mock)
+    rt.config.loop = LoopConfig()
+    rt.config.delegate = DelegateConfig(max_iterations=6)
+    done = await run_child_task(parent, ChildTask(task="continue"))
+    assert len(mock.calls) < 6
+    assert done.stopped is None
+    assert "Outcome: not finished." in done.summary
+
+
+async def test_background_helper_job_cost_includes_keep_warm_spend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W5B-11: background helper job.cost_usd includes helper KeepWarm spend without inflating
+    job.calls."""
+    from tstd.tools.delegate_background import spawn as start_background_worker
+
+    ws = _workspace(tmp_path)
+    clock = Clock()
+    monkeypatch.setattr(keep_warm, "_now", clock.time)
+    monkeypatch.setattr(keep_warm, "_sleep", clock.sleep)
+    keep_warm._OFF.clear()
+
+    started = asyncio.Event()
+    gate = asyncio.Event()
+
+    async def _slow_read(**_: Any) -> str:
+        started.set()
+        await gate.wait()
+        return "hi\n"
+
+    dispatcher = _parent_dispatcher(ws)
+    dispatcher.register_handler("fs_read", _slow_read)
+
+    parent = Session(str(ws))
+    rule = KeepPromptWarmRule(host="mock.local", models=["test-worker"])
+    config = _worker_config(rule)
+    config.loop = LoopConfig(enforcement="off")
+    provider = _WorkerRemembering(
+        clock,
+        [
+            Script(kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "notes.md"}'),
+            Script(kind="text", content="Done."),
+        ],
+    )
+    parent.config = config
+    runtime = _bind_runtime(parent, dispatcher, provider)
+    runtime.config = config
+    parent.cost_tracker = CostTracker(config)
+
+    await start_background_worker(
+        parent,
+        ChildTask(task="Read notes.md.", kind="research", call_id="c_bg", parent_call_id="c_bg"),
+    )
+    job = next(iter(parent.workers.all()))
+    await asyncio.wait_for(started.wait(), 5.0)
+    await _settle()
+    await clock.on(720)
+    gate.set()
+    assert job.handle is not None
+    await asyncio.wait_for(job.handle, 5.0)
+    assert len(provider.small_calls()) >= 1
+    assert job.calls == 2
+    assert job.cost_usd == pytest.approx(parent.cost_tracker.session_cost())
+    keep_warm._OFF.clear()

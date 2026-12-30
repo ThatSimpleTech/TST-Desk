@@ -132,7 +132,7 @@ from .task_list import (
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import NOT_TWICE, PUNCH_CHECK_GUIDE, WHOLE_FIRST, with_page_check
 from .tools.task_list import TASK_LIST_TOOL
-from .turn_owner import has_list
+from .turn_owner import has_list, turn_owner
 from .verdict import NOT_FAILED_TO, SIGNS
 from .work_checks import EDIT_TOOLS, NOT_ENDED, is_change, took_effect
 from .work_checks import GATE_CODE as GATE_CODE
@@ -954,8 +954,12 @@ class TurnGoalSteps:
             await self._save_goal(goal)
 
     def _app_goal(self, messages: Sequence[ChatMessage]) -> WorkGoal | None:
-        if self.session.autonomy and self.session.charter is not None:
+        owner = turn_owner(self.session)
+        if owner == "charter_run" and self.session.charter is not None:
             return charter_goal(self.session.charter)
+        if owner in ("helper_changes", "helper_reads", "helper_check"):
+            # A helper's whole request is its task; messages[1] wraps it in the helper preamble.
+            return app_goal(self._asked, (), ())
         return app_goal(self._asked, messages, self.session.event_log.all_events)
 
     def note_app_goal(self, goal: WorkGoal) -> None:
