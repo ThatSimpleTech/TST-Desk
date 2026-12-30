@@ -25,6 +25,7 @@ the saved conversation. Damaged or unknown: nothing waits, and the agent asks ag
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import time
@@ -40,9 +41,10 @@ from .ask_ahead import ASK_AHEAD, named, not_now
 from .call_words import call_words
 from .clip_text import keep_start
 from .logging import get_logger
-from .policy_shell import host_dialects
+from .policy_shell import host_dialects, split_command
 from .policy_shell_parts import cut_line, past_start
 from .policy_shell_scan import Scanner
+from .policy_shell_words import _REDIRECT, Incomplete, deny_readings, run_strings, unquote
 from .protocol import (
     AnswerHeldAsks,
     ApprovalSandbox,
@@ -212,8 +214,38 @@ def _command_key(
     ).anywhere
 
 
+def _strip_redirects(words: Sequence[str]) -> list[str]:
+    """Raw shell words without redirection operators (``>/dev/null``, ``2>&1``)."""
+    out: list[str] = []
+    i = 0
+    while i < len(words):
+        redirect = _REDIRECT.match(words[i])
+        if redirect is not None:
+            i += 1 if redirect.group(1) else 2
+            continue
+        out.append(words[i])
+        i += 1
+    return out
+
+
+def _refused_command_keys(
+    command: str, *, place: str = "", folder: str = "", in_copy: bool = False
+) -> list[CallKey]:
+    """Mode- and spacing-independent refusal fingerprints for a refused shell command."""
+    keys = [_command_key(command, place=place, folder=folder, in_copy=in_copy)]
+    start = "" if in_copy else folder
+    rest = past_start(command, start) if start else command
+    split = split_command(rest)
+    if len(split.commands) == 1 and not split.given and not split.inline:
+        for text in split.commands[0].deny:
+            key = _command_key(text, place=place, folder=folder, in_copy=in_copy)
+            if key not in keys:
+                keys.append(key)
+    return keys
+
+
 def _shell_parts(command: str, start: str) -> list[str]:
-    """Sub-commands inside *command* to check against a user's No (W3A-4)."""
+    """Sub-commands and unwrapped forms inside *command* to check against a user's No."""
     rest = past_start(command, start) if start else command
     parts: list[str] = []
     seen: set[str] = set()
@@ -228,12 +260,27 @@ def _shell_parts(command: str, start: str) -> list[str]:
         for part in chain:
             add(part.text)
             add(part.onward)
+    for text in split_command(rest).ruled_texts:
+        add(text)
     for dialect in host_dialects():
         scanner = Scanner(rest, dialect, 0)
         scanner.run()
+        posix = dialect == "posix"
         for seg in scanner.segs:
-            if not seg.foreign:
-                add(seg.text)
+            add(seg.text)
+            raw = seg.raw_words()
+            words = [unquote(w, posix) for w in raw]
+            no_redir = [unquote(w, posix) for w in _strip_redirects(raw)]
+            if no_redir and no_redir != words:
+                for text in deny_readings(no_redir):
+                    add(text)
+            with contextlib.suppress(Incomplete):
+                for script, _ in run_strings(words, posix):
+                    add(script)
+                    for chain in cut_line(script):
+                        for part in chain:
+                            add(part.text)
+                            add(part.onward)
     return parts
 
 
@@ -484,7 +531,11 @@ class HeldAsks:
                 if ask.tool_name == "shell" and isinstance(
                     cmd := ask.arguments.get("command"), str
                 ):
-                    answered.refused.add(_command_key(cmd, folder=key.folder, in_copy=key.in_copy))
+                    answered.refused.update(
+                        _refused_command_keys(
+                            cmd, place=key.place, folder=key.folder, in_copy=key.in_copy
+                        )
+                    )
                 answered.allowed.pop(key, None)
             told.call(ask, yes)
         return after, told
