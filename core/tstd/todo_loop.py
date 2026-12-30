@@ -300,7 +300,7 @@ _PLACE = (
 _PLACE_MAPS = ("from_before", "reasons", "opened_at", "first_run")
 _PLACE_SETS = (
     *("older", "named", "offered", "still_needed", "answered", "asked_about", "let_go"),
-    "had_steps",
+    *("had_steps", "paused"),
 )
 #: What a question at the turn's end changes of all that: it is put back when no answer comes.
 _ASKED = (
@@ -611,6 +611,8 @@ class TurnTodoLoop:
         self.advised = False
         # The app has paused the turn because it did not get on, and a message came.
         self.in_pause = False
+        # The steps that the turn's own job had open when a message joined it there.
+        self._paused: set[str] = set()
         # The app's question that is open at the turn's end, and whether the end is found
         # without it (:meth:`no_answer`).
         self._question: _Question | None = None
@@ -1026,6 +1028,7 @@ class TurnTodoLoop:
         they are what the turn is about now, as at its start.
         """
         if self.in_pause:
+            self._paused = {i.content for i in self.mine()}
             self._begin(next((text for text in texts if says_go_on(text)), texts[-1]))
         else:
             self._answered |= {i.content for i in self._left().waits}
@@ -1063,6 +1066,7 @@ class TurnTodoLoop:
                 self._from_before[new] = self._from_before.pop(old)
                 self._reasons[new] = self._reasons.pop(old, "")
             sets = (self._older, self._named, self._offered, self._answered, self._asked_about)
+            sets += (self._paused,)
             for names in sets:
                 if old in names:
                     names.remove(old)
@@ -1149,6 +1153,16 @@ class TurnTodoLoop:
             item.status in UNFINISHED and item.content not in self._older
             for item in self.session.task_list
         )
+
+    def mine(self) -> list[TaskListItem]:
+        """The steps, open or blocked, that this turn leaves: those of the job it worked at when
+        a message joined it in a pause too, though the message was only answered (TD-5612)."""
+        return [
+            item
+            for item in self.session.task_list
+            if item.status in UNFINISHED
+            and (item.content in self._paused or (self.touched and item.content not in self._older))
+        ]
 
     def older_open(self) -> list[TaskListItem]:
         """The steps from before the message that this turn has not taken up, open or blocked:

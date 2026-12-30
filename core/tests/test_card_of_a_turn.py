@@ -16,8 +16,10 @@ from tests.chat_turns import GOAL, Chat, call, listed, met, say, shell, write
 from tests.test_ending_table import LINT, TEST, project
 from tests.test_last_ending import _set
 from tests.test_unmerged import _two_versions
+from tstd.alerts import ending_card
 from tstd.mock import Script
-from tstd.protocol import DaemonEvent, TurnCard, TurnComplete
+from tstd.protocol import DaemonEvent, ToolCall, TurnCard, TurnComplete
+from tstd.session import SessionEventLog
 from tstd.session_persist import SessionPersist
 from tstd.turn_card import with_cards
 
@@ -26,6 +28,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command l
 
 PAGE, ONLINE = "Write the page", "Put the page online"
 ASK = "Which phone number should be on the page?"
+STILL_FAILS = "A test still fails, so it may not work."
 LEFT = 'Some of it is left. Write "continue" to go on.'
 BEGUN = [listed((PAGE, "in_progress"), goal=GOAL), write()]
 DONE = listed((PAGE, "done"), goal=GOAL)
@@ -121,6 +124,50 @@ async def test_a_plain_answer_has_no_card(chat: Chat) -> None:
     assert (ended.outcome, ended.card) == (None, None)
     # An older engine sends no such field at all, so a window can tell the two apart.
     assert "card" in ended.model_dump()
+
+
+async def _alone(root: Path, *script: Script) -> TurnComplete:
+    """How the same job ends when nobody writes."""
+    chat = Chat(root)
+    try:
+        return await chat.send("Do it.", *script)
+    finally:
+        await chat.close()
+
+
+async def _second(chat: Chat, message: str, *script: Script) -> TurnComplete:
+    """How the job ends when *message* comes while its test runs, and waits for its turn."""
+
+    async def told(event: DaemonEvent, _log: SessionEventLog) -> None:
+        if isinstance(event, ToolCall) and event.name == "shell":
+            chat.session.event_log.unsubscribe(told)
+            await chat.session.add_user_message(message)
+
+    chat.session.event_log.subscribe(told)
+    return await chat.send("Do it.", *script)
+
+
+@pytest.mark.parametrize("edits", [True, False], ids=["a file written", "nothing written"])
+async def test_a_second_message_that_is_only_answered_leaves_the_card(
+    chat: Chat, project: Path, edits: bool
+) -> None:
+    """The step is still open and the test still fails, whoever was answered last (TD-5612)."""
+    _set(project, "test", 1)
+    begun = BEGUN if edits else BEGUN[:1]
+    answers = [say(f"It is a quarter past nine. Look {n}.") for n in range(8)]
+    ended = await _second(chat, "What time is it?", *begun, shell(TEST), *answers)
+    alone = await _alone(project, *begun, shell(TEST), *answers)
+    assert _card(ended) == _card(alone) == ("not_finished", STILL_FAILS, 0)
+    assert (ended.outcome, ended.needs, ended.before) == ("needs_you", alone.needs, alone.before)
+    assert ending_card(ended) == ("Not finished", STILL_FAILS)
+
+
+async def test_a_second_message_can_be_the_work_too(chat: Chat) -> None:
+    """The steps count as this job's only for as long as they are open."""
+    looks = [say(f"I will look. Look {n}.") for n in range(2)]
+    rest = [DONE, *met("The page is there.", 6)]
+    ended = await _second(chat, "Add a footer.", *BEGUN, shell(TEST), *looks, *rest)
+    assert (ended.outcome, ended.needs, ended.before) == ("unchecked", [], [])
 
 
 @pytest.mark.goal_gate

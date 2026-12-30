@@ -16,7 +16,7 @@ neither do plan mode, unattended steps and helpers, which have their own ends.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -68,7 +68,8 @@ def turn_ending(
     asked = stop_check.outcome or steps.gave_up_on_goal
     unmerged = _unmerged(todo, todo.unmerged.left)
     merged = bool(unmerged) and todo.unmerged.worked
-    if not (work.edited or never_made or todo.touched or asked or merged):
+    mine = todo.mine()
+    if not (work.edited or never_made or todo.touched or asked or merged or mine):
         # It only answered, and did not say whether the older work was asked for; or it
         # worked where the app sees no file change, and ended without a clear answer.
         only = [*_unclear(todo), *_own_plan(todo)]
@@ -77,11 +78,11 @@ def turn_ending(
             older = [*_left("check", work.failing), *unmerged, *older]
         return TurnEnding(None, only, older) if only or older else None
     work.set_gone_aside()
-    needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
+    needs = [*_goal(steps), *_items(mine, todo.let_go()), *_checks(todo, stop_check)]
     settled = stop_check.outcome == "passed" and stop_check.ran_command
     open_checks = [] if settled else work.unsettled
     unsettled = _left("unsettled", open_checks)
-    counts = todo.left_named()
+    counts = [item for item in todo.left_named() if item not in mine]
     left = [*_unclear(todo), *never_made, *unmerged, *_let_go(todo), *_still_open(counts)]
     dropped = _dropped(todo)
     short = _short(steps, [*needs, *dropped])
@@ -93,7 +94,7 @@ def turn_ending(
     before = [
         *_left("check", (check for check in work.from_before if not check.unsettled)),
         *_left("unsettled", (check for check in work.from_before if check.unsettled)),
-        *_older(todo, [item for item in todo.older_open() if item not in counts]),
+        *_older(todo, [i for i in todo.older_open() if i not in counts and i not in mine]),
         *_unmerged(todo, todo.unmerged.older),
         *_older_short(todo, steps),
     ]
@@ -139,19 +140,20 @@ def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
     ]
 
 
-def _items(todo: TurnTodoLoop) -> list[TurnNeed]:
-    """The steps of this turn that are not done, when it worked from the list."""
-    if not todo.touched:
-        return []
-    items = todo.session.task_list
-    blocked = [
-        TurnNeed(kind="blocked", text=item.content, reason=blocked_reason(item))
-        for item in items
-        if item.status == "blocked" and item.content not in todo.older
-    ]
+def _items(mine: Iterable[TaskListItem], let_go: Container[TaskListItem]) -> list[TurnNeed]:
+    """The steps of this turn that are not done: those that wait for something, then the rest."""
+    left = [item for item in mine if item.status == "blocked" or item not in let_go]
     return [
-        *blocked,
-        *(TurnNeed(kind="open", text=item.content, reason=item.note) for item in todo.own_open()),
+        *(
+            TurnNeed(kind="blocked", text=item.content, reason=blocked_reason(item))
+            for item in left
+            if item.status == "blocked"
+        ),
+        *(
+            TurnNeed(kind="open", text=item.content, reason=item.note)
+            for item in left
+            if item.status != "blocked"
+        ),
     ]
 
 

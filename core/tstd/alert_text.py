@@ -27,6 +27,11 @@ _PAUSED_FALLBACK = "The chat is waiting for you"
 _GUARD = "progress guard:"
 
 
+#: The end of a turn that was no job, so that no card says it.
+ANSWERED_TITLE = "Turn complete"
+ANSWERED = "The agent finished a turn"
+
+
 def message_for(event: DaemonEvent) -> str | None:
     """Alert text for *event*, or ``None`` when it alerts nobody.
 
@@ -43,7 +48,7 @@ def message_for(event: DaemonEvent) -> str | None:
             return f"Turn failed: {detail}"
         # A job says how it ended in the words of its card (TD-5607), and no more: what
         # never ran (TD-5579) stands in the Plan pane.
-        return card_line_of(event) or "Turn complete: The agent finished a turn"
+        return card_line_of(event) or f"{ANSWERED_TITLE}: {ANSWERED}"
     if isinstance(event, ProviderRetry):
         # Once per outage: the turn goes on by itself, so nobody has to act.
         if event.waiting is None or event.waiting.tries != 1:

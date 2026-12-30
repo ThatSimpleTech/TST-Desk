@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from .alert_text import GOES_ON
+from .alert_text import ANSWERED, ANSWERED_TITLE, GOES_ON
 from .autonomy.runner import DOD_MET
 from .call_words import call_words
 from .clip_text import keep_start
@@ -93,7 +93,8 @@ def ending_card(event: TurnComplete | AutonomySummary) -> tuple[str, str]:
         return ("Unattended run complete" if met else "Unattended run stopped"), ""
     if event.failed:
         return "Turn failed", ""
-    return title_of(event.model_dump()) or "Turn complete", below_title(event)
+    title = title_of(event.model_dump())
+    return (title, below_title(event)) if title else (ANSWERED_TITLE, ANSWERED)
 
 
 def _ending_kind(event: TurnComplete | AutonomySummary) -> AlertKind | None:
