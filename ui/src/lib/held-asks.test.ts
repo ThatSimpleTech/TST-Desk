@@ -98,8 +98,11 @@ describe("the list at the end", () => {
 
 	it("shows the commands of one line below each other, for one answer", () => {
 		const parts = ["npm publish", "git push \\\n  origin main", "rm -rf dist"];
-		waits({ ...PUBLISH, summary: "Run `npm publish` and 2 more", arguments: { command: parts.join("\n") }, parts }, WRITE);
+		waits({ ...PUBLISH, arguments: { command: parts.join("\n") }, parts }, WRITE);
 		expect(rows()).toHaveLength(2);
+		const names = rows().map((row) => words(row.querySelector('[data-part~="approval-title"]')!));
+		expect(names).toEqual(["Run these commands · dangerous", WRITE.summary]);
+		expect(rows()[0].querySelector('[role="group"]')!.getAttribute("aria-label")).toBe("Your answer to: Run these commands");
 		expect([...rows()[0].querySelectorAll("pre")].map((box) => box.textContent)).toEqual(parts);
 		expect(words(target.querySelector('[data-part~="card-title"]')!)).toBe("2 things wait for your answer");
 		press("No", rows()[0]);

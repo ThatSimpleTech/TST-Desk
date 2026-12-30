@@ -25,6 +25,7 @@ from tests.test_asks_at_end import (
     say,
 )
 from tests.test_worktree import make_repo
+from tstd.alerts import alert_for
 from tstd.ask_ahead import ONE_BY_ONE, allowed_alone, refused_part
 from tstd.autonomy import AmbiguousClassifier, DecisionClassifier
 from tstd.autonomy.classifier import Boundary
@@ -415,10 +416,8 @@ async def test_a_line_is_one_entry_and_each_part_runs_once(tmp_path: Path, repo:
         assert [r.output for r in results(chat)] == [held(parts), held(parts), HELD]
         [entry] = listed(chat)
         assert entry.parts == parts, "each once, however often"
-        assert entry.summary == "Run `touch one.txt` and 2 more"
+        assert entry.summary == "Run `touch one.txt`"
         assert entry.arguments["command"] == "\n".join(parts), "for a window that has no parts"
-        assert endings(chat)[-1].asks_waiting == 1
-        assert [n.text for n in endings(chat)[-1].needs] == ["Run `touch one.txt` and 2 more"]
         await answer(d, chat, allow=[entry.id])
         await ended(chat, 2)
         note = model.read[-1]
@@ -448,7 +447,26 @@ async def test_what_waits_already_is_not_shown_twice(tmp_path: Path, repo: Path)
         shown = [e.parts or [e.arguments["command"]] for e in listed(chat)]
         assert shown == [["touch a", "touch b"], ["touch c"], ["touch d"]]
         assert len({e.id for e in listed(chat)}) == 3
-        assert [n.text for n in endings(chat)[-1].needs] == ["Run `touch a` and 3 more"]
+
+
+@pytest.mark.parametrize("others", [0, 1, 2])
+async def test_card_and_alert_count_the_answers(tmp_path: Path, repo: Path, others: int) -> None:
+    """One entry is one answer: "and 2 more" for its commands would promise two more questions."""
+    calls = ["touch a; ls; touch b; ls; touch c", *(f"touch other{n}" for n in range(others))]
+    model = Scripted(*map(run, calls), say("They wait."))
+    async with at_end(tmp_path / "data", repo, model) as (_, chat):
+        await chat.add_user_message("Make the files.")
+        await ended(chat)
+        assert listed(chat)[0].parts == ["touch a", "touch b", "touch c"]
+        end = endings(chat)[-1]
+        assert end.asks_waiting == len(listed(chat)) == 1 + others
+        more = f" and {others} more" if others else ""
+        assert [n.text for n in end.needs] == [f"Run `touch a`{more}"]
+        assert end.card is not None and end.card.more == others
+        alert, first = alert_for(end), "May the agent run touch a?"
+        assert alert is not None
+        assert alert.text == first + ["", " 1 more thing.", " 2 more things."][others]
+        assert not (alert.can_approve or alert.can_deny), "it doesn't show all that a yes is for"
 
 
 async def test_an_entry_says_the_most_serious_of_its_parts(tmp_path: Path, repo: Path) -> None:

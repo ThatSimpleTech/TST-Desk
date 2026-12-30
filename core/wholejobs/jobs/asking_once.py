@@ -61,7 +61,7 @@ async def asked_once_at_the_end(j: Job) -> None:
     wanted = [MOVE, *AROUND, DELETE]
     equal(_commands(window), wanted, "what the list asks for")
     equal((end["outcome"], end["asks_waiting"]), ("needs_you", 4), "how the turn ended")
-    equal(end["needs"][0]["text"], f"Run `{MOVE}` and 4 more", "what it says it needs")
+    equal(end["needs"][0]["text"], f"Run `{MOVE}` and 3 more", "what it says it needs")
 
     await j.engine.end()
     await j.start()
@@ -178,9 +178,10 @@ async def one_line_is_one_thing_to_answer(j: Job) -> None:
     end = await window.say("Run the three scripts.")
     (entry,) = _list(window)
     equal(entry["parts"], asks, "what the one entry shows")
-    equal(entry["summary"], f"Run `{one}` and 2 more", "how the list names it")
+    equal(entry["summary"], f"Run `{one}`", "how the entry is named")
     equal((end["outcome"], end["asks_waiting"]), ("needs_you", 1), "how the turn ended")
-    equal(end["needs"][0]["text"], f"Run `{one}` and 2 more", "what it says it needs")
+    equal(end["needs"][0]["text"], f"Run `{one}`", "what it says it needs")
+    equal(end["card"]["more"], 0, "how many more things the card and the alert speak of")
 
     j.model.will(
         call("shell", command=three, asked=[f"Run `{part}`" for part in asks]),

@@ -25909,7 +25909,9 @@ Left as it was:
   things. A line all of whose asking parts wait adds nothing.
 - An entry says the gravest of its parts: "dangerous" when one of them is, and "outside the sandbox" when one of them
   runs there. The reasons stand one after the other, each once.
-- The alert and the card at the end count commands ("and 2 more"), the list's own title counts answers.
+- The lead's decision. The alert, the card at the end and the list's title count entries, the answers that the person
+  has to give. For one entry with three commands the first two name the first command and no number: "and 2 more"
+  would promise two more questions. The list, where the yes is given, says "Run these commands" above them.
 - `cd <the start folder> &&` or `;` at the front is left out before a line is judged, only when the line as written
   asks. So "never" and "ask" rules on the written line come first, and what already ran is as before. The command that
   runs, and that the person is shown where the line waits as a whole, is the one the agent wrote. A yes is for the

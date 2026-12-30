@@ -8,7 +8,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { callParts, diffHeadline, workerLine } from '../approval';
 	import { classifyDiffLine, diffLines } from '../entry-view';
-	import { answerLabels, cardTitle, goLabel, isHalf, isQuestion, newChoice, type Choice } from '../held-asks';
+	import { answerLabels, cardTitle, goLabel, isHalf, isQuestion, newChoice, rowName, type Choice } from '../held-asks';
 	import { canAnswerHeld, held, sendAnswers } from '../held-asks-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
 	import { machineNameFor } from '../machines.svelte.js';
@@ -161,9 +161,9 @@
 					{:else}
 						<div class="top">
 							<span class="name" data-part="approval-title">
-								{reveal(ask.summary)}{#if ask.decision_class === 'C' && ask.kind === 'call'}<span class="danger" data-part="asks-danger">{' · dangerous'}</span>{/if}
+								{reveal(rowName(ask))}{#if ask.decision_class === 'C' && ask.kind === 'call'}<span class="danger" data-part="asks-danger">{' · dangerous'}</span>{/if}
 							</span>
-							<span class="answer" data-part="asks-answer choices" role="group" aria-label={`Your answer to: ${ask.summary}`}>
+							<span class="answer" data-part="asks-answer choices" role="group" aria-label={`Your answer to: ${rowName(ask)}`}>
 								{#each answerLabels(ask) as { yes, label } (label)}
 									<button
 										type="button"

@@ -216,9 +216,8 @@ class HeldAsks:
         await self.tell()
 
     def need(self) -> TurnNeed | None:
-        """What waits, as one thing that the turn leaves for the person: the first call, and
-        how many more, those of one line counted singly."""
-        waiting = list(self._waiting.values())
+        """What waits, as one thing that the turn leaves for the person."""
+        waiting = self.waiting
         if not waiting:
             return None
         more = f" and {len(waiting) - 1} more" if len(waiting) > 1 else ""
@@ -361,7 +360,8 @@ class HeldAsks:
 
 def _entry(asks: Sequence[HeldAsk]) -> HeldAsk:
     """What one answer is for: a call, or the parts of a line below each other, and of what is
-    said about each the gravest."""
+    said about each the gravest. It has the name of the first: a number of parts would read as
+    so many more questions."""
     first, *more = asks
     if not more:
         return first
@@ -369,7 +369,6 @@ def _entry(asks: Sequence[HeldAsk]) -> HeldAsk:
     boxes = [ask.sandbox for ask in asks if ask.sandbox is not None]
     return first.model_copy(
         update={
-            "summary": f"{first.summary} and {len(more)} more",
             "reason": "; ".join(dict.fromkeys(ask.reason for ask in asks if ask.reason)),
             "decision_class": max(ask.decision_class for ask in asks),
             "arguments": {**first.arguments, "command": "\n".join(parts)},

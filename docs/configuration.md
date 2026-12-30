@@ -5307,8 +5307,10 @@ lets the agent go on.
 - The list has one entry for each line the agent sent. It shows only the parts that ask, one
   below the other, and Allow or No is for all that it shows. After a yes each of them may be
   made once, by itself, so the rest of the line doesn't run again because of it. What waits
-  already in one entry isn't shown in a second one. The alert and the card at the end name the
-  first command and how many more there are.
+  already in one entry isn't shown in a second one. The alert, the card at the end and the list
+  count its entries: that many answers there are to give. Of a line with several commands the
+  alert and the card name the first. The alert has no Approve: you answer on the list, which
+  shows them all.
 - The agent goes on with later steps as far as it can and says in its reply what is provisional.
 - A line that can't be taken apart safely waits as a whole: one with a `cd` to another folder, a
   variable set before, a group, a loop or a program left running, and each line where a hook has

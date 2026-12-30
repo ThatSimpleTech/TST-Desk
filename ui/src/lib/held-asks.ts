@@ -35,6 +35,12 @@ export function isHalf(choice: Choice): boolean {
 	return !isSettled(choice) && choice.drafts.some(isAnswered);
 }
 
+/** What the row's answer is for. An alert names the first command of several, but here a yes
+ *  is given, for all that stand below it. */
+export function rowName(ask: HeldAsk): string {
+	return ask.parts?.length ? "Run these commands" : ask.summary;
+}
+
 /** The two answers to something that is no question. */
 export function answerLabels(ask: HeldAsk): readonly { yes: boolean; label: string }[] {
 	return [
