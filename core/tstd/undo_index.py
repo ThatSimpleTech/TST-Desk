@@ -226,6 +226,16 @@ class Index:
         rows = self.db.execute("select id from points where kind='put_back_done'")
         return {point for (point,) in rows}
 
+    def put_back_from(self, point: int) -> int | None:
+        """The point at which the putting back that began at *point* had ended, if one did."""
+        row = self.db.execute(
+            "select d.id, d.kind from points b join points d on d.id > b.id "
+            "and d.session = b.session and d.kind in ('put_back', 'put_back_done') "
+            "where b.id = ? and b.kind = 'put_back' order by d.id limit 1",
+            (point,),
+        ).fetchone()
+        return int(row[0]) if row is not None and row[1] == "put_back_done" else None
+
     def has_points(self) -> bool:
         return self.db.execute("select 1 from points limit 1").fetchone() is not None
 

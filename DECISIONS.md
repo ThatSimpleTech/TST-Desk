@@ -25855,3 +25855,44 @@ Left as it was:
   reason stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat
   shows it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then
   stand alone, without the report it belongs to.
+
+## 2026-12-29 — TD-5585: whose words an undo may take (Class B)
+
+- Words count as a person's when somebody other than this chat wrote them, wherever the agent moved the file since.
+  Lines of nothing but brackets or blanks aren't words.
+- A file the person made and the agent removed is on the list, and comes back as the others had left it. A part that may
+  be either's isn't ticked. When the two can't be told apart, a tick gives the file as it was before the agent wrote
+  over the others' words.
+- When the agent's copy is the only place that still holds somebody else's words, the copy stays. Other option: put the
+  old file back and delete the copy. That lost the words in the reader's trial.
+- What others wrote and an earlier restore brought back stays too, when the person goes on to a later message at which
+  the agent had removed it. It is on the list, and a tick takes it away. Other option: give exactly what lay there at
+  that message. The words would then be left only in the older message's list and in "Undo".
+- An undo swaps the new file with the one that lies there and looks at what it took out. When that had changed, it goes
+  back. The old one is deleted 5 ms after the last file, and only when nobody wrote in it since, because a program may
+  have had it open. Other option: look, then replace. That lost a save in the moment between.
+- Where a disk or system can't swap, it is looked at and then replaced, as before.
+
+## 2026-12-29 — TD-5593: what a yes counts for (Class B)
+
+- The place of a call in the browser is the site with its port, or the address when the page has no site. On the desktop
+  it is the app and the window's title without a leading count such as "(3)". For a tool of a server it is the server's
+  address or command. A place that can't be read is a place of its own.
+- A yes for a file is used up when the file has changed. The agent gets `file_changed` or `page_changed` and may ask
+  again. Several allowed changes of one file follow each other: each counts on the file as the one before left it.
+- A command has no picture of the files it touches, so a yes for one isn't tied to them.
+- A No counts for the same call at the same place, whoever makes it. With other arguments it is another call.
+- `asks.json` has a new version. Questions held by the older one are dropped, and the agent asks again. Other option:
+  take them over with an unknown place. They would then ask again at the first use anyway.
+- A card that comes back after a restart and shows something else is a new question. A yes given to the old one gets
+  "What this call would do has changed since. Look at its new card." A No counts, as it can do no harm.
+- Grok numbers its own calls. Only when it uses a number again does the app add its own part to it.
+
+## 2026-12-29 — TD-5605, TD-5597: rules behind a pipe, and whole sentences (Class B)
+
+- What `xargs` and `parallel` get through the pipe stands as `{}` in the command they start. A rule on the program's
+  name reads it. One on a file's name can't, and the configuration page says so.
+- A new line ends a sentence unless the line above ends with a comma or is at least 60 characters wide. A list item is
+  kept with the line above it only when that line turns it around ("Never:").
+- A piece is refused only when the rest of its sentence turns it around and the piece doesn't say so. The words that do
+  this are known in English, Spanish and German. In other languages the whole sentence is kept and nothing is refused.

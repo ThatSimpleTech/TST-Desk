@@ -337,6 +337,36 @@ async def test_a_restore_forgets_nothing_that_it_never_showed(
     assert files(project)["notes.txt"] == MINE
 
 
+@pytest.mark.parametrize("before_the_message", [True, False])
+async def test_what_an_earlier_restore_brought_back_stays(
+    new_chat: NewChat, project: Path, before_the_message: bool
+) -> None:
+    """To the older message, and on to the later one, at which the agent had removed the file."""
+    chat, own = new_chat(), "a page of mine\n"
+    if before_the_message:
+        await chat.says("m0")
+        await by_hand(chat, "mine.txt", own)
+    await chat.says("m1")
+    await by_hand(chat, "notes.txt", MINE)
+    if not before_the_message:
+        await by_hand(chat, "mine.txt", own)
+    await runs(chat, "rm mine.txt; mv notes.txt archive/notes.txt; echo a > a.txt")
+    await chat.says("m2")
+    then = files(project)
+    await runs(chat, "echo more >> other.txt")
+    await chat.restores(await chat.asks("m1"))
+    back = files(project)
+    assert (back["mine.txt"], back["notes.txt"]) == (own, MINE) and "a.txt" not in back
+    preview = await chat.asks("m2")
+    assert row(preview, "mine.txt") == ("delete", True, False)
+    await chat.restores(preview)
+    now = files(project)
+    assert now["mine.txt"] == own and MINE in (now.get("notes.txt"), now.get("archive/notes.txt"))
+    preview = await chat.asks("m2")
+    await chat.restores(preview, *(f["path"] for f in preview["files"]))
+    assert files(project) == then
+
+
 # ── A step that is taken back by itself ──────────────────────────────────
 
 

@@ -11,7 +11,8 @@ goes back by itself is asked what would go with it, and it stays as it is when
   back there by itself: at least half of it.
 
 What others wrote and then took out themselves counts as well: the agent's
-copy may be the last one there is.
+copy may be the last one there is. So does what they wrote before the message
+and a restore since has brought back.
 """
 
 from __future__ import annotations
@@ -72,15 +73,15 @@ class Whose:
 def held_for_others(view: View, a: int, b: int, plan: Sequence[Outcome]) -> dict[str, Whose]:
     """The files of *plan* that would take something of others away, with who that is."""
     chat = view.chat_of(a, b)
-    theirs = [
-        row
-        for row in view.index.changes(a, b)
-        if not of_git(row) and by(row.booked, chat) not in OWN
-    ]
-    if not theirs and not any(f.stays for f in plan):
+    rows = [row for row in view.index.changes(a, b) if not of_git(row)]
+    theirs = [row for row in rows if by(row.booked, chat) not in OWN]
+    # The one that is being undone doesn't count: its "Undo" gives everything as before it.
+    restores = view.index.put_backs() - {view.index.put_back_from(a)}
+    brought = [row for row in rows if row.point in restores and row.after is not None]
+    if not theirs and not brought and not any(f.stays for f in plan):
         return {}
     files = [_File(f, _at(view, b, f.path), _then(view, a, f)) for f in plan]
-    return _Search(view, chat).held(files, theirs)
+    return _Search(view, chat).held(files, theirs, brought)
 
 
 def _at(view: View, point: int, path: str) -> State | None:
@@ -98,11 +99,11 @@ class _Search:
         self.view, self.chat = view, chat
         self._big: list[int] = []
 
-    def held(self, plan: list[_File], theirs: list[Row]) -> dict[str, Whose]:
+    def held(self, plan: list[_File], theirs: list[Row], brought: list[Row]) -> dict[str, Whose]:
         going = [f for f in plan if f.goes]
         goes = {f.path: self._now(f) - self._after(f) for f in going}
         at_stake = frozenset().union(*goes.values())
-        written = self._written(theirs, at_stake)
+        written = self._written([*self._older(brought, at_stake), *theirs], at_stake)
         missing = [(f.file, gone) for f in plan if (gone := self._missing(f, at_stake))]
         if not written and not missing:
             return {}
@@ -142,12 +143,22 @@ class _Search:
                 return file, whose
         return None
 
+    def _older(self, brought: list[Row], at_stake: Words) -> list[Row]:
+        """What others wrote before a restore, when it brought back a line at stake."""
+        if not any(self._new(row) & at_stake for row in brought):
+            return []
+        rows = self.view.index.changes(0, brought[-1].point)
+        return [r for r in rows if not of_git(r) and by(r.booked, self.chat) not in OWN]
+
+    def _new(self, row: Row) -> Words:
+        """The lines that a change put into its file."""
+        return self._words(as_file(row.after)) - self._words(as_file(row.before))
+
     def _written(self, theirs: list[Row], at_stake: Words) -> dict[int, Whose]:
         """Who wrote the lines at stake."""
         written: dict[int, Whose] = {}
         for row in theirs:
-            before, after = self._words(as_file(row.before)), self._words(as_file(row.after))
-            for word in (after - before) & at_stake:
+            for word in self._new(row) & at_stake:
                 whose = written.setdefault(word, Whose())
                 whose.by.add(by(row.booked, self.chat))
                 whose.chats |= chats_of(row.booked) - {self.chat}

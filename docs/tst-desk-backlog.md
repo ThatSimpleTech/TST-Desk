@@ -19296,3 +19296,32 @@ podman's `--entrypoint` as a list, `node -e`, `perl -e`, `tmux send-keys`, and a
 its way to the shell.
 
 **Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review
+
+### TD-5613 — No word of a person is lost, and a yes counts for one thing
+
+A fresh reader tried the undo and the held questions on the joined work. An undo could take a person's words along with
+a file that the agent had moved, or with one they saved while it was at work. A yes for one site, file or call could
+reach another.
+
+- [x] What anybody wrote in a file counts as theirs also after the agent moved, copied or renamed it or its folder. An
+      undo and a step taken back put those words back at the old place or leave them where they are, and the list says
+      which (TD-5585)
+- [x] Right before an undo writes or deletes a file it looks at it again. One that has changed stays and is named. The
+      same for "Undo" of a restore, a step taken back, and files that come back from git (TD-5585)
+- [x] A yes for a click, a key, typing or a tool of a server counts for the site, window or server it was asked on.
+      Elsewhere it asks anew (TD-5593)
+- [x] A write that waited runs only on the file it was shown for, also while a card stands open and over a restart. When
+      the file has changed, the agent is told and makes its change on the file as it is now (TD-5593)
+- [x] An answer belongs to one call by an id the app makes. An id that a helper or Grok uses again carries no yes to
+      another call: not in the engine, the window, the phone or a notice (TD-5593)
+- [x] A No on the list holds in the turn that reads it, in every mode, also under "Work freely" (TD-5593)
+- [x] Editing a message takes the old message's held questions off the list (TD-5593)
+- [x] "Never" and "ask" rules see through `xargs`, `parallel` and `env -`. Names that come through a pipe aren't known,
+      and the configuration page says so (TD-5605)
+- [x] A rule is kept with the whole sentence it stands in. A piece that drops the "never" is refused, and the agent is
+      told to send the whole sentence (TD-5597)
+
+**Limits:** Windows and some disks can't swap two files in one step. There a save in the instant between the last look
+and the write can still be overwritten.
+
+**Size:** 8 · **Depends on:** TD-5585, TD-5593, TD-5597, TD-5605 · **Status:** In review
