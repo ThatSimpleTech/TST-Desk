@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .attachments import AttachmentLimits
 from .config import ConfigError
-from .held_folder import write_own
+from .held_folder import leads_out, write_own
 from .host_memory import MIN_SHELL_MEMORY_MB, shell_memory_cap_mb
 from .shell_sandbox import SandboxSection
 
@@ -311,7 +311,7 @@ def scaffold_workspace_config(workspace: str | Path) -> Path | None:
     scaffolding never overwrites a user's file.
     """
     path = workspace_config_path(workspace)
-    if path.exists():
+    if path.exists() or leads_out(path, Path(workspace)):
         return None
     write_own(path, Path(workspace), DEFAULT_CONFIG_TEMPLATE)
     return path

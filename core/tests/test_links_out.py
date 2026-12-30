@@ -19,8 +19,8 @@ from tests.test_worktree import git, make_repo, opened
 from tstd import git_restore, worktree_results
 from tstd.autonomy.ledger import DecisionLedger, LedgerEntry
 from tstd.boundary_config import scaffold_workspace_config
-from tstd.context.instructions import create_rule_file
-from tstd.context_pins import save_pins
+from tstd.context.instructions import InstructionNameError, create_rule_file
+from tstd.context_pins import PinOutsideError, save_pins
 from tstd.memory_store import MEMORY_FILENAMES, scaffold_workspace_memory
 from tstd.sandbox import git_outside
 from tstd.scratch import ensure_scratch, scratch_dir
@@ -199,8 +199,10 @@ async def test_the_apps_own_files_are_not_written_through_a_link_from_a_commit(
         done = writes(repo)
         if done is not None and hasattr(done, "__await__"):
             await done
+    except (InstructionNameError, PinOutsideError) as e:
+        assert "a link that leads out of the project" in str(e)  # said to the person
     except OSError:
-        pass  # said to the person, or in the app's log
+        assert which == "log"  # in the app's own log; the turn goes on
 
     assert names(outside) == before
 

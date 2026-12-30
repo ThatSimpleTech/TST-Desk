@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import folder_trust
 from .data_version import guard_write, read_only
-from .held_folder import write_own
+from .held_folder import leads_out, not_through, write_own
 
 MEMORY_DIRNAME = Path(".tst") / "memory"
 
@@ -153,6 +153,8 @@ def save_workspace_memory(
     path = memory_dir(root) / name if name is not None else memory_dir(root)
     if name is None or not path_is_memory_file(path, root) or not path.is_file():
         raise MemorySaveError(_PANE_SAVE_REFUSED)
+    if leads_out(path, root):
+        raise MemorySaveError(not_through(path, root))
     replace_memory_file(path, content, max_lines, by_user=True)
     return path
 
@@ -168,11 +170,13 @@ def scaffold_workspace_memory(workspace: str | Path) -> list[Path]:
     if read_only() is not None:  # UPGRADE-02: a newer version's folder
         return []
     root = memory_dir(workspace)
+    if leads_out(root, Path(workspace)):
+        return []
     root.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for name in MEMORY_FILENAMES:
         path = root / name
-        if path.exists():
+        if path.exists() or leads_out(path, Path(workspace)):
             continue
         # A shipped template loads by its content; nothing to record.
         write_own(path, Path(workspace), _TEMPLATES[name])

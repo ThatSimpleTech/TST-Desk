@@ -19326,11 +19326,21 @@ start. The space of the first part is a third way: commands run without asking b
 - [x] A whole job (`core/wholejobs/jobs/closed_space.py`): install, server, page check, commit, push, with one card
 - [x] An ordinary job (npm, a virtual environment, tests, a server, two commits, a push): 9 cards before, 1 after
 - [x] An unattended run with the network off can look at a page of the project, in a browser that reaches nothing else
+- [x] Git outside the space (the app's own, `git push`, `outside: true`) can write in the project and nowhere else, so a
+      link that a program inside swaps in a loop leads nowhere. Tried at 13 places in `.git`, with the state before and
+      after, at least 500 commits and 500 pushes each
+- [x] What the app writes in the project itself never goes through a link out of it, also one that came with a commit
+- [x] A file of the project that git's settings include is read-only in the space
+- [x] Every text that a person reads says "closed-off space"
 
 **Still open:**
 
-- [ ] While a background program runs it can put a link into `.git/logs` until the next command ends, and a git command
-      outside would write a line through it. With `.git` shut as a whole that wasn't possible, but no commit either
+- [ ] A hook that is a file of the project (`core.hooksPath`, as with husky) runs at a push outside. It can't write
+      outside the project, but it can read the user's files and use the network
+- [ ] Git behind the walls can't keep what it learns: a new host in `known_hosts`, a new password in `credential.helper
+      store`. It works, and says so each time
+- [ ] The user's own git in a terminal is not behind the walls and writes through such a link
+
 - [ ] Tokens in the environment that the app was started with are passed on, as before
 - [ ] With the switch off, a chat that works freely still reaches the app's data folder
 - [ ] `git init` in a project without `.git`, and git in a project that is a subfolder of a repository

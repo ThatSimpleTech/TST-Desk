@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from ..held_folder import write_own
+from ..held_folder import leads_out, not_through, write_own
 from .discover import SteeringFileResolver
 
 InstructionKind = Literal["agents", "claude", "rule"]
@@ -92,6 +92,8 @@ def create_rule_file(workspace: str | Path, name: str) -> Path:
     filename = normalize_rule_name(name)
     dest = root / ".tst" / "rules" / filename
     if not dest.exists():
+        if leads_out(dest, root):
+            raise InstructionNameError(not_through(dest, root))
         write_own(dest, root, RULE_TEMPLATE)
         # The person made this rule in TST Desk (TD-5395). An existing file
         # is someone else's and is left to the card.

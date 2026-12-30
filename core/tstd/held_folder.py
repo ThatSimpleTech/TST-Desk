@@ -74,6 +74,12 @@ def put(folder: Path, name: str, data: bytes) -> None:
         raise
 
 
+def not_through(path: Path, top: Path) -> str:
+    """What the person is told where :func:`leads_out` holds."""
+    name = path.relative_to(top).as_posix()
+    return f"{name} lies behind a link that leads out of the project. TST Desk does not write there"
+
+
 def leads_out(path: Path, top: Path) -> bool:
     """Whether a link leads *path* out of the project *top*, where a space is or was open.
 
@@ -135,4 +141,4 @@ def copy_entry(source: Path, target: Path) -> None:
         os.close(come)
 
 
-__all__ = ["copy_entry", "held", "leads_out", "open_own", "put", "write_own"]
+__all__ = ["copy_entry", "held", "leads_out", "not_through", "open_own", "put", "write_own"]

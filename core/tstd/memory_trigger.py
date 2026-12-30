@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import folder_trust
 from .config import ModelConfig
+from .held_folder import leads_out, not_through
 from .instruction_text import read_instructions
 from .memory_distill import (
     DistillProposal,
@@ -156,6 +157,8 @@ def _onto(now: str | None, before: str, after: str) -> str:
 def _write_note(root: Path, change: MemoryChange, after: str, max_lines: int) -> Path | None:
     """Put one accepted change into the project's notes; the file, or None if nothing was there."""
     path = root / change.name
+    if leads_out(path, root.parent.parent):
+        raise NoteUnreadableError(not_through(path, root.parent.parent))
     try:
         # Also one an editor saved in Windows-1252; it is written as UTF-8.
         now = read_instructions(path) if path.is_file() else None

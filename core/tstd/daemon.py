@@ -10304,7 +10304,10 @@ class Daemon:
                 "workspace_not_found",
                 f"Workspace path is not a directory: {msg.workspace_path}",
             )
-        await asyncio.to_thread(remove_pin, root, msg.path)
+        try:
+            await asyncio.to_thread(remove_pin, root, msg.path)
+        except PinOutsideError as e:
+            return build_error("outside_workspace", str(e))
         return await self._context_pins_reply(root)
 
     async def record_artifact(

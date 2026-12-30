@@ -470,19 +470,19 @@ shell:
       - grep
       - find
 
-# The shell sandbox for every workspace on this computer (TD-5295). Linux
-# only for now (bubblewrap). off: only a workspace whose .tst/config.yaml
-# says `sandbox: enabled: true` is sandboxed. on: every interactive shell
-# command is; a workspace file that turns it off or excludes a command
-# waits for your trust. require: the same, and where the sandbox only
-# partly holds (Doctor says which), commands are refused instead of asked.
+# Commands in a closed-off space, for every workspace on this computer
+# (TD-5295). Linux only for now (bubblewrap). off: only a workspace whose
+# .tst/config.yaml says `sandbox: enabled: true` runs its commands in it. on:
+# every interactive shell command runs in it; a workspace file that turns it
+# off or excludes a command waits for your trust. require: the same, and where
+# it only partly holds (Doctor says which), commands are refused instead of asked.
 sandbox:
   default: "off"   # off | on | require
-  on_partial: ask   # ask | refuse, for a partial sandbox
-  auto_allow: false # inside a full sandbox, a command that would ask runs
-  hidden_paths: []  # more paths no sandboxed command may read
+  on_partial: ask   # ask | refuse, where it only partly holds
+  auto_allow: false # where it holds in full, a command that would ask runs
+  hidden_paths: []  # more paths no command in it may read
 
-# The websites that sandboxed commands may reach with `sandbox.network: allowlist`,
+# The websites that commands in it may reach with `sandbox.network: allowlist`,
 # for every workspace (TD-5592): names as in pypi.org, or name:port. Settings writes
 # the app's list of package registries here when it turns the closed-off space on.
 closed_space:

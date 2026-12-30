@@ -25894,7 +25894,8 @@ Left as it was:
   what leaves. That is the card that everybody gets.
 - Links in the parts of `.git` that git writes to without looking are taken away after each command and when the last
   program ends. A program that still runs can put one there until then. Linux has no wall for that: the right to make
-  links can only be taken for a whole tree, and npm needs them beside it.
+  links can only be taken for a whole tree, and npm needs them beside it. What that means for git
+  outside is in the entry below.
 - In a project that is a subfolder of a repository, or a submodule, `.git` lies outside the project and stays shut.
 - Downloads: `<data>/box/<project>/caches`, for all chats of a project, by the variables each tool reads. Other option:
   the person's own caches, writable. A command could put a changed package there for every other project. They are
@@ -25917,3 +25918,39 @@ Left as it was:
 - The page check in a run with the network off opens a page of the project in a second Chrome. Its proxy, and every
   name, lead nowhere, for servers of this computer too, and a call's datagrams are off. Other option: stop each request
   in the driver. It doesn't see sockets, calls and what is fetched ahead.
+
+## 2026-12-29 — TD-5592: git outside, and what the app writes itself, keep to the project (Class B)
+
+A program in the space can put a link anywhere in the project that it may write, and swap it in a loop. Git outside then
+appended a commit's message to the start file of a shell, and the next shell ran it.
+
+- Git outside runs behind walls of its own (bubblewrap): the computer is read-only for it, the project is not, and its
+  settings, hooks and steering files are shut in there again. Other options: a look before the command, which loses
+  against a loop; the app's git inside the space, where a push has neither keys nor network, and a chat without a space
+  has none; `git -c core.logAllRefUpdates=false`, which still appends to a log that exists.
+- This holds where a space was open once, also after a restart and with the switch off again, because the link stays.
+  The list of those projects is in the app's data folder. Every other project's git is started as before.
+- Only the project's own top and what is shut there are mounted, never a folder further down: that could be a link by
+  the time of the mount, and then the wall itself would open what it leads to.
+- A command that writes files of the project can't write git's settings, and one that writes the settings can't write
+  the project's files. A file of the project could else be led to where the settings are.
+- What keeps the text of files in the project's git (`add`, `commit`, `stash` and others) doesn't see the keys that the
+  space hides, unless it signs: a link in the project could bring a key into a commit.
+- The agent's commands that run outside find a small `git` first on their `PATH`, which sets the walls and starts the
+  computer's own. Other option: wrap the whole command. `docker`, `sudo` and a global install need what the walls take.
+  A command that names git by its full path, or sets a `PATH` of its own, gets round it, and the user was asked for it.
+- `ssh` gets copies of the files that the computer's ssh settings include, since it refuses root's own files behind the
+  walls, and `ControlMaster=no`: it can use a shared connection and can't open one.
+- A push to a repository in a folder of this computer may write there, but not to its settings and hooks.
+- A file of the project that git's settings include is shut in the space, and held by a remark where it is missing.
+- The app's own writes in the project (file tools, restore, results of a copy, the log of decisions, notes, screenshots)
+  open the way part by part and never through a link. Where a project had a space, the app's own files in `.tst` are not
+  written through a link out of the project any more, a person's own link too: a commit can bring the same link, and
+  nothing tells them apart. Rules, pins and notes say so when they are saved; templates are left out.
+- What is kept while a repository's own check runs lies beside the copy now, not in its git folder. A command could
+  write such a list itself, and the app put the files back wherever it said.
+- Not covered: the person's own git in a terminal, and what the user has started outside themselves. A hook that is a
+  file of the project can't write outside at a push, but it reads the keys, as in the person's own terminal.
+- Every text that a person reads says "closed-off space". Doctor's row is `closed_space`, and a file that is moved
+  aside ends in `.blocked-<time>`. "Sandbox" stays in the names of settings, in Chrome's own error texts and for the
+  frame that shows a page.
