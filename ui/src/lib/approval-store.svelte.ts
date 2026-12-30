@@ -1,8 +1,9 @@
 // Reactive approval-card store (TD-1007, TD-1014, TD-3702).
 //
 // The runes layer over the approval model. Subscribes to the daemon event
-// stream: an `approval_request` adds a card, and the `tool_result` that
-// resolves the call removes it (the timeline records the choice separately).
+// stream: an `approval_request` adds a card, and the `approval_answered` of
+// whoever answered it removes it (TD-5611), or the call's `tool_result` (the
+// timeline records the choice separately).
 // `approve`/`deny` send the client messages through the connection.
 // A browser attach uses this same store — there is no second remote list.
 //
@@ -37,7 +38,7 @@ export const pending = $state<PendingApproval[]>([]);
 let boundSessionId: string | null = null;
 
 /** Cards for another computer's session that left on a send and await the
- *  `tool_result` that proves the decision arrived, by tool call id. */
+ *  event that proves the decision arrived, by tool call id. */
 const sentRemote = new Map<string, PendingApproval>();
 
 /** Calls decided here that have no result yet. After a restart the turn asks
@@ -60,11 +61,13 @@ onDaemonEvent((event) => {
   } else if (event.type === 'error' && event.code === 'no_pending_approval') {
     for (const toolCallId of decided) forget(toolCallId);
     decided.clear();
+  } else if (event.type === 'approval_answered') {
+    // Here, in another window, or on a phone: the call runs from now on.
+    if (event.session_id === boundSessionId) over(event.tool_call_id);
   } else if (event.type === 'tool_result') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
-    sentRemote.delete(event.tool_call_id);
-    if (decided.delete(event.tool_call_id) || isPending(event.tool_call_id)) forget(event.tool_call_id);
-    dismiss(event.tool_call_id);
+    over(event.tool_call_id);
+    decided.delete(event.tool_call_id);
     // TD-5268: a child's cards go when the call that started the child returns.
     for (const card of pending.filter((p) => settledBy(p, event.tool_call_id))) {
       forget(card.toolCallId);
@@ -109,6 +112,13 @@ const cardOf = (toolCallId: string): string => `approval:${toolCallId}`;
 /** What was typed and ticked on it is of no more use (TD-5611). */
 function forget(toolCallId: string): void {
   forgetAnswers(boundSessionId, [cardOf(toolCallId)]);
+}
+
+/** Nobody is asked for this call any more. */
+function over(toolCallId: string): void {
+  sentRemote.delete(toolCallId);
+  if (decided.has(toolCallId) || isPending(toolCallId)) forget(toolCallId);
+  dismiss(toolCallId);
 }
 
 function dismiss(toolCallId: string): void {

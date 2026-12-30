@@ -198,6 +198,7 @@ function noteReplayed(event: DaemonEventUnion): void {
 		case "plan_review":
 			waiting.set(event.tool_call_id, event);
 			return;
+		case "approval_answered":
 		case "question_answered":
 		case "plan_reviewed":
 		case "shell_output":

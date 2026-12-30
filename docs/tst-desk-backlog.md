@@ -19331,6 +19331,8 @@ of chats that could not be tapped behind a card, and a Quit that asked nothing b
 - [x] The app starts with the computer only when the person was told so: on a full disk an error stood beside an entry
       that was on
 - [x] A notice stands above whatever asks for an answer, and wholly on the screen
+- [x] A request that is answered in another window or on the phone leaves every window at that moment, not when its
+      command has ended. The command shows as running there too, also in a window that opens the chat meanwhile
 - [x] An answer about the computer's permissions that was lost with the connection is no longer waited for
 - [x] On Linux the window finds out whose engine runs without starting a program for each process above it. With many
       processes, or started from a deep shell, joining another window's engine took more than a second

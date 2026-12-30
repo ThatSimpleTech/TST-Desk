@@ -32,6 +32,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticSerializationError, SchemaValidator, core_schema
 
+from .approval_record import ApprovalResult
 from .attachments import AttachmentLimits
 from .audit_wire import MAX_PAGE_SIZE, AuditChainCheck, AuditFilters, AuditRow
 from .autonomy.charter import Charter
@@ -4611,6 +4612,25 @@ class ApprovalRequest(DaemonEvent):
         """Hidden and direction-changing characters are written out, so a reader sees what runs."""
         # RENDERSEC-02: every reader of an approval sees the logical order.
         return reveal(value)
+
+
+#: @guide An answer to an `approval_request` was taken (TD-5611), whoever gave it and
+#: where: `outcome` is `approved`, `denied`, `always_allowed`, `skip_all`, `stopped` or
+#: `timed_out`. Logged at that moment, before the call runs: the card goes then, in every
+#: window, and an approved call shows as running. A card that was cut off with nobody
+#: answering has only the call's `tool_result`. An older daemon sends none, and there the
+#: result takes the card away as before.
+class ApprovalAnswered(DaemonEvent):
+    """A parked approval has its answer, before the call runs (TD-5611).
+
+    Beside ``question_answered`` and ``plan_reviewed``, which say it for theirs. Without
+    it a window that didn't give the answer kept the card until the command had ended.
+    """
+
+    type: Literal["approval_answered"] = "approval_answered"
+    session_id: str
+    tool_call_id: str
+    outcome: ApprovalResult
 
 
 #: @always description
@@ -9739,6 +9759,7 @@ DaemonEventT = Annotated[
     | ToolProgress
     | ApprovalRequest
     | QuestionRequest
+    | ApprovalAnswered
     | QuestionAnswered
     | PlanReview
     | PlanReviewed
@@ -10133,6 +10154,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "shell_output",
         "tool_progress",
         "approval_request",
+        "approval_answered",
         "question_request",
         "question_answered",
         "plan_review",

@@ -511,6 +511,7 @@ const LIST = { type: "asks_waiting", asks: [PUBLISH, DATABASE] };
  *  typed, what sends it, what ends it, and how the engine refuses it. */
 const CARDS: { name: string; comes: Record<string, unknown>; edit?: string; field: string; send: string; ends: Record<string, unknown>; refuses?: Record<string, unknown> }[] = [
 	{ name: "the note of a request", comes: REQUEST, field: "approval-note", send: "approval-deny", ends: { type: "tool_result", tool_call_id: "a1" } },
+	{ name: "the note of a request that is answered elsewhere", comes: REQUEST, field: "approval-note", send: "approval-deny", ends: { type: "approval_answered", tool_call_id: "a1", outcome: "approved" } },
 	{ name: "a question", comes: ASKED, field: "question-own", send: "question-send", ends: { type: "question_answered", tool_call_id: "q1" }, refuses: { in_reply_to: "answer_question" } },
 	{ name: "a plan", comes: PLAN, edit: "Edit plan", field: "plan-review-editor", send: "plan-review-go", ends: { type: "plan_reviewed", tool_call_id: "p1" }, refuses: { in_reply_to: "review_plan" } },
 	{ name: "the list", comes: LIST, field: "question-own", send: "question-send", ends: { type: "asks_waiting", asks: [] }, refuses: { in_reply_to: "answer_held_asks" } },

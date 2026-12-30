@@ -504,6 +504,12 @@ describe("switching chats (TD-5511)", () => {
       expect(rung[1]).toContain("Turn complete");
     });
 
+    it("a call that was answered and runs without a word yet", async () => {
+      serve(...log("two", 3), ask("quiet", 13), about("approval_answered", "quiet", 14, { outcome: "approved" }), ask("new", 15), done("two", 15));
+      await settle();
+      expect(rung).toEqual([expect.stringContaining("run new")]);
+    });
+
     it("a model that numbers its calls from 0 in every turn", async () => {
       const [asked, said, , over] = log("two", 1);
       serve(asked, said, ask("call_0", 3, "ls docs"), result("call_0", 4), { ...over, seq: 5 });

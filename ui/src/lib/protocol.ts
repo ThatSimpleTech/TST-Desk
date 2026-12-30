@@ -3057,6 +3057,29 @@ export interface ApprovalRequest extends DaemonEvent {
   parent_call_id?: string | null;
 }
 
+/** approved / denied: Approve or Deny. always_allowed: Always allow saved a rule and let
+ *  the call run. skip_all: the "skip all approvals" switch released it. stopped: Stop
+ *  answered it, or the worker asking was stopped at it (TD-5423). timed_out:
+ *  approval_timeout_seconds. */
+export type ApprovalResult =
+  | "approved"
+  | "denied"
+  | "always_allowed"
+  | "skip_all"
+  | "stopped"
+  | "timed_out";
+
+/** A parked approval has its answer, before the call runs (TD-5611).
+ *
+ *  Beside `question_answered` and `plan_reviewed`, which say it for theirs. Without it a
+ *  window that didn't give the answer kept the card until the command had ended. */
+export interface ApprovalAnswered extends DaemonEvent {
+  type: "approval_answered";
+  session_id: string;
+  tool_call_id: string;
+  outcome: ApprovalResult;
+}
+
 /** One choice on an `ask_user` question (TD-5121). */
 export interface QuestionOption {
   label: string;
@@ -6819,6 +6842,7 @@ export type DaemonEventUnion =
   | ToolProgress
   | ApprovalRequest
   | QuestionRequest
+  | ApprovalAnswered
   | QuestionAnswered
   | PlanReview
   | PlanReviewed

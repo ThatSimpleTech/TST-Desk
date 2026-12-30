@@ -7,7 +7,7 @@
 // reattach produces (TD-1003's from_seq contract).
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { ApprovalRequest, DaemonEventUnion, MachineSummary, ToolResult } from "./protocol";
+import type { ApprovalAnswered, ApprovalRequest, DaemonEventUnion, MachineSummary, ToolResult } from "./protocol";
 
 // Captures the handler the store registers and every message it sends.
 const connection = vi.hoisted(() => {
@@ -59,6 +59,10 @@ function result(toolCallId: string, errorCode: string | null = null): ToolResult
   };
 }
 
+function answered(toolCallId: string, sessionId = "s1"): ApprovalAnswered {
+  return { type: "approval_answered", session_id: sessionId, tool_call_id: toolCallId, outcome: "approved", seq: 9 };
+}
+
 function emit(event: ApprovalRequest | ToolResult | DaemonEventUnion): void {
   for (const handler of connection.handlers) handler(event);
 }
@@ -94,6 +98,29 @@ describe("event stream", () => {
     expect(pending.map((p) => p.toolCallId)).toEqual(["tc-2"]);
     emit(result("tc-2", "approval_denied"));
     expect(pending).toHaveLength(0);
+  });
+
+  it.each(["approved", "denied", "always_allowed", "skip_all", "stopped", "timed_out"] as const)(
+    "a card goes at its answer (%s), while the command still runs",
+    (outcome) => {
+      emit(request("tc-1"));
+      emit(request("tc-2"));
+      emit(answered("tc-1", "another"));
+      expect(pending).toHaveLength(2);
+      emit({ ...answered("tc-1"), outcome });
+      expect(pending.map((p) => p.toolCallId)).toEqual(["tc-2"]);
+      emit(result("tc-1"));
+      expect(pending.map((p) => p.toolCallId)).toEqual(["tc-2"]);
+    },
+  );
+
+  it("asks again after a restart, also when the first answer came before it", () => {
+    emit(request("tc-1"));
+    approve(pending[0]!);
+    emit(answered("tc-1"));
+    emit({ type: "turn_resumed", session_id: "s1", turn_id: "t1", seq: 10 } as DaemonEventUnion);
+    emit(request("tc-1", { seq: 11 }));
+    expect(pending.map((p) => p.toolCallId)).toEqual(["tc-1"]);
   });
 
   it("ignores a tool_result for a call that is not pending", () => {
@@ -281,10 +308,10 @@ describe("approvals for another computer's session (TD-5015)", () => {
     expect(pending.map((p) => p.toolCallId)).toEqual(["tc-1"]);
   });
 
-  it("forgets a delivered decision once its tool_result lands", () => {
+  it.each([answered("tc-1", REMOTE), { ...result("tc-1"), session_id: REMOTE }])("forgets a delivered decision once its $type lands", (event) => {
     emit(request("tc-1", { session_id: REMOTE }));
     approve(pending[0]!);
-    emit({ ...result("tc-1"), session_id: REMOTE });
+    emit(event);
     emit(unreachable(REMOTE));
     expect(pending).toHaveLength(0);
   });

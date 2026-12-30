@@ -7520,6 +7520,63 @@
     "`summary`: Hidden and direction-changing characters are written out, so a reader sees what runs."
    ]
   },
+  "ApprovalResult": {
+   "description": "approved / denied: Approve or Deny. always_allowed: Always allow saved a rule and let the call run. skip_all: the \"skip all approvals\" switch released it. stopped: Stop answered it, or the worker asking was stopped at it (TD-5423). timed_out: approval_timeout_seconds.",
+   "type": "string",
+   "enum": [
+    "approved",
+    "denied",
+    "always_allowed",
+    "skip_all",
+    "stopped",
+    "timed_out"
+   ]
+  },
+  "ApprovalAnswered": {
+   "description": "A parked approval has its answer, before the call runs (TD-5611).\n\nBeside `question_answered` and `plan_reviewed`, which say it for theirs. Without it a window that didn't give the answer kept the card until the command had ended.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "approval_answered"
+    },
+    "seq": {
+     "description": "Monotonic per-session event sequence",
+     "exclusiveMinimum": 0,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "tool_call_id": {
+     "type": "string"
+    },
+    "outcome": {
+     "$ref": "#/$defs/ApprovalResult"
+    }
+   },
+   "required": [
+    "type",
+    "seq",
+    "session_id",
+    "tool_call_id",
+    "outcome"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ]
+  },
   "QuestionOption": {
    "description": "One choice on an `ask_user` question (TD-5121).",
    "type": "object",
@@ -22345,6 +22402,9 @@
      "$ref": "#/$defs/QuestionRequest"
     },
     {
+     "$ref": "#/$defs/ApprovalAnswered"
+    },
+    {
      "$ref": "#/$defs/QuestionAnswered"
     },
     {
@@ -22739,6 +22799,7 @@
      "tool_progress": "#/$defs/ToolProgress",
      "approval_request": "#/$defs/ApprovalRequest",
      "question_request": "#/$defs/QuestionRequest",
+     "approval_answered": "#/$defs/ApprovalAnswered",
      "question_answered": "#/$defs/QuestionAnswered",
      "plan_review": "#/$defs/PlanReview",
      "plan_reviewed": "#/$defs/PlanReviewed",

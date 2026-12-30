@@ -25887,6 +25887,11 @@ Left as it was:
   wait for the step: such an engine doesn't say either when the step is done.
 - The first answer about starting with the computer is written before the entry. Later the entry decides, so switching
   it off works on a full disk too.
+- One event more, `approval_answered`, when the answer to an approval was taken: questions and plans had theirs
+  (`question_answered`, `plan_reviewed`). It carries the call's id and how it was answered, not who did: the audit log
+  has that, and a paired device's name need not go to every window. The phone's `alert_over` comes at the same moment,
+  but only on a phone's alert connection and by the alert's id. Other option: the window goes by `session_state`, back
+  to `running` when the last card is answered. With two cards it can't say which one went.
 - A failure that nothing has words for says "That didn't work" and the engine's sentence. The code stands behind it in
   small letters and in the report for support. Other option: the code only in the report. Who asks for help by phone
   could not read it out.
