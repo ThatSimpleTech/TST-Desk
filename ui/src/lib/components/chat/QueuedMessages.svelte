@@ -29,7 +29,7 @@
 		onremove: (id: string) => void;
 	} = $props();
 
-	// The next row moves up to where the first one was: a press for that one's
+	// The next row can move to where the first one was: a press for that one's
 	// buttons is no press for these (TD-5611).
 	const press = new FreshPress();
 	const first = $derived(queued[0]?.id);

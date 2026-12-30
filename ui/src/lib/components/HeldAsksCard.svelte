@@ -10,6 +10,7 @@
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import {
 		answerLabels,
+		answerMessage,
 		canGo,
 		cardTitle,
 		changeLine,
@@ -84,6 +85,8 @@
 	);
 	const locked = $derived(held.sent || waiting !== null);
 	const ready = $derived(canGo(asks, heldChoices));
+	/** Two answers can have the same words on the button (fresh-press.ts). */
+	const sends = $derived(JSON.stringify(answerMessage('', asks, heldChoices)));
 
 	// What the list says about itself, over the button. Once there was something to
 	// say its line keeps its place: the rows would move under the finger.
@@ -283,7 +286,7 @@
 			{#if waiting !== null}<p class="hint" data-part="question-waiting" role="status">{waiting}</p>{/if}
 			{#if held.sent}<p class="hint" data-part="question-waiting" role="status">Sending your answer…</p>{/if}
 			<div class="buttons" data-part="question-buttons actions">
-				<button class="go" data-part="question-send button button-primary" type="button" disabled={locked || !ready} onclick={go}>
+				<button class="go" data-part="question-send button button-primary" type="button" value={sends} disabled={locked || !ready} onclick={go}>
 					{goLabel(asks, heldChoices)}
 				</button>
 			</div>

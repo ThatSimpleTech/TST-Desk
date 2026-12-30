@@ -3,7 +3,7 @@
 // TD-5611: a button that becomes another one in its place, while the finger is on
 // its way. Send and Stop, Cancel and Restore, the buttons of a queued message.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import { DEFAULT_ATTACHMENT_LIMITS } from "./attachments";
 import type { QueuedMessage } from "./chat-queue";
@@ -24,59 +24,221 @@ const button = (label: string): HTMLButtonElement => {
 	return found!;
 };
 
-/** A finger that goes down now and comes up on *target*, *after* ms from now. */
-function tap(target: HTMLElement, after: number): void {
-	for (const type of ["pointerdown", "click"]) {
-		const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 });
-		Object.defineProperty(event, "timeStamp", { value: performance.now() + after });
-		target.dispatchEvent(event);
-	}
+function fire(type: string, target: HTMLElement): void {
+	const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 });
+	Object.defineProperty(event, "timeStamp", { value: performance.now() });
+	target.dispatchEvent(event);
 	flushSync();
 }
+
+/** A finger that goes down and comes up on *target* now. */
+function tap(target: HTMLElement): void {
+	fire("pointerdown", target);
+	fire("click", target);
+}
+
+const pass = (ms: number): void => {
+	vi.advanceTimersByTime(ms);
+	flushSync();
+};
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+	vi.advanceTimersByTime(10_000);
+});
 
 afterEach(() => {
 	if (app !== null) unmount(app);
 	app = null;
 	rewind.phase = "closed";
 	document.body.replaceChildren();
+	vi.restoreAllMocks();
+	vi.useRealTimers();
 });
 
 describe("Send and Stop, in one place", () => {
-	function open(running: boolean): { props: { running: boolean }; sent: string[]; stopped: ReturnType<typeof vi.fn> } {
-		const sent: string[] = [];
-		const stopped = vi.fn();
-		const props = $state({ running, limits: DEFAULT_ATTACHMENT_LIMITS, onsubmit: (text: string) => void sent.push(text), oncancel: stopped });
+	let sent: string[];
+	let files: number;
+	let stopped: ReturnType<typeof vi.fn>;
+	let turn: (runs: boolean) => void;
+
+	function open(running: boolean): void {
+		sent = [];
+		files = 0;
+		stopped = vi.fn();
+		const onsubmit = (text: string, attached: unknown[]): void => {
+			sent.push(text);
+			files += attached.length;
+		};
+		const props = $state({ running, limits: DEFAULT_ATTACHMENT_LIMITS, onsubmit, oncancel: stopped });
+		turn = (runs) => {
+			props.running = runs;
+			flushSync();
+		};
 		app = mount(Composer, { target: document.body, props });
 		flushSync();
-		return { props, sent, stopped };
 	}
+
+	const box = (): HTMLTextAreaElement => document.querySelector<HTMLTextAreaElement>(".composer textarea")!;
 
 	function type(text: string): void {
-		const box = document.querySelector<HTMLTextAreaElement>(".composer textarea")!;
-		box.value = text;
-		box.dispatchEvent(new Event("input", { bubbles: true }));
+		box().value = text;
+		box().dispatchEvent(new Event("input", { bubbles: true }));
 		flushSync();
 	}
 
-	it("a press for Stop as the turn ends doesn't send what is half written", () => {
-		const { props, sent } = open(true);
-		type("And then I want");
-		props.running = false;
+	function paste(what: { text?: string; file?: File }): void {
+		const event = new Event("paste", { bubbles: true, cancelable: true });
+		const files = what.file === undefined ? [] : [what.file];
+		const items = files.map((file) => ({ kind: "file", type: file.type, getAsFile: () => file }));
+		Object.defineProperty(event, "clipboardData", { value: { files, items, types: [], getData: () => what.text ?? "" } });
+		box().dispatchEvent(event);
+		// The browser puts a pasted text in itself.
+		if (what.text !== undefined && !event.defaultPrevented) type(box().value + what.text);
 		flushSync();
-		tap(button("Send message"), 150);
-		expect(sent).toEqual([]);
-		tap(button("Send message"), 700);
-		expect(sent).toEqual(["And then I want"]);
+	}
+
+	it("what was typed or pasted goes out with a press at once", () => {
+		open(false);
+		type("Typed");
+		tap(button("Send message"));
+		expect(sent).toEqual(["Typed"]);
+		pass(700);
+		paste({ text: "Pasted" });
+		tap(button("Send message"));
+		expect(sent).toEqual(["Typed", "Pasted"]);
 	});
 
-	it("a press for Send as a turn begins doesn't stop it", () => {
-		const { props, stopped } = open(false);
-		type("Go on");
-		props.running = true;
-		flushSync();
-		tap(button("Stop this turn"), 150);
+	it("so does a file that was just attached", async () => {
+		open(false);
+		paste({ file: new File(["one"], "notes.txt", { type: "text/plain" }) });
+		await vi.waitFor(() => {
+			flushSync();
+			expect(document.body.textContent).toContain("notes.txt");
+		});
+		tap(button("Send message"));
+		pass(0);
+		await vi.waitFor(() => expect(files).toBe(1));
+	});
+
+	it("a press for Send just after the turn ended counts when the time is over, once", () => {
+		open(true);
+		turn(false);
+		pass(100);
+		paste({ text: "And then" });
+		pass(50);
+		tap(button("Send message"));
+		pass(100);
+		tap(button("Send message"));
+		expect(sent).toEqual([]);
+		pass(249);
+		expect(sent).toEqual([]);
+		pass(1);
+		expect(sent).toEqual(["And then"]);
+		pass(5000);
+		expect(sent).toEqual(["And then"]);
+	});
+
+	it("the file that is pasted with it goes along", async () => {
+		open(true);
+		turn(false);
+		pass(100);
+		paste({ file: new File(["one"], "notes.txt", { type: "text/plain" }) });
+		pass(50);
+		tap(button("Send message"));
+		await vi.waitFor(() => {
+			flushSync();
+			expect(document.body.textContent).toContain("notes.txt");
+		});
+		expect(files).toBe(0);
+		pass(350);
+		await vi.waitFor(() => expect(files).toBe(1));
+	});
+
+	it("it does nothing when a turn runs by then, or the message is another one", () => {
+		open(true);
+		type("And then");
+		turn(false);
+		pass(150);
+		tap(button("Send message"));
+		pass(100);
+		turn(true);
+		pass(5000);
+		expect(sent).toEqual([]);
 		expect(stopped).not.toHaveBeenCalled();
-		tap(button("Stop this turn"), 700);
+		expect(box().value).toBe("And then");
+
+		turn(false);
+		pass(10);
+		tap(button("Send message"));
+		type("And then I w");
+		pass(5000);
+		expect(sent).toEqual([]);
+		tap(button("Send message"));
+		expect(sent).toEqual(["And then I w"]);
+	});
+
+	it("a finger that came down on Stop doesn't send what is half written", () => {
+		open(true);
+		type("And then I want");
+		fire("pointerdown", button("Stop this turn"));
+		turn(false);
+		fire("click", button("Send message"));
+		pass(5000);
+		expect(sent).toEqual([]);
+	});
+
+	it("nor does the second press of a double press on Stop, or the third", () => {
+		open(true);
+		type("And then I want");
+		tap(button("Stop this turn"));
+		expect(stopped).toHaveBeenCalledOnce();
+		turn(false);
+		for (let press = 2; press <= 4; press++) {
+			pass(180);
+			tap(button("Send message"));
+		}
+		pass(5000);
+		expect(sent).toEqual([]);
+	});
+
+	it("a double press on Send doesn't stop the turn it began", () => {
+		open(false);
+		type("Go on");
+		tap(button("Send message"));
+		expect(sent).toEqual(["Go on"]);
+		pass(30);
+		turn(true);
+		pass(150);
+		tap(button("Stop this turn"));
+		pass(5000);
+		expect(stopped).not.toHaveBeenCalled();
+		tap(button("Stop this turn"));
+		expect(stopped).toHaveBeenCalledOnce();
+	});
+
+	it("nor does one after a press for Send that had to wait", () => {
+		open(true);
+		type("Go on");
+		turn(false);
+		pass(10);
+		tap(button("Send message"));
+		pass(490);
+		expect(sent).toEqual(["Go on"]);
+		turn(true);
+		pass(100);
+		tap(button("Stop this turn"));
+		pass(5000);
+		expect(stopped).not.toHaveBeenCalled();
+	});
+
+	it("a press for Stop just after the turn began counts when the time is over", () => {
+		open(false);
+		turn(true);
+		pass(150);
+		tap(button("Stop this turn"));
+		expect(stopped).not.toHaveBeenCalled();
+		pass(350);
 		expect(stopped).toHaveBeenCalledOnce();
 	});
 });
@@ -94,9 +256,11 @@ describe("Cancel and Restore, in one place", () => {
 		const restore = document.querySelector<HTMLButtonElement>('[data-part="restore-foot"] [data-part~="button-primary"], .foot .btn--primary, .btn--primary')!;
 		const heard = vi.fn();
 		restore.addEventListener("click", heard);
-		tap(restore, 150);
+		pass(150);
+		tap(restore);
+		pass(5000);
 		expect(heard).not.toHaveBeenCalled();
-		tap(restore, 700);
+		tap(restore);
 		expect(heard).toHaveBeenCalledOnce();
 	});
 
@@ -106,23 +270,41 @@ describe("Cancel and Restore, in one place", () => {
 		rewind.phase = "ready";
 		app = mount(RestoreFilesDialog, { target: document.body });
 		flushSync();
-		tap(button("Cancel"), 100);
+		tap(button("Cancel"));
 		expect(rewind.phase).toBe("closed");
 	});
 });
 
 describe("the buttons of a queued message", () => {
-	it("a press for the first as it is sent doesn't take the next one out", () => {
+	/** *up*: the next row moves up to where the first one was. */
+	function first(up: boolean): string[] {
 		const rows = ["one", "two"].map((text) => ({ id: text, text }) as QueuedMessage);
 		const removed: string[] = [];
 		const props = $state({ queued: rows, onsendnow: () => {}, onedit: () => {}, onremove: (id: string) => void removed.push(id) });
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			const all = [...document.querySelectorAll('[data-part~="queue-row"]')];
+			const at = all.findIndex((row) => row.contains(this));
+			return new DOMRect(300, 40 * (up ? at : at - all.length) + 600, 24, 24);
+		});
 		app = mount(QueuedMessages, { target: document.body, props });
 		flushSync();
+		pass(5000);
 		props.queued = rows.slice(1);
 		flushSync();
-		tap(button("Remove from queue"), 150);
+		pass(150);
+		tap(button("Remove from queue"));
+		return removed;
+	}
+
+	it("a press for the first as it is sent doesn't take out the one that moved up", () => {
+		const removed = first(true);
+		pass(5000);
 		expect(removed).toEqual([]);
-		tap(button("Remove from queue"), 700);
+		tap(button("Remove from queue"));
 		expect(removed).toEqual(["two"]);
+	});
+
+	it("a row that stays where it was takes every press", () => {
+		expect(first(false)).toEqual(["two"]);
 	});
 });

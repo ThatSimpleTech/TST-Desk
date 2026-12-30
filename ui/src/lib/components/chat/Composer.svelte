@@ -41,7 +41,7 @@
 	import { dictation } from "../../dictation.svelte.js";
 	import { acceptPickDrafts } from "../../design";
 	import { clearPicks, design, removePick } from "../../design.svelte.js";
-	import { FreshPress } from "../../fresh-press";
+	import { LatePress } from "../../fresh-press";
 	import type { AttachmentLimits, VisionSource } from "../../protocol";
 	import { grok, matchingGrokCommands, runGrokCommand } from "../../grok.svelte.js";
 	import { addWordsTo, isNewChatBox, NEW_CHAT, newChatOpens, sendOnceOpen } from "../../new-chat-box.svelte.js";
@@ -497,9 +497,10 @@
 	}
 
 	/** One place has Send and, while a turn runs, Stop: a press for the one is no
-	 *  press for the other (TD-5611). */
+	 *  press for the other (TD-5611). What is typed, pasted or attached changes
+	 *  neither of them. */
 	const stops = $derived(running && !disabled && held === null);
-	const press = new FreshPress();
+	const press = new LatePress(() => [stops, session.sessionId, stops ? "" : value]);
 	let was = untrack(() => stops);
 	$effect.pre(() => {
 		if (stops !== was) press.changed();
