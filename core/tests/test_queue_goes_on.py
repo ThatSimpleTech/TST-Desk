@@ -31,7 +31,7 @@ from tests.test_server_wait import _call, _say, _turns, _until
 from tstd import session_lifecycle
 from tstd.boundary_config import BoundaryConfig, CapsSection
 from tstd.mock import MockProvider, Script
-from tstd.protocol import QueuedMessages, RunPermissions, UserTurn
+from tstd.protocol import DaemonEvent, QueuedMessages, RunPermissions, TurnComplete, UserTurn
 from tstd.provider import ChatMessage, content_as_text
 from tstd.queued_messages import queue_rows, waited_between_turns
 from tstd.session import QueuedUserMessage, Session
@@ -181,15 +181,29 @@ async def _waits_for_send(daemon: Any, sid: str, texts: list[str], turns: int) -
     return session
 
 
-async def test_after_a_stop_they_wait(tmp_path: Path, work: Path) -> None:
+async def test_after_a_stop_they_wait(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     data = tmp_path / "d"
     async with _daemon(data, _model) as (daemon, _):
         first = await _asked(daemon, work, "Go.")
         await _at_the_long_one(first, work)
         await first.add_user_message("Two.")
-        stop = asyncio.create_task(first.stop_turn())
-        await _until(lambda: _place(data, first.id) is None)
-        copy = _crash(data, tmp_path / "copy")
+        add = first.event_log.add
+        release = asyncio.Event()
+
+        async def hold_end(event: DaemonEvent) -> DaemonEvent:
+            if isinstance(event, TurnComplete):
+                await release.wait()
+            return await add(event)
+
+        monkeypatch.setattr(first.event_log, "add", hold_end)
+        try:
+            stop = asyncio.create_task(first.stop_turn())
+            await _until(lambda: _place(data, first.id) is None)
+            copy = _crash(data, tmp_path / "copy")
+        finally:
+            release.set()
         await stop
     async with _daemon(copy, _model) as (daemon, mock):
         session = await _waits_for_send(daemon, first.id, ["Two."], 1)
