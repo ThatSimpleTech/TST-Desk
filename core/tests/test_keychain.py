@@ -110,7 +110,7 @@ class TestExtraNotifyAccounts:
     async def test_telegram_bot_is_tst_telegram_bot(self) -> None:
         assert TELEGRAM_BOT_ACCOUNT == "tst-telegram-bot"
         await store_telegram_bot_url("https://api.telegram.org/botx/sendMessage?chat_id=1")
-        assert "api.telegram.org" in await get_telegram_bot_url()
+        assert await get_telegram_bot_url() == "https://api.telegram.org/botx/sendMessage?chat_id=1"
 
     async def test_smtp_password_is_tst_smtp_password(self) -> None:
         assert SMTP_PASSWORD_ACCOUNT == "tst-smtp-password"

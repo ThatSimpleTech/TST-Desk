@@ -365,3 +365,27 @@ def test_a_very_long_text_is_not_read_to_its_other_end(cut: Callable[[str, int],
     for left in range(0, 40, 7):
         text = f"{'x' * left} {keys}"
         assert re.search(r"B3dE|Y0zA", cut(text, 4000)) is None
+
+
+def test_program_secrets_runs_in_linear_time_on_repetitive_inputs() -> None:
+    """Adversarial repetitions of \\, ., -, mysql, and mariadb- stay O(N) (no ReDoS)."""
+    import time
+
+    from tstd.program_secrets import open_command, program_secret_spans
+
+    cases = [
+        ("quoted_backslashes", 'mysql -p"' + "\\" * 20_000 + 'x"'),
+        ("raw_backslashes", "curl -u " + "\\" * 20_000 + "x"),
+        ("dots", "mysql -p" + "." * 20_000 + ":x"),
+        ("dashes", "mysql -p" + "-" * 20_000 + ":x"),
+        ("mysql_repeat", "mysql" * 20_000 + "="),
+        ("mariadb_repeat", "mariadb-" * 20_000 + "="),
+        ("mariadb_prefixed", "x" + "mariadb" * 20_000),
+        ("mysql_semicolon", "mysql; " * 10_000),
+    ]
+    for name, payload in cases:
+        t0 = time.monotonic()
+        program_secret_spans(payload)
+        open_command(payload)
+        elapsed = time.monotonic() - t0
+        assert elapsed < 0.2, f"{name} took {elapsed:.3f}s (>= 0.2s)"

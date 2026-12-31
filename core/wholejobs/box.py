@@ -235,7 +235,7 @@ os.execvp(sys.argv[1], sys.argv[1:])
 """
 
 #: Keeps what the engine puts in the key store as lines of a file; never the real store.
-_SECRET_TOOL = f"""#!/usr/bin/python3
+_KEYRING_STUB = f"""#!/usr/bin/python3
 import json, sys
 from pathlib import Path
 ring = Path("{KEYS}")
@@ -289,6 +289,6 @@ def _write_stand_ins(folder: Path) -> None:
     names = ("xdg-open", "gio", "notify-send", "sensible-browser", "x-www-browser")
     for name in names:
         (folder / name).write_text(_OPENER)
-    (folder / "secret-tool").write_text(_SECRET_TOOL)
+    (folder / "secret-tool").write_text(_KEYRING_STUB)
     for path in folder.iterdir():
         path.chmod(0o755)
