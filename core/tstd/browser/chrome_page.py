@@ -148,6 +148,7 @@ class ChromePage:
                 page.ask("Runtime.enable"),
                 page.ask("Log.enable"),
                 page.ask("Network.enable"),
+                page.ask("Inspector.enable"),
                 # The agent has just changed a file; an old copy would hide it.
                 page.ask("Network.setCacheDisabled", {"cacheDisabled": True}),
                 # So would the copy a service worker keeps: it may be there, but isn't asked.
@@ -593,6 +594,8 @@ class ChromePage:
             self.run.keep(self._on_child(params["sessionId"], info["type"], str(info["url"])))
         elif method == "Target.detachedFromTarget":
             self._on_child_gone(params["sessionId"])
+        elif method == "Inspector.targetCrashed" and session == self.session:
+            self.on_gone("The page crashed.")
         elif method == "Page.javascriptDialogOpening":
             self.beside.on_dialog(params)
         elif method == "Page.downloadWillBegin":

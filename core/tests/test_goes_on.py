@@ -710,16 +710,30 @@ async def test_an_older_version_in_between_closes_the_turn_for_good(
         await _place_gone(copy, first.id)
 
 
-async def test_a_turn_that_the_person_stopped_stays_stopped(tmp_path: Path, work: Path) -> None:
+async def test_a_turn_that_the_person_stopped_stays_stopped(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Also when the crash comes before the turn's end is written down."""
     data = tmp_path / "d"
     async with _daemon(data, [_call("shell", command=_LONG)]) as (daemon, _):
         first = await _asked(daemon, work, "Go.")
         await _at_the_long_one(first, work)
         assert _place(data, first.id) is not None
-        stop = asyncio.create_task(first.stop_turn())
-        await _until(lambda: _place(data, first.id) is None)
-        copy = _crash(data, tmp_path / "copy")
+        add = first.event_log.add
+        release = asyncio.Event()
+
+        async def hold_end(event: DaemonEvent) -> DaemonEvent:
+            if isinstance(event, TurnComplete):
+                await release.wait()
+            return await add(event)
+
+        monkeypatch.setattr(first.event_log, "add", hold_end)
+        try:
+            stop = asyncio.create_task(first.stop_turn())
+            await _until(lambda: _place(data, first.id) is None)
+            copy = _crash(data, tmp_path / "copy")
+        finally:
+            release.set()
         await stop
         await _ended(first, 1)
     assert "turn_complete" not in (copy / "sessions" / first.id / "events.jsonl").read_text()

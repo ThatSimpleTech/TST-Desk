@@ -38,6 +38,7 @@ class StandIn:
         self.endless: dict[str, int] = {}
         #: Sessions that no longer answer anything.
         self.deaf: set[str] = set()
+        self.inspector: set[str] = set()
         way = "vulkan" if "--use-angle=vulkan" in flags else "plain"
         self.way = "software" if "--disable-gpu" in flags else way
         self.log = open(plan["log"], "a", encoding="utf-8")  # noqa: SIM115
@@ -152,6 +153,16 @@ class StandIn:
     def on_Page_reload(self, _id: int, session: str, _params: Any) -> dict[str, Any]:
         self.on_Page_navigate(0, session, {"url": self.address[session]})
         return {}
+
+    def on_Inspector_enable(self, _id: int, session: str, _params: Any) -> dict[str, Any]:
+        self.inspector.add(session)
+        return {}
+
+    def on_Page_crash(self, _id: int, session: str, _params: Any) -> None:
+        self.deaf.add(session)
+        if session in self.inspector:
+            self.event(session, "Inspector.targetCrashed")
+        return None
 
     def not_let(self, session: str) -> None:
         """The page asks a server on this computer for something, and Chrome says no."""

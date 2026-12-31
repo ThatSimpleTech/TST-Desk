@@ -901,3 +901,25 @@ async def test_pause_raises_immediately_when_page_already_crashed() -> None:
     with pytest.raises(PageGone, match=r"The page crashed\."):
         await page.pause(5.0)
     assert time.monotonic() - began < 0.5
+
+
+async def test_a_page_that_crashes_with_only_inspector_event_is_told_at_once(
+    bench: Bench, tab: ChromeTab
+) -> None:
+    """Chrome may report Page.crash via Inspector.targetCrashed without Target.targetCrashed."""
+    await look(tab)
+    assert tab._page is not None
+    first = tab._page
+    first.on_event("other-session", "Inspector.targetCrashed", {})
+    assert not first.gone
+    asyncio.get_running_loop().call_later(0.1, first.post, "Page.crash")
+    began = time.monotonic()
+    result = await tab.check(None, steps=[step_from({"wait": 5000})], timeout_s=2.0)
+    assert time.monotonic() - began < 1.5
+    assert not result.ok
+    assert result.broke_off == "The page crashed."
+    again = await look(tab)
+    assert again.ok
+    assert again.notes == ["The page crashed. A new one was started."]
+    assert tab._page is not None and tab._page is not first
+    assert bench.asked("Inspector.enable") == [{}, {}]
