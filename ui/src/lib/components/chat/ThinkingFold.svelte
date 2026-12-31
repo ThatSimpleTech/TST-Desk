@@ -10,6 +10,7 @@
 		toggleThinkingPart,
 	} from '../../reasoning-disclosure.svelte.js';
 	import Disclosure from './Disclosure.svelte';
+	import SpacedText from './SpacedText.svelte';
 
 	let {
 		messageId,
@@ -23,6 +24,6 @@
 	const label = $derived(thinkingPartLabel(part));
 </script>
 
-<Disclosure {expanded} {live} {label} ontoggle={() => toggleThinkingPart(messageId, index, part, complete)}>
-	{part.text}
+<Disclosure part="chat-thinking" {expanded} {live} {label} ontoggle={() => toggleThinkingPart(messageId, index, part, complete)}>
+	<SpacedText text={part.text} />
 </Disclosure>

@@ -779,6 +779,18 @@ class PromptCachingRule(BaseModel):
     cache_write_share: float | None = Field(default=None, ge=0)
 
 
+class KeepPromptWarmRule(BaseModel):
+    """Models on one host whose prompt is kept warm while a turn waits (TD-5596)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = Field(min_length=1)
+    # Patterns as in ``vision_models``.
+    models: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    # From one small call to the next. Shorter than what the provider remembers for.
+    seconds: float = Field(default=240, gt=0, allow_inf_nan=False)
+
+
 class ProjectContextConfig(BaseModel):
     """Pinned-file budget on the brain prompt (TD-2805)."""
 
@@ -1598,14 +1610,20 @@ class ComputerUseConfig(BaseModel):
     value is argv for ``mcp/tst-cu-mcp`` over stdio. The daemon owns the
     child. No socket.
 
-    ``browser`` is ``panel`` (default, TD-5471): TST Desk's own browser in
-    the side panel, reached over the window host's socket. ``playwright``
+    ``browser`` is ``panel`` (default, TD-5471): on macOS TST Desk's own
+    browser in the side panel, reached over the window host's socket, with the
+    person's Chrome beside it for pages from the disk and ``browser_check``;
+    on Linux and Windows that Chrome alone (TD-5591). ``playwright``
     is a headless Chromium when installed, with its profile under the user
     data dir, not the workspace; missing, it falls back to the mock.
     ``mock`` is for tests and is never offered to a model.
 
+    ``browser_program`` is the Chrome, Chromium, Edge or Brave the agent
+    uses, as a full path. Empty: the usual places are looked through. In the
+    file only (TD-5591).
+
     ``browser_asks`` puts the approval card back on browser actions. Off
-    by default: acting in TST Desk's own browser runs without asking.
+    by default: acting in the agent's browser runs without asking.
 
     ``grounding`` is an optional local vision model for click targeting
     (TD-3902). Empty ``grounding.base_url`` leaves the TD-3304 path.
@@ -1636,6 +1654,7 @@ class ComputerUseConfig(BaseModel):
     backend: Literal["tst-cu-mcp", "deskdive"] = "tst-cu-mcp"
     skip_unchanged_frames: bool = False
     browser: Literal["panel", "playwright", "mock"] = "panel"
+    browser_program: str = ""
     browser_asks: bool = False
     grounding: GroundingConfig = Field(default_factory=GroundingConfig)
     accessibility: AccessibilityConfig = Field(default_factory=AccessibilityConfig)
@@ -1735,6 +1754,43 @@ class ReadAloudConfig(BaseModel):
     @classmethod
     def _strip(cls, value: str) -> str:
         return value.strip()
+
+
+#: A host name or an address, and a port.
+_WEBSITE = re.compile(r"(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
+
+
+class PowerConfig(BaseModel):
+    """When the computer stays awake while an agent works (TD-5598)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: ``mains``: only while it is plugged in. ``always``: on battery too.
+    stay_awake: Literal["mains", "always"] = "mains"
+
+
+class ClosedSpaceConfig(BaseModel):
+    """What commands reach from the closed-off space on Linux (TD-5592).
+
+    The space itself is the ``sandbox`` section. This is one of its own, since an older version
+    that does not know a key of ``sandbox`` holds that section at its strictest.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Host names, each with ``:port`` for another than 80 and 443. Counts with ``sandbox.network:
+    #: allowlist``. None until the switch in Settings writes the app's own list here.
+    websites: list[str] | None = None
+
+    @field_validator("websites")
+    @classmethod
+    def _names_only(cls, value: list[str] | None) -> list[str] | None:
+        """Each a name as in ``pypi.org``, once."""
+        names = [each.strip().lower() for each in value or ()]
+        for name in names:
+            if not _WEBSITE.fullmatch(name):
+                raise ValueError(f"{name!r} is not a website's name, as in pypi.org")
+        return None if value is None else list(dict.fromkeys(names))
 
 
 class EngineConfig(BaseModel):
@@ -2106,11 +2162,13 @@ class ToolsConfig(BaseModel):
     """Which tools every request carries (TD-5483).
 
     ``core_set`` on: the core builtins (files, shell and its jobs, the web,
-    the todo list, ask_user, load_skill) go in every request, and the
-    browser tools while the browser is there; every other tool is named in
+    the todo list, ask_user, send_file) go in every request, and the browser
+    tools while the browser is there; every other tool is named in
     ``tool_search``'s description and loads when the model asks for it, or
-    when plan mode, Ultracode or an ``@worker`` message needs it. Off sends
-    every tool, as before. A tier's ``deferred_tools`` applies either way.
+    when plan mode, a skill, Ultracode or an ``@worker`` message needs it. A
+    model with a small window starts with fewer (:mod:`tstd.small_window`).
+    Off sends every tool, as before. A tier's ``deferred_tools`` applies
+    either way.
     One build can run each, so they can be compared.
     """
 
@@ -2220,6 +2278,9 @@ class ModelConfig(BaseModel):
     # rule that fits counts. The shipped list is in config.yaml; the loader
     # fills it into older copies.
     prompt_caching: list[PromptCachingRule] = Field(default_factory=list)
+    # Whose prompt is kept warm while a turn waits (TD-5596, keep_warm.py): only
+    # models it was measured with. The shipped list is in config.yaml, as above.
+    keep_prompt_warm: list[KeepPromptWarmRule] = Field(default_factory=list)
     shell: ShellConfig = Field(default_factory=ShellConfig)
     sandbox: SandboxDefaults = Field(default_factory=SandboxDefaults)
     provider_retry: ProviderRetryConfig = Field(default_factory=ProviderRetryConfig)
@@ -2237,6 +2298,10 @@ class ModelConfig(BaseModel):
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     # Where the read-aloud voice comes from (TD-5509).
     read_aloud: ReadAloudConfig = Field(default_factory=ReadAloudConfig)
+    # TD-5598: whether the computer stays awake on battery too.
+    power: PowerConfig = Field(default_factory=PowerConfig)
+    # TD-5592: the websites that commands in the closed-off space reach.
+    closed_space: ClosedSpaceConfig = Field(default_factory=ClosedSpaceConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     # User hooks (TD-5134). A workspace's own ``hooks`` apply once trusted.
     hooks: HooksConfig = Field(default_factory=HooksConfig)
@@ -2279,6 +2344,8 @@ class ModelConfig(BaseModel):
                 data = {**data, "vision_models": []}
             if data.get("prompt_caching") is None and "prompt_caching" in data:
                 data = {**data, "prompt_caching": []}
+            if data.get("keep_prompt_warm") is None and "keep_prompt_warm" in data:
+                data = {**data, "keep_prompt_warm": []}
         return data
 
     @model_validator(mode="after")
@@ -2520,13 +2587,17 @@ def _merge_shipped_credential_hosts(data: dict[str, Any], shipped: dict[str, Any
             existing["base_url"] = row["base_url"]
 
 
-def _load_yaml(path: Path) -> dict[str, Any]:
-    """Load and parse a YAML file, raising ConfigError on failure."""
+def config_text(path: Path) -> str:
+    """The text of a config file, raising ConfigError when it cannot be read as text."""
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as e:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"Failed to read config file {path}: {e}") from e
 
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    """Load and parse a YAML file, raising ConfigError on failure."""
+    text = config_text(path)
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as e:
@@ -2582,6 +2653,7 @@ def runs_on(config_path: Path) -> None:
 def ensure_user_config(path: Path | None = None) -> Path:
     """Copy the shipped default config to the resolved path if missing.
 
+    The last copy that worked goes there instead when there is one (TD-5542).
     :class:`ConfigError` when this process had loaded the file before.
 
     Returns that path. ``None`` is the library file
@@ -2594,7 +2666,13 @@ def ensure_user_config(path: Path | None = None) -> Path:
         if config_path in _loaded_files:
             raise ConfigError(CONFIG_GONE)
         config_path.parent.mkdir(parents=True, exist_ok=True)
+        from .config_recovery import put_good_back
+
+        if put_good_back(config_path):
+            return config_path
         source = _seed_source()
+        # Closed to others from the start, as every later write leaves it (TD-5569).
+        config_path.touch(mode=0o600)
         with source.open("rb") as src, config_path.open("wb") as dst:
             shutil.copyfileobj(src, dst)
     return config_path
@@ -2647,6 +2725,7 @@ FILLED_FROM_SHIPPED: tuple[str, ...] = (
     "local_servers",
     "vision_models",
     "prompt_caching",
+    "keep_prompt_warm",
 )
 
 
@@ -2823,8 +2902,8 @@ def _close_section(config: ModelConfig, section: str) -> str:
         config.sandbox.network = "deny"
         config.sandbox._locked = True
         return (
-            "the shell sandbox is required, with no network, nothing auto-allowed, "
-            "and a partial sandbox refuses"
+            "the closed-off space is required, with no network, nothing auto-allowed, "
+            "and one that only partly holds refuses"
         )
     if section == "remote":
         config.remote.bind = ""

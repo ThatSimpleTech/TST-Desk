@@ -52,6 +52,7 @@ import {
 	revokeRule,
 	setSkipAllApprovals,
 	setLoadGlobalMemory,
+	setAwakeOnBattery,
 	setCoworker,
 	setVoice,
 	setRemoteAttach,
@@ -425,6 +426,25 @@ describe("policy section", () => {
 		expect(settings.loadGlobalMemory).toBe(false);
 		emit(setupState({ load_global_memory: true }));
 		expect(settings.loadGlobalMemory).toBe(true);
+	});
+});
+
+describe("the computer awake on battery too (TD-5598)", () => {
+	it("is not offered before the engine says, nor by one that does not know it", () => {
+		startSettings();
+		expect(settings.awakeOnBattery).toBeNull();
+		emit(setupState());
+		expect(settings.awakeOnBattery).toBeNull();
+	});
+
+	it("sends the switch and shows what the engine answers", () => {
+		startSettings();
+		emit(setupState({ awake_on_battery: false }));
+		setAwakeOnBattery(true);
+		expect(mocks.sent).toEqual([{ type: "set_awake_on_battery", enabled: true }]);
+		expect(settings.awakeOnBattery).toBe(false);
+		emit(setupState({ awake_on_battery: true }));
+		expect(settings.awakeOnBattery).toBe(true);
 	});
 });
 

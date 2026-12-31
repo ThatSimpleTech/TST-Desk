@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import regex
 
 from tests.refusals import refused
 from tests.test_read_tools import make_dispatcher
@@ -37,6 +38,7 @@ from tstd.tools.delegate import WORKER_CHILD_TOOLS
 from tstd.tools.results import HandlerRefusal
 from tstd.tools.search import MAX_FILE_BYTES, grep
 from tstd.tools.search_files import glob_matcher
+from tstd.tools.search_pattern import across_lines
 
 
 def _tree(root: Path, files: dict[str, str | bytes]) -> None:
@@ -208,6 +210,12 @@ class TestGrep:
         assert not marker.exists()
 
     @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+    def test_a_link_to_itself_does_not_end_the_search(self, tmp_path: Path) -> None:
+        _tree(tmp_path, {"a.txt": "hit\n", "z.txt": "hit\n"})
+        (tmp_path / "b.txt").symlink_to(tmp_path / "b.txt")
+        assert grep(tmp_path, "hit").splitlines()[:2] == ["a.txt", "z.txt"]
+
+    @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
     def test_link_out_of_the_root_is_not_followed(self, tmp_path: Path) -> None:
         ws = tmp_path / "ws"
         ws.mkdir()
@@ -231,6 +239,15 @@ class TestGrep:
 # "a" and "aa" is tried before the "!" fails the match.
 _BACKTRACKS = r"(a|aa)+$"
 _BAD_LINE = "a" * 60 + "!"
+
+
+def _looking(
+    pattern: str, *, stop: threading.Event | None = None, seconds: float = 60.0
+) -> search._Search:
+    across = across_lines(pattern, 0)
+    assert across is not None
+    deadline = time.monotonic() + seconds
+    return search._Search(across.compiled, across, deadline, stop, context=0, first_only=False)
 
 
 class TestSlowPatterns:
@@ -296,6 +313,127 @@ class TestSlowPatterns:
         out = await fs_grep(session, _BACKTRACKS, str(tmp_path))
         assert time.monotonic() - started < 1.0
         assert out.startswith("Search stopped")
+
+    @pytest.mark.parametrize("why", ["stop", "limit"])
+    def test_a_file_without_the_word_ends_early_too(self, why: str) -> None:
+        # No line can match, so the pattern itself is never run on a block.
+        stop = threading.Event()
+        looking = _looking("cherry", stop=stop, seconds=0.0 if why == "limit" else 60.0)
+        if why == "stop":
+            stop.set()
+        hits, judged, halt = looking.judge(["pear"] * 100, "big.log", 201)
+        assert (hits, judged) == ([], 0)
+        said = search.STOPPED if why == "stop" else "stopped after 30 s at big.log:201;"
+        assert halt is not None and said in halt
+
+    def test_looking_for_very_many_words_counts_as_time_spent(self) -> None:
+        # Longer than line by line: the search has to notice and go back to that.
+        looking = _looking("|".join(f"cherry{n}" for n in range(5_000)))
+        before = looking.ahead
+        assert looking.at_once(["pear"] * 12_000, []) == 12_000
+        assert looking.ahead < before
+
+
+# ── many lines at once ───────────────────────────────────────────────────
+
+# Every way a line can end, lines that are empty, and letters whose capital is
+# another letter, two letters or none.
+_ODD_TEXT = (
+    "foo bar\nfoo\r\n\n  \n\tfoo  \r\nbar foo\rfoo\x0bbar\x0cx = f(1)\x1cfoo\x85K k \u212a\u2028"
+    'a "b\n" c\n(\n)\nß \u1e9e ss \u017f\r\n\u0130 i \u0131 I\n中 😀 e\u0301\n\ufefffoo\n'
+    "foo\\n{2} [x]\n12-34\n\n\nfoo"
+)
+
+_PATTERNS = [
+    *("foo", "^foo", "foo$", "^foo$", r"\Afoo", r"foo\Z", "^$", "^", "$", "", "x*", r"\b", r"\B"),
+    *(r"\bfoo\b", r"\s+$", r"^\s*$", r"^\s+", r"foo\s", r"foo\s*bar", r"\W", r"\D+", r"\S+$", ".*"),
+    *("[^a-z]", "[^a-z]+$", "[^-]$", "[^]]$", r"[\s\S]*k", r"[\n ]", r"[\t-\r]", r"[^\w-]"),
+    *("foo\n", r"foo\nbar", r"foo\r", r"(\n|bar)", r"\x0a", r"\u000a|K", '"[^"]*"', r"\([^)]*\)"),
+    *(r"foo(?!\s)", "foo(?!.)", r"foo(?=\s|$)", r"foo(?=\s)", r"(?<=\s)foo", r"(?<!\s)foo"),
+    *("(?<!^)foo", r"(?<=^|\s)bar", r"foo\s*+$", r"(?>\s*)$", r"(\w)\1", r"(?P<a>\w)(?P=a)"),
+    *(r"\s{2,}", r"\s{1,2}?$", "(?s)foo.*", "(?s).", "(?m)^bar", "(?i)k", "(?i)ß", "(?i)[^k]$"),
+    *("(?is)i.*I", "\u0131|\u0130", r"\w+\s*=\s*\w+\("),
+    # Which words must be there: not those of (a|b)?, of a lookaround, or beside an empty branch.
+    *("(bar|x) =", "(bar|zzz)? foo", "zz*|bar", "fo*b*$", "12(?!x)|zz(?=y)", "(?:foo|(b|zz)ar)$"),
+    *("zzz|", "(?=foo)", "(zz|x*)y?", r"f\(1\)|\[x\]", "zz{0}bar", "(?P<w>foo|zz)+bar", "zzz|yyy"),
+    # Not certain in a block, so matched line by line.
+    *("(?i:K)", "(?x) f o o", r"\Gfoo", r"\p{Lu}", "(?:foo){e<=1}", "[[:space:]]$", r"\R"),
+]
+
+
+_NOT_CERTAIN = [
+    *("(?i:a)", "(?-i:a)", "a(?i)b", "(?x)a", "(?a)a", "(?V1)a", "(?r)a", "(?#x)a", "(?|a|b)"),
+    *("(?R)", "(a)(?(1)b|c)", "(*FAIL)", r"\Ga", r"a\K", r"\R", r"\X", r"\p{L}", r"\N{SPACE}"),
+    *(r"\012", r"(a)\12", "[[:alpha:]]", "[[a]", r"[\p{L}]", "(?:a){e<=1}", "a{e}", "a{1<=e}"),
+    *("[^a]|[^b]", "x(b|[^a]|[^1])"),
+]
+
+
+class TestManyLinesAtOnce:
+    """TD-5577: a block of lines is searched in one go; the answer is that of each line."""
+
+    @pytest.mark.parametrize("read_chars", [1, 9, 1 << 16])
+    @pytest.mark.parametrize("flags", [0, regex.IGNORECASE])
+    def test_the_hits_are_those_of_each_line_by_itself(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: int, read_chars: int
+    ) -> None:
+        monkeypatch.setattr(search, "_READ_CHARS", read_chars)
+        (tmp_path / "odd.txt").write_bytes(_ODD_TEXT.encode())
+        lines = _ODD_TEXT.splitlines()
+        for pattern in _PATTERNS:
+            alone = regex.compile(pattern, flags)
+            hits = [f"odd.txt:{n}: {text}" for n, text in enumerate(lines, 1) if alone.search(text)]
+            out = grep(
+                tmp_path / "odd.txt", pattern, case_insensitive=bool(flags), output_mode="content"
+            )
+            assert out == ("\n".join(hits) or "(no matches)"), pattern
+
+    def test_a_set_the_engine_takes_for_any_character_stays_in_its_line(
+        self, tmp_path: Path
+    ) -> None:
+        # It should match nothing; at the end of a line it must not take the break.
+        _tree(tmp_path, {"a.txt": "foo\nfoo x\nfoo\n"})
+        out = grep(tmp_path, r"foo[^\s\S]", output_mode="count")
+        assert out in ("a.txt:1", "(no matches)")
+
+    @pytest.mark.parametrize("pattern", ["foo", r"\s+$", "^$", "(?x)foo"])
+    def test_a_block_that_takes_too_long_changes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pattern: str
+    ) -> None:
+        (tmp_path / "odd.txt").write_bytes((_ODD_TEXT * 50).encode())
+        ways = [
+            {"output_mode": "content", "context": 2, "max_results": 30},
+            {"output_mode": "count"},
+            {"output_mode": "files"},
+        ]
+        before = [grep(tmp_path, pattern, **way) for way in ways]
+        monkeypatch.setattr(search, "BLOCK_MATCH_SECONDS", 1e-9)
+        assert [grep(tmp_path, pattern, **way) for way in ways] == before
+
+    def test_a_line_that_backtracks_is_named_and_what_came_before_is_kept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(search, "LINE_MATCH_SECONDS", 0.2)
+        _tree(tmp_path, {"a.txt": f"b\naa\nb\nc\n{_BAD_LINE}\naa\n"})
+        out = grep(tmp_path, _BACKTRACKS, output_mode="content", context=3)
+        shown, note = out.split("\n… ")
+        assert shown == "a.txt-1- b\na.txt:2: aa\na.txt-3- b\na.txt-4- c"
+        assert "took over 0.2 s on a.txt:5" in note
+
+    def test_it_takes_a_fraction_of_the_time(self, tmp_path: Path) -> None:
+        _tree(tmp_path, {f"{n}.txt": "some text on a line\n" * 20_000 for n in range(10)})
+
+        def seconds(pattern: str) -> float:
+            started = time.process_time()
+            assert grep(tmp_path, pattern) == "(no matches)"
+            return time.process_time() - started
+
+        # The second one is not certain in a block: each line by itself.
+        assert seconds("needle") * 4 < seconds("(?x)needle")
+
+    @pytest.mark.parametrize("pattern", _NOT_CERTAIN)
+    def test_what_is_not_certain_is_left_to_each_line(self, pattern: str) -> None:
+        assert across_lines(pattern, 0) is None
 
 
 # ── folders that can't be opened ─────────────────────────────────────────

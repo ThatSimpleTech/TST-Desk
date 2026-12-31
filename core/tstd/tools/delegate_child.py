@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from ..clip_text import keep_start
 from ..context.tokens import HeuristicTokenCounter, TokenCounter
 from ..protocol import WorkerStep
 from .results import HandlerRefusal
@@ -41,6 +42,10 @@ WORKER_CHILD_TOOLS: tuple[str, ...] = (
     "fs_write",
     "fs_edit",
     "shell",
+    # TD-5604: a helper that changes files keeps its own goal and todo list.
+    "task_list",
+    # TD-5591: a page of its own in the agent's Chrome, closed when it ends.
+    "browser_check",
 )
 
 #: The read-only research child (TD-5117): file reads, read-only shell
@@ -169,7 +174,7 @@ class TranscriptRecorder:
             self._sink.append(WorkerStep(kind="note", text=CUT_NOTE))
             self._full = True
             return
-        kept = text[:STEP_CHAR_CAP]
+        kept = keep_start(text, STEP_CHAR_CAP, "")
         self._used += len(kept)
         self._sink.append(
             WorkerStep(

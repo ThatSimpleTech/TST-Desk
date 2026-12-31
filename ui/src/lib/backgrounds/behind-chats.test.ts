@@ -29,6 +29,7 @@ import { setChatOpening } from "../chat-opening.svelte.js";
 import { selectSession } from "../chat-store.svelte.js";
 import { BEHIND_CHATS_KEY } from "./prefs";
 import { background, loadBackground, setBackground, setBackgroundBehindChats } from "./store.svelte.js";
+import { setLook } from "../looks/store.svelte.js";
 
 let layout: ReturnType<typeof mount>;
 let pane: ReturnType<typeof mount> | null;
@@ -86,6 +87,8 @@ beforeEach(() => {
 		},
 	);
 	localStorage.clear();
+	// Classic, whose background is the halo; Modern and Retro start without one.
+	setLook("classic");
 	loadBackground();
 	layout = mount(BackgroundHost, { target: document.body, props: { layer: "window" } });
 	pane = mount(ChatPane, { target: document.body });

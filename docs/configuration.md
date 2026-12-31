@@ -19,7 +19,7 @@ suite rather than quietly mislead you.
 | `config.yaml` in your user data directory | You | **Yes.** This is the one the daemon loads. |
 | `.tst/config.yaml` in a workspace | You, per project | **Yes.** Git-tracked if you want the team to share it. |
 | `.tst/memory/*.md` in a workspace | Distill writes; you correct | **Yes.** Git-tracked on purpose. Standing rules stay in `AGENTS.md`. |
-| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads), and TST Desk, for its screenshots and for the full output of a command that printed more than a result holds (TD-5499) | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (sandboxed too) may write it. The screenshots the agent takes are copied to `screens/` in it, so its file tools can open them. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
+| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads), and TST Desk, for its screenshots and for the full output of a command that printed more than a result holds (TD-5499) | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (in the closed-off space too) may write it. The screenshots the agent takes are copied to `screens/` in it, so its file tools can open them. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
 | `.tst/autonomy/CHARTER.md` | You, from the Charter column | **Yes.** Human path only — the agent cannot write it. Spec §12.4. |
 | `.tst/agents/*.md`, `~/.tstdesk/agents/*.md` | You | **Yes.** Named workers for `delegate` (§4.11). Human path only — the agent cannot write either tree. |
 | `policy.yaml` in a machine folder (`/etc/tst-desk/`, `/Library/Application Support/TST Desk/`, `%ProgramData%\TST Desk\`) | Your organisation | **Only an administrator.** Pins keys of `config.yaml` and limits what may be used; see [managed-policy.md](managed-policy.md). |
@@ -135,6 +135,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `workflow` | mapping | see below | Limits for the `workflow` tool, which runs workers side by side while a session's Ultracode switch is on (TD-5195). Omitted means the defaults: 3 at once, 8 a call. |
 | `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197), while Settings → About → Check online in the background is on. Omitted means on, every 24 hours. |
 | `prompt_caching` | list of rules | the shipped list | Hosts and models that keep a prompt for the next request only when asked to (TD-5526, §2 `prompt_caching`): Claude models on OpenRouter and with a key from Anthropic. TST Desk asks by itself where a rule matches. Set `[]` to never ask. Omitted in an older user copy is filled from the shipped file at load. |
+| `keep_prompt_warm` | list of rules | the shipped list | Models whose server is asked again for one word every few minutes while a turn waits long, so that it does not forget the chat (TD-5596, §2 `keep_prompt_warm`). The shipped list has one model, Kimi K3.2 Flash on OpenRouter. Set `[]` to never do it. Omitted in an older user copy is filled from the shipped file at load. |
 | `vision_models` | list of name patterns | the shipped list | Model names that take images, for a tier with no `vision` line whose server has not said (TD-5435, §2 `vision_models`). Set `[]` to stop matching names. Omitted in an older user copy is filled from the shipped file at load. |
 | `shell` | mapping | see below | The read-only shell list (TD-5103): commands that run without asking. Omitted in an older user copy means the whole built-in list, on. Config can shrink it or switch it off, never add to it. |
 | `remote` | mapping | see below | Opt-in Tailscale bind. Omitted in an older user copy is filled from the shipped file at load. Empty `bind` is loopback only. |
@@ -173,7 +174,9 @@ many as you need — OpenRouter, a keyed local server, a second remote. A tier's
 printable ASCII (space through `~`) and cannot end in a space: an HTTP
 header takes nothing else, and on macOS `security -w` prints anything else
 as hex. Save refuses it and names the character's position, never the key
-(TD-5507). A key already stored with such a character is not sent: the
+(TD-5507). Where a stored key is said, in a message, a reply or a command's
+output, the chat shows `[REDACTED]`, whatever the key's shape (TD-5568). A key
+already stored with such a character is not sent: the
 turn fails with `invalid_api_key` and says the key isn't valid and which
 character to look at. An empty or whitespace-only item is treated as
 missing.
@@ -369,28 +372,70 @@ is not empty.
 The browser (TD-1710, TD-5471): `browser` picks the browser the
 `browser_*` tools drive.
 
-- `panel`, the default, is TST Desk's own browser, shown on the Browser tab
-  of the right-hand panel. Each chat has its own tab (a delegated worker gets
-  its own too), and you can browse there as well, for example to sign in
-  once. Logins are kept in the browser's own saved profile, apart from TST
-  Desk's window and from Chrome, for every chat and across restarts. The
-  daemon reaches it over `browser.sock` in the data dir, a Unix socket only
-  your user can open, which the TST Desk app serves; nothing listens on the
-  network. The tools are offered only while the app answers there (checked
-  once a turn), so with no TST Desk window running (`tst` on its own, or on
-  Windows and Linux, where the panel is not built yet) they are not offered,
-  and a call that still comes is refused with the reason. Deleting a chat
-  closes its tab.
+- `panel`, the default, is TST Desk's own browser. **On macOS** it is shown on
+  the Browser tab of the right-hand panel. Each chat has its own tab (a
+  delegated worker gets its own too), and you can browse there as well, for
+  example to sign in once. Logins are kept in the browser's own saved profile,
+  apart from TST Desk's window and from Chrome, for every chat and across
+  restarts. The daemon reaches it over `browser.sock` in the data dir, a Unix
+  socket only your user can open, which the TST Desk app serves; nothing
+  listens on the network. The tools are offered only while the app answers
+  there (checked once a turn), and a call that still comes is refused with the
+  reason. Deleting a chat closes its tab. Pages from the disk, and pages that
+  `browser_check` looks at, open in the agent's Chrome instead (below), out of
+  sight; the panel keeps the page it has.
+- **On Windows and Linux** `panel` is the agent's Chrome alone: there is no
+  live page in the side panel yet. The pictures the agent takes are in the
+  Screen pane.
 - `playwright` is a headless Chromium with a persistent profile under the
   user data dir, when Playwright is installed. Without it there is no real
   browser: the tools are not offered, and a call is refused with
   `no_real_browser` instead of reporting a page it never opened (CU-09).
+  `browser_check` is not offered with it, and a page from the disk is opened
+  as a `file:` address, so hidden files are not kept back there.
 - `mock` is the in-process stand-in the tests drive, and it is never offered
   to a model. A `config.yaml` written before TD-5471 says `mock`, the old
   default, which never opened a page; it loads as `panel`, and the file is
   not changed.
 
-The tools: `browser_read` returns the page's URL, title and visible text (up
+**The agent's Chrome** (TD-5591) is the Google Chrome, Microsoft Edge,
+Chromium or Brave that is already on the computer, started on its own beside
+yours: without a window, with an empty profile that is thrown away, over a
+pipe and not a port. Yours is not touched, and it is signed in nowhere.
+Settings, Computer use, names it, or says why there is none: a browser from
+Snap or Flatpak can't be used, nor one that a company's rule
+(`RemoteDebuggingAllowed`) keeps from being driven. The first time the agent
+uses it the window says so in one line. Nothing is downloaded for it.
+
+- Each chat has one page there at a time, and a delegated worker one of its
+  own. The page closes when the turn ends, with whatever runs in it.
+- A page from the disk is served to that Chrome from its folder, under an
+  address that only it knows, so modules, `fetch` and workers do what they do
+  on a server. It can read that folder and what is below, and nothing else of
+  the disk. Files and folders in it whose names begin with a dot (`.env`,
+  `.git`) are kept back, and a note tells the agent which ones the page asked
+  for. `node_modules/.pnpm` is one of them, so a page that loads pnpm's
+  packages from the disk doesn't work; built files or a development server
+  do. When the page itself lies in a hidden folder (`.output/public`), what is
+  beside it is there.
+- A page can reach the internet and servers on this computer, as in any
+  browser.
+
+`browser_check` looks at a page the agent has built. One call opens it (a
+file, a folder with an `index.html`, or an address) at one or more window
+sizes, goes through steps there (click, type, key, scroll, wait, run code,
+expect, picture) and gives back what wasn't true, the page's own errors,
+content that is wider than the window, and pictures. A page that didn't open
+(an answer of 404 or 500 too), a step that couldn't be done and an `expect`
+that isn't true are a failed check, like a command that ends with 1: the job
+is not done until the same page passes. A look without an `expect` at a page
+that stays blank because its script failed counts as no check. Without the agent's
+Chrome the tool is not offered. In a run with the network off it opens a
+file or folder of the project only, in a Chrome of its own that reaches
+nothing else: no website and no server on this computer. An address is
+refused there, as every other tool that can reach the network is.
+
+The other tools: `browser_read` returns the page's URL, title and visible text (up
 to 12,000 characters) and the clickable elements in view (up to 200), each
 with its centre point for `browser_click`, and says when either is cut. It
 also lists the files the chat's tab has downloaded (the newest 20, as full
@@ -398,8 +443,10 @@ paths): a link that downloads saves the file to your Downloads folder.
 `browser_screenshot` saves an image of the page. `browser_navigate` opens any
 address the model gives: `http(s)://`, `file://`, `about:` and `data:`; a
 plain path such as `/Users/you/page.html` is opened as that file. Or it takes
-`go`: `back`, `forward` or `reload`. `browser_sign_in` types a saved login
-into the page's sign-in form (below). `browser_type` types
+`go`: `back`, `forward` or `reload`. In the agent's Chrome the tools also say when
+the server answered 400 or higher, or when the page is blank because one of its
+scripts failed (`no_page`); that counts as no check of the work. `browser_sign_in`
+types a saved login into the page's sign-in form (below). `browser_type` types
 `text` at the focus and then presses an optional `key` (`Enter`, `Tab`,
 `Escape`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`,
 `PageDown`, `Space`); the typed text is never logged, only its length.
@@ -423,7 +470,11 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
   is a read of that file: inside the workspace it runs, outside it asks as
   `fs_read` does there (Class C, never always-allowed), and an unattended run
   refuses it. The page itself may read only the workspace (when it is inside
-  it) or its own folder.
+  it) or its own folder; `browser_check` gives it its own folder, or the
+  wider one the agent names. What the page can read is judged by the same
+  rules, and when it lies outside the workspace the question names the whole
+  folder: "The page can read everything in the folder /home/ana/notes, except
+  hidden files."
 - **Ask once per signed-in site.** The model's first action (open, click,
   type, `browser_pick`, `browser_sign_in`) on a site where you are signed in
   asks, Class B. A site counts as signed in when a password was typed there in
@@ -450,13 +501,14 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
 | `command` | string or list | *empty* | Argv for the computer-use MCP sidecar. A string is split with the shell; a list is used as-is. Empty or omitted is mock-only. With `backend: deskdive`, empty runs `deskdive mcp` from `PATH`. |
 | `backend` | `tst-cu-mcp` or `deskdive` | `tst-cu-mcp` | Which desktop server runs the `desktop_*` tools: TST Desk's own, or DeskDive, an outside one, for comparing the two. See [Comparing with DeskDive](#comparing-with-deskdive). Read at start. |
 | `skip_unchanged_frames` | bool | `false` | `true`: when a screenshot finds the screen the same as in the model's last one, the model gets a short note instead of the same image again. The note says the screen was just captured and is the same, and that `desktop_screenshot` with `fresh: true` sends the picture anyway. `false`: every screenshot has its picture. Works with both backends. A chat reads it when it opens. |
-| `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own in the side panel, headless Playwright, or the test stand-in, which is never offered. See above. |
+| `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own (the side panel on macOS, and the agent's Chrome), headless Playwright, or the test stand-in, which is never offered. See above. |
+| `browser_program` | string | *empty* | Full path of the Chrome, Edge, Chromium or Brave for the agent, when it lies in an odd place. Empty: the usual places are looked through. In this file only, not in Settings. Read at start. |
 | `browser_asks` | bool | `false` | `true` puts the approval card back on browser actions (open, click, type, scroll, `browser_pick`). Off, they run without asking. |
 | `grounding` | mapping | see below | Local vision model for click targeting (TD-3902). |
 | `accessibility` | mapping | see below | Element-level desktop tools on the accessibility tree (TD-5220). Off by default. |
 | `stop_shortcut` | string | `Ctrl+Alt+Super+Period` | System-wide shortcut that stops computer use on the whole machine, even while TST Desk is in the background (TD-5224): ⌃⌥⌘. on macOS, Ctrl+Alt+Super+. elsewhere. It creates the same stop-file as the title-bar Stop, so every computer-use client halts. It only engages: resume is a click in TST Desk, because an agent can press key combos. Modifiers `Ctrl`, `Alt`/`Option`, `Super`/`Cmd`, `Shift` joined with `+`, then one key (`Period`, `F12`, `KeyS`, …). Empty turns it off. Read at launch. Not available in a Wayland session. |
 | `local_worker_preset` | string | *empty* | After this session has used a `desktop_` or `browser_` tool, the worker *client* uses that named preset's worker tier (loopback URL + optional slug). Brain stays on the active preset. Empty never remaps. The name is a preset key, not a model slug. Lead-turns, `set_tier`, and escalation are unchanged. |
-| `max_prompt_images` | int ≥ -1 | `-1` | How many `image_url` parts a completion may keep; `-1` is unlimited. Oldest images (screenshots, and images `fs_read` returned) are dropped first. `1` matches gateway-model (`--limit-mm-per-prompt image:1`). After a host refuses a request as too big, this cap stays as set: the session instead learns how many bytes of images that host took and fits later requests to it (TD-5456, TD-5480). When a request is over that, every image but the newest two and those the model has not answered yet is made smaller in one step (long side 1280 px, JPEG), so the requests after it send the earlier messages unchanged and the host's prompt cache holds until the room is used up (TD-5556). If that is not enough, those are made smaller as well, and only then are the oldest dropped, never the newest two. It also caps the page images one PDF read returns (at most 5), and `0` makes `fs_read` treat every tier as text-only (TD-5130). |
+| `max_prompt_images` | int ≥ -1 | `-1` | How many `image_url` parts a completion may keep; `-1` is unlimited. Oldest images (screenshots, and images `fs_read` returned) are dropped first. `1` matches gateway-model (`--limit-mm-per-prompt image:1`). A tool's picture of 200 kB and more joins the chat as a JPEG with the same number of pixels (quality 85), when that is smaller, so nothing that was sent has to change later (TD-5595). After a host refuses a request as too big, this cap stays as set: the session instead learns how many bytes of images that host took and fits later requests to it (TD-5456, TD-5480). When a request is over that, every image but the newest two and those the model has not answered yet is made smaller in one step (long side 1280 px, JPEG), so the requests after it send the earlier messages unchanged and the host's prompt cache holds until the room is used up (TD-5556). If that is not enough, those are made smaller as well, and only then are the oldest dropped, never the newest two. It also caps the page images one PDF read returns (at most 5), and `0` makes `fs_read` treat every tier as text-only (TD-5130). |
 
 #### Comparing with DeskDive
 
@@ -644,7 +696,7 @@ answer falls back to the unjudged behavior, never to a block.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `verification` | bool | `false` | After an actuating desktop/browser tool succeeds, judge whether it had its intended effect from a bounded text before/after state (TD-709). A refuted actuation is annotated on the tool result so the loop can re-check or retry. Never a screenshot; never raw page content. |
-| `semantic_breaker` | bool | `false` | Unattended runs gain a fifth circuit breaker (TD-710): N consecutive no-progress judgments trip `breaker:no_semantic_progress` as a fault report. Inert on any judgment failure. |
+| `semantic_breaker` | bool | `false` | After each step of an unattended run, a model looks at whether the last steps lead anywhere (TD-710). After three in a row that don't, the agent is told to try another way; the run goes on, and nothing of it shows in the chat (TD-5593). Inert on any judgment failure. |
 | `candidate_selection` | bool | `false` | Adds the `browser_pick` tool (TD-711): act-by-description — code extracts `{index, tag, role, accessible_name, bounding_box}` per candidate, the configured judgment backend picks one, and the click lands on its box. No page text, HTML, cookies, or URL crosses the boundary; no confident match refuses with fallback guidance. |
 | `confidence_threshold` | float 0–1 | `0.6` | Minimum confidence to assert a judgment. Below it the feature treats the answer as unavailable. |
 | `max_state_chars` | int | `2000` | Per-field cap on the state text sent to the backend. |
@@ -664,14 +716,29 @@ file, never the audit log. `host` is the only host a notifier may reach;
 the keychain URL's host must match it or the send is dropped.
 
 What each channel sends comes from one table, `tstd/alert_text.py`
-(TD-5507): a chat that pauses until you lift it (a spend cap, open list
-items, repeated calls) sends one alert that starts with `Paused:` and gives
-the reason, on every channel that is on. An approval, a question, a plan to
+(TD-5507): a chat that pauses until you lift it sends one alert that starts
+with `Paused:`, on every channel that is on. It names a spend cap. Of a pause
+for repeated calls it says only that the chat is waiting for you: no message
+tells how the work gets on (TD-5599). An approval, a question, a plan to
 review and a finished or failed turn send as before. A turn that starts to
 wait for its model server sends one alert per outage (`Waiting for the model
 server:`), whose end is the turn's own alert. A turn you stopped
-yourself sends nothing. A chat whose loop crashed ends its turn with
-`loop_crashed`, so it alerts as a failed turn.
+yourself sends nothing. Nor does one that ends "Waiting" while a background
+command will wake the chat: the turn that the command starts sends when it ends
+(TD-5602). A chat whose loop crashed ends its turn with
+`loop_crashed`, so it alerts as a failed turn. In an unattended run a round
+that went well sends nothing, on any channel; a round that failed does, and
+so does the run's end (TD-5599).
+
+A paired phone needs none of these channels: with its alerts switched on it
+gets them over its own connection to this computer, and nothing goes through
+Google or any other server (TD-5599, "A phone's alerts" in
+[architecture.md](architecture.md)).
+
+A password that no pattern knows goes out of these messages, mails, the phone's alerts, the window's notices and the
+card at the end by the name beside it: `--password x`, `API_KEY=x`, `KEY=x` and `"password": "x"` become `[REDACTED]`,
+where the name has password, passwd, secret, token, API key or key in it. `NODE_ENV=production` and `$API_KEY` stay. The
+chat, the approval card, the list of what waits and what the agent reads have it whole (TD-5612).
 
 A channel counts as on when `enabled` is true, `host` is set and its secret
 is stored (for email: what a send with that `method` needs). With none on,
@@ -683,8 +750,11 @@ Resume, and a job the agent proposes. The start is not held back.
 | `slack` | mapping | see below | Slack incoming webhook. Default channel. |
 | `ntfy` | mapping | see below | ntfy topic POST. |
 | `discord` | mapping | see below | Discord incoming webhook. |
-| `telegram` | mapping | see below | Telegram Bot API `sendMessage`. |
+| `telegram` | mapping | see below | Messages of a Telegram bot, with Approve, Deny and Open under one that asks. |
 | `email` | mapping | see below | Report for a scheduled job (TD-3820), and alerts to your own mailbox (TD-5507). |
+
+A scheduled job that delivers its report to Slack or ntfy sends that channel one message about how it ended, the
+report; the alert about the same ending goes only to the other channels (TD-5579).
 
 #### `notify.slack`
 
@@ -702,6 +772,10 @@ Resume, and a job the agent proposes. The start is not held back.
 | `host` | string | *empty* | Allowed destination hostname. Empty disables even if `enabled` is true. Typical public instance is ntfy.sh. |
 | `timeout_seconds` | float > 0 | `5` | How long a topic POST may run. Failures are logged and never fail the turn. |
 
+Each message is sent with `X-Firebase: no`, so ntfy.sh does not hand it on
+through Google (TD-5599). The ntfy app from Google's store then fetches it by
+itself, up to 15 minutes later.
+
 #### `notify.discord`
 
 Same keys as Slack. Store the webhook URL in the keychain as
@@ -713,6 +787,37 @@ Same keys as Slack. Store the webhook URL in the keychain as
 Same keys as Slack. Store `https://<host>/bot<token>/sendMessage?chat_id=<id>`
 in the keychain as `tst-telegram-bot`. `chat_id` is a query parameter on
 that secret URL, not a yaml field. Set `host` to that URL's hostname.
+
+An alert that asks for something has buttons (TD-5599): Approve and Deny for a
+command or another call, and Open under every one. They are there for people
+without TST Desk's own phone app, on an iPhone for example.
+
+- **Whoever holds that Telegram account can answer.** Telegram asks for no
+  fingerprint and no code before a press counts, and every device that is
+  signed in to the account shows the buttons. Only presses from the saved chat
+  count, and only from its own account.
+- Approve stands only under a message that shows all that the call does, as on
+  the paired phone. A long command, one with a password in it, or a change to a
+  file has Deny and Open. A question or a plan has Open alone, and is answered
+  in TST Desk.
+- Open sends the whole command, question or plan into the chat, without its
+  passwords and keys, up to what one message holds. What a file is to hold
+  isn't sent.
+- A question loses its buttons as soon as it is answered, wherever that was, and
+  the message says how it ended. A press that comes late does nothing, and the
+  message says that too.
+- The buttons need a private chat with the bot. In a group or a channel the
+  alert is a plain message, as before.
+- TST Desk asks Telegram for presses only while a message with buttons is open.
+  It then takes everything that is sent to that bot, so give TST Desk a bot of
+  its own. If another program receives the bot's messages through a webhook,
+  alerts have no buttons. Two computers can share one bot: each takes the
+  answers to its own questions.
+- Messages go through Telegram's servers. On Android, Telegram's own alerts come
+  through Google. TST Desk's phone app doesn't use it.
+- The audit log names such an answer `telegram`. If the computer's policy
+  switches remote attach off (`remote.bind: ""`), nothing can be answered from
+  Telegram and the alerts have no buttons.
 
 #### `notify.email`
 
@@ -738,11 +843,12 @@ With email enabled, alerts go to your own mailbox too (TD-5507):
 `from_address`, or the signed-in Microsoft or Google mailbox when that is
 blank. Every pause is mailed. An approval, a question or a plan to review is
 mailed only from unattended work (a scheduled job or a charter run), and so
-is a charter run's stop. A finished turn is never mailed, with two exceptions
-(TD-5521), both chats that end as "Needs you". One has used up its review
-rounds (`loop.review_rounds`); it paused there before. In the other the last
+is a charter run's stop. A finished turn is never mailed, with three exceptions
+(TD-5521), all chats that end as "Needs you". One has used up its review
+rounds (`loop.review_rounds`); it paused there before. In another the last
 review round changed no file, and its check failed, gave no result or never
-ran.
+ran. In the third the agent stopped twice with todo items open and did nothing
+in between; that was a pause before, too.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -769,7 +875,8 @@ the refresh token live in the OS keychain as `tst-github-oauth`, never
 in this file and never in a log. Pydantic leaves the hosts empty; the
 shipped `config.yaml` sets the public hosts `api.github.com` and
 `github.com`. A missing host keeps the connector off, the same as a
-missing client id.
+missing client id. The agent is offered the GitHub tools once somebody is signed
+in, from the next model call after the sign-in on (TD-5579).
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -946,7 +1053,7 @@ drop a different prefix than `from_seq`. Zero is a load error, not
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `log_max_events` | int ≥ 1 | `10000` | Maximum events kept in `events.jsonl`. Oldest drop first: past the cap the oldest tenth goes at once, so the window holds 90-100% of it. Attach from a rotated seq gets `log_trimmed` and replays from the earliest kept seq; a window gets the chat's earlier messages from the saved conversation instead (`conversation_history`, TD-5201). A restart adds two events to an idle chat (its loop's start and stop) and logs its wall and tier only when they changed. |
+| `log_max_events` | int ≥ 1 | `10000` | Maximum events kept in `events.jsonl`. Oldest drop first: past the cap the oldest tenth goes at once, so the window holds 90-100% of it. Attach from a rotated seq gets `log_trimmed` and replays from the earliest kept seq; a window gets the chat's earlier messages instead (`conversation_history`, TD-5201): from the saved conversation, and those that were summed up there from the chat's `earlier.json`, where they are kept in full (TD-5574). A restart adds two events to an idle chat (its loop's start and stop) and logs its wall and tier only when they changed. |
 | `send_file_max_bytes` | int 1..2147483648 | `536870912` | Largest file `send_file` copies into the chat (512 MiB). Bigger is refused with `file_too_large`; nothing is copied. |
 | `send_file_session_max_bytes` | int ≥ 1 | `4294967296` | Total of sent files one session may hold (4 GiB). Past it, `session_quota`. Text given to `show_artifact` counts toward it too (TD-5254). |
 | `artifact_max_bytes` | int 1..2097152 | `2097152` | Most text one artifact shown by `show_artifact` may hold (2 MiB, which is the most the window's preview reads). Bigger is refused with `artifact_too_large` (TD-5254). |
@@ -960,8 +1067,16 @@ full-text index (file mode 0600). The rail's search box and the model's
 `session_search` tool read it. It holds the same redacted text as
 `events.jsonl`, never thinking or tool output, and nothing in it leaves the
 computer. Rows outlive `log_max_events`, so a trimmed event stays findable;
-deleting a session removes its rows. The daemon fills it as events are written
-and, on start, catches up from each session's log, so sessions written before
+deleting a session takes its words out of the file, not only out of the
+results (TD-5568). For that the file is written anew beside the work, as
+`session_index.db.new`, so the words are gone a moment after the deletion, or
+when the app has quit. A stop in between is made good at the next start, and so
+is a quit with so many messages that it would take longer than the few seconds a
+quit has, and a file of an earlier version that still holds words of deleted
+sessions (TD-5569). When it cannot be written anew (a full disk), that is tried
+again after a minute, then after ever longer pauses of up to an hour (TD-5606).
+The daemon fills it as events are written and, on start, catches up from each
+session's log, so sessions written before
 the index existed become searchable on the first start. It has no keys: delete
 the file to rebuild it from the logs that remain.
 
@@ -1060,14 +1175,40 @@ message; `/compact` and "Summarize from here" do the same on request
 - **The summary.** With `summary: model` the worker tier writes it, as a
   structured summary under four headings: `## Goal`, `## Decisions`,
   `## Files touched` and `## Open items`. `summary_prompt` replaces the
-  built-in prompt; the worker gets the folded turns (a prior summary whole,
-  then the newest messages first when they do not all fit its window) and,
+  built-in prompt; the worker gets the folded turns (a prior summary whole;
+  when they do not all fit its window, tool results and then answers are
+  shortened, and your own messages stay) and,
   for `/compact guidance`, your guidance. The summary falls back to the
   short extractive one when the worker fails, takes longer than
   `summary_timeout_seconds`, is cut off at `summary_max_tokens`, or, with the
   built-in prompt, answers without the four headings in order. A custom
   prompt's answer only has to be non-empty. Compaction never fails because
   of the worker. `summary: extractive` never calls a model.
+- **What you wrote.** Under the summary stands every message you wrote in the
+  folded turns, word for word, however often the chat is shortened
+  (TD-5597). They may fill a tenth of the model's window. Beyond that the
+  longest are cut in the middle, which `[…]` marks, down to 60 characters
+  each; when even that is too much, the oldest are only counted.
+- **What still fails.** Commands that failed and have not passed since stay
+  in the summary, and in the note of a long turn that folds, with the last
+  three lines each one said (TD-5597).
+- **What holds for the whole chat.** What you say once and mean for good,
+  such as "never touch the css folder", the agent files with `task_list` as
+  a rule. The app takes only words that you wrote, with the whole sentence
+  they stand in; "touch the css folder" alone is refused. Each request ends with
+  these rules, whole, so no summary can lose or reword them (TD-5597). They
+  block nothing by themselves. The Plan pane shows them under "You asked
+  for", with Edit and Remove. The agent takes one back when you say so in the
+  chat, and the pane says that it did. For that it needs words of yours that are
+  newer than the rule, an answer to a question among them; else the rule stays.
+- **What you still see.** The chat stays readable: one line marks where the
+  agent went on from a summary. A very long chat opens with its newest part;
+  "Show older messages" brings the rest, part by part, and "Show the whole
+  message" the rest of a message over 20,000 characters (TD-5597). The steps
+  between your messages and the last answer of each turn are not kept once
+  they have left the chat's log (`session.log_max_events`).
+- **Chats on Grok Build.** Grok keeps and shortens its own conversation, so
+  none of this holds there: no rules, and no section with your words.
 - **When the summary fails.** The extractive one keeps the last summary the
   worker wrote whole, and puts the folded messages under it, about 200
   characters of each and 2,000 in all (TD-5519). Over that, tool calls and
@@ -1153,7 +1294,9 @@ message; `/compact` and "Summarize from here" do the same on request
   steps stay word for word, and so does every message you sent during
   the turn. A little before the fold the model is told it is coming, so
   it can note what it needs in its task list. Each fold shows in the
-  activity pane as "N messages folded". `0` turns folding off. It is in
+  activity pane as "N messages folded". On a small window that a long
+  chat has nearly filled, a turn folds earlier and keeps fewer steps, so
+  the next result still fits (TD-5576). `0` turns folding off. It is in
   Settings → Configuration → Compaction, and a model can set its own in
   `overrides.compaction`.
 - **Skills.** A skill loaded with `load_skill` or `/name` lives in the
@@ -1221,14 +1364,14 @@ nothing else: not the conversation, not the workspace, and it has no tools.
   round (`loop.review_rounds`) comes and a check still fails, an item is
   blocked, or the agent said a second time in one round that something is
   missing; when the agent ends a job earlier while a check still fails; or
-  when the turn is about to pause with items open. A check that only an
+  when it stopped twice with items open and did nothing in between. A check that only an
   earlier job left, and that has not run since, brings no such call unless
   your message goes on with that job, as "continue" does also when that check is
   all that is left. When the job counts such a check, the comparison at its end names
   it, and asks the agent to run it. The app asks the brain what to
   do differently and gives the answer to the model doing the work, which goes
   on with the next round or the open item. When no advice comes, the turn goes
-  on, ends or pauses as it would have. The brain sees the request, the
+  on or ends as it would have. The brain sees the request, the
   goal, the todo list, the checks that have not passed with the end of what
   they printed, the last reply and the turn's file changes: at most 16,000
   characters, with keys taken out. It happens at most once a turn, the same turn
@@ -1298,10 +1441,10 @@ compare the ways of running a turn.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work (a change without one comes back unrun; ignored twice, one request offers only `task_list`, and if that brings no goal the app writes it from the user's own message and the work goes on; in a chat the model may also answer in words, and the ending then says what did not run, TD-5524; in a chat that has had a goal, the first five replies of a turn that change something run without one, so a small follow-up needs no goal and no list; with `review: basic`, and under `end_check`, a chat is asked for a goal only once), and is asked whether the work meets it, as `goal_check` sets; work that begins with no todo list is asked for one, starting with every item the user's message names (such a follow-up at the sixth reply with changes); the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between pauses it until you write a message or press Resume, or ends it as "Needs you" in the last round allowed); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more; an unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`). `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
-| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item does its own part of the goal, to the goal's quality (what other items still have to do does not count against it), and which check it ran or what falls short (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. An exit code that the command prints last (`npm test; echo "exit=$?"`) is the check's own. After a pipe that is the code of its last command; the first one's, `${PIPESTATUS[0]}`, counts only with bash, since no other shell knows it, and the shell tool runs `/bin/sh`, which on many systems is not bash. A check is a shell command the read-only list does not cover (tests, a build, a script), a browser or desktop tool, or a look: reading, listing or searching with the file tools, or a command of the read-only list that exits 0. After edits to known files the look has to be at one of them or at a folder that holds one (a search that finds nothing, or whose filter leaves the file out, shows none); with no edit since the last check, or after a delegate or a workflow, any look counts. A look never makes up for a check that failed since the last edit, nor for a test or a build that still runs in the background, and it is no check for how the job ends (below). A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note, once for each change; nothing is undone. When the model marks the same item done again (the same text, or the same words in another order) and no change was seen since it was reopened, it stays done, its note keeps what fell short, and the comparison with the goal at the end of the job names it; until that says the goal is met, this job, and a later one that goes on with the same list, ends at best as "Done, not checked". Marked done anew once something has changed, it is asked about again, and a yes settles it too; where only a check was missing, so does a test or a build that passes later. It is not asked about with the items that are marked done after it. A change is an edit after which the files are not as before, a delegate or workflow that took effect, or a check that ended differently than its own last run (the first check counts, and so does the first that fails after others passed). Files in the chat's scratch folder or in a temp folder outside the workspace are none, and a command that does not say which files it changes (`git checkout`, `tar`) counts each time. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs or the model answers no: then it has said what is missing and may work on it. A look that finds nothing, or that a file is not there, lets edits run as well, and so does the item's own check when the app named it and it was run word for word, or, once an edit came back for want of an item's check, any look; none of these is a check for a yes. An item that stays done lets edits run too. In `per_change`, a step answered not sure stays open until its check or the next change, whose batch joins it: the answer after that is for both, and not closer undoes both. A look lets edits run and asks nothing again. Not sure once more, with no change seen since the last not sure (a change as above), leaves the step as it is, and the work goes on; the next question about a step comes with the next change. |
-| `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) starts with the whole when the result is visual (TD-5555): a fresh screenshot of the view a person opens on, compared with the last one, and a todo item for each change that would make it clearly better, surroundings included. After a small change to something that exists it only sees whether that fits the rest. It then re-reads the request and adds any missing item, and checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5502): a round with none is asked once to run its checks or fix what the command found. Reading files alone is no check, and neither is a command that failed, was refused, ran out of time or is still running in the background; one sent to the background counts once `shell_job_output` shows it ended with 0. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
-| `review_rounds` | integer, 0 or more | `5` | Used by `enforcement: enforce`. The most review rounds a turn gets: after that many, the turn ends even when the last round still changed files (TD-5485), and as "Needs you" when an item is still open or blocked, or a test, build, lint or type check that failed has not passed since (TD-5521). Some models keep making small edits round after round, and a round that changes the work otherwise earns another. The same command line run again in a later round is no change. `0` means no limit. |
+| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work (a change without one comes back unrun; ignored twice, one request offers only `task_list`, and if that brings no goal the app writes it from the user's own message and the work goes on; in a chat the model may also answer in words, and the ending then says what did not run, TD-5524; in a chat that has had a goal, the first five replies of a turn that change something run without one, so a small follow-up needs no goal and no list; with `review: basic`, and under `end_check`, a chat is asked for a goal only once), and is asked whether the work meets it, as `goal_check` sets; a change with no todo list yet asks for one, starting with every item the user's message names (such a follow-up at the sixth reply with changes; a turn that changes nothing is not asked, TD-5594, but with `review: basic`, and under `end_check`, the third tool call asks, too); the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between ends it as "Needs you", with the open items named; "continue" goes on with them); and when every item is done or blocked, review rounds check each item again until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. Whether a round changed something is read from the files, at its start and at its end (TD-5594): what it put in and took out again is no change, and a page built of files in the scratch folder is one. Where nobody can look (the first look takes more than 3 seconds, the disk is full, the file lies outside the project), the round's own calls say it. With `review: punch_list` a job of one item gets no review round: once the item is done and a check passed on the files as they are, its end is compared with the goal, and that is all. When it changed a page, a picture or a document, the model must also have looked at it after the last change, or the review comes. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more; an unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`). `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
+| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item does its own part of the goal, to the goal's quality (what other items still have to do does not count against it), and which check it ran or what falls short (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). One case is left out (TD-5609): a step that did something the app cannot read (a script, `git push`, a tool of a connected service), edited nothing, ran no test, build or lint, used no browser or desktop tool, and was looked at afterwards is not made old by a report that another step writes: a new document (`.md`, `.rst`, `.adoc`, `.tex`, `.org`) in the project's own folder, where no other of its kind lies besides the likes of `README.md`. What counts as looked at is a file or a folder that was read, a page that was fetched, or a command that says it only asks (`git log`, `./mail --sent`), and not a second script. Any other edit since then, or a script that another step ran, makes it old. The report itself still needs its check. Where the app asks for a check, it names the step's own only when every word of it says that it tests, builds, lints or only looks; a script of the project's own (`./run_tests.sh`) only where the step edited something. A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. An exit code that the command prints last (`npm test; echo "exit=$?"`) is the check's own. After a pipe that is the code of its last command; the first one's, `${PIPESTATUS[0]}`, counts only with bash, since no other shell knows it, and the shell tool runs `/bin/sh`, which on many systems is not bash. A check is a shell command the read-only list does not cover (tests, a build, a script), a browser or desktop tool, or a look: reading, listing or searching with the file tools, or a command of the read-only list that exits 0. After edits to known files the look has to be at one of them or at a folder that holds one (a search that finds nothing, or whose filter leaves the file out, shows none); with no edit since the last check, or after a delegate or a workflow, any look counts. A look never makes up for a check that failed since the last edit, nor for a test or a build that still runs in the background, and it is no check for how the job ends (below). A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note, once for each change; nothing is undone. When the model marks the same item done again (the same text, or the same words in another order) and no change was seen since it was reopened, it stays done, its note keeps what fell short, and the comparison with the goal at the end of the job names it; until that says the goal is met, this job, and a later one that goes on with the same list, ends at best as "Done, not checked". Marked done anew once something has changed, it is asked about again, and a yes settles it too; where only a check was missing, so does a test or a build that passes later. It is not asked about with the items that are marked done after it. A change is an edit after which the files are not as before, a delegate or workflow that took effect, or a check that ended differently than its own last run (the first check counts, and so does the first that fails after others passed). Files in the chat's scratch folder or in a temp folder outside the workspace are none, and a command that does not say which files it changes (`git checkout`, `tar`) counts each time. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone, what its commands changed too, unless the model says why it stays (a file that something else changed as well is left alone and named), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs or the model answers no: then it has said what is missing and may work on it. An edit in the same reply as that not sure still runs: it was written before a check was asked for, and in `per_change` it joins the step that waits. A look that finds nothing, or that a file is not there, lets edits run as well, and so does the item's own check when the app named it and it was run word for word, or, once an edit came back for want of an item's check, any look; none of these is a check for a yes. An item that stays done lets edits run too. In `per_change`, a step answered not sure stays open until its check or the next change, whose batch joins it: the answer after that is for both, and not closer undoes both. A look lets edits run and asks nothing again. Not sure once more, with no change seen since the last not sure (a change as above), leaves the step as it is, and the work goes on; the next question about a step comes with the next change. |
+| `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) starts with the whole, whatever kind of work it is (TD-5555, TD-5600): for visual work a fresh screenshot of the view a person opens on, at 1280x720 and on a large screen, for a website also at phone size, compared with the last one; an app or a website used from the first screen to the end; a report read as its reader does; code read as one change and called as it is really called. It adds a todo item for each change that would make the whole clearly better, surroundings included. After a small change to something that exists it only sees whether that fits the rest. What a person would see, run into or be misled by comes first, and a fault that nobody would ever see is named in the reply and not mended. It then re-reads the request and adds any missing item, and checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5502): a round with none is asked once to run its checks or fix what the command found. Reading files alone is no check, and neither is a command that failed, was refused, ran out of time or is still running in the background; one sent to the background counts once `shell_job_output` shows it ended with 0. From the second such round on the model is told which files the job changed since the one before began, and finds them as they were in `.tst/scratch/<chat>/before/`, to compare and to copy back what was better (TD-5600). Files that git ignores, `.env` and the like, and files that you or another chat changed too are not among the copies; the folder goes when the turn ends. In a review the goal stays as it was: the model can add to how it is checked, and only a message of yours makes it another goal. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
+| `review_rounds` | integer, 0 or more | `5` | Used by `enforcement: enforce`. The most review rounds a turn gets: after that many, the turn ends even when the last round still changed files (TD-5485), and as "Needs you" when an item is still open or blocked, or a test, build, lint or type check that failed has not passed since (TD-5521). Some models keep making small edits round after round, and a round that changes the work otherwise earns another. The same command line run again in a later round is no change, nor is what the round put in and took out again. `0` means no limit. |
 
 **How a job ends** under `enforcement: enforce` with `review: punch_list`. The reply that ends a job
 says on its last line whether the goal is met, and each review round asks for that line in the reply
@@ -1310,6 +1453,20 @@ the end of the reply: a report's own "Goal: not met, 40 of 50 sold" is part of t
 is missing the app asks for only `Goal: met`: a reply that is only that line goes out of the chat again,
 with the question, and the reply before it stands. So does a reply that says the same as the one before
 it, or nothing but the app's own words: only its line about the goal counts, when the app had asked for it.
+
+These lines are between the agent and the app (TD-5607). Once the app has asked, neither the line about the goal
+nor the first line that answers a question about a step is in the chat, in a chat opened again, in a copied reply or
+one read aloud, in the search, a notice, a mail, Telegram or the report of a scheduled job. The same goes for a reply
+that begins with `Goal: met` or `Goal: not met`, alone on the first line and with the report below it. The app still reads only the end of
+the reply, and any other line about a goal above the last one stays part of the report. A line behind a sentence or in
+a code block is no answer, and neither is a bare "Goal: met" in a turn where the app has not asked (TD-5612). Both stand in the
+reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end, says that the goal is met and
+has changed nothing since: a reply no longer than the report goes, and of a longer one the lines that tell of the checks. When it needs
+you, waits or is not finished, what stands above the line is shown. Out of every reply to the app, about a step as at the end, go the lines that say
+nothing but how far the work is ("Step 2 of 2 is done and the goal is reached"), in a job of one step too. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
+corrected report below that line. So it does when the report does not name what it made up or assumed (TD-5600). The chat keeps the first one and shows the new one under "This replaces the
+reply above:", and only the new one is sent on. What the agent did after its report is folded below it, under
+"From the last check". What the agent says of its steps when the app has asked nothing is not taken out.
 
 - `Goal: met`, also as "Goal met", "The goal is met", "Goal: achieved", "completed" or "done", and
   "Objetivo: cumplido": the turn may end, an approved plan it carried out is closed, and so are the items the app
@@ -1327,8 +1484,7 @@ it, or nothing but the app's own words: only its line about the goal counts, whe
   names only such a step again, it is told so once more: your message may ask for it after all. The time after that
   this job has all it needs, and it counts as met. Anything else goes on the list then.
 - `Goal: needs the user, <what>`: the agent is told once that the request, and a plan you approved, is
-  its go-ahead. When it says so again, the turn ends as "Needs you" with that on the list as blocked, and
-  the chat keeps the first of the two lines.
+  its go-ahead. When it says so again, the turn ends as "Needs you" with that on the list as blocked.
   When it names only a step from before your message, by that step's own words, and gives no reason or the one the
   step had, this job has all it needs: it counts as met. The step's words end at a dash, comma, colon or bracket, or at
   an "and" that only an explanation follows ("and I can't put it right"); the rest is the reason. Other
@@ -1343,6 +1499,12 @@ it, or nothing but the app's own words: only its line about the goal counts, whe
   Each need on the line goes to the step it shares the most words with. A step takes one of them; a second need of the
   same step gets a place of its own on the list, and so does one whose step is finished. What only stands before a
   colon ("Review: prices", "Review: contact page") does not make two steps the same.
+- `Goal: waiting, <what>`: nothing is left to do now, and what is missing comes without you, such as a letter. The
+  job ends in the same way. The card "Waiting" says what for, or "Write to me when it is finished." when the agent
+  named nothing. Nothing in the app wakes the agent for it, so the card has the button "It's finished, go on", which
+  sends "It's finished. Continue." Only a background command that the chat waits for wakes it (`wait_for`).
+- A blocked step has its reason in `note` and one sentence to you: `ask` says what you are to decide, give or do,
+  `waits_for` what else it waits for. The card says that sentence.
 - An item that stayed done though it fell short (see `goal_check`) is named in that question with its
   reason. `Goal: met` settles it; without that, the job's ending names it as "Left as done".
 - No such line: the agent is asked for it twice (once in a turn without a list). Then the job ends at
@@ -1351,8 +1513,8 @@ it, or nothing but the app's own words: only its line about the goal counts, whe
 
 A turn that changed something without a list, or whose changes came back unrun, is compared with your
 message in the same way, once. The comparison names the steps the agent dropped in the turn, with its
-reasons. No other wording in a reply is read as an answer. The chat shows each comparison as one line on
-the reply.
+reasons. No other wording in a reply is read as an answer. The chat shows no comparison, only a step that was taken
+back, with its files.
 
 When all a turn's changes came back unrun and none was made after that, `Goal: met` is answered once:
 the change was never made. When nothing follows, the turn ends as "Done, not checked" and names under
@@ -1388,9 +1550,9 @@ blocked one still waits. A step that your message seems to name, with all of its
 comparison. Whether you ask for it, or say to leave it, is for the agent to say: it does the step, or says
 `Goal: met` and the step is named as from before like the others. Without either the job ends at best as "Done, not checked". Their goal is not the new job's either: the agent writes
 one for your message, or the app does. "Continue", "yes, continue", "keep going",
-"finish it" and the like, as the whole message, make them this turn's work, with an approved plan that
-is still open and what a job left without a clear end. A message you type into a pause counts the same
-way: "continue" goes on with the open steps, any other is what the turn is about from there. After any
+"finish it" and the like, "It's finished. Continue." from the button of the card "Waiting", or "sigue" and "continúa con el trabajo" in Spanish, as the whole message, make them this turn's work, with an approved plan that
+is still open and what a job left without a clear end. A message you type into a chat that paused over
+repeated calls counts the same way: "continue" goes on with the open steps, any other is what the turn is about from there. After any
 other message that the agent only answered, in fewer than three calls, it is asked, out of sight,
 whether the message wants that work: if so, it takes the work up; if not, the turn ends there. That
 question comes once for the same work, and again when something in it changed or when a message names one of the
@@ -1405,11 +1567,34 @@ done from here is `blocked`. The last two say why. A step that is still open and
 agent sends its list again stays on it. The end of the turn names what was dropped, and an approved
 plan with no step on the list is named as "Left open" too.
 
-**What the end of a turn leads to** depends on whose the steps are that are not done
-(`core/tstd/turn_end.py` has the whole table). A finished job never pauses:
+**The card at the end** is a title and at most one plain sentence (TD-5607). The first of these that fits is shown:
 
-- Steps the agent put on its list, or took up: it is sent back to them, and pauses for you when it
-  ends again and did nothing in between.
+| Title | When | The sentence |
+|---|---|---|
+| Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more. What was held for the end comes first, as "May the agent run `npm publish`?", and then only what you can answer there counts (TD-5612) |
+| Not finished | the goal is not met, a check fails, a file has two versions, a file was never written, or steps are open | what is missing in the agent's words, or one of the app's own, such as "A test still fails, so it may not work." |
+| Waiting | what is missing comes without you (`waits_for`) | what it waits for, or "Write to me when it is finished." when the agent named nothing; with "It's finished, go on", unless a background command wakes the agent |
+| Done, not checked | nothing shows that the result is right | why, such as "notes.md was changed after the last test." |
+| Done | a check passed after the last change | none, or "One part was left out." or "An older test still fails." |
+
+The sentence is the agent's whole one, also behind a dash or a "but". Several short ones are joined with semicolons as
+long as they fit in about 160 characters. Else the first one ends with "…", and the Plan pane has them all. A job that
+is done and showed you nothing is asked for its answer once, and when none comes the sentence is "The agent wrote no
+answer." When you write while a job runs and it is stuck, the agent goes on with your message. If it only answers
+that, the card still names the job's open steps and the test that fails (TD-5612).
+
+A plain answer has no card. A turn that failed, was cut off or was stopped says so as before. The card names no
+step and repeats neither the goal nor a reason of the app's own. All of that is one tap on the title away, in the
+Plan pane: each step with its question and its reason, the checks that failed, the files changed since, and what is
+left from an earlier job. The notice, the alerts, a mail, the row of a scheduled job, the list of chats, the line
+above the message box, a screen reader and `tst run` say the same title and sentence.
+
+**What the end of a turn leads to** depends on whose the steps are that are not done
+(`core/tstd/turn_end.py` has the whole table). Nothing here waits for you: the turn ends, and
+its card says it, and the Plan pane names what is open:
+
+- Steps the agent put on its list, or took up: it is sent back to them, and the turn ends as
+  "Needs you" when it ends again and did nothing in between.
 - Steps that are open because of the app: it opened them again after the agent had ticked them off, or
   kept them when a later list left them out. After `Goal: met` with work done since, those of this job are done.
   Without work the agent is asked about them once, by name. When it says `Goal: met` again, the job ends
@@ -1432,14 +1617,14 @@ loop:
 
 Which tools go in every request to the model (TD-5483). TST Desk has about 57 builtin tools,
 about 42,000 characters of definitions. Most turns use a few of them, and the rest still cost
-prompt tokens on every call. With the core set on, a request carries only the core tools, TST Desk's own browser tools while
-the browser is there, and `tool_search`; every other tool is named in `tool_search`'s description
+prompt tokens on every call. With the core set on, a request carries only the core tools, the browser tools while
+the agent has a browser, and `tool_search`; every other tool is named in `tool_search`'s description
 with a one-line summary, and the agent loads the ones it needs. One setting picks the behaviour, so one build can compare
 the two.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `load_skill` and `tool_search`, and the `browser_*` tools whenever TST Desk's own browser is there (the app is running), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `send_file`, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`; Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 41 tools (about 32,000 characters, 8,000 tokens) to 14 (about 17,000 characters, 4,200 tokens); in the app with the browser there, from 49 tools (about 34,500 characters, 8,650 tokens) to 22 (about 19,400 characters, 4,850 tokens), and with computer use on as well, from 55 to 22. |
+| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `wait_for`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `send_file` and `tool_search`, and the `browser_*` tools whenever the agent has a browser (on macOS the app is running, on Windows and Linux a Chrome, Edge, Chromium or Brave is installed; `browser_check` wherever one is), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`, and the first skill the agent may use loads `load_skill`: before that neither is sent or named (TD-5595). Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 42 tools (about 35,200 characters, 8,800 tokens) to 14 (about 18,700 characters, 4,700 tokens); in the app with the browser there, from 50 tools (about 37,600 characters, 9,400 tokens) to 22 (about 21,100 characters, 5,300 tokens), and with computer use on as well, from 56 to 22. `browser_check` (TD-5591) came later: one tool more in each of these, with about 2,000 characters, 500 tokens. A model with a window of 32,768 tokens or less starts with `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `task_list`, `ask_user` and `tool_search`, whose description names the others, the browser's too, by what they are for; the tools for background commands load when one starts (TD-5595). |
 
 <!-- verify: model -->
 ```yaml
@@ -1607,6 +1792,58 @@ prompt_caching:
 Your list replaces the shipped one, so repeat the shipped rules you still
 need.
 
+### `keep_prompt_warm`
+
+A server that keeps a prompt forgets it after some five minutes. A build, an
+approval or a question to you often takes longer, and then the next step reads
+the whole chat again at the full price. For the models listed here TST Desk
+sends the last request again every `seconds` while the turn waits, with room
+for one word of answer (`max_tokens: 1`), and throws the answer away
+(TD-5596):
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `host` | string | *required* | The host name in the tier's address, such as `openrouter.ai`. |
+| `models` | list of name patterns | *required* | The models, by name without the `provider/` prefix, ignoring case. `*` and `?` are wildcards. |
+| `seconds` | float > 0 | `240` | How long after one call the next goes out. Shorter than what the server keeps a prompt for: most say 300 seconds. |
+
+The calls count toward the chat's spend and its spend cap, not toward the cost
+of the turn, and the audit log has each of them with the source `keep`.
+Nothing of them shows in the chat. They go out while a command or another tool
+runs, while an approval or a question waits for you, and while the turn waits
+for its background workers; not between two of your messages, and not for the
+steps of a helper.
+
+They end by themselves:
+
+- when the next one would bring them to what reading the chat once costs more.
+  With the shipped model that is after 28 calls, some 110 minutes;
+- when you press Stop, when the chat's spend cap is reached, when the computer
+  slept, and when the call fails for a while (a rate limit, a server that is
+  down);
+- for that model until TST Desk starts again, when a call found less than half
+  of the chat remembered, was answered with more than 50 tokens or was refused.
+
+A tier is only kept when its `cache_read_price` is above zero and below its
+`input_price`; `prompt_cache: false` turns it off for the tier. When every slot
+of the server is taken (`model_concurrency`), the call waits for none.
+
+The shipped list has the models it was measured with. With Kimi K3.2 Flash on
+OpenRouter 98.6 % of a chat of 17,650 tokens were still remembered after 20
+minutes, and nothing without the calls; one of them cost a 29th of reading the
+chat anew. A server that does not start its five minutes anew when a prompt is
+read gains nothing by it: there the first calls find nothing and end.
+
+<!-- verify: model -->
+```yaml
+keep_prompt_warm:
+  - host: openrouter.ai
+    models: [kimi-k3.2-flash]
+    seconds: 240
+```
+
+Your list replaces the shipped one here too.
+
 ### `vision_models`
 
 A tier with no `vision` line takes images when its model does (TD-5435). The
@@ -1691,9 +1928,9 @@ editing it.
 
 **How a command runs (TD-5503).** Each call starts a fresh shell in the session's workspace
 folder, so `cd` and exported variables do not carry over to the next call. On Linux and macOS the
-shell is `/bin/sh` (dash on Debian and Ubuntu, so `[[ ]]`, `source`, arrays and `set -o pipefail`
-need `bash -c '…'`), also in the sandbox and in an unattended run's container; on Windows it is
-`cmd /c`. A command gets no input, however TST Desk was started: `read` and a "Proceed? [y/N]"
+shell is `bash` where it is installed, also in the closed-off space, started as `bash -c` without your login
+files; without bash it is `/bin/sh`, where `[[ ]]`, `source`, arrays and `set -o pipefail` do not
+work (TD-5579). An unattended run's container has its image's `/bin/sh`; on Windows it is `cmd /c`. A command gets no input, however TST Desk was started: `read` and a "Proceed? [y/N]"
 read end of file at once instead of waiting for the timeout. The tool's text tells the model all
 of this.
 
@@ -1848,26 +2085,48 @@ whose text mentions `.env`.
 
 ### `sandbox`
 
-The shell sandbox for every workspace on this computer (TD-5295). Linux only for now
+Commands in a closed-off space, for every workspace on this computer (TD-5295). Linux only for now
 (bubblewrap); what it does and how strongly it holds are in §4.13. A workspace's own
 `sandbox:` section in `.tst/config.yaml` sits over this one. It may always tighten (turn the
-sandbox on, hide more paths). With `default` `on` or `require`, a workspace file that turns the
-sandbox off, excludes a command or turns on auto-run waits for your trust (§4.8), because
+closed-off space on, hide more paths). With `default` `on` or `require`, a workspace file that turns the
+closed-off space off, excludes a command or turns on auto-run waits for your trust (§4.8), because
 otherwise a command that runs without asking would run on the host.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `default` | `off` \| `on` \| `require` | `off` | `off`: only a workspace that says `enabled: true` is sandboxed. `on`: every interactive shell command is, unless the workspace (trusted) says otherwise. `require`: the same, and where the sandbox only partly holds a sandboxed command is refused. Off Linux, `on` and `require` refuse every sandboxed command, never run it on the host. |
-| `on_partial` | `ask` \| `refuse` | `ask` | Where the sandbox only partly holds (Doctor's `sandbox` row says which promise is missing): `ask` puts a command that would have run unasked on an approval card that names the gap; `refuse` refuses it. |
-| `auto_allow` | bool | `false` | Inside a full sandbox, a command that would otherwise ask runs without asking, for every workspace. Same limits as the workspace key (§4.13). |
-| `hidden_paths` | list of paths | `[]` | Added to the built-in list of paths no sandboxed command may read, for every workspace. |
-| `network` | `deny` \| `allowlist` | `deny` | What a sandboxed command may reach (TD-5306). `deny`: nothing; every namespace is unshared. `allowlist`: only the hosts on the workspace's `boundary.network`, through the sandbox's egress proxy. A bare host allows ports 80 and 443; `host:port` allows that port; an IP address only when listed. The command gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lower case) pointing at `127.0.0.1:3128` inside its own namespace, with a token for that command only; a tool that ignores them has no route at all. The proxy refuses a name that resolves to this computer, a link-local address or one of its own addresses. Every connection, allowed or refused, is a row in the audit database's `network_egress` table with the tool call. A refused host answers 403 naming `boundary.network`. Needs Python 3 on the computer (the packaged app looks for `python3`); without it the network stays off. SSH (`git@…`) and tools that ignore proxy variables cannot connect. For every workspace that does not set its own. |
+| `default` | `off` \| `on` \| `require` | `off` | `off`: only in a workspace that says `enabled: true` do commands run in it. `on`: every interactive shell command does, unless the workspace (trusted) says otherwise. `require`: the same, and where the closed-off space only partly holds a command is refused. Off Linux, `on` and `require` refuse every command that would run in it, never run it on the host. |
+| `on_partial` | `ask` \| `refuse` | `ask` | Where the closed-off space only partly holds (Doctor's `closed_space` row says which promise is missing): `ask` puts a command that would have run unasked on an approval card that names the gap; `refuse` refuses it. |
+| `auto_allow` | bool | `false` | In a closed-off space that holds in full, a command that would otherwise ask runs without asking, for every workspace. Same limits as the workspace key (§4.13). |
+| `hidden_paths` | list of paths | `[]` | Added to the built-in list of paths no command in the closed-off space may read, for every workspace. |
+| `network` | `deny` \| `allowlist` | `deny` | What a command in the closed-off space may reach (TD-5306). `deny`: nothing; every namespace is unshared. `allowlist`: only the websites of `closed_space.websites` and the hosts on the workspace's `boundary.network`, through a proxy of its own. A bare host allows ports 80 and 443; `host:port` allows that port; an IP address only when listed. The command gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lower case) pointing at `127.0.0.1:3128` inside the space, which nothing outside it can reach; a tool that ignores them has no route at all. The proxy refuses a name that resolves to this computer, a link-local address or one of its own addresses. Every connection, allowed or refused, is a row in the audit database's `network_egress` table with the tool call. A refused host answers 403, and the command's result names it. SSH (`git@…`) and tools that ignore proxy variables cannot connect. For every workspace that does not set its own. |
 
 <!-- verify: model -->
 ```yaml
 sandbox:
   default: "on"
   on_partial: ask
+```
+
+### `closed_space`
+
+The websites that commands reach from the closed-off space (TD-5592). **Settings → Policy → "Run
+commands in a closed-off space"** is the switch for the whole of it, off unless you turn it on.
+It writes `sandbox.default: on`, `sandbox.auto_allow: true` and `sandbox.network: allowlist`, and
+this list the first time; it leaves every other key of `sandbox` as it is. Off sets
+`sandbox.default: off`. Linux with bubblewrap only: elsewhere the switch is grey and says why. It
+can only be changed on the computer itself, not from a phone.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `websites` | list of names, or `null` | `null` | Websites that a command in the space may reach while `sandbox.network` is `allowlist`, for every workspace, on top of a workspace's own `boundary.network`. `null` or an empty list: none. The switch writes the app's own list here the first time: public package registries and GitHub's downloads. A name allows ports 80 and 443, `name:port` that port; subdomains are names of their own. **A listed website can also receive data**: a command there can send it whatever it can read, which is the project and any file of yours that is not hidden. |
+
+<!-- verify: model -->
+```yaml
+closed_space:
+  websites:
+    - registry.npmjs.org
+    - pypi.org
+    - files.pythonhosted.org
 ```
 
 ### `provider_retry`
@@ -2022,7 +2281,7 @@ same 500 again) counts as a model call of the turn, so the caps you set
 apply to it, and the pause at such a cap names the server. A refused
 connection or a 429 does not count. The time spent
 waiting is not work and does not count toward
-`caps.wall_clock_hours`; a charter's hours do go on. The wait has no end of
+`caps.wall_clock_hours`; an unattended run's hours do go on. The wait has no end of
 its own.
 
 It ends when the server answers, and at once when you press Try now, write
@@ -2056,13 +2315,46 @@ once, whatever else is running.
 tries its turn ends with the server's error, and the command with exit code 1.
 
 An update or `tst drain` does not hold for a waiting turn, and after a
-restart the turn goes on waiting by itself, its steps and review rounds
-where they were. Only a turn that was waiting does: one cut off in the
-middle of its work ends as before (TD-5018), and so do a scheduled run and
-a charter. The calls and hours counted toward the turn's caps start again
-then.
+restart the turn goes on waiting by itself, as a turn in the middle of its
+work goes on ("When TST Desk stops in the middle of a turn" below).
 
 `max_retries: 0` turns this off too: the first failure ends the turn.
+
+### When TST Desk stops in the middle of a turn
+
+A turn that an update, a restart or a crash cut goes on by itself when TST Desk
+is back (TD-5587). The chat says "TST Desk restarted. The agent goes on." with
+**Stop** beside it. There is nothing to set.
+
+- Work that was done is not done again. A command or a file change that ran at
+  that moment is not repeated: the agent reads that it was cut, looks at what
+  is there and decides.
+- An approval card, a question or a plan that was open is there again.
+- The steps, the review rounds, the cost and the calls and hours that count
+  toward the turn's caps go on from where they were. The time that TST Desk was
+  off does not count.
+- A turn you stopped stays stopped.
+- After a second crash at the same step the turn waits for you, with the alert
+  that a pause sends. **Resume** goes on.
+- Helpers and background commands do not outlive the restart. The agent reads
+  that.
+- A turn that waited with `wait_for` goes on waiting until the same time and for the same file. What happened to
+  the file meanwhile counts.
+- What waited in the queue follows when the turn is over, pictures too. Until
+  then it is shown over the composer, and **Remove from queue** takes it out. A
+  message that waited between two turns, or in a new chat, begins by itself too.
+  After a Stop, a pause or a second crash the queue waits for **Send** or **Resume**.
+- An unattended run goes on, with its calls and turns as they were. The hours its
+  charter allows are hours at work: those in which TST Desk was off do not count. Its
+  container is looked for again: without one the run ends and says so.
+- A scheduled run goes on and has one receipt. Its time limit counts the time it
+  worked. One that waits for your approval waits on, with its card. After a second
+  crash the job waits for you, as with an open card.
+
+These end instead, as they did before: a turn on the Grok engine, `tst run`, and
+a chat whose folder is gone. **Continue** in the chat goes on, and what waited
+behind them waits for **Send**. So does a message to Grok that had pictures: they
+do not outlive the restart.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -2072,11 +2364,15 @@ then.
 
 ### `scheduler`
 
+Scheduled jobs run while TST Desk is open, with a window or without one: **Settings → Appearance → Start with the computer** starts it at login (TD-5603).
+
 How long one scheduled turn may run before the daemon cancels it (TD-3819). The same number is the base wait for `tst run`. A job can set its own limit, from 1 to 60 minutes, on the Scheduled form. When the limit expires the turn is cancelled and the receipt says `stopped after N minutes (max run time)`. That reason is not retried, unless the run was waiting for its model server then: the receipt says so too, and the job's `retries` apply (`provider_retry`, "When the model server stays away").
 
 Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `stopped before it finished`; it is not retried and starts no follow-on job. A job changed or deleted while it runs keeps the change: the run adds only its own result.
 
-What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
+The time a run is for is written down before the run begins (TD-5579). When that cannot be saved, as on a full disk, the job does not run and says why once; it runs when there is room again. When TST Desk is killed or cannot save before a run ends, the job goes on to its next time instead of running again, and its card says `cut off`. Quitting TST Desk during a run leaves the job due at the next start.
+
+What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. What the done-check thought of the report isn't in it: the card says how the job ended, and the Plan pane why. Above the report stands the sentence of the card that the run ended with, and its title beside or above that (§2 `loop`, TD-5607). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
 
 `tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. When it runs out the command fails with `timeout` and the turn goes on in its chat, unless its model server is failing just then: such a turn is stopped, so that nothing is done after the command gave up. The command does not wait for a model server that is down ("When the model server stays away"). The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 
@@ -2120,7 +2416,15 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
 - **Closing.** A row's **Close worktree…** keeps it (its folder and branch stay on disk),
   merges it back (its changes are committed on the branch checked out there and that branch is
   merged into the main checkout; a merge that would conflict, or a main checkout in the middle
-  of a merge or rebase, is refused and nothing changes) or removes it with its changes. An
+  of a merge or rebase, is refused and nothing changes) or removes it with its changes. The
+  files that are in no commit are listed with a tick each: Merge back commits the ticked ones,
+  and the folder is kept when you leave one out. The repository's own `pre-commit` hook runs
+  first; when it refuses, its words are shown and nothing is merged. One made with husky where
+  husky isn't installed in the worktree can't run: the merge goes on and says so. When the hook's
+  words or its exit code 127 say that something is not there (`eslint: not found`, `Cannot find
+  module`), as `node_modules` isn't in a new worktree, **Merge without the check** stands beside
+  the refusal. It merges the ticked files without the hook, and says so (TD-5608). If the check is
+  cut off, the files it had put aside are put back (TD-5605). An
   unchanged worktree is removed whichever you pick. The session then works in the main checkout. While
   it closes, a new message to the session is refused with a note to send it again (TD-5161).
 - **What counts as a change (TD-5532).** Uncommitted files; commits, also on a branch the agent
@@ -2129,8 +2433,16 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
   there, and keeps the worktree's folder when something could not be copied. Installed
   packages and caches (`node_modules`, a virtualenv, `__pycache__`) are not counted, nor is
   what `.tst/worktree-include` or `worktree.setup` put there, unless it changed since. A
-  folder like `dist` or `build` could be either, so it is named. Edits inside a submodule are
-  named too, and stay in the worktree's folder: merging back does not take them.
+  folder like `dist` or `build` could be either, so it is named. Edits and commits inside a
+  submodule are named too, and stay in the worktree's folder: merging back does not take them.
+  So is a changed file that git was told to leave alone (`--skip-worktree`,
+  `--assume-unchanged`), and whatever the app did not write itself in `.tst/`. What was put
+  aside with `git stash` stays in the project's stash list, and closing says so.
+- **TST Desk's own files stay out of commits.** The log of decisions
+  (`.tst/autonomy/DECISIONS.md`), each chat's scratch folder and the copies of attached
+  pictures are named in the repository's `.git/info/exclude` when one is written. Rules,
+  skills, settings and memory notes are the project's and are not. To commit the log, use
+  `git add -f`.
 - **Removed on its own when unchanged:** when its session is deleted, and when a scheduled
   run ends. A worktree with changes is never removed without your choice: deleting its
   session leaves it on disk on its branch, and a scheduled run's stays with its session.
@@ -2546,7 +2858,10 @@ Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it
 unsigned too) and rows whose key is not available (unlock the keychain and run
 Doctor again; rows signed in another data folder or on another computer can
-only be checked there). The usage export refuses whenever Doctor's row fails
+only be checked there). Where it found no change it says so first (TD-5605): a
+run without the OS keychain (a server, a start over ssh) leaves unsigned rows,
+or rows signed with `audit.key`, and then there is nothing to do. If TST Desk
+never ran like that, treat them as changed. The usage export refuses whenever Doctor's row fails
 for the rows themselves (writes lost at a quit, a full disk or past the 10,000
 do not stop it: they are not in the file to check); otherwise it holds the model calls of `audit.db` and every kept file, each
 row naming its file in a `source` column, so it adds up to the usage report.
@@ -2608,7 +2923,8 @@ it or the background worker asking was stopped at it, `timed_out` after `approva
 (`window`, `os_notification` for the OS notification's Approve or Deny, `cli`
 for `tst run`, `tst attach` or any other client on this computer, `phone`,
 `paired_computer` (each as its paired-device record says, never as the client
-claims), `remote_token` for the legacy remote token, `tst_desk` when no person
+claims), `remote_token` for the legacy remote token, `telegram` for a button
+under an alert in your Telegram chat (TD-5599), `tst_desk` when no person
 decided, as on a timeout or a worker stopped by `delegate_stop` or its turn's
 end; the window's Stop on a worker is that window), the device's name (a phone's or another
 computer's as it was paired; its id if the pairing is gone), a deny reason, and
@@ -2637,8 +2953,8 @@ has no field for (a tool for a model call) leaves that kind out. Pages hold 100
 rows; **Load more** asks for the next, by a cursor, so rows recorded meanwhile
 never shift a page. The hash chain check (the same one Doctor runs) is shown at
 the top: **Chain intact**, **Chain broken** (naming the first bad row),
-**Rows unsigned**, or **Not checked** (rows whose key is not here, a file
-another program held locked, or a run that keeps its log in memory).
+**Rows unsigned**, or **Not checked** (rows whose key is not here or lay in the
+data folder, a file another program held locked, or a run that keeps its log in memory).
 
 Rows come from `audit.db`, the writes a lock kept in memory, and every
 `audit.db.tampered-*`, `audit.db.damaged-*` and `audit.db.newer-*` kept in the
@@ -2720,6 +3036,11 @@ reads local interface addresses, not `tailscale status`.
 |---|---|---|---|
 | `bind` | string | *empty* | Interface name or Tailscale IP. Empty / omitted is loopback only. |
 | `port` | int | `0` | Listener port while remote attach is on (TD-5005). `0` reuses the port the listener last used, else picks a random one. A pinned port that is busy at start falls back to a random one. Must be `0` or 1024–65535. |
+
+If the saved address isn't there when the app starts, for example because
+Tailscale is off, the app starts without remote attach and says so in the log
+(TD-5568). Turn remote attach on again, or start the app again, once the
+address is back.
 
 **Pair a phone (TD-5014).** This is the usual way. On the computer, choose
 pair in Settings or run `tst pair`. It shows the computer's name, its
@@ -2889,7 +3210,7 @@ a Play upload.
 
 Rootless container isolation for autonomous runs (TD-4301, TD-4302,
 spec §12.5). Interactive sessions do not require this. The start
-button (TD-4003) refuses without a live sandbox. `runtime` and `image`
+button (TD-4003) refuses without a live container. `runtime` and `image`
 live here, never in Python — same rule as model slugs. The named
 runtime is Podman; another binary is accepted only if it speaks the
 same `run` argv (`--userns=keep-id`, one bind mount of the workspace
@@ -2900,6 +3221,14 @@ host allowlist omits that flag so Podman slirp can work, and never
 TD-5160). The argv never bind-mounts `$HOME`, `~/.ssh`, cloud
 creds, the OS keychain, or the user-data-dir; there is no extra-mount
 API. Firecracker is a follow-up, not this key.
+
+Each command has a container of its own, with a name (`tst-desk-...`).
+While a command runs in the background, the later ones and those of the
+run's helpers share its network (`--network=container:<name>`), so a test
+reaches on `localhost` the server the agent started, and the outside
+stays as shut as the charter has it. A command that is stopped, or that
+runs out of its time, has its container removed (`rm --force`), because
+ending `podman run` alone leaves it running (TD-5602).
 
 A helper the run starts (`delegate`, and every `workflow` task and
 checker) is under the same wall (TD-5506): its shell and its hooks run in
@@ -2925,7 +3254,7 @@ turns never verify. There is no charter and no auto-revert.
 |---|---|---|---|
 | `runtime` | string | `podman` | Argv0 probed on PATH, or an absolute path to an executable. Empty is a load error. |
 | `image` | string | `docker.io/library/alpine:3.21` | Image the container execs. Empty is a load error. Pre-pull it; the argv passes `--pull=never` so a start check cannot phone a registry. |
-| `check_every` | int ≥ 1 | `5` | Autonomy turns between validator drift checks (TD-4201, spec §12.6). A Class B decision this turn also checks, even if N is not reached. Interactive sessions ignore this. |
+| `check_every` | int ≥ 1 | `5` | Autonomy turns between validator drift checks (TD-4201, spec §12.6). The check reads what changed since the last one: every changed file, the first 200 lines of each new one (also of one a command made), the new ledger entries and the test results. It is held to the validator's budget as the review after a write is (`verify_max_prompt_tokens`): the oldest changes go first, the names of all changed files stay (TD-5579). When it finds drift and puts files back, the next step names them and the commit. Interactive sessions ignore this. |
 | `verify` | `off` \| `after_write` \| `ask` | `after_write` | Interactive: after a filesystem write turn, call the validator once (`after_write`), ask first (`ask`), or never (`off`). Autonomy sessions ignore this. The call streams and sends the validator tier's `extra_body`, so ending the session or quitting also ends the server's work; a timed-out attempt is reported as a verify error, not resent (TD-5146). Stop ends a running review although it starts after the turn has ended: the call is cancelled, which hangs up the stream, the timeline shows `Verify stopped.` with no verdict, and the session is free for the next message. A message already queued behind the review still runs. Stop leaves an `ask` review that is waiting for confirmation alone (TD-5151). The review prompt is cut to fit `verify_max_prompt_tokens` first: shell output loses its head (each output keeps its tail), then the oldest diffs go, with `(N earlier lines omitted)` / `(N earlier diffs omitted)` markers where the cuts are, and the verdict's summary ends with what was left out. A prompt that still does not fit, or has no room for any of the diff, is not sent and is reported as a verify error (TD-5153). |
 | `verify_max_prompt_tokens` | int ≥ 1024 \| null | `null` | Most estimated tokens the after-write review's prompt may take: the validator steering, the diffs, the shell output and the instructions together. `null` is 60% of the validator tier's `context_window` (about 39k tokens on a 65,536-token slot, which a local server reading ~390 tokens/s finishes inside the default 120 s `read_timeout`). Never more than `context_window` less `max_output_tokens`, whatever is set. Estimated with the token counter the turn uses, scaled by the ratio learned from the validator endpoint's usage (TD-5007); each review that finishes teaches that ratio too. The 120 s figure holds once that ratio is learned. Before then (a validator endpoint, `base_url` plus slug, that differs from the brain's and has no saved ratio) the flat 4 characters per token can undercount: on a model that reports about 1.6 times the estimate, a full 39k estimate is about 61k real tokens, roughly 156 s at 390 tokens/s, so the first big review there can time out, and a review that times out teaches nothing. Lower it when a slow local validator times out; the first chunk arrives only after the whole prompt is read (TD-5153, TD-5158). |
 
@@ -3026,7 +3355,8 @@ When a server says `notifications/tools/list_changed` (on a newer server
 TST Desk asks for it with `subscriptions/listen`; an older one sends it
 on its stream), TST Desk lists the tools again and swaps that server's
 tools in every open session: the next model call is offered the new set,
-and a dropped tool is gone. Saving MCP settings reloads the servers;
+and a dropped tool is gone. It lists them once more when the server begins to tell of changes, since a tool that came
+before that was announced to nobody. Saving MCP settings reloads the servers;
 sessions already open keep the tools they had and stop following
 changes until they are reopened.
 
@@ -3227,6 +3557,8 @@ voice:
   base_url: ""
   credential: ""
   timeout_seconds: 30
+power:
+  stay_awake: mains
 ```
 
 ### `hooks`
@@ -3329,6 +3661,21 @@ Hold-to-talk dictation (TD-4701). This block only names a transcription endpoint
 | `credential` | string | *empty* | Named key from the catalog: a lowercase slug, never another keychain item's name. Required when `base_url` is off-box; omit on loopback. |
 | `timeout_seconds` | float > 0 | `30` | How long to wait for the transcription response. |
 
+### `power`
+
+Whether the computer stays awake while an agent works (TD-5598). A turn, a helper, a review
+and a background command keep it awake, a server that the agent left running too, and also
+while a turn waits for its model server. A turn that only waits for you does not, unless a
+paired phone that shows alerts is connected and the computer is plugged in: asleep, it would
+never hear your answer. Half a minute after the last work the computer may sleep
+again. A closed lid, Sleep in the menu and the screen's own switching off are left alone.
+macOS holds it with `caffeinate`, Windows with its own request, and Linux with each of
+`gnome-session-inhibit`, `kde-inhibit` and `systemd-inhibit` that is installed.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `stay_awake` | `mains` or `always` | `mains` | `mains`: only while the computer is plugged in. `always`: on battery too. The "Keep the computer awake on battery too" switch in Settings → Appearance writes this key. |
+
 ### A preset
 
 Every preset declares all three tiers. Omitting one is a load error naming it. The one
@@ -3367,7 +3714,7 @@ for a session with the `set_tier` message.
 | `output_price` | float ≥ 0 | *required* | Dollars per **million** completion tokens. |
 | `cache_read_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens served from cache. |
 | `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh fills it in when the host's list has it, or a `prompt_caching` rule knows it and the entry has none (TD-5526). |
-| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. No effect on a model without a rule. |
+| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. `false` also stops the calls of `keep_prompt_warm` (§2). No effect on a model without a rule. |
 | `context_window` | int > 0 | *required* | The compaction budget — see below. For a model added from Ollama, the walkthrough's test writes the window Ollama reports for it. |
 | `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking, or stops inside a tool call, is asked once more with a larger cap, and a larger cap that worked is where the session's later calls to that model start; see "A reply that spends the whole cap thinking" below (TD-5233, TD-5461). |
 | `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |
@@ -3395,6 +3742,16 @@ settings, which an open chat keeps until it switches entries or the app restarts
 call is priced for the model and endpoint it went to, by the chat's own entry first, so two
 entries that price the same model differently each keep their own. Calls already recorded keep
 the cost they had, and a call recorded as unpriced stays counted that way.
+
+**What was read again at full price (TD-5588).** A provider with a prompt cache charges
+`cache_read_price` for the part of a request that it remembers from the one before, up to the
+first thing that differs. When at least 10,000 tokens that the chat had sent before were not
+remembered, the card under the cost names the reason, how often it came and what it cost more
+than from the cache: another model went on, the thinking level, the tools, the instructions or
+the file list changed, older steps were summed up, an older picture, result or message changed,
+a pause of over 5 minutes, or none of these. A provider that does not report cached tokens gets
+no line, and what helpers (`delegate`, `workflow`, `consult`) send is not looked at. After a
+restart the sums go on; of the last request before it only the pause can be named.
 
 **`context_window` is a compaction budget; `max_output_tokens` is also the output cap.**
 `context_window` is never sent. `max_output_tokens` is sent as `max_tokens` on the turn and a
@@ -3515,10 +3872,23 @@ who asked for it, the token counts before and after, and the guidance. Grok sess
 own slash commands and don't show the gauge.
 
 **The task list outlives compaction (TD-5122).** On the native engine the agent can keep a task
-list with its `task_list` tool: each call sends the whole list, every item `pending`,
-`in_progress` or `done`, and replaces the last one. An item's text longer than fits (200
+list with its `task_list` tool: the first call sends the whole list, every item `pending`,
+`in_progress`, `done`, `blocked` or `dropped`. An item's text longer than fits (200
 characters, 300 for its check, 500 for its note) is saved cut, and the reply names it, so the
-status changes in the call are kept (TD-5498). Every compaction, by the budget or by any of
+status changes in the call are kept (TD-5498).
+
+Later calls send only what is new (TD-5589): each item by its number `n` on the list at the end of
+the request, with the fields that change, and `n: 0` for a new item. What a call does not name
+stays as it is, and a finished step gives way only when a new one finds the list full (50 items).
+The reply is one line, "Saved: 21 of 30 done. Next: 22. …". In the list at the end of a request an
+open step has its check and its note, a finished one its number and its name; the notes of a review
+bring the whole list. A call in which no item has a number is a whole list and replaces the last
+one, except for the steps it leaves out unfinished; so a model that writes its list anew each time
+works as before. Once a call of a turn had a number, all later ones of that turn are changes. With
+`enforcement: remind` or `off`, and in a helper, no request ends with the list: there the tool asks
+for the whole list each time and the reply has it.
+
+Every compaction, by the budget or by any of
 the three ways above, ends its summary with the list as it stands, under
 `[Kept across compaction]`, so the plan stays in front of the model after the turns that made it
 are summarized. A later compaction carries only the newest list. The Plan pane shows the list,
@@ -3715,7 +4085,8 @@ change.
 leaves your file as it is, and says what is wrong with it in Settings, which offers to put the
 last working copy (`config.yaml.last-good`) back. Your broken file is kept beside it as
 `config.yaml.damaged-<stamp>`. A `config.yaml` that was deleted while the app runs is treated
-the same way.
+the same way. When it is missing as the app starts, the last working copy is put back, and the
+app says so. To begin with the shipped settings, quit and delete both files.
 
 ### 3.4 Local models, and when `slug` may be omitted
 
@@ -3947,14 +4318,15 @@ load with `extra_body must be plain JSON`.
 the request again at once without it, or under the name the server asks for (TD-5516). That goes
 for the fields TST Desk sends itself and for the ones in `extra_body`, on every call to the model.
 When only the value was refused, another value is still sent. What it found is kept for that model
-on that server until the engine stops, so the first request after a restart may be refused once
-more. A field left out this way is named in the reply to **Test**, in Doctor's `provider` row and in the log
-(`model server refused a setting`). A refusal that names no setting is not sent again.
+on that server, also over a restart, in `refused-settings.json` in the data folder (TD-5579). After 30
+days it is left out, so a server that takes the setting by now is asked again, at the price of one
+refused request. Delete the file while TST Desk is stopped to ask at once. A field left out this way
+is named in the reply to **Test**, in Doctor's `provider` row and in the log (`model server refused a setting`). A refusal that names no setting is not sent again.
 
 **A model that needs the Responses API.** OpenAI's current models take tools only on
 `/v1/responses` and refuse them on Chat Completions with a message that says so. TST Desk then
 sends the request there and uses that API for every later call to that model on that server
-(TD-5517), also until the engine stops. `api: responses` in the model's entry goes there from the
+(TD-5517), kept the same way. `api: responses` in the model's entry goes there from the
 first call. Requests carry `store: false`, so the provider is asked not to keep the conversation;
 the model's sealed reasoning goes back to it between tool steps and is never shown. `extra_body`
 applies there too, in that API's own words: `reasoning_effort` becomes `reasoning.effort`, and
@@ -4165,7 +4537,7 @@ cap, an external import) is shown to you first and does not apply until you trus
 |---|---|---|---|
 | `writable_paths` | list of glob strings | `["**"]` | Workspace-relative globs the agent may **write** to. A write outside them is refused as `outside_writable_paths` and classified Class C. |
 | `allowed_commands` | list of strings | `[]` | Allowlist for the shell tool, matched on the basename of the resolved binary. **Empty or omitted means any command** — the list narrows a path the classifier and approval gate already guard (TD-606). |
-| `network` | `deny` or a list of hosts | `deny` | Hosts the agent may reach, matched as bare lowercase hostnames. Enforced against the web tools: `web_fetch` classifies its URL's host, `web_search` the configured `search.base_url` (TD-4808). Any other string is a load error. Does not gate shell egress — see §4.6. |
+| `network` | `deny` or a list of hosts | `deny` | Hosts the agent may reach, matched as bare lowercase hostnames. Enforced against the web tools: `web_fetch` classifies its URL's host, `web_search` the configured `search.base_url` (TD-4808). Any other string is a load error. Does not gate shell egress in a chat — see §4.6. In an unattended run, `deny` covers its commands (the container has no network), the web tools, the GitHub tools and the agent's browser: a GitHub or browser call is refused, and the run goes on without it (TD-5579). Controlling the desktop is no network and is not covered. |
 
 **Glob semantics for `writable_paths`.** Patterns are relative to the workspace root, and the
 target is resolved (symlinks followed) before matching:
@@ -4208,6 +4580,13 @@ each one as `steering_decision` `expired` when it restores the session, its card
 come back, and the agent has to propose it again. A card the daemon no longer holds says
 that nothing was written and offers only Dismiss.
 
+**Text that steers later chats is named (TD-5579).** Project skills (`.tst/skills/`, `.claude/skills/`),
+slash commands (`.tst/commands/`, `.claude/commands/`), named workers (`.tst/agents/`) and memory
+(`.tst/memory/`) stay writable, and every later chat in the project reads them. When the agent has written
+one, with a file tool or a command, the chat has a line that names it: "This text will steer later chats in this
+project". A click opens the file. Nothing is asked or stopped. What a delegated worker writes in a worktree of
+its own, and what the Grok CLI writes, isn't named.
+
 **Paths that run code later ask first (TD-5108).** Some files run nothing when written, but
 git, a login shell, direnv or an editor runs what they say the next time it starts. A write to
 one of them is Class C, so it asks even though it is inside the workspace and inside this
@@ -4236,11 +4615,13 @@ into these paths (`echo … > .git/hooks/pre-commit`, `… >> ~/.bashrc`,
 count. On Windows, where a command runs through `cmd /c`, the line is
 also read the way cmd reads it (TD-5157): `\` separates folders, `^` escapes the next character,
 and `>`, `>>`, `1>` and `>&` redirect with or without a space, so `echo x > .git\hooks\pre-commit`
-and `type nul > "%USERPROFILE%\.gitconfig"` ask too. Other shell write forms (`cp`, `mv`,
-`sed -i`, `copy`) are not parsed; they ask through the shell floor below. Unlike a steering
+and `type nul > "%USERPROFILE%\.gitconfig"` ask too. The common ways to write a file are
+read as well (TD-5579): `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, a small `python -c`,
+also after a `cd`, on a second line, in `$( )` and in `bash -c '…'`. A form that is not read (cmd's
+`copy`, `git checkout … -- FILE`, a script) asks through the shell floor below. Unlike a steering
 file, you can approve the write. An `auto` policy rule cannot pre-approve it (§4.4), and
 "Always allow" is not offered. Reads are unaffected. Skip-all runs these writes without asking,
-like every other Class C ask (§4.4); an autonomous run stops on them.
+like every other Class C ask (§4.4); an autonomous run is refused them and goes on.
 
 Every git command the daemon runs itself (checkpoints, memory commits, the charter sign, the
 workspace manifest, `fs_grep`, the autonomy gate and summary, revert, Restore files to here,
@@ -4306,7 +4687,7 @@ tokens are never treated as internals. Only the leading binary of each segment i
 allows anything `sh -c` can run. Listed binaries can also re-exec others — `find -exec`,
 `xargs`, `make`, and any interpreter all walk through a basename match. Backticks are refused
 outright, and a binary that cannot be resolved is refused fail-closed. This is a policy rail,
-not a sandbox.
+not a wall.
 
 **Shell commands ask unless you skip them.** Every shell call is at least Class B: the
 static classifier cannot see inside a command string, so shell never auto-runs on the
@@ -4315,12 +4696,24 @@ classifier's say-so (TD-4805). The one exception is the fixed read-only list in
 rule table, never from a model's judgment. Settings → Policy **Dangerously skip permissions**
 promotes every ask to auto, including shell and Class C (TD-806) — that is skip
 everything; turning it on accepts that unparsed write forms and Class C steering
-redirects will run. "Always allow this in this workspace" still writes a rule for the
+writes will run. "Always allow this in this workspace" still writes a rule for the
 exact command, not a blanket `shell: **`. A `never` rule still refuses.
+
+**Dangerous commands are Class C (APPROVE-02, TD-5579).** The card shows such a command as dangerous and
+doesn't offer "Always allow". An autonomous run is refused it, goes on with the rest, and names it at the
+end (TD-5593). It is one that deletes, overwrites or
+moves something outside the workspace, deletes the workspace itself, runs as root (`sudo`), works on
+a disk, force-pushes (`git push --force`, `-f`, `+main`), deletes files git doesn't know
+(`git clean -f`), installs a system package (`apt install`, `brew install`), or shows or copies a stored
+key (`cat ~/.ssh/id_ed25519`). It counts in every spelling TST Desk can read: `~` and `$HOME`, git's own
+options in front (`git -C dir push -f`), braces, quotes, a `cd` before it, and the places named above.
+`pip install`, `npm ci` and `rm -rf build` in the project are ordinary commands. So is writing a file of its own
+under `/tmp` with `>`; deleting, moving or copying over one there (`rm -rf /tmp/x`) counts as
+dangerous. In an unattended run's container, the container's own packages, home and `/tmp` are not outside.
 
 **File contents change through `fs_edit` and `fs_write`, not the shell.** Only those two
 tools name the files they touch, so only their changes get a diff in the Files and Work panes,
-a checkpoint commit, and credit with the progress guard (§4.2). A file the shell writes
+a checkpoint commit, and an end to the count of repeated calls (§4.2). A file the shell writes
 (`sed -i`, a `>` redirect, a heredoc, `tee`, `dd of=`, or a `python -c` / `node -e` write, also
 inside `bash -c`) gets none of the three. The base prompt every tier gets says so, and so do
 the three tools' descriptions (TD-5009). Deleting, moving or renaming files, formatters, code
@@ -4346,34 +4739,72 @@ written (TD-5497). The result starts with `WARNING: 2 of 5 edits were NOT applie
 and gives each one's reason: the closest text in the file with its line number, the lines an
 ambiguous target is on, or that only indentation, trailing space or a pasted line number is in
 the way. The file did change, so the call counts as a success: it gets its diff and checkpoint,
-and it counts as a file change for the progress guard. When no edit matches, the call fails
+and it ends the count of repeated calls (§4.2). When no edit matches, the call fails
 and nothing is written.
 
-**Restore files to here** (TD-5125). Every message you sent offers it, in the window and on
-the phone. It puts back the files the agent changed after that message, from the session's
-checkpoint branch `tst/session/<id>`, and leaves the conversation as it is. First it shows each
-file (changed, made by the agent and so deleted, or deleted by the agent and so brought back)
-and the diff it takes away. A file that something other than the agent changed after the
-agent's edit (you, an editor, a formatter) is listed as changed by hand and left as it is
-unless you tick it. Your own uncommitted changes from before the agent touched a file come
-back with it: before each `fs_edit` or `fs_write`, the daemon commits the file as it is on disk
-to the session branch when that differs from the branch (`checkpoint(user): before …`). The
-restore itself is a commit on the same branch (`restore: …`). HEAD, your index and every other
-branch are never written. Edit and resend has a "Restore files to here too" box: the same
-dialog, then the edited message is sent once the files are back. What it cannot restore:
-changes made through the shell (never on the branch, see the paragraph above), a session run
-autonomously (its own `tst/auto/<slug>` branch and drift revert), a Grok-engine session (Grok
-writes files with its own tools, so nothing is checkpointed), a workspace that is not a git
-repository, and a turn whose later checkpoints were made before TST Desk recorded when (an
-older session; use the decision's `git revert`). It is refused while a turn runs, and a message
-sent while it writes is refused with a note to send it again (TD-5161). There is no setting.
+**Restore files to here** (TD-5125, TD-5585). Every message you sent offers it, in the window and
+on the phone. It puts the project's files back as they were at that message, whoever changed them:
+the agent's file tools, its commands and background programs, an outside tool, or Grok. It works
+with and without git, and leaves the conversation as it is. First it shows each file, by whose
+change it is, and the diff it takes away:
+
+- What changed while this chat worked goes back. Where you typed into a file that the agent changed
+  too, your words stay and only the agent's part goes (needs git on this computer; two changes on
+  the same line can't be told apart, so such a file is left to you).
+- A file that the agent moved, renamed, packed or deleted after you wrote in it comes back at its old
+  place with your words, not as it was at the message. When your words can't come back there, the
+  file that holds them now stays, unticked. The same goes for what another chat wrote, and for a
+  file that you made yourself.
+- What another chat or something else changed, or what nobody can tell, is named and unticked. It
+  stays unless you tick it.
+- A repository's own state (branch, commits, what is staged) is a tick of its own, off.
+- A file that can't come back is named with the reason.
+
+A restore can be undone, from the dialog, from its line in the chat and from the activity, and so
+can that undo. It is refused while a turn runs, and for an unattended run until the run is over.
+Edit and resend has a "Restore files to here too" box: the same dialog, then the edited message is
+sent once the files are back. The agent learns with your next message, once, which files you put
+back, up to 20 by name; the chat doesn't show that. There is no setting.
+
+What it doesn't know, and says so in the dialog:
+
+- Folders that a tool makes again (`node_modules`, `.venv`, a folder marked with `CACHEDIR.TAG`).
+- TST Desk's own files in `.tst` (memory and the project's config).
+- What a command did after a look through the folder that took over 3 seconds: a very large
+  folder, or a computer that was busy just then. That holds until your next message, which tries
+  again. After two such turns in a row it holds until TST Desk starts again. The agent's own file
+  edits come back there too. The chat says so once.
+- What was changed in place in a file of 16 MB or more before its copy was done.
+- Anything in other folders or online. For a chat in its own worktree, that includes the commits:
+  they lie in the project's repository.
+
+It is kept in `undo/` in TST Desk's data folder, readable by you alone: small files packed, large
+ones cloned or linked where the disk can. Files such as `.env` are kept as well, so that they can
+come back; the dialog, and a phone, show only their name. What is older than 30 days goes by
+itself, and so does all of a project with its last chat. Settings → About shows the size and has
+"Free up". When a disk is full, commands go on and the chat says that undo is off.
+
+A command in the closed-off space (§4.13) can't reach `undo/`. With the space off, a command runs as
+you do: a program that it starts can read the folder and delete what is in it, and a chat that works
+freely doesn't ask before such a command. What was deleted there can't be undone any more.
+
+For a message from before this existed, or whose copies are gone, the agent's own file edits still
+come back from the session's checkpoint branch `tst/session/<id>`, in a git repository: before each
+`fs_edit` or `fs_write`, the daemon commits the file as it is on disk to that branch when that
+differs from the branch (`checkpoint(user): before …`), and the restore itself is a commit there
+(`restore: …`). HEAD, your index and every other branch are never written by it. The dialog says
+that only file edits are known then.
 
 ### 4.2 `caps` — when the agent stops and asks
 
+The defaults of the first three hold for a run you leave alone (an autonomy run whose charter does not
+name them). An ordinary chat has none of the three: only a number you set here, or in Settings →
+Budget, pauses it.
+
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14). That includes every audit.db set aside in the data folder (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`) and the file left on disk when a run records in memory, so a set-aside does not reset it either (TD-5420). If any of them cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
-| `wall_clock_hours` | float ≥ 0 | `8.0` | Hours one turn may run before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
+| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14). That includes every audit.db set aside in the data folder (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`) and the file left on disk when a run records in memory, so a set-aside does not reset it either (TD-5420). If any of them cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, an ordinary chat has no spend limit and the title bar does not show a budget. |
+| `wall_clock_hours` | float ≥ 0 | `8.0` | Hours one turn may run before it pauses; an autonomy run counts its whole run (TD-5311). They are hours at work: the time that TST Desk was off does not count, nor does the time that an update held the work (TD-5587). Resume grants another stretch. |
 | `max_iterations` | int ≥ 1 | `200` | Model calls one turn may make, delegated workers' included, before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `shell_memory_mb` | int ≥ 64 \| null | `null` | Memory, in MiB, that one shell command may use: all its processes together in a systemd scope or container, but each process on its own under the `ulimit` fallback (TD-5160). `null` is half of the machine's RAM. A command over it is killed; it does not pause the run. See below. |
 
@@ -4454,25 +4885,32 @@ the default, so a repo's config that sets one waits for your trust (§4.8). Skip
 lift it: the cap is applied by the shell tool, not by an approval.
 
 **A turn that goes round in circles is warned, and goes on.** This is not a cap and it is not
-in this file. Skip-all still skips the three caps above. It does not skip the progress guard.
+in this file. Skip-all still skips the three caps above, and not this note.
 When the same tool batch (the same tools with the same arguments) comes back four times in a
 row with the same results, the model gets a note: it has made the same call four times and got
 the same result, so change approach, or move on to the next open todo item. The turn goes on
 (TD-5475). A successful `fs_write` or `fs_edit`, a different batch, or a result that changed
 clears the streak. Waiting is not a loop: a batch that reads a background job
-(`shell_job_output`) or worker (`delegate_output`) still running is never counted, however many
-polls show nothing new (TD-5504). If the model makes
-the same call four more times after the note, a turn you can resume pauses as a last resort;
-Resume, on the banner, clears the streak and continues the same turn. So does a message: what you
-write into a chat paused for this, or because the agent stopped twice with todo items open, is the
-next thing the agent reads, and the turn goes on. One that waited already goes in instead of the
-pause, and messages are read in the order you wrote them. (A pause at one of the three caps above waits for
-Resume; what you write meanwhile is read after it.) A turn nobody can resume,
-a `tst run --on-ask deny-and-continue` turn or a scheduled job's, is never paused for this: it
-gets the note again after every four more, and its own time and budget limits still apply.
-Nothing else pauses a long turn: there is no tool-free progress question and no ceiling on calls
-without a write (TD-5464). Unattended autonomy runs keep the charter breakers and do not take
-this check.
+(`shell_job_output`) or worker (`delegate_output`) still running, or waits (`wait_for`), is never
+counted, however many polls show nothing new (TD-5504). If the model goes on making
+the same call, it gets the note again after every four more, and no turn is paused for it (TD-5593):
+Stop and your own caps end it. What you wrote meanwhile goes in instead of the second note, without
+waiting for the end of the turn, and messages are read in the order you wrote them. Nothing of this
+shows in the chat.
+An agent that stops twice in a row with todo items open and nothing done in between pauses nothing:
+the turn ends, and its ending line names the open items. Write `continue` to go on with them. (A pause at one of the three caps above waits for
+Resume; what you write meanwhile is read after it.)
+Nothing else pauses a long turn but a second crash of TST Desk in the same step (TD-5587): there is no
+tool-free progress question and no ceiling on calls without a write (TD-5464). Unattended autonomy runs
+keep the charter breakers and do not take this check.
+
+**What stops an unattended run (TD-5593).** The definition of done is met; a cap is reached; you press
+Stop; no line of the definition of done is green for three steps in a row, one file is written 15 times
+without another green line, or the same calls come back three times (the charter's stop conditions can
+change these numbers); the check against the objective finds drift twice in a row; or every step left on
+its list waits for you, and then the message says so. A step that only you can allow doesn't stop it: the
+agent is refused, tries another way or goes on with the rest, and the message at the end names what was
+refused. That a run gets no further doesn't stop it either: the agent alone is told.
 
 **A delegated child runs inside these caps too.** The `delegate` tool starts a one-level child
 on the worker tier. It gets at most 8 model calls. Its calls count on the session's `max_iterations` together with
@@ -4618,6 +5056,11 @@ Only `auto` rules are shown as exact. An `ask` or `never` rule always shows as w
 it also matches the text in another case (`.env` catches `.ENV`), and "exactly" would understate
 what it guards (TD-5158).
 
+- The card of a tool from an MCP server or a plugin offers a second one, **Always allow this
+  tool, whatever the input** (TD-5586): its inputs, a search or a title, are never twice the same.
+  It saves `tool: <that tool>` with `args: "**"`. TST Desk's own tools, `shell` among them, and
+  Class C calls never offer it, and neither does a card that an `ask` or `never` rule of yours put
+  up. From a phone it needs the "Skip approvals" permission.
 - Always allow never replaces a rule you wrote. When an `ask` or `never` rule with the same
   `tool` and `args` is saved, the card doesn't offer it. A click sent anyway (a card shown
   before the rule was added) saves nothing: it runs the call once for `ask`, refuses it for
@@ -4744,24 +5187,49 @@ tool with that name gets no such grant.
 build or a log tail: the command starts and the call returns a job id (`job-1`, `job-2`, … per
 session) at once. Starting one is a `shell` call like any other, so it asks, runs from the
 read-only list, or is refused in plan mode exactly as the same command would in the foreground.
-`on_timeout: "background"` keeps a command that reaches `timeout_secs` running as a job instead of
-killing it; the result carries what it printed so far, with no exit code yet. The default,
-`"kill"`, kills the process group as before. `shell_job_output` returns what a job printed since
+A command that reaches `timeout_secs` goes on as such a job (TD-5602), also when 8 run already; the
+result carries what it printed so far, with no exit code yet, and names the tool that ends it if it
+hangs. `on_timeout: "kill"` kills the process group at that time instead. `shell_job_output` returns what a job printed since
 the last read (stdout and stderr together, at most 20,000 characters a call, fewer on a small
 tier; `wait_secs` up to 30 waits for new output first; no `job_id` lists the jobs). When there is
 more than that, the read shows its start and its end, with the end of each stream, and names
 the file in the chat's scratch folder that has all of the job's output (§2 `shell`, TD-5499).
 `shell_job_stop` kills the job's whole
-process group. Both touch only this session's own jobs, so they are Class A by a fixed rule
-(`shell-job`); plan mode still runs `shell_job_output` but refuses `shell_job_stop`. A policy rule
-naming either still wins, and an MCP or plugin tool with either name gets no such grant. The
+process group. These and `wait_for` touch only this session's own jobs, so they are Class A by a
+fixed rule (`shell-job`); plan mode refuses only `shell_job_stop`. A wait for a file is a read of it. A policy rule
+naming one still wins, and an MCP or plugin tool with such a name gets no such grant. The
 daemon owns the jobs, not the window: closing the window leaves them running, and ending the
-session (cancel, delete, quitting TST Desk) kills them. A session holds at most 8 running jobs, and
-a job keeps the last 200,000 characters nobody has read in memory (older ones are in its file). The
-Plan pane lists every job with its state. A delegated worker and an unattended run (an autonomy
-run, a scheduled job's turn, or `tst run --on-ask deny-and-continue`) cannot start jobs; their
-commands run in the foreground. After a daemon restart the old daemon's running jobs
-show as `lost`: a clean quit killed them, and after a crash TST Desk no longer tracks them.
+session (cancel, delete, quitting TST Desk) kills them. The agent may start one while fewer than 8
+run, and a job keeps the last 200,000 characters nobody has read in memory (older ones are in its
+file). The Plan pane lists every job with its state. A delegated worker, an autonomy run, a scheduled
+job's turn and `tst run` may start jobs too. What still runs when they end is stopped, since nobody
+would read or stop it any more. After a restart the jobs that ran show as `lost`. A clean quit kills
+them; after a crash the next start of TST Desk ends exactly the processes that it had started as
+jobs, so none of them holds a port, and the agent reads that they are gone.
+
+**Waiting for a command, a file or a time (TD-5602).** With `wait_for` the agent waits for a job to end
+(`job_id`), for a file (`file`), for a time (`minutes`), or for the first of them. The turn stays open and no model
+call is made, for minutes or hours, and that time does not count toward `caps.wall_clock_hours`,
+except in an autonomous run. The chat shows what it waits for, with **Go on now** and **Stop**. A
+message you write ends the wait and joins the turn. **Go on now** ends the wait and leaves the command
+running. **Stop** ends the turn and the command it waited for. A restart goes on waiting until the
+same time and for the same file. A command that ends by itself while the agent does something else is told to it before
+its next step. When the turn is over by then, the app starts one with the exit code and the last
+lines, so that the agent goes on with what waited for it: not after Stop, a turn that failed or a cap,
+where the agent reads it with your next message, and not for a command that you or the agent stopped.
+A test or a build in the background counts with the exit code it ended with, also when the agent never read it, and as if
+it had ended before what was changed while it ran. A server counts for nothing, and a command still running at the end of
+the turn is named on the card.
+A chat whose turn ended with the card "Waiting" and that a command will wake has no mark in the list of
+chats and is not under "Needs attention", and TST Desk asks before it quits, since the command would end
+with it. No notice, alert or mail tells of that end of the turn; the turn that the command starts is told when
+it ends. A chat that nothing will wake is under "Needs attention", and its card has "It's finished, go on".
+
+A wait for a file ends when the file is there and two looks in a row, 2 seconds apart, found it as it was. When it is
+there already, the wait ends once it has changed, also when another file took its name. A file that came or changed
+while the model was still writing its call counts as new. Its folder need not be there yet. The wait only looks
+whether the file is there, how long it is and when it changed. It goes by the rules for `fs_read`, a rule such as
+`fs_read: "*.env*"` too: a file outside the project asks first, once for the whole wait.
 
 <!-- verify: workspace -->
 ```yaml
@@ -4835,6 +5303,19 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
 - An `auto` rule applies only when every command matches an `auto` rule. With `npm test*`
   allowed, `npm test; curl x`, `npm test && rm -rf y`, `npm test | sh` and `npm test $(curl x)`
   all ask, because `curl x`, `rm -rf y`, `sh` and the substitution have no rule.
+- A line also runs when each part of it, cut at `;`, `&&`, `||` and newlines, would run without
+  a question in a call of its own, one by a rule and another because it only reads (TD-5593):
+  with `npm test*` allowed, `npm test && cat log.txt` doesn't ask. It asks as before when an
+  `ask` rule means the whole line, when the line can't be taken apart safely (see "Ask me once,
+  at the end" below), and where a call of its own would not be the same: something is read
+  after a command that may have moved it (`ln -s …; cat …`), or `git` reads in one line with a
+  command that does more than read (by itself it runs without the programs its settings name).
+- A `cd` to the folder in which the command starts anyway counts for nothing at the front of a
+  line (TD-5593): `cd /home/me/app && npm test` is judged as `npm test`. The folder is that one
+  only when it is written out in full, or as `.`, and has no link and no `..` in it. Not a folder
+  inside it, not where another `cd` follows, not for a worker that starts in a copy of its own,
+  and not on Windows. `never` and `ask` rules also see the line as it is written, so
+  `cd *` with `ask` still asks.
 - A `never` or `ask` rule refuses or asks when it matches any one of the commands, or the whole
   line. The refusal names the command: ``policy rule `shell: curl *` → never (on `curl x`)``.
 - `timeout`, `nice`, `nohup`, `time` and `stdbuf` are taken off the front before an `auto` rule
@@ -4845,11 +5326,34 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
   `FOO=1 npm test*` if you want that form allowed.
 - `never` and `ask` rules see through more: wrappers, `env`, assignments, `sudo`, `doas`,
   `xargs`, `exec`, `command`, leading redirects, shell keywords such as `then`, and quoting, so
-  `rm *` also refuses `sudo rm -rf x`, `then rm -rf x` and `"rm" -rf x`. They also see the
+  `rm *` also refuses `sudo rm -rf x`, `then rm -rf x` and `"rm" -rf x`. Behind `xargs` and
+  `parallel` the names count as there: `ls | xargs rm` is `rm {}`, where `{}` stands for names
+  that aren't known, so a rule like `rm *.log` doesn't see which they are. They also see the
   program without its folder (TD-5156): `curl *` refuses `/usr/bin/curl x`, and on Windows
   `C:\Tools\curl.exe x` (an `.exe`, `.com`, `.bat` or `.cmd` extension comes off too). `auto`
   rules still match the path as written. They read bash's brace expansion (`{curl,x}` and
-  `c{url,} x` are `curl`) and the command of `coproc NAME { …; }`.
+  `c{url,} x` are `curl`) and the command of `coproc NAME { …; }`. They also read the command
+  another program is given to run (TD-5605): `find … -exec`, `git submodule foreach`, `watch`,
+  `parallel`, `flock`, `env -S` and a shell fed with a here-document.
+- `never` and `ask` rules also read a script that stands in the line itself (TD-5608):
+  `echo '…' | bash`, also from `printf`, `cat <<EOF` or a group; `bash <(echo '…')`, `source` of
+  the same, and `bash -c "$(cat <<EOF …)"`; `ssh host '…'`, `su -c`, `script -c`, `npx -c`,
+  `npm exec -c`, `tmux new '…'`, `at` and `make -f -`; a shell with `-c` that another program
+  runs, such as `nerdctl exec web sh -c '…'`, `uv run` or `chroot`; the program that
+  `docker exec`, `docker run`, `docker compose exec`, `docker compose run` (also as
+  `docker-compose`), `podman exec`, `podman run` or `kubectl exec` starts in a container, with a
+  shell or without (`docker exec -it web curl x` is `curl x`); and in a
+  `python -c` or `python <<EOF` the programs it starts by name (`os.system('…')`,
+  `subprocess.run(['curl', …])`). Only these rules read them: no `auto` rule, no other question
+  and no setting of the closed-off space goes by it.
+- What a file or the network brings in stays unread: `bash run.sh`, `curl … | bash` (a rule sees
+  the `curl`), `python run.py`. So does what isn't written out in the line: a script or a program
+  name kept in a variable (`$DIR`) or a shell function, text that another program changes first
+  (`sed`, `base64 -d`), a script in another language (`node -e`, `perl -e`), a command that
+  another program than those above starts without a shell (`uv run curl x`,
+  `nerdctl exec web curl x`, `oc exec web -- curl x`), podman's `--entrypoint` when it is a list
+  (`'["curl","x"]'`), the program an image starts by itself, and what is typed into a program
+  (`tmux send-keys`).
 - A heredoc's body belongs to the command that opens it, so an `auto` rule must match the body
   too. A trailing `*` matches any body.
 - A line that can't be split with confidence never auto-runs, whatever the rules say. That is
@@ -4873,15 +5377,17 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
 - On Windows the line is read both as `cmd /c` reads it (single quotes don't quote there) and
   as `sh -c` does, for autonomy runs, and a rule must hold under both.
 
-These rules match text, so they are a guard rail, not a sandbox. A command spelled through a
-variable (`$C x`), brace expansion, a script file or another program's arguments
-(`find -exec`, `ssh host …`) is not seen as the command it runs. An
-`auto` rule with a trailing `*` also covers redirects on that command (`git status > out.txt`),
-so prefer exact commands for `auto`, and use `never` for what must not run.
+These rules match text, so they are a guard rail, not a wall. A command spelled through a
+variable (`$C x`), brought in by a script file or the network, or written in another language
+than the shell's and Python's is not seen as the command it runs. An `auto` rule with a trailing `*` also covers redirects on that command (`git status > out.txt`),
+so prefer exact commands for `auto`, and use `never` for what must not run. A broad rule such as
+`python3 *` allows everything Python can start (except commands currently waiting for your yes in
+an "Ask me once, at the end" chat).
 
 **Dangerously skip permissions** (skip-all) is not a key in this file. Settings → Policy
 has a machine-wide toggle that lives in the user data dir as `approvals.yaml`, so a clone
-cannot carry it. While it is on, every `ask` runs as auto — including `shell` and Class C —
+cannot carry it. What a command or an editor writes into that file while TST Desk runs is put
+back. With the toggle on, every `ask` runs as auto — including `shell` and Class C —
 and caps do not pause. That includes writes to paths that run code later (§4.1, TD-5108):
 skip-all does not ask for them, as Claude Code's bypass mode does not. The daemon's own git
 still never runs a repo's fsmonitor command, a hook or a filter driver, but a `gpg.program`
@@ -4891,6 +5397,92 @@ boundary still refuses steering-file writes, and skip-all never accepts a propos
 edit (TD-5140): only your Accept on the card writes one. An unattended run parks its
 proposals for the run summary and never accepts them either. The classifier still runs.
 `effect: yolo` is not a valid rule.
+
+**Ask me / Work freely** (TD-5586) is the same for one chat, and not a key in this file either:
+a cloned folder must not bring a chat that asks nothing. The choice stands under the message
+box, and in the form of a scheduled job for that job's runs. A chat that works freely runs
+every `ask` as auto, `shell` and Class C included, and a card that waits when you choose it is
+answered. A `never` rule still refuses, and unlike skip-all the caps you set still pause the
+chat, its workers too. The choice stays with the chat over a restart. A new chat starts with the
+last choice made in its project; `tst run` and a chat that a script or another computer opens
+start at "Ask me". The last choices are in `approvals.yaml` beside the machine-wide switch. While
+that switch is on, both places say "Work freely (all chats)". A policy file that pins
+`policy.skip_all` to `false` (`docs/managed-policy.md`) keeps every chat and job asking.
+A phone needs the same permission as for the switch ("Skip approvals") to choose "Work freely";
+the other two it may always choose. A job that already works freely it may start with "Unattended
+runs" alone, and that run then asks nothing. When a phone without "Skip approvals" changes the
+text or the folder of such a job, the job goes back to "Ask me"; the form says so before the save,
+and the computer is told. A job's goal is its text. An edit at the computer, or by a phone with
+that permission, leaves the choice as it is. A job the agent proposed follows the switch for all
+chats only by a tick of yours: "Run without approval prompts" on the proposal, which is there while
+the switch is on and starts empty, or later "Work freely (all chats)" on the job's card. Without it
+the job asks. A job that was saved before keeps what it has. A phone without "Skip approvals" can
+take the tick off and can't set it, and a job loses it when its text or folder is changed there;
+the form says so before the save. In a Grok chat the choice answers each question Grok asks, so
+going back to "Ask me" counts at once. A Grok that was started while all chats worked freely asks
+nothing until it is started again.
+
+**Ask me once, at the end** (TD-5593) is the third choice in both places. No card stops the
+work: a call that would ask is refused for now, the agent does what it can without it, and
+when the turn has ended one list shows what waits, each command and each file as it would run
+or change, with Allow or No, and each question and plan. One button answers all of it and
+lets the agent go on.
+
+- A yes is for that call only: the same tool with the same arguments, once, and until the end
+  of the turn that reads the answer. Any other call asks again. Only the time a command may take
+  can be another one.
+- A yes for a click, a key or typing is for the site, or on the desktop the window, that was
+  open when the agent asked; the list names it. On another one it asks again. In the same way
+  a yes is for the chat's folder, and for a tool of an MCP server for that server.
+- A yes for a write is for the file as it was then. When the file has changed since, nothing
+  is written: the agent is told, and asks again with the change to the file as it is now. The
+  same goes for a card while it is open. A command shows no such picture of a file.
+- Only the call that asks waits. When a command line has several parts, the agent runs those
+  that don't ask without the others. What stands behind an asking part with `&&` or `||` waits
+  with it.
+- The list has one entry for each line the agent sent. It shows only the parts that ask, one
+  below the other, and Allow or No is for all that it shows. After a yes each of them may be
+  made once, by itself, so the rest of the line doesn't run again because of it. What waits
+  already in one entry isn't shown in a second one. The alert, the card at the end and the list
+  count its entries: that many answers there are to give. Of a line with several commands the
+  alert and the card name the first. The alert has no Approve: you answer on the list, which
+  shows them all.
+- The agent goes on with later steps as far as it can and says in its reply what is provisional.
+  Before the turn ends and you are asked, the app sends one waiting note listing what waits
+  (numbered) instead of pushing the agent on open steps; the agent can drop entries the job no
+  longer needs (`Needed:`, never shown in the chat), finish unblocked or provisional work, and ask
+  ahead for later commands.
+- While an entry is waiting for your yes, a line that visibly starts the same script file or
+  program out of another program (`python3 -c` with `subprocess`/`os.system`, `bash -c`, `sh x.sh`,
+  `env`, `xargs`, etc.) joins that held entry and does not run, even where a rule allows the outer
+  program; reading the file stays free, and after Allow or No nothing of that block remains.
+- A line that can't be taken apart safely waits as a whole: one with a `cd` to another folder, a
+  variable set before, a group, a loop or a program left running, and each line where a hook has
+  a say on commands. A pipe or a `$( … )` stays in one piece.
+- A later step that will need a yes too can be asked along: the agent calls `shell` with
+  `ask_ahead: true`. Such a call never runs. It puts the command on the list, which says "Runs
+  later, when the steps before it are done.", so that one answer is enough for both. Where the
+  command needs no yes, or the chat asks at once, the agent is told so, and nothing is asked.
+- After a No the agent is told to leave the step, and the same call is refused for the rest of
+  that turn without being asked about again, also when nothing else would ask: when the chat
+  works freely by then, or the switch for all chats is on.
+- When you edit a message, what waited from the old one is off the list. It is back when you go
+  back to that version.
+- A question the agent asks meanwhile gets its own likeliest answer first; yours, on the list,
+  corrects it. A plan is reviewed on the list, and plan mode stays on until then.
+- What you do not answer goes on waiting, over a restart too (`sessions/<id>/asks.json` in the
+  user data dir). Workers' calls are on the same list.
+- What you set on the list and have not sent stays set: over another page, another chat and a
+  restart of the window, and it shows in a second window on the same computer (TD-5611). A phone
+  keeps its own. So does what you typed or picked on any other card that waits.
+- What the agent adds to a list you have already seen starts without an answer, marked "new". The
+  button names what it sends, and an entry without an answer stays on the list. When the list
+  changes it says so, and a press that was already on its way counts for nothing.
+- A scheduled job with this choice does not stand still on a card. Its run ends as "Needs you",
+  and the list is in its chat.
+- `never` rules, the project's fence and the caps hold as in every chat. The switch for all
+  chats stands above this choice too: while it is on, nothing asks.
+- A chat or a job on the Grok engine cannot choose it: Grok stops at each question.
 
 **Computer-use glow**, **Agent cursor**, and **Show indicators on the real display** are also
 not keys in this file. Settings → Appearance persists them as `cu-indicators.yaml` in the
@@ -4920,10 +5512,17 @@ about a second, without waiting for the agent's next action. Wayland has no real
 of screenshots, and a grab also hides it, so it cannot appear in the frame. This
 is not a second hardware pointer.
 
+**Look** and **Theme** (TD-5567) are not keys in this file. Settings → Appearance keeps both per
+device, in the window's local storage: a phone and a computer on one daemon each keep their own.
+Look is Modern (what a window without a choice shows), Classic (the window as it was up to
+0.5.20) or Retro; Theme is Light, System or Dark and works in each of them. The command palette
+has **Modern look**, **Classic look** and **Retro look**.
+
 **Background**, **Strength**, **Also behind chats**, **Motion** and **Click ripples** (TD-5202, TD-5531) are not keys in this file either.
-Settings → Appearance keeps them per device, like the theme, in the window's local storage:
-a phone and a computer on one daemon each keep their own. Background is Off (the plain
-ground, nothing drawn), Classic (the default: the orbit halo, the header light and the
+Settings → Appearance keeps them per device like the look, and once for each look: what is picked
+in one leaves the others alone. A choice made before there were looks belongs to Classic.
+Background is Off (the plain ground, nothing drawn; Modern and Retro start with it, and without
+click ripples), Halo (what Classic starts with: the orbit halo, the header light and the
 dust), Galaxy, Deep space, Aurora, Constellations or Fireflies; the command palette's
 **Toggle background** switches it off and back. The background shows on the start screen and
 on the other screens without a chat; behind a chat's messages the page is plain, which also
@@ -4934,12 +5533,12 @@ own. When the system asks for reduced motion, backgrounds hold still and clicks 
 ripple, whatever the switches say. While another window has the focus (a click into a
 preview inside the app does not count), the background holds its last frame and draws nothing new, then carries on from there when you come back;
 a preview tile in Settings still moves under the pointer. Behind the panes, every background
-but Classic lies under an even veil of the page colour so the text over it stays readable;
+but Halo lies under an even veil of the page colour so the text over it stays readable;
 the preview tiles show each one at full strength. **Strength** picks that veil: Subtle (the
 default) keeps body and secondary text clear of the background, and Vivid thins it so the background shows much
 more while body text stays readable. Small grey text can dip below the usual contrast over the brightest light
 at either strength, more so at Vivid. Off and
-Classic have no veil, so Strength stands down for them.
+Halo have no veil, so Strength stands down for them.
 
 ### 4.5 `approved_external_imports`
 
@@ -4962,7 +5561,8 @@ delivers. Both are reported as defects; neither is fixed here.
   it meant: any command. The allowlist narrows a path that is already guarded, since no rule in
   the classifier's table matches on tool name, so a shell call defaults to class B and the user
   answers for it.
-- **`network` gates the web tools, not the shell.** Since TD-4808 the allowlist is enforced
+- **`network` gates the web tools, not a chat's shell.** (For an unattended run see
+  §4.1.) Since TD-4808 the allowlist is enforced
   where a host is visible to the classifier: `web_fetch` reduces its `url` argument to a bare
   host, and `web_search` answers for every host in its chain (`search.base_url` plus
   each fallback). A host outside the list is Class C (refused); an allowlisted host still
@@ -5147,7 +5747,7 @@ time the model ends an interactive turn, and a failure sends the model back to w
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0. Anything else is a statement the worker model judges GREEN or RED from the request and the turn's report: the reply that a scheduled job would send, not the sentence before a call. A report may name a file it saved in the project instead of repeating it, unless the check asks for the text (TD-5557). Empty means no check. Up to 4000 characters each. |
+| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0 and no check in front of a pipe failed (`$ npm test \| tail -5` is red when the tests fail, where bash 5 or newer runs it; TD-5608). Anything else is a statement the worker model judges GREEN or RED from the request and the turn's report: the reply that a scheduled job would send, not the sentence before a call. A report may name a file it saved in the project instead of repeating it, unless the check asks for the text (TD-5557). Below the report stands what the app itself saw: the chat's last five commands, tests, builds, linters and type checks first, with how each ended, the end of its output and the files that changed since. Without a test that ran, "every test passes" is RED (TD-5590). Empty means no check. Up to 4000 characters each. |
 | `max_retries` | int, 0–20 | `3` | How many times in one turn a failure goes back to the model. `0` checks and shows the result, but never sends the model back. |
 | `timeout_secs` | int, 1–3600 | `300` | How long a `$` check may run before it is killed. The shell tool's own 30 seconds is too short for most test suites. |
 
@@ -5163,7 +5763,8 @@ stop_check:
 
 What happens when the model ends a turn:
 
-- **Every check runs, in order, then your `/goal` if the session has one.** A `$` check goes
+- **Every check runs, the `$` commands first and then the statements, each in order, with your
+  `/goal` as the last of its kind.** A `$` check goes
   through the classifier, your policy rules and an approval card like any other shell call, so
   a command the policy does not allow asks first. It shows in the chat as a shell call with its
   output. The check runs as TST Desk, not as an agent decision: it is not added to the decision
@@ -5274,12 +5875,9 @@ runs, so a saved edit counts on the next call.
   `agent` argument takes one of their names. With no definitions the tool is unchanged.
 - **`@name` in a message** points the turn at that worker: the model is told to hand the task to
   it with `delegate`. The approval card and the call are the usual ones.
-- **The agent cannot write them.** Both trees are refused like steering files (prime directive
-  4): `fs_write`, `fs_edit`, and a shell redirect or `tee` into them, are Class C, inside the
-  workspace or not. Other shell write forms (`cp`, `mv`, `sed -i`, `rm`, a `cd` first) are not
-  parsed and fall to the shell floor's Class B, as for `AGENTS.md` and `.tst/commands`
-  (TD-5161), so Skip all approvals or an autonomous run can run them. They are not proposable
-  with `propose_steering_edit` either, and the refusal says so; edit them yourself.
+- **The agent can write the workspace's own**, like a skill or a slash command, and the chat says so
+  (§4.1). `~/.tstdesk/agents/` is outside the workspace, so a write there is Class C. They are not
+  proposable with `propose_steering_edit`, and the refusal says so.
 - **Plan mode** runs only a worker with no `fs_write`, `fs_edit` or `shell`.
 - They load from a workspace you have not trusted (§4.8), so a definition can only narrow what a
   built-in delegated child already has: its tools fit inside one child kind, its policy only
@@ -5316,58 +5914,105 @@ Off by default. With `enabled: true`, every interactive `shell` command runs und
 [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) on Linux. Autonomy runs keep
 their Podman container (§2 `autonomy`); this section does not touch them.
 
-Inside the sandbox:
+**One space per chat (TD-5592).** A chat's commands share one space: a server that one command
+starts answers the next at `localhost`. It opens with the first command and ends with the chat, with
+its folder or its settings, when TST Desk ends, and at the end of a turn when nothing runs in it.
+When it had to be opened anew, the next command's result says so and what stopped. Helpers of a
+chat share it, unless they work in a copy of their own.
 
-- **Writes reach only the workspace and a private `/tmp`.** The rest of the filesystem is
-  read-only, and `/tmp` is a fresh empty tmpfs that is gone when the command ends.
-  `AGENTS.md`, `CLAUDE.md`, `.tst/` and the whole `.git` are read-only too, so a command
-  cannot edit steering, rewrite this file's policy, or plant a git hook or `core.fsmonitor`
-  that your next `git status` on the host runs. Each is a mount point inside, so it cannot be
-  renamed away either. A guarded name that is missing, or is a symlink, is checked after the
-  command: whatever the command put there is moved aside to `<name>.sandbox-blocked-<time>`
-  (never deleted), a replaced symlink is put back, and the result says `blocked:`. Because
-  `.git` is read-only, git commands that write (`git add`, `git commit`, `git checkout`) fail
-  inside; put them on `exclude` to run them on the host through the gate. A *new* steering
-  file in a subfolder can still be written.
-- **There is no network and no host socket.** Every namespace is unshared (TCP/IP, loopback
-  and abstract sockets are gone), and a seccomp filter refuses `socket(AF_UNIX)` and io_uring,
-  so a command cannot reach a host daemon through a socket file either: `/run/docker.sock`,
-  tailscaled, the system D-Bus. `socketpair` still works. A command that needs the network or
-  a local daemon (`npm install`, `git push`, `docker`, Python's `multiprocessing` with the
-  `forkserver` start method) goes on `exclude`. x86_64 and aarch64 only; elsewhere a command
-  that would be sandboxed is refused.
+In the closed-off space:
+
+- **Writes reach only the workspace and the chat's own `/tmp`.** The rest of the filesystem is
+  read-only. `/tmp` is a folder of the chat's that lasts until the chat or TST Desk ends.
+  `AGENTS.md`, `CLAUDE.md` and `.tst/` are read-only too, so a command cannot edit steering or
+  rewrite this file's policy. Each is a mount point inside, so it cannot be renamed away either. A
+  guarded name that is missing, or is a symlink, is checked after the command: whatever the
+  command put there is moved aside to `<name>.blocked-<time>` (never deleted), a replaced
+  symlink is put back, and the result says `blocked:`. A *new* steering file in a subfolder can
+  still be written.
+- **`.git` is open, but for its settings and hooks.** `git add`, `commit`, `switch`, `merge` and
+  `stash` work. `.git/config`, `config.worktree`, `hooks`, `commondir` and the like are read-only,
+  so a command cannot plant a hook or `core.fsmonitor` that your next `git status` on the host
+  runs, and `.git` cannot be renamed. The same goes for the shared git folder of a linked copy.
+  `git config`, `git remote add` and `git submodule` therefore need to run outside. A file of the
+  project that git's settings include (`include.path`) is read-only too. A new link that a command
+  leaves in `.git` leading out of it is moved aside to `<name>.blocked-<time>` at the top of `.git`
+  (and what it replaced is put back where it still exists) after each command, when a background
+  command ends, and when the space closes, and the result says `blocked:`. Where the workspace is a
+  subfolder of a repository, or a submodule, `.git` stays read-only as a whole.
+- **Git outside keeps to the project.** A program in the space could still swap a link into the
+  project while git runs outside, and git would write wherever it leads. So once a project had a
+  space, everything but the project is read-only for the git that TST Desk runs, and for the git of
+  the agent's commands that run outside; a push also writes to a repository on this computer that it
+  goes to. Your own git in a terminal runs without those walls, so while a program inside is still
+  running, a link it plants in `.git` can still mislead it until that program ends or the space
+  closes. What you may notice in the agent's git:
+  - `git push` over ssh to a server that is not in `~/.ssh/known_hosts` goes on as your ssh settings
+    say, but the server isn't added: connect to it once yourself.
+  - A password that a push asked a credential helper for isn't stored. One that is stored is used.
+    `credential.helper store` says `fatal: unable to get credential storage lock` at every push over
+    https, and the push is done all the same.
+  - A hook can read your files and use the network, and can write only in the project, in TST
+    Desk's caches and in its own temp folder. One that writes into your home folder fails. A hook
+    that lives in the project itself (such as through `core.hooksPath`) stays as it is at a push: a
+    command in the space can still edit it, and on a push it can read your keys and use the network
+    as in your own terminal.
+  - Signing with gpg needs its agent to be running.
+  - `git archive -o` or `git format-patch -o` to another folder fails: use `>` instead.
+  - A new submodule can't be set up by the agent; those that are there work.
+- **Downloads are kept per project.** npm, pip, uv, cargo, go and others get cache folders of
+  their own in TST Desk's data folder (`box/`), not your own caches. They go when the project
+  has no chat any more.
+- **There is no network and no host socket**, but for the websites that `network: allowlist`
+  opens. Every namespace is unshared (TCP/IP, loopback and abstract sockets are gone), and a
+  seccomp filter refuses `socket(AF_UNIX)` and io_uring, so a command cannot reach a host daemon
+  through a socket file either: `/run/docker.sock`, tailscaled, the system D-Bus. `socketpair`
+  still works. A server on your computer, such as a database at `localhost:5432`, is not reachable.
+  x86_64 and aarch64 only; elsewhere a command that would run in it is refused.
+- **A server in there can be opened from here.** When the browser panel, a link in the chat or the
+  agent's browser opens `localhost:<port>` and a server of the chat listens there, TST Desk leads
+  that port of this computer to it, on `127.0.0.1` and `::1`. If the number is taken here, another
+  is used and the agent is told.
 - **Keys are unreadable.** `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.local/share/keyrings`,
-  `~/.password-store`, `~/.netrc`, `~/.git-credentials`, `~/.config/gh`, `~/.config/gcloud`,
-  `~/.azure`, `~/.docker`, `~/.kube`, TST Desk's data dir and your runtime dir
-  (`$XDG_RUNTIME_DIR`: the D-Bus socket the Secret Service keychain answers on, and the ssh
-  and gpg agents) are covered by an empty, unreadable folder. A file such as `~/.netrc` reads
-  as empty.
-- The command's result says `ran in the shell sandbox (bwrap, full)` under the exit code: the
+  `~/.password-store`, `~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`,
+  `~/.config/gh`, `~/.config/gcloud`, `~/.config/tst-secrets`, `~/.config/containers/auth.json`,
+  `~/.azure`, `~/.docker`, `~/.kube`, `~/.pypirc`, cargo's and gem's `credentials`, TST Desk's
+  data dir (chats, undo and saved answers among it) and your runtime dir (`$XDG_RUNTIME_DIR`: the
+  D-Bus socket the Secret Service keychain answers on, and the ssh and gpg agents) are covered and
+  cannot be read. `~/.npmrc` is there without its tokens. Variables of the environment TST Desk
+  was started with are passed on as before, a token among them too.
+- The command's result says `ran in the closed-off space (bwrap, full)` under the exit code: the
   backend, and how strongly it holds here (TD-5294).
 
-**How strongly it holds (TD-5294).** TD-5294 tries the sandbox for real when the daemon starts,
+**Going outside (TD-5592).** While commands run in there without asking, the shell tool has one more
+argument, `outside: true`, for what must leave: another website, another folder, docker, `git
+push`. Such a command runs on your computer and goes the way of any other: it asks, waits for the
+end of the turn, or runs, as the chat's permissions say. A plain `git push` is taken out by itself.
+With `sandbox.default: require` nothing leaves and the argument is not offered.
+
+**How strongly it holds (TD-5294).** TD-5294 tries it for real when the daemon starts,
 again whenever Doctor opens, and again after bubblewrap itself fails to start a command. Installing
 bubblewrap needs no restart. It reports one of three levels:
 
 - `full`: every promise above holds.
 - `partial`: it runs, but one promise does not hold here, and it says which. Today this is a host
-  where a command inside the sandbox can make a user namespace of its own that maps root, which can
+  where a command in the closed-off space can make a user namespace of its own that maps root, which can
   undo a read-only bind (Ubuntu's kernel policy refuses that; some distributions allow it).
   Commands still run in it, but `auto_allow` never lets one skip its ask.
-- `none`: it cannot run here, and the reason says how to fix that. A command that would be
-  sandboxed is refused.
+- `none`: it cannot run here, and the reason says how to fix that. A command that would
+  run in it is refused.
 
-Doctor has a `sandbox` row with the level and every gap. An approval card for a shell command has
-one line saying what the command would run in: "Runs in the sandbox (bwrap, full)", a partial
-level with the promises it does not hold, or "Runs on your computer, outside the sandbox" when the
-sandbox is off for this workspace or the command is excluded.
+Doctor has a `closed_space` row with the level and every gap. An approval card for a shell command has
+one line saying what the command would run in: "Runs in the closed-off space (bwrap, full)", a partial
+level with the promises it does not hold, or "Runs on your computer, outside the closed-off space" when the
+closed-off space is off for this workspace or the command is excluded.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enabled` | bool | `false` | Run interactive shell commands in the sandbox. On a host without `bwrap`, or off Linux, a command that would be sandboxed is refused, never run on the host. |
-| `auto_allow` | bool | `false` | Inside the sandbox, a command that would otherwise ask runs without asking. Only the default ask of a Class A or B call: an `ask` rule of your own still asks, Class C still asks, a `never` rule still refuses, a hook can still ask, and a line policy cannot split with confidence (§4.4) still asks. A repo-shipped file that sets it waits for your trust (§4.8). |
-| `exclude` | list of globs | `[]` | Commands matching one run outside the sandbox, on the host, through the normal gate (so they ask as usual). Matched against each command of the line the way `ask` and `never` rules are, so `docker *` also catches `cd x && sudo docker build .`. |
-| `network` | `deny` \| `allowlist` | `deny` | What a sandboxed command may reach (TD-5306). `deny`: nothing; every namespace is unshared. `allowlist`: only the hosts on the workspace's `boundary.network`, through the sandbox's egress proxy. A bare host allows ports 80 and 443; `host:port` allows that port; an IP address only when listed. The command gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lower case) pointing at `127.0.0.1:3128` inside its own namespace, with a token for that command only; a tool that ignores them has no route at all. The proxy refuses a name that resolves to this computer, a link-local address or one of its own addresses. Every connection, allowed or refused, is a row in the audit database's `network_egress` table with the tool call. A refused host answers 403 naming `boundary.network`. Needs Python 3 on the computer (the packaged app looks for `python3`); without it the network stays off. SSH (`git@…`) and tools that ignore proxy variables cannot connect. Unset follows the user-level `sandbox.network`. A repo-shipped `allowlist` waits for your trust (§4.8). |
+| `enabled` | bool | `false` | Run interactive shell commands in the closed-off space. On a host without `bwrap`, or off Linux, a command that would run in it is refused, never run on the host. |
+| `auto_allow` | bool | `false` | In the closed-off space, a command that would otherwise ask runs without asking. Only the default ask of a Class A or B call: an `ask` rule of your own still asks, what no wall holds still asks (deleting the whole project, `git clean`, a file in the project that runs something outside later, such as `.envrc`, or that steers the agent from a subfolder, such as `docs/AGENTS.md`), a `never` rule still refuses, a hook can still ask, and a line policy cannot split with confidence (§4.4) still asks. A repo-shipped file that sets it waits for your trust (§4.8). |
+| `exclude` | list of globs | `[]` | Commands matching one run outside the closed-off space, on the host, through the normal gate (so they ask as usual). Matched against each command of the line the way `ask` and `never` rules are, so `docker *` also catches `cd x && sudo docker build .`. A script that only stands in the line (`ssh host '…'`, `echo '…' \| bash`) isn't read for it. |
+| `network` | `deny` \| `allowlist` | `deny` | What a command in the closed-off space may reach (TD-5306). `deny`: nothing; every namespace is unshared. `allowlist`: only the websites of `closed_space.websites` and the hosts on the workspace's `boundary.network`, through a proxy of its own. A bare host allows ports 80 and 443; `host:port` allows that port; an IP address only when listed. The command gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lower case) pointing at `127.0.0.1:3128` inside the space, which nothing outside it can reach; a tool that ignores them has no route at all. The proxy refuses a name that resolves to this computer, a link-local address or one of its own addresses. Every connection, allowed or refused, is a row in the audit database's `network_egress` table with the tool call. A refused host answers 403, and the command's result names it. SSH (`git@…`) and tools that ignore proxy variables cannot connect. Unset follows the user-level `sandbox.network`. A repo-shipped `allowlist` waits for your trust (§4.8). |
 | `hidden_paths` | list of paths | `[]` | More files or folders to make unreadable inside, on top of the list above. `~` is expanded. |
 
 <!-- verify: workspace -->
@@ -5384,12 +6029,11 @@ sandbox:
 ```
 
 If the config changes between the approval gate and the run, so that a command allowed to run
-unasked would no longer be sandboxed, the shell tool refuses it rather than running it on the
+unasked would no longer run in the closed-off space, the shell tool refuses it rather than running it on the
 host; running it again asks.
 
-A background job (`background: true`, or a command `on_timeout: "background"` moves to a job,
-TD-5137) runs in the sandbox under the same rule. Its guard check runs when the job ends, and
-any `blocked:` note goes to the job's output.
+A background job (`background: true`, or a command that outlives its time, TD-5137) runs in the closed-off space under the same rule. Its guard check runs when the job ends, and
+any `blocked:` note goes to the job's output. A background job keeps the space open between turns.
 
 ---
 
@@ -5426,7 +6070,12 @@ memory placeholder.
 A file at `memory.max_lines` (default 200, see §4.8) is distilled, not appended forever. The
 agent tools refuse a write that would go over, or that would replace a file already at the cap.
 
-Distill runs at the end of a chat and at shutdown, on the model entry the chat is on at that
+Distill runs when a chat has had no new turn for half an hour, and when you end it from the
+palette; quitting asks no model for anything. What it proposes waits in the chat until you accept
+or reject it, also after a restart. Accepted notes are written to the project, also from a chat
+in a worktree, and are used from then on even if you have not trusted the folder yet: that one
+file, as you accepted it. The runs of scheduled jobs and autonomy runs are not distilled on their
+own. It runs on the model entry the chat is on at that
 moment (TD-5259), so its conversation goes only to the server it was already going to. A chat
 whose entry has since been removed is distilled only by an entry whose models, backups
 included, are all on this computer: the active one if it is, else the first such entry, else

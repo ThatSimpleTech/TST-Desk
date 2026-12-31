@@ -15,6 +15,7 @@ import { DEFAULT_ATTACHMENT_LIMITS } from "./attachments";
 import { isBridged } from "./bridged-id";
 import type { ProtocolClient } from "./client";
 import type { ContextReading } from "./context-gauge";
+import { folderOpening } from "./folder-opening";
 import { persistLastWorkspace } from "./last-workspace";
 import { DEFAULT_EFFORT, LEGACY_ULTRACODE } from "./effort";
 import type {
@@ -23,7 +24,9 @@ import type {
   ConfigTrust,
   FolderTrust,
   FolderTrustLocalFile,
+  FullRead,
   DaemonEventUnion,
+  ChatPermissions,
   EffortLevel,
   VisionSource,
 } from "./protocol";
@@ -56,6 +59,8 @@ export const session = $state({
     /** Calls whose cost is unknown, and their models (TD-5458). */
     unpriced: 0,
     unpricedModels: [] as string[],
+    /** Why the provider read the chat again at full price (TD-5588). */
+    fullReads: [] as FullRead[],
   },
   boundary: null as Pick<
     BoundaryUpdate,
@@ -96,6 +101,8 @@ export const session = $state({
   fallbacks: {} as Record<string, number>,
   /** Plan mode (TD-4603). False until a tier_state says otherwise. */
   planMode: false,
+  /** Whether this chat asks before it acts (TD-5586). A chat that never said asks. */
+  permissions: "ask" as ChatPermissions,
   /** Reasoning effort the session sends (the model picker). */
   effort: DEFAULT_EFFORT as EffortLevel,
   /** Fast mode (TD-5176): on, offered by this model, and its status line. */
@@ -130,7 +137,7 @@ export function resetSession(): void {
   session.workspacePath = null;
   session.state = "none";
   session.reason = null;
-  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [] };
+  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [], fullReads: [] };
   session.boundary = null;
   session.spendConfigured = false;
   session.configTrust = null;
@@ -145,6 +152,7 @@ export function resetSession(): void {
   session.hosts = {};
   session.fallbacks = {};
   session.planMode = false;
+  session.permissions = "ask";
   session.effort = DEFAULT_EFFORT;
   session.fast = false;
   session.fastAvailable = false;
@@ -235,8 +243,12 @@ export function ingestEvent(event: DaemonEventUnion): void {
       session.vision = event.vision ?? false;
       session.visionSource = event.vision_source ?? "none";
       break;
+    case "chat_permissions":
+      session.permissions = event.permissions;
+      break;
     case "user_turn":
     case "turn_retried":
+    case "turn_resumed":
       session.turnActive = true;
       break;
     case "turn_complete":
@@ -261,6 +273,7 @@ export function ingestEvent(event: DaemonEventUnion): void {
         byTier: { ...event.cost_by_tier },
         unpriced: event.unpriced_calls ?? 0,
         unpricedModels: [...(event.unpriced_models ?? [])],
+        fullReads: event.full_reads ?? [],
       };
       break;
   }
@@ -271,6 +284,7 @@ export function openWorkspace(path: string): void {
   if (client?.openWorkspace(path) === false) return;
   pendingPath = path;
   void persistLastWorkspace(path);
+  folderOpening(path);
 }
 
 /** Trust or decline the followed session's workspace config (TD-5113).
@@ -314,7 +328,7 @@ export function focusSession(
   }
   session.state = state;
   session.reason = null;
-  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [] };
+  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [], fullReads: [] };
   session.boundary = null;
   session.spendConfigured = false;
   session.configTrust = null;
@@ -329,6 +343,7 @@ export function focusSession(
   session.hosts = {};
   session.fallbacks = {};
   session.planMode = false;
+  session.permissions = "ask";
   session.effort = DEFAULT_EFFORT;
   session.fast = false;
   session.fastAvailable = false;
@@ -378,6 +393,12 @@ export function setTier(tier: "brain" | "worker" | "validator"): void {
 export function setPlan(on: boolean): void {
   if (session.sessionId === null) return;
   client?.setPlan(session.sessionId, on);
+}
+
+/** Set whether this chat asks (TD-5586). True when it was sent; `chat_permissions` confirms. */
+export function sendPermissions(permissions: ChatPermissions): boolean {
+  if (session.sessionId === null) return false;
+  return client?.setPermissions(session.sessionId, permissions) ?? false;
 }
 
 // The three below show a pick at once, but only one that was sent: with the

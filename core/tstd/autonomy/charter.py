@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import ConfigDict, Field, ValidationError, field_validator
 
 from ..boundary_config import (
     DEFAULT_MAX_ITERATIONS,
@@ -44,6 +44,7 @@ from ..config import ConfigError
 from ..git_raw import GitRawError
 from ..git_safe import git_command
 from ..git_stage import commit_on_head, worktree_blob_id
+from ..late_model import BaseModel
 from ..proc_lifecycle import finish_subprocess
 
 _GIT_TIMEOUT = 30.0
@@ -66,6 +67,8 @@ class CharterError(ConfigError):
     """Raised when the charter is absent, unparseable, or invalid."""
 
 
+#: @name CharterFields
+#: @always source_of_truth, stop_conditions
 class Charter(BaseModel):
     """Spec §12.4 charter shape (TD-4001).
 
@@ -101,6 +104,7 @@ class Charter(BaseModel):
     @field_validator("caps", mode="before")
     @classmethod
     def _charter_cap_defaults(cls, v: Any) -> Any:
+        """A cap key left out gets the default for an unattended run."""
         # Unattended autonomy charters keep explicit defaults for any cap key
         # omitted from CHARTER.md (interactive sessions default to unlimited).
         if isinstance(v, dict):
@@ -114,6 +118,7 @@ class Charter(BaseModel):
     @field_validator("objective")
     @classmethod
     def _objective_non_empty(cls, v: str) -> str:
+        """Not blank; spaces around it are dropped."""
         if not v.strip():
             raise ValueError("objective must be a non-empty string")
         return v.strip()
@@ -121,6 +126,7 @@ class Charter(BaseModel):
     @field_validator("definition_of_done")
     @classmethod
     def _dod_non_empty(cls, v: list[str]) -> list[str]:
+        """At least one entry, none of them blank."""
         if not v:
             raise ValueError(
                 "definition_of_done must list at least one done condition "
@@ -133,6 +139,7 @@ class Charter(BaseModel):
     @field_validator("source_of_truth", "stop_conditions")
     @classmethod
     def _entries_non_empty(cls, v: list[str]) -> list[str]:
+        """No blank entries."""
         if any(not isinstance(entry, str) or not entry.strip() for entry in v):
             raise ValueError("entries must be non-empty strings")
         return v
@@ -286,7 +293,7 @@ async def load_charter(workspace: str | Path) -> Charter:
         # the very start of a stream, and frontmatter parsing feeds it a
         # slice that may begin mid-stream.
         text = path.read_text(encoding="utf-8-sig")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         raise CharterError(f"Failed to read {path}: {e}") from e
     # Parse off the event loop: yaml on an unexpected multi-hundred-KB
     # file is blocking work.

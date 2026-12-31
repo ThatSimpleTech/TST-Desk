@@ -6,15 +6,30 @@ from datetime import datetime
 
 from .audit_chain import ChainReport
 from .audit_tamper import NOTE_FILE, LostAtQuit, TamperNote
-from .audit_verify import UNANCHORED_WHY
+from .audit_verify import FOLDER_KEY_WHY, UNANCHORED_WHY
 from .protocol import DiagnosticCheck
 
+#: What the chain proves. Rows taken off its end, or the whole file, leave no gap
+#: in it (audit_chain.py), so "intact" said more than was checked (TD-5581).
+PROVEN = "no audit row before the newest was changed or removed"
+NOT_PROVEN = "Newest rows that were deleted, or a deleted log, would not show here"
+
+_PROVEN_LINE = f"N{PROVEN[1:]}"
 KEY_NOT_IN_KEYCHAIN = "integrity key not in the OS keychain"
 NOT_CHECKED_IN_MEMORY = "The audit log on disk was not checked this run"
 
 UNANCHORED_FIX = (
     "Unlock the OS keychain and restart TST Desk, then run Doctor again. Until then the "
     "rows of these tables cannot be vouched for."
+)
+
+#: What a run without a key store leaves behind, and the same rows if none ever ran (TD-5605).
+_EXPECTED = (
+    "TST Desk writes such rows when it cannot use the OS keychain: on a server without a "
+    "desktop, or started over ssh. If it ran like that, this is expected and there is "
+    "nothing to do: the rows stay readable, and {new}. If it never did, treat these "
+    "rows as changed: keep this audit.db, compare it with a backup, and find out who could "
+    "write to the data folder"
 )
 
 SET_ASIDE_FIX = (
@@ -77,13 +92,17 @@ def _failures(report: ChainReport) -> tuple[list[str], list[str]]:
         # them, and so does someone who nulls a MAC and rehashes the rows after
         # it, which needs no key. Either way they are not evidence.
         details.append(
-            f"{report.unsigned} audit rows carry no signature{_when(report.unsigned_since)}, "
-            "so they cannot be vouched for: no integrity key could be kept when they "
-            "were written, or they were changed after"
+            f"No change was found, but {report.unsigned} audit rows carry no "
+            f"signature{_when(report.unsigned_since)}, so nobody can tell whether those "
+            "were changed later"
         )
+        signed = report.key_source != "none"
         fixes.append(
-            "If no key store was available then, this is expected; otherwise treat these "
-            "rows as changed. Make the OS keychain available so new rows are signed"
+            _EXPECTED.format(
+                new="new rows are signed again"
+                if signed
+                else "new rows are signed once the OS keychain can be used"
+            )
         )
     return details, fixes
 
@@ -160,7 +179,7 @@ def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
         now = "in the new log, " + "; ".join(details)
         fix = f"{base} " + ". ".join(fixes) + "."
     else:
-        now = f"the new log is intact: {rows}"
+        now = f"in the new log, {PROVEN}: {rows}"
     return DiagnosticCheck(
         name="audit",
         status="fail",
@@ -303,6 +322,17 @@ def _bare_chain_row(report: ChainReport) -> DiagnosticCheck:
             fix=NOT_CHECKED_FIX,
         )
     if report.first_bad is not None:
+        if report.first_bad.why == FOLDER_KEY_WHY:
+            return DiagnosticCheck(
+                name="audit",
+                status="fail",
+                detail=(
+                    f"No change was found ({rows}), but not every audit row can be vouched "
+                    f"for. The first: {report.first_bad.describe()}."
+                ),
+                fix=_EXPECTED.format(new="new rows are signed with the key in the OS keychain")
+                + ".",
+            )
         unanchored = report.first_bad.why == UNANCHORED_WHY
         return DiagnosticCheck(
             name="audit",
@@ -327,12 +357,12 @@ def _bare_chain_row(report: ChainReport) -> DiagnosticCheck:
         return DiagnosticCheck(
             name="audit",
             status="warn",
-            detail=f"Audit log intact: {rows}; " + "; ".join(warnings) + ".",
+            detail=f"{_PROVEN_LINE}: {rows}; " + "; ".join(warnings) + f". {NOT_PROVEN}.",
         )
     return DiagnosticCheck(
         name="audit",
         status="ok",
-        detail=f"Audit log intact: {rows}; integrity key in the OS keychain",
+        detail=f"{_PROVEN_LINE}: {rows}; integrity key in the OS keychain. {NOT_PROVEN}.",
     )
 
 

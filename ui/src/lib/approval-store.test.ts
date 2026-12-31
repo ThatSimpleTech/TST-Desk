@@ -7,7 +7,7 @@
 // reattach produces (TD-1003's from_seq contract).
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { ApprovalRequest, DaemonEventUnion, MachineSummary, ToolResult } from "./protocol";
+import type { ApprovalAnswered, ApprovalRequest, DaemonEventUnion, MachineSummary, ToolResult } from "./protocol";
 
 // Captures the handler the store registers and every message it sends.
 const connection = vi.hoisted(() => {
@@ -59,6 +59,10 @@ function result(toolCallId: string, errorCode: string | null = null): ToolResult
   };
 }
 
+function answered(toolCallId: string, sessionId = "s1"): ApprovalAnswered {
+  return { type: "approval_answered", session_id: sessionId, tool_call_id: toolCallId, outcome: "approved", seq: 9 };
+}
+
 function emit(event: ApprovalRequest | ToolResult | DaemonEventUnion): void {
   for (const handler of connection.handlers) handler(event);
 }
@@ -96,6 +100,29 @@ describe("event stream", () => {
     expect(pending).toHaveLength(0);
   });
 
+  it.each(["approved", "denied", "always_allowed", "skip_all", "stopped", "timed_out"] as const)(
+    "a card goes at its answer (%s), while the command still runs",
+    (outcome) => {
+      emit(request("tc-1"));
+      emit(request("tc-2"));
+      emit(answered("tc-1", "another"));
+      expect(pending).toHaveLength(2);
+      emit({ ...answered("tc-1"), outcome });
+      expect(pending.map((p) => p.toolCallId)).toEqual(["tc-2"]);
+      emit(result("tc-1"));
+      expect(pending.map((p) => p.toolCallId)).toEqual(["tc-2"]);
+    },
+  );
+
+  it("asks again after a restart, also when the first answer came before it", () => {
+    emit(request("tc-1"));
+    approve(pending[0]!);
+    emit(answered("tc-1"));
+    emit({ type: "turn_resumed", session_id: "s1", turn_id: "t1", seq: 10 } as DaemonEventUnion);
+    emit(request("tc-1", { seq: 11 }));
+    expect(pending.map((p) => p.toolCallId)).toEqual(["tc-1"]);
+  });
+
   it("ignores a tool_result for a call that is not pending", () => {
     emit(request("tc-1"));
     emit(result("tc-other"));
@@ -124,9 +151,54 @@ describe("event stream", () => {
     expect(pending).toHaveLength(1);
   });
 
+  it("shows what the call would do now and bumps revision when it is asked again after a restart (TD-5593, W3C-1)", () => {
+    emit(request("tc-1", { diff: "-old\n+new" }));
+    emit(request("tc-2"));
+    expect(pending[0].revision).toBeUndefined();
+    emit(request("tc-1", { diff: "-old\n+new" }));
+    expect(pending[0].revision).toBeUndefined();
+    emit(request("tc-1", { diff: "-mine\n+new" }));
+    expect(pending.map((p) => [p.toolCallId, p.diff, p.revision])).toEqual([
+      ["tc-1", "-mine\n+new", 1],
+      ["tc-2", null, undefined],
+    ]);
+  });
+
+  it("shows the new card when the yes was for the old one (TD-5593)", () => {
+    emit(request("tc-1", { diff: "-old\n+new" }));
+    approve(pending[0]);
+    emit(request("tc-1", { diff: "-mine\n+new" }));
+    expect(pending).toHaveLength(0);
+    const refused = { type: "error", code: "no_pending_approval", message: "", session_id: "s1" };
+    emit({ ...refused, tool_call_id: "tc-other" } as DaemonEventUnion);
+    expect(pending).toHaveLength(0);
+    emit(request("tc-3"));
+    approve(pending[0]);
+    emit(request("tc-3", { diff: "-mine\n+new" }));
+    emit({ ...refused, tool_call_id: "tc-3" } as DaemonEventUnion);
+    expect(pending.map((p) => p.diff)).toEqual(["-mine\n+new"]);
+  });
+
   it("ignores an approval for a session that is not bound", () => {
     emit(request("tc-other", { session_id: "s-other" }));
     expect(pending).toHaveLength(0);
+  });
+
+  it("clears unclosed approvals on turn_complete and non-shutdown cancel, keeping daemon-shutdown ones (W3C-2)", () => {
+    emit(request("external-import:/outside/secret.md", { tool_name: "external_import", decision_class: "C" }));
+    emit({ type: "session_state", session_id: "s1", state: "cancelled", reason: "daemon shutdown", seq: 9 } as DaemonEventUnion);
+    expect(pending.map((p) => p.toolCallId)).toEqual(["external-import:/outside/secret.md"]);
+
+    emit({ type: "turn_complete", session_id: "s1", tokens: 0, cost: 0, tier: "brain", duration: 1, error_code: "stopped", seq: 10 } as DaemonEventUnion);
+    expect(pending).toEqual([]);
+
+    emit(request("tc-cancel"));
+    emit({ type: "session_state", session_id: "s1", state: "cancelled", reason: "cancelled by user", seq: 11 } as DaemonEventUnion);
+    expect(pending).toEqual([]);
+
+    emit(request("tc-other-chat"));
+    emit({ type: "turn_complete", session_id: "s2", tokens: 0, cost: 0, tier: "brain", duration: 1, seq: 12 } as DaemonEventUnion);
+    expect(pending.map((p) => p.toolCallId)).toEqual(["tc-other-chat"]);
   });
 });
 
@@ -281,10 +353,10 @@ describe("approvals for another computer's session (TD-5015)", () => {
     expect(pending.map((p) => p.toolCallId)).toEqual(["tc-1"]);
   });
 
-  it("forgets a delivered decision once its tool_result lands", () => {
+  it.each([answered("tc-1", REMOTE), { ...result("tc-1"), session_id: REMOTE }])("forgets a delivered decision once its $type lands", (event) => {
     emit(request("tc-1", { session_id: REMOTE }));
     approve(pending[0]!);
-    emit({ ...result("tc-1"), session_id: REMOTE });
+    emit(event);
     emit(unreachable(REMOTE));
     expect(pending).toHaveLength(0);
   });

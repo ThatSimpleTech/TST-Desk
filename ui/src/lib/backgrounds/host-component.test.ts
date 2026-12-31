@@ -26,6 +26,7 @@ import {
 	setBackgroundRipples,
 	setBackgroundStrength,
 } from "./store.svelte.js";
+import { setLook } from "../looks/store.svelte.js";
 
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
@@ -95,6 +96,8 @@ beforeEach(() => {
 		() => fakeContext() as unknown as ReturnType<HTMLCanvasElement["getContext"]>,
 	);
 	localStorage.clear();
+	// Classic, whose background is the halo; Modern and Retro start without one.
+	setLook("classic");
 	loadBackground();
 	background.reducedMotion = false;
 	target = document.createElement("div");

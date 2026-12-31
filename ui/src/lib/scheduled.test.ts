@@ -11,7 +11,8 @@ import {
 	jobFailed,
 	jobMeta,
 	jobMissed,
-	jobNeedsYou,
+	jobCard,
+	jobLeft,
 	jobWaiting,
 	jobLastRun,
 	jobRunLabel,
@@ -118,7 +119,9 @@ describe("copy and draft", () => {
 		});
 	});
 
-	it("pause is save_job with paused flipped", () => {
+	it("pause is save_job with paused flipped, and leaves the next run to the engine", () => {
+		// TD-5543: the row can show a time a run has used since, and sending
+		// it back ran the job a second time.
 		const row = job({ id: "j1", paused: false, next_run: "2026-08-21T18:00:00+00:00" });
 		expect(saveFromJob(row, true)).toEqual({
 			type: "save_job",
@@ -126,7 +129,6 @@ describe("copy and draft", () => {
 			workspace: "/ws/proj",
 			instruction: "summarize the inbox",
 			cadence: "every 1 hour",
-			next_run: "2026-08-21T18:00:00+00:00",
 			deliver_to: "window",
 			paused: true,
 			timezone: undefined,
@@ -171,14 +173,29 @@ describe("copy and draft", () => {
 	it("says how the job of the last fire ended (TD-5521)", () => {
 		const ended = (over: Partial<JobEntry>) =>
 			job({ id: "j1", last_run: "2026-08-21T18:00:00+00:00", last_status: "ok", ...over });
-		expect(jobLastRun(ended({ last_outcome: "checked" }), "UTC")).toMatch(/^Done and checked /);
+		expect(jobLastRun(ended({ last_outcome: "checked" }), "UTC")).toMatch(/^Done Aug /);
 		expect(jobLastRun(ended({ last_outcome: "unchecked" }), "UTC")).toMatch(/^Done, not checked /);
 		const left = ended({ last_outcome: "needs_you" });
 		expect(jobLastRun(left, "UTC")).toMatch(/^Needs you /);
-		expect([jobNeedsYou(left), jobFailed(left), jobWaiting(left)]).toEqual([true, false, false]);
-		expect(jobNeedsYou(ended({ last_outcome: "checked" }))).toBe(false);
+		expect([jobLeft(left), jobFailed(left), jobWaiting(left)]).toEqual([true, false, false]);
+		expect(jobLeft(ended({ last_outcome: "checked" }))).toBe(false);
 		// The receipt of a failed run says that it failed, whatever else it carries.
-		expect(jobNeedsYou(ended({ last_status: "failed", last_outcome: "needs_you" }))).toBe(false);
+		const failed = ended({ last_status: "failed", last_outcome: "needs_you", last_card: "needs_you" });
+		expect([jobLeft(failed), jobCard(failed)]).toEqual([false, null]);
+	});
+
+	it.each([
+		["needs_you", "Needs you", true],
+		["not_finished", "Not finished", true],
+		["waiting", "Waiting", true],
+		["unchecked", "Done, not checked", false],
+		["done", "Done", false],
+	] as const)("says it as the card does: %s (TD-5607)", (card, title, left) => {
+		const ran = { last_run: "2026-08-21T18:00:00+00:00", last_status: "ok" } as const;
+		const row = job({ id: "j1", ...ran, last_outcome: "needs_you", last_card: card });
+		expect(jobLastRun(row, "UTC")).toMatch(new RegExp(`^${title} Aug `));
+		expect(jobLeft(row)).toBe(left);
+		expect(jobRunLabel(run({ outcome: "needs_you", card }), "UTC")).toMatch(new RegExp(`^${title} Aug `));
 	});
 
 	it("says Running while a turn is in flight", () => {
@@ -319,7 +336,7 @@ describe("scheduled store", () => {
 	it("pauses and deletes through the store verbs", () => {
 		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1" })] });
 		expect(pauseJob("j1")).toBe(true);
-		expect(mocks.sent.at(-1)).toMatchObject({ type: "save_job", id: "j1", paused: true });
+		expect(mocks.sent.at(-1)).toEqual({ type: "save_job", id: "j1", paused: true });
 		expect(deleteScheduledJob("j1")).toBe(true);
 		expect(mocks.sent.at(-1)).toEqual({ type: "delete_job", job_id: "j1" });
 	});
@@ -436,7 +453,7 @@ describe("run history (TD-3811)", () => {
 	});
 
 	it("names how the job of each run ended (TD-5521)", () => {
-		expect(jobRunLabel(run({ outcome: "checked" }), "UTC")).toMatch(/^Done and checked /);
+		expect(jobRunLabel(run({ outcome: "checked" }), "UTC")).toMatch(/^Done Aug /);
 		expect(jobRunLabel(run({ outcome: "unchecked" }), "UTC")).toMatch(/^Done, not checked /);
 		expect(jobRunLabel(run({ outcome: "needs_you", trigger: "manual" }), "UTC")).toMatch(
 			/^Needs you .* · manual$/,

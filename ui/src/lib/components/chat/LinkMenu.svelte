@@ -32,9 +32,18 @@
 			// On screen near an edge (review of TD-5409).
 			const rect = menu.getBoundingClientRect();
 			place = placeMenu(x, y, rect, { width: window.innerWidth, height: window.innerHeight });
-			menu.querySelector<HTMLButtonElement>("button")?.focus();
+			menu.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
 		});
 	});
+
+	/** Out of the message: its row is moved into place with a transform, and a
+	 *  fixed box inside one is placed in the row, not in the window. The menu
+	 *  stood far from the pointer, or out of sight, and focus on it scrolled
+	 *  the chat, which closed it. */
+	function inTheWindow(node: HTMLElement): { destroy: () => void } {
+		document.body.append(node);
+		return { destroy: () => node.remove() };
+	}
 
 	function onKeydown(event: KeyboardEvent): void {
 		if (event.key === "Escape") {
@@ -61,13 +70,15 @@
 
 <div
 	class="link-menu"
+	data-part="link-menu"
 	role="menu"
 	aria-label="Link"
 	bind:this={menu}
+	use:inTheWindow
 	style="left: {place.left}px; top: {place.top}px;"
 >
-	<button type="button" role="menuitem" onclick={() => (onopen(url), onclose())}>Open in browser</button>
-	<button type="button" role="menuitem" onclick={() => (oncopy(url), onclose())}>Copy link</button>
+	<button data-part="menu-item" type="button" role="menuitem" onclick={() => (onopen(url), onclose())}>Open in browser</button>
+	<button data-part="menu-item" type="button" role="menuitem" onclick={() => (oncopy(url), onclose())}>Copy link</button>
 </div>
 
 <style>

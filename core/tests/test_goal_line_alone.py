@@ -34,7 +34,15 @@ from tstd.goal_end import (
 )
 from tstd.goal_steps import item_check_question, item_question, step_question
 from tstd.mock import Script
-from tstd.protocol import AssistantDelta, AssistantRetract, GoalCheck, TaskListItem
+from tstd.protocol import (
+    AssistantDelta,
+    AssistantReasoning,
+    AssistantRetract,
+    DaemonEvent,
+    GoalCheck,
+    TaskListItem,
+    TodoLoop,
+)
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
 from tstd.todo_loop import TurnTodoLoop, sent_back_text
@@ -45,14 +53,26 @@ COMPARED = "Before you end, compare the work"
 CHECK = _shell("test -f page.html")
 
 
+def _written(event: DaemonEvent, *, shown: bool = False) -> str:
+    """The agent's words in *event*: for the person, and unless *shown* those for the app too."""
+    if isinstance(event, AssistantReasoning) and event.for_app and not shown:
+        return event.delta
+    return event.delta if isinstance(event, AssistantDelta) else ""
+
+
 def _withdrawn(session: Session, reason: str = "goal_met") -> list[str]:
-    """The text of each reply that the app took back for *reason*."""
+    """The text of each reply that the app took back for *reason*. The chat never showed the
+    line for the app once that had asked for it (TD-5607)."""
     log = session.event_log.all_events
     ids = [e.response_id for e in log if isinstance(e, AssistantRetract) and e.reason == reason]
-    return [
-        "".join(e.delta for e in log if isinstance(e, AssistantDelta) and e.response_id == one)
-        for one in ids
-    ]
+    asked = next((n for n, e in enumerate(log) if isinstance(e, TodoLoop) and e.asks_goal), 0)
+    chat = "".join(_written(e, shown=True) for e in log[asked:])
+    assert not asked or "goal:" not in chat.lower()
+    return ["".join(_written(e) for e in log if _of(e) == one) for one in ids]
+
+
+def _of(event: DaemonEvent) -> str | None:
+    return getattr(event, "response_id", None)
 
 
 def _said(session: Session) -> str:
@@ -108,7 +128,7 @@ async def test_it_goes_before_anything_else_is_said_of_the_end(tmp_path: Path) -
     await _done(session)
     log = session.event_log.all_events
     gone = next(n for n, e in enumerate(log) if isinstance(e, AssistantRetract))
-    line = max(n for n, e in enumerate(log[:gone]) if isinstance(e, AssistantDelta))
+    line = max(n for n, e in enumerate(log[:gone]) if _written(e))
     between = {e.type for e in log[line + 1 : gone]}
     assert not between & {"goal_check", "todo_loop", "task_list", "turn_complete"}
 
@@ -229,14 +249,15 @@ NEEDS = "Goal: needs the user, the login"
 
 
 def _read(session: Session) -> list[str]:
-    """The replies that the person still sees, one after another."""
+    """The replies that still stand, one after another, with what they say to the app."""
     log = session.event_log.all_events
     gone = {e.response_id for e in log if isinstance(e, AssistantRetract)}
-    said: dict[str | None, str] = {}
+    said: dict[str | None, dict[str, str]] = {}
     for e in log:
-        if isinstance(e, AssistantDelta) and e.response_id not in gone:
-            said[e.response_id] = said.get(e.response_id, "") + e.delta
-    return list(said.values())
+        if (text := _written(e)) and _of(e) not in gone:
+            sides = said.setdefault(_of(e), {})
+            sides[e.type] = sides.get(e.type, "") + text
+    return ["\n\n".join(sides.values()) for sides in said.values()]
 
 
 @pytest.mark.parametrize(
@@ -331,9 +352,14 @@ def test_only_the_line_itself_is_that_answer(reply: str, alone: bool) -> None:
 
 PLANNED = "1. Write the page.\n2. Test it."
 BLOCKED = TaskListItem(content="Deploy", status="blocked", note="needs a login")
+FOR_THEM = (
+    "\nGoal: needs the user, <one sentence to the user, in their language: the question they "
+    "answer, or what they do>\n"
+    "Goal: waiting, <one sentence to the user: for what that comes without them, and until when>"
+)
 FORMS = (
-    "\nGoal: met\nGoal: not met, <what is still missing>\n"
-    "Goal: needs the user, <what only they can give, or what cannot be done and why>"
+    "\nGoal: met\nGoal: not met, <what the user does not have yet, in one plain sentence>"
+    f"{FOR_THEM}"
 )
 #: Every note that asks for a line, with what stands at its end: that line, and only that.
 ASKING = {
@@ -348,11 +374,11 @@ ASKING = {
     "not met beside an older step": (not_met_beside("the footer", [BLOCKED]), "\nGoal: met"),
     "needs the user": (
         ASK_USER_ONCE.format(what="a login"),
-        "\nGoal: needs the user, <what, and why>",
+        FOR_THEM,
     ),
     "beside an older step": (
         ask_user_once("a login", [BLOCKED]),
-        "\nGoal: met\nGoal: needs the user, <what, and why>",
+        f"\nGoal: met{FOR_THEM}",
     ),
     "the app's step": (
         sent_back_text([TaskListItem(content="the footer", status="pending", by_app=True)]),
@@ -363,7 +389,7 @@ ASKING = {
     "promise": (promise_question(), "\nNothing to do now"),
 }
 for name, asked in (("a step", step_question(None)), ("an item", item_question(None, ["Page"]))):
-    ASKING[name] = (asked, asked[asked.index("these lines:") + len("these lines:") :])
+    ASKING[name] = (asked, asked[asked.index(":\n") + 1 :])
 ASKING["an item's check"] = (
     item_check_question(None, ["Page"]),
     "\nYes, <the check that passed>\nNo, <what falls short>\nNot sure, <what is still to check>",
@@ -376,8 +402,10 @@ def test_a_note_ends_with_the_line_it_asks_for(name: str) -> None:
     note, line = ASKING[name]
     assert note.endswith(line)
     head = note.removesuffix(line)
-    assert re.search(r"(?:this line|these lines|these forms):$", head), head[-80:]
-    # Above it no other colon announces a line.
+    announced = r"(?:this line|these lines|these forms|goes below it\)):$"
+    assert re.search(announced, head), head[-80:]
+    # Above it no other colon announces a line. "New reply:" is the line itself, in quotes.
+    head = head.replace('"New reply:"', "")
     assert not re.search(r"(?:line|lines|forms)[^.\n]*:.", head)
 
 
@@ -398,6 +426,6 @@ async def test_a_round_that_changed_something_says_so_above_the_line(tmp_path: P
     script = [*steps, _list(("Red title", "done")), _say(REPORT), _write(), CHECK, _say(fixed)]
     session, _ = await _run(tmp_path, [*script, CHECK, _say("Goal: met")])
     await _done(session)
-    assert "If you changed something since, say what" in _notes(session)[0]
+    assert "If you changed something since, or your last reply was wrong" in _notes(session)[0]
     assert _withdrawn(session) == ["Goal: met"]
     assert last_assistant_text(session.conversation) == fixed

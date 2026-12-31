@@ -236,6 +236,86 @@ describe("foldFileWrites", () => {
 	});
 });
 
+// "Restore files to here" (TD-5125): the list went on naming a page that was gone.
+describe("files put back to before a turn", () => {
+	const PAGE = "--- a//ws/index.html\n+++ b//ws/index.html\n@@ -0,0 +1 @@\n+a page";
+	const COPY = PAGE.replaceAll("/ws/", "/ws/dist/");
+	const asked = (turn: string): DaemonEventUnion => ({
+		type: "user_turn",
+		seq: ++seq,
+		session_id: "s1",
+		turn_id: turn,
+		content: "go on",
+	});
+	const back = (
+		turn: string,
+		names: { restored?: string[]; removed?: string[]; root?: string; undoes?: number },
+	): DaemonEventUnion => ({
+		type: "files_restored",
+		seq: ++seq,
+		session_id: "s1",
+		turn_id: turn,
+		restored: [],
+		removed: [],
+		left_alone: [],
+		lfs_pointers: [],
+		root: "/ws",
+		...names,
+	});
+	const listed = (events: DaemonEventUnion[]) => {
+		seq = 0;
+		const { files, writeCount, added, removed } = foldFileWrites(entriesFor(events));
+		return { files: files.map((f) => `${f.path} +${f.added} -${f.removed}`), writeCount, added, removed };
+	};
+
+	it("no longer lists one the turn had made, and the earlier writes of the others stay", () => {
+		seq = 0;
+		const events = [
+			asked("one"),
+			result("a", EDIT_DIFF),
+			asked("two"),
+			result("b", EDIT_DIFF),
+			result("c", PAGE),
+			result("d", COPY),
+			back("two", { restored: ["src/app.py"], removed: ["index.html"] }),
+		];
+		// dist/ is not in git: the restore did not touch the file of the same name there.
+		expect(listed(events)).toEqual({
+			files: ["/ws/dist/index.html +1 -0", "/ws/src/app.py +2 -1"],
+			writeCount: 2,
+			added: 3,
+			removed: 1,
+		});
+	});
+
+	it("lists it again once it is written again", () => {
+		seq = 0;
+		const events = [asked("one"), result("a", PAGE), back("one", { removed: ["index.html"] }), asked("two"), result("b", PAGE)];
+		expect(listed(events)).toMatchObject({ files: ["/ws/index.html +1 -0"], writeCount: 1 });
+	});
+
+	it("lists them as they were when the restore is undone, and again when that is (TD-5585)", () => {
+		seq = 0;
+		const events = [asked("one"), result("a", EDIT_DIFF), result("b", PAGE), asked("two"), result("c", EDIT_DIFF)];
+		const before = listed([...events]).files;
+		seq = events.length;
+		const gone = back("one", { restored: ["src/app.py"], removed: ["index.html"] });
+		expect(listed([...events, gone]).files).toEqual([]);
+		seq = events.length + 1;
+		const undone = back("one", { restored: ["src/app.py", "index.html"], undoes: gone.seq });
+		expect(listed([...events, gone, undone]).files).toEqual(before);
+		seq = events.length + 2;
+		const again = back("one", { restored: ["src/app.py"], removed: ["index.html"], undoes: undone.seq });
+		expect(listed([...events, gone, undone, again]).files).toEqual([]);
+	});
+
+	it("goes on as before with an engine that does not say where the names count from", () => {
+		seq = 0;
+		const events = [asked("one"), result("a", PAGE), back("one", { removed: ["index.html"], root: undefined })];
+		expect(listed(events).files).toEqual(["/ws/index.html +1 -0"]);
+	});
+});
+
 describe("path display", () => {
 	it("splits a path into its name and its directory", () => {
 		expect(baseName("/ws/src/app.py")).toBe("app.py");

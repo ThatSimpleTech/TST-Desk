@@ -79,7 +79,8 @@ has these files:
 **The phone app** follows sessions on your computer from an Android phone. It is a viewer for
 your own computer, not a cloud service: both devices need Tailscale. Install the `.apk`, then
 pair it from **Settings → Phones and devices → Pair a phone** on the computer by scanning the QR code.
-[android/README.md](android/README.md) has the details.
+It can ring when an agent needs you, and you answer on the alert, without Google or any other push
+service in between. [android/README.md](android/README.md) has the details.
 
 The app also runs from source — see [Development](#development).
 
@@ -242,7 +243,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   chat and saves nothing; only your Save creates it, in that chat's own project. A job saved this
   way is marked "Proposed by the agent" and does not run under Skip all approvals unless you tick
   that on the job. A delegated task or an unattended run cannot propose one, and the agent can list
-  only the current workspace's jobs (`schedule_list`).
+  only the current workspace's jobs (`schedule_list`). It can propose a change to one of those, or its
+  pause: the card shows the job as it is and as it would be, and only your click changes it.
 - **The audit log shows tampering; it does not prevent it.** Every row of `audit.db` (in the
   data folder, owner-only with its `-wal` and `-shm` files) carries the hash of the row before
   it, its own hash (over its row number and its values), and an HMAC made with an integrity key
@@ -440,12 +442,15 @@ boundaries and spend/time/iteration caps, the live cost meter and usage export, 
 tamper-evident audit log with its Audit view and export, agent memory that rides the brain prompt and accepts distilled
 updates, sessions that revive from disk after a restart or a closed window (close vs quit
 below), headless runs via `tst run`, computer-use — a screenshot and clicks through the
-same classifier, behind a kill switch — on macOS, Windows, and Linux X11 via `tst-cu-mcp` (the browser
-tools need Playwright installed and `computer_use.browser: playwright`; without them they say no
-browser is there), the agent sends files to the chat (`send_file`) as cards you can open, save,
+same classifier, behind a kill switch — on macOS, Windows, and Linux X11 via `tst-cu-mcp`, a
+browser of the agent's own in which it opens pages and checks the ones it built (`browser_check`:
+steps, expectations, errors and pictures at several widths), using the Chrome, Edge, Chromium or
+Brave that is installed, the agent sends files to the chat (`send_file`) as cards you can open, save,
 or download to the paired phone, where an APK opens the installer, steering edits the agent
 proposes (`propose_steering_edit`) as a diff that only your Accept writes, a task list the
 agent keeps (`task_list`) in the Plan pane and above the composer that outlives compaction,
+what you asked for once and for good ("never touch the css folder") in your own words at the end of
+every request, with Edit and Remove in the Plan pane,
 questions the agent asks you (`ask_user`) as buttons to tap on the window or the phone,
 a done-check (`stop_check` in `.tst/config.yaml`, or `/goal`) that sends the agent back to work
 when it stops before a command passes or a statement holds, remote attach over
@@ -478,7 +483,8 @@ Closing the window is not quitting the app. The daemon keeps working after the w
 - **Linux** — the window close button hides the window the same way. **Quit TST Desk**
   from the app menu or the command palette is what stops `tstd`.
 
-The first time you close the window: that hides TST Desk. **Quit TST Desk** is what stops it.
+The first time you close the window: that hides TST Desk. **Quit TST Desk** is what stops it,
+and it asks first while agents are at work.
 
 OS notifications for an approval or a finished turn still fire while the window is hidden.
 While hidden, a running session or a parked approval badges the Dock (macOS) or the
@@ -566,6 +572,22 @@ uv run tst attach <session_id>
 cd core && uv run pytest        # Python core
 cd ui && npm test               # frontend
 ```
+
+Whole jobs look at the engine from outside, as the window does. Each one starts a real engine with the
+shipped settings, plays the person and the model, and checks what the person gets. They need Linux, but
+no model server and no key, and they leave a TST Desk that is running alone.
+
+```bash
+cd core
+uv run python -m wholejobs              # all of them, some side by side: a few minutes
+uv run python -m wholejobs stopping     # one file of them, or one job by its name
+uv run python -m wholejobs --list       # what there is, and what each one protects
+```
+
+`BAD` is a job that went wrong, with what was expected, what came and where its recording lies. `known`
+is one that shows a fault the engine is known to have; it does not fail the run. GitHub runs them for
+every pull request. How to write one, and how to compare two engines with them, stands in
+[`core/wholejobs/README.md`](core/wholejobs/README.md).
 
 ### Pre-commit hooks
 

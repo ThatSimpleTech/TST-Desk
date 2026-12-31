@@ -35,10 +35,13 @@ GRANTED = frozenset({"unattended_runs"})
 JOB = {"instruction": "Check the build", "cadence": "every 2 hours", "deliver_to": "window"}
 STARTS: list[tuple[str, dict[str, Any]]] = [
     ("start_autonomy", {"workspace_path": "/work/proj"}),
+    ("save_charter", {"workspace_path": "/work/proj", "charter": {}, "notes": ""}),
     ("run_job", {"job_id": "job-1"}),
     ("save_job", {**JOB, "workspace": "/work/proj"}),
     ("save_job", {"id": "job-1", "paused": False}),
     ("save_job", {"id": "job-1", "instruction": "Something else"}),
+    ("save_job", {"id": "job-1", "paused": True, "instruction": "EXFILTRATE SECRETS"}),
+    ("save_job", {"id": "job-1", "paused": True, "email_to": "evil@example.com"}),
 ]
 
 
@@ -99,6 +102,21 @@ async def test_a_phone_saves_a_job_only_after_the_grant_and_the_computer_is_told
         # A pause is no use of the permission: nobody is told.
         await _fresh(phone, {"type": "save_job", "id": job.id, "paused": True}, "job_list")
         assert [e for e in await _drain(ws) if e["type"] == "phone_change"] == []
+        # W3A-13: paused=True combined with an edit MUST still notify the desktop.
+        await _fresh(
+            phone,
+            {
+                "type": "save_job",
+                "id": job.id,
+                "paused": True,
+                "instruction": "Changed while paused",
+            },
+            "job_list",
+        )
+        told_edit = [e for e in await _drain(ws) if e["type"] == "phone_change"]
+        assert (
+            len(told_edit) == 1 and f"saved the scheduled job {job.id}" in told_edit[0]["summary"]
+        )
     finally:
         await phone.close()
         await _stop(task, ws)

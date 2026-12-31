@@ -21,6 +21,7 @@ from typing import Any
 
 from .config import default_config_yaml
 from .daemon import Daemon
+from .in_time import in_time
 from .keychain import KeychainBackend, KeychainError, store_api_key
 from .mock import MockProvider, Script
 from .plan_mode import PLAN_NOTE
@@ -224,7 +225,7 @@ async def _seed_held_session(data_dir: Path, workspace: Path) -> None:
     persist.save_queue(
         sid,
         [
-            {"id": f"q{n}", "display": text, "provider": text, "images_dropped": 0}
+            {"id": f"q{n}", "display": text, "provider": text, "images_dropped": 0, "held": True}
             for n, text in enumerate(_HELD, start=1)
         ],
     )
@@ -347,7 +348,7 @@ async def serve(runtime_file: Path) -> None:
         await stop.wait()
     finally:
         daemon._request_shutdown("e2e")
-        await asyncio.wait_for(task, timeout=8.0)
+        await in_time(task, timeout=8.0)
 
 
 def main() -> None:

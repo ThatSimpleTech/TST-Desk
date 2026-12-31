@@ -3,7 +3,7 @@
 // APPROVE-05: "Dangerously skip permissions" turned on with one click, with
 // no confirmation, and nothing in the window showed it was on. Turning it on
 // now asks, in plain words, with a confirm that arms after ARM_MS; turning it
-// off is one click; and while it is on the title bar says so.
+// off is one click. That it is on is said here, in Settings > Policy.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
@@ -58,7 +58,7 @@ describe("turning approvals off", () => {
     press(skipSwitch());
     const ask = target.querySelector('[role="alertdialog"]');
     expect(ask?.textContent).toContain("Turn off approvals for every session on this computer?");
-    expect(ask?.textContent).toContain("including Class C");
+    expect(ask?.textContent).toContain("including steps that can do lasting harm");
     expect(mocks.sent).toEqual([]);
   });
 

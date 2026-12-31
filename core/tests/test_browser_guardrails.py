@@ -243,6 +243,82 @@ async def test_opening_a_signed_in_site_asks_about_where_it_goes(tmp_path: Path)
     ]
 
 
+async def test_signed_in_site_with_ask_rule_or_hook_keeps_site_reason_and_blocks_alert_approve(
+    tmp_path: Path,
+) -> None:
+    """W5A-2: a workspace ask rule or before_tool hook must keep site_reason and hide Approve."""
+    import sys
+
+    from tstd.alerts import alert_for
+    from tstd.browser.sites import site_reason
+    from tstd.hooks import HookRunner
+    from tstd.hooks_config import HookEntry, HooksConfig
+    from tstd.policy import PolicyConfig, PolicyRule
+    from tstd.protocol import ApprovalRequest
+
+    host = PageHost()
+    host.password_hosts = ["github.com"]
+    async with fake_host(tmp_path, host) as served:
+        # 1. Explicit workspace ask rule on browser_navigate.
+        dispatcher, asked = _dispatcher(tmp_path, served.path)
+        dispatcher.policy = PolicyConfig(rules=[PolicyRule(tool="browser_navigate", effect="ask")])
+        chat = _chat(tmp_path)
+        res = await dispatcher.dispatch(
+            "c1", "browser_navigate", {"url": "https://github.com/settings"}, session=chat
+        )
+        assert res.status == "success"
+        [(_, _, rule_reason)] = asked.cards
+        assert site_reason("github.com") in rule_reason
+        assert "policy rule" in rule_reason
+        said = alert_for(
+            ApprovalRequest(
+                session_id=chat.id,
+                tool_call_id="c1",
+                tool_name="browser_navigate",
+                arguments={"url": "https://github.com/settings"},
+                decision_class="B",
+                summary='Call browser_navigate({"url":"https://github.com/settings"})',
+                reason=rule_reason,
+                always_allow_label="Always allow on github.com",
+                seq=1,
+            )
+        )
+        assert said is not None and not said.can_approve and said.can_deny
+
+        # 2. before_tool hook returning ask under Work freely.
+        dispatcher2, asked2 = _dispatcher(tmp_path, served.path)
+        dispatcher2.works_freely_fn = lambda: True
+        chat2 = _chat(tmp_path)
+        hook_cmd = (
+            f'"{sys.executable}" -c '
+            '\'import json; print(json.dumps({"decision": "ask", "reason": "check"}))\''
+        )
+        runner = HookRunner(chat2)
+        runner.user = HooksConfig(before_tool=(HookEntry(command=hook_cmd),))
+        chat2.hooks = runner
+        res2 = await dispatcher2.dispatch(
+            "c2", "browser_navigate", {"url": "https://github.com/settings"}, session=chat2
+        )
+        assert res2.status == "success"
+        [(_, _, hook_reason)] = asked2.cards
+        assert site_reason("github.com") in hook_reason
+        assert "A hook asked for approval: check" in hook_reason
+        said2 = alert_for(
+            ApprovalRequest(
+                session_id=chat2.id,
+                tool_call_id="c2",
+                tool_name="browser_navigate",
+                arguments={"url": "https://github.com/settings"},
+                decision_class="B",
+                summary='Call browser_navigate({"url":"https://github.com/settings"})',
+                reason=hook_reason,
+                always_allow_label=None,
+                seq=1,
+            )
+        )
+        assert said2 is not None and not said2.can_approve and said2.can_deny
+
+
 async def test_browser_asks_does_not_change_the_site_question(tmp_path: Path) -> None:
     request = DecisionRequest(
         tool_name="browser_click", actuates=True, is_mutation=True, signed_in_site="google.com"

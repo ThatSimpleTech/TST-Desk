@@ -24,11 +24,13 @@ import sys
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
+from tests.conftest import NO_SCOPES, pytest_terminal_summary
 from tests.test_dispatch import make_config
 from tests.test_sandbox import _fake_runtime, _which_for
 from tstd.autonomy.charter import Charter
@@ -38,6 +40,7 @@ from tstd.boundary_config import BoundaryConfig, boundary_from_mapping
 from tstd.config import ConfigError
 from tstd.daemon import Daemon
 from tstd.host_memory import MIB, default_shell_memory_mb, physical_memory_mb
+from tstd.host_shell import host_shell
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ApprovalRequest, ToolResult, TurnComplete
 from tstd.session import Session
@@ -79,7 +82,7 @@ async def scopes() -> None:
     if sys.platform != "linux":
         pytest.skip("systemd user scopes are Linux only")
     if await shell_memory._probe_scope_tools(sanitized_env()) is None:
-        pytest.skip("no systemd user scope with the memory controller here")
+        pytest.skip(NO_SCOPES)
 
 
 def _session(workspace: Path, mb: int) -> Session:
@@ -234,7 +237,7 @@ class TestRlimit:
     async def test_the_command_text_reaches_the_shell_unchanged(self, tmp_path: Path) -> None:
         command = "printf '%s|' \"a b\" 'c'\"'\"'d' \"$0\"; echo; exit 7"
         result = await run_shell(_session(tmp_path, 128), command)
-        assert "a b|c'd|/bin/sh|" in result
+        assert f"a b|c'd|{host_shell()}|" in result
         assert "exit code: 7" in result
 
     async def test_an_ordinary_failure_gets_no_note(self, tmp_path: Path) -> None:
@@ -349,7 +352,9 @@ class TestScope:
         self, tmp_path: Path
     ) -> None:
         result = await run_shell(_session(tmp_path, 64), f"{_HOG}; echo carried-on", 60)
-        assert "survived" not in result
+        # bash names a killed command with its whole text on stderr (TD-5579), so
+        # what the command itself said is read from stdout.
+        assert "survived" not in result.split("── stdout ──")[1].split("── stderr ──")[0]
         assert "memory cap: killed" in result
 
     async def test_an_ordinary_command_gets_no_note(self, tmp_path: Path) -> None:
@@ -388,7 +393,7 @@ class TestScope:
         result = await run_shell(_session(tmp_path, 64), command)
         assert "[kept]" in result
         assert "pid-ok" in result
-        assert "/bin/sh|" in result
+        assert f"{host_shell()}|" in result
 
 
 # ── The scope's journal line never carries the command ─────────────────
@@ -411,7 +416,7 @@ def test_the_scope_description_is_fixed_text_not_the_command() -> None:
     assert "--description=tstd shell command" in argv[:split]
     # The command is only ever the scope's payload, never one of its settings.
     assert not any(_SECRET in arg for arg in argv[:split])
-    assert argv[split + 1 :] == ["/bin/sh", "-c", command]
+    assert argv[split + 1 :] == [host_shell(), "-c", command]
 
 
 # ── Review notes (TD-5160): whose kill it was, and a scope that never started
@@ -831,3 +836,27 @@ async def test_a_hog_is_killed_and_the_daemon_survives(
             await runner.cancel()
         daemon._shutdown_event.set()
         await asyncio.wait_for(task, timeout=10.0)
+
+
+def test_the_suite_names_the_tests_that_had_no_systemd() -> None:
+    """TD-5608: a run where the cap was never tried read like one where it held."""
+    said: list[str] = []
+    skipped = [
+        SimpleNamespace(
+            nodeid="tests/a.py::test_cap", longrepr=("a.py", 3, f"Skipped: {NO_SCOPES}")
+        ),
+        SimpleNamespace(nodeid="tests/a.py::test_mac", longrepr=("a.py", 9, "Skipped: Linux only")),
+    ]
+    reporter = SimpleNamespace(
+        stats={"skipped": skipped},
+        section=lambda title, **_: said.append(title),
+        write_line=said.append,
+    )
+    pytest_terminal_summary(reporter)
+    assert said[0] == "NOT TESTED HERE"
+    assert "(1 skipped)" in said[1] and said[2:] == ["  tests/a.py::test_cap"]
+
+    said.clear()
+    reporter.stats = {"skipped": skipped[1:]}
+    pytest_terminal_summary(reporter)
+    assert said == []

@@ -21,6 +21,7 @@ import yaml
 from websockets.asyncio.client import connect
 
 from tests.catalog_helpers import catalog_config_yaml
+from tests.platform_helpers import listening
 from tstd.config import ConfigError, default_config_yaml, load_config
 from tstd.config_write import save_model_preset
 from tstd.daemon import Daemon
@@ -167,10 +168,7 @@ class TestModelList:
 async def _start(tmp: Path, provider: MockProvider) -> tuple[Daemon, asyncio.Task[Any], Any]:
     daemon = Daemon(data_dir=tmp, provider=provider)
     task = asyncio.create_task(daemon.run())
-    for _ in range(100):
-        if daemon.ws_server.port:
-            break
-        await asyncio.sleep(0.05)
+    await listening(daemon)
     ws = await connect(f"ws://127.0.0.1:{daemon.ws_server.port}")
     await ws.send(
         json.dumps({"type": "hello", "token": daemon.ws_server.token, "version": PROTOCOL_VERSION})

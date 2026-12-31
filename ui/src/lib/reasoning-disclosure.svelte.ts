@@ -23,7 +23,7 @@
 
 // Never import from ./chat-store here: it imports this module for
 // resetDisclosures, and the cycle leaves one side undefined at init.
-import { HELD_BACK } from "./chat-message";
+import { ASK_HELD, CUT, HELD_BACK, NOT_BEGUN, NOT_RUN } from "./chat-message";
 import { formatDuration } from "./duration";
 import { toolTarget } from "./tool-step";
 
@@ -91,6 +91,8 @@ export interface ThinkingFoldState {
   text: string;
   /** Set once the step moved on, or the row was sealed. */
   ms?: number;
+  /** Nothing but what the agent wrote for the app (TD-5607). */
+  forApp?: boolean;
 }
 
 function thinkingKey(messageId: string, index: number): string {
@@ -126,6 +128,7 @@ export function toggleThinkingPart(
 
 /** "Thinking" while live, then how long it ran. */
 export function thinkingPartLabel(part: ThinkingFoldState): string {
+  if (part.forApp) return "Thought";
   if (part.ms === undefined) return "Thinking";
   return `Thought for ${formatDuration(part.ms / 1000)}`;
 }
@@ -170,18 +173,26 @@ export function isToolLive(block: ToolFoldState, rowComplete: boolean): boolean 
   return !rowComplete && block.status === undefined;
 }
 
+/** `asked`: a card on the page asks about this very call and says what it
+ *  says, so the step rests folded though it is live (TD-5567). */
 export function isToolExpanded(
   messageId: string,
   block: ToolFoldState,
   rowComplete: boolean,
+  asked = false,
 ): boolean {
   const explicit = toggles[toolKey(messageId, block.toolCallId)];
   if (explicit !== undefined) return explicit;
-  return isToolLive(block, rowComplete);
+  return !asked && isToolLive(block, rowComplete);
 }
 
-export function toggleTool(messageId: string, block: ToolFoldState, rowComplete: boolean): boolean {
-  const next = !isToolExpanded(messageId, block, rowComplete);
+export function toggleTool(
+  messageId: string,
+  block: ToolFoldState,
+  rowComplete: boolean,
+  asked = false,
+): boolean {
+  const next = !isToolExpanded(messageId, block, rowComplete, asked);
   toggles[toolKey(messageId, block.toolCallId)] = next;
   return next;
 }
@@ -205,6 +216,9 @@ export function toolLabel(block: ToolFoldState): string {
   let name = block.name;
   if (block.waitsFor === "goal") name += " waiting for the goal first";
   else if (block.errorCode === HELD_BACK) name += " not run yet";
+  else if (block.errorCode === ASK_HELD) name += " asked at the end";
+  else if (block.errorCode === NOT_RUN || block.errorCode === NOT_BEGUN) name += " not run";
+  else if (block.errorCode === CUT) name += " cut off";
   else if (block.status === "error") name += " failed";
   // What the call works on (TD-5195, TD-5522): a path, a command, "3 tasks".
   const detail = toolTarget(block.name, block.arguments);

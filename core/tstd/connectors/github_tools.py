@@ -271,6 +271,11 @@ def _store(session: object) -> TokenStore:
     return KeychainTokenStore()
 
 
+async def github_available(session: object) -> bool:
+    """Whether the GitHub tools can work: set up, and somebody is signed in (TD-5579)."""
+    return bool(_config(session).enabled()) and await _store(session).stored()
+
+
 async def _enabled(session: object) -> Any:
     cfg = _config(session)
     if not cfg.enabled():
@@ -414,3 +419,4 @@ def _bind(name: str) -> _Handler:
 def register_github_handlers(dispatcher: Any) -> None:
     for name in (*GITHUB_READ_TOOLS, *GITHUB_ASK_TOOLS, *GITHUB_NEVER_TOOLS):
         dispatcher.register_handler(name, _bind(name))
+    dispatcher.github_available = github_available

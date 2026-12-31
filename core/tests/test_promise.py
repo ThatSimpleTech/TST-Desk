@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from tests.chat_turns import left_before
-from tests.test_goal_end import MET, OPEN, _asked, _done, _items, _needs, _run, _until, _write
+from tests.test_goal_end import MET, OPEN, _asked, _done, _items, _needs, _run, _write
 from tests.test_todo_loop import _brain, _call, _kinds, _list, _quick, _say
 from tstd.goal_end import nothing_to_do, promise_question
 from tstd.mock import Script
@@ -96,7 +96,7 @@ async def test_an_answer_that_took_many_looks_ends_with_that_line(tmp_path: Path
     session, mock = await _run(tmp_path, script, "How will you fix it? Do not change anything.")
     ended = await _done(session)
     assert (ended.outcome, ended.needs) == (None, [])
-    assert _kinds(session) == ["list_asked", "promise_asked"]
+    assert _kinds(session) == ["promise_asked"]
     assert content_as_text(session.conversation[-1].content) == "I'll make the header blue."
     assert len(_brain(mock)) == len(script)
 
@@ -105,9 +105,9 @@ async def test_it_is_asked_once_a_turn(tmp_path: Path) -> None:
     """Also when the first time was before the turn had its list."""
     script = [_say(PROMISE), _list(("Page", "pending")), _say(PROMISE), _say("I will do it now.")]
     session, _ = await _run(tmp_path, script, "Build it.")
-    await _until(lambda: "paused" in _kinds(session))
-    assert _kinds(session) == ["promise_asked", "sent_back", "paused"]
-    await session.cancel("done")
+    ended = await _done(session)
+    assert _kinds(session) == ["promise_asked", "sent_back"]
+    assert (ended.outcome, _needs(ended)) == ("needs_you", [("open", "Page")])
 
 
 async def test_a_second_promise_ends_the_turn(tmp_path: Path) -> None:
@@ -294,3 +294,6 @@ def test_the_answer_is_that_line_alone() -> None:
     assert nothing_to_do("Nothing to do now") and nothing_to_do("> *Nothing to do now.*")
     assert not nothing_to_do("Nothing to do now, the page is built.")
     assert promise_question().endswith("\nNothing to do now")
+    waits = promise_question(running=["job-1"])
+    assert "call wait_for now" in waits and "Nothing runs after" not in waits
+    assert waits.endswith("\nNothing to do now")

@@ -22,6 +22,8 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
+from .clip_text import keep_start
+
 Entry = tuple[str, str, str, str | None]
 
 #: A ``sqlite_sequence`` value above this is not one TST Desk reached: at
@@ -101,7 +103,7 @@ def schema_cookie(conn: sqlite3.Connection) -> int:
 def _short(value: object) -> str:
     # Names and values here come from the file: shown, but never at length.
     text = repr(value) if not isinstance(value, str) else value
-    return text if len(text) <= 60 else text[:57] + "..."
+    return keep_start(text, 60, "...")
 
 
 def _describe(real: frozenset[Entry], expected: frozenset[Entry]) -> str | None:

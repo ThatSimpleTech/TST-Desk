@@ -25,7 +25,7 @@ export interface OsNotifyBridge {
 		body: string;
 		sessionId?: string;
 		toolCallId?: string;
-		actions?: ReadonlyArray<{ id: "approve" | "deny"; title: string }>;
+		actions?: OsNotice["actions"];
 	}): Promise<void>;
 }
 
@@ -138,6 +138,7 @@ export function createTauriOsNotifyBridge(): OsNotifyBridge {
 						body: notice.body,
 						sessionId: notice.sessionId,
 						toolCallId: notice.toolCallId,
+						openOnly: notice.actions.every((action) => action.id !== "approve"),
 					});
 					return;
 				} catch {
@@ -197,6 +198,7 @@ function noteReplayed(event: DaemonEventUnion): void {
 		case "plan_review":
 			waiting.set(event.tool_call_id, event);
 			return;
+		case "approval_answered":
 		case "question_answered":
 		case "plan_reviewed":
 		case "shell_output":

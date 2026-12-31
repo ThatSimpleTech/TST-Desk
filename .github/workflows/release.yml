@@ -10,6 +10,9 @@ on:
   push:
     tags: ["tstdesk-v*"]
 
+permissions:
+  contents: read
+
 jobs:
   bundle:
     uses: ./.github/workflows/package.yml

@@ -13,9 +13,8 @@ import binascii
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-import httpx
-
 from .keychain import KeychainError, get_api_key, unsendable_key_position
+from .late import httpx
 from .logging import get_logger
 from .net import direct_transport
 from .protocol import Transcript

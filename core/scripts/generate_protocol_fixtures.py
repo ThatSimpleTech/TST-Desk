@@ -1,7 +1,9 @@
 """Generate JSON fixtures for all protocol message types.
 
 Used by the TypeScript cross-language test to verify type definitions match.
-Writes a JSON file with one sample per message type.
+Writes a JSON file with a sample of every message type: the ones below,
+whose values a test reads, and one made from the types for each message
+that has none (TD-5566).
 """
 
 from __future__ import annotations
@@ -12,8 +14,13 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-# Add core to path
+# Add core to path, and scripts: the tests load this file by its path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from protocol_copies.samples import missing_samples
+from protocol_copies.source import Wire, read_wire
+from pydantic import BaseModel
 
 from tstd.app_goal import APP_CHECK, APP_QUALITY
 from tstd.audit_wire import AuditChainCheck, AuditFilters, AuditRow
@@ -21,15 +28,24 @@ from tstd.config_editor_wire import ConfigEdit, ConfigField, ConfigModelDef, Con
 from tstd.peer_policy import FORWARDED_VERBS
 from tstd.protocol import (
     CHUNK_MAX,
-    PROTOCOL_VERSION,
     AddGrokPreset,
     AddMachine,
     AddModel,
     AddPin,
     AfterWriteRun,
+    AgentBrowser,
+    AgentBrowserFirstUse,
+    Alert,
+    AlertCard,
+    AlertOver,
+    Alerts,
+    AlertSeen,
     AlwaysAllow,
+    AlwaysAllowTool,
+    AnswerHeldAsks,
     AnswerQuestion,
     ApiKeyValidated,
+    ApprovalAnswered,
     ApprovalRequest,
     Approve,
     ApproveGrokPlan,
@@ -39,6 +55,7 @@ from tstd.protocol import (
     ArtifactEntry,
     ArtifactList,
     ArtifactReady,
+    AsksWaiting,
     AssistantDelta,
     AssistantReasoning,
     AssistantRetract,
@@ -59,7 +76,10 @@ from tstd.protocol import (
     BrowserLoginsList,
     Cancel,
     CancelPairing,
+    ChangedFile,
     CharterDocument,
+    ChatPermissionsChanged,
+    ChatRecovered,
     CheckCuPermissions,
     CheckpointNotice,
     CheckPresets,
@@ -106,6 +126,7 @@ from tstd.protocol import (
     Drain,
     DrainResult,
     DuplicatePreset,
+    EditRule,
     EmailTestResult,
     EndpointModel,
     EndpointModels,
@@ -119,6 +140,7 @@ from tstd.protocol import (
     FilesRestorePreview,
     FocusWindow,
     ForkFrom,
+    FreeUpUndo,
     GetAuditRows,
     GetCharter,
     GetCodeFeed,
@@ -128,6 +150,7 @@ from tstd.protocol import (
     GetPresetRoles,
     GetSessionJobSource,
     GetSetupState,
+    GetUndoSize,
     GetUsage,
     GithubConnect,
     GithubDisconnect,
@@ -146,8 +169,10 @@ from tstd.protocol import (
     GrokPreview,
     GrokSessionEntry,
     GrokSessionList,
+    HeldAsk,
     Hello,
     HistoryMessage,
+    HistoryPart,
     HistoryTool,
     HookInfo,
     HookRun,
@@ -164,6 +189,7 @@ from tstd.protocol import (
     JobRuns,
     JobTemplateEntry,
     JobTemplates,
+    LiftedRule,
     LineComment,
     LineCommentAnchor,
     ListArtifacts,
@@ -180,6 +206,7 @@ from tstd.protocol import (
     ListPins,
     ListPolicyRules,
     ListSessions,
+    LoadHistory,
     LocalServer,
     LocalServers,
     LogTrimmed,
@@ -199,6 +226,7 @@ from tstd.protocol import (
     MemoryFileEntry,
     MemoryFiles,
     MemoryProposal,
+    MemoryProposalDecision,
     MemoryReject,
     MicrosoftConnect,
     MicrosoftDisconnect,
@@ -208,6 +236,7 @@ from tstd.protocol import (
     MoveSession,
     OpenArtifact,
     OpenInTerminal,
+    OpenResult,
     OpenWorkspace,
     Pair,
     PairingCode,
@@ -235,24 +264,29 @@ from tstd.protocol import (
     QuestionRequest,
     QueuedMessageEntry,
     QueuedMessages,
+    ReachServer,
     ReadAloudAudio,
     ReadAloudInfo,
     ReadAloudRequest,
     ReadAloudState,
     ReadArtifactChunk,
-    Ready,
     ReconnectMachine,
     RemoteDeviceSummary,
     RemoveMachine,
     RemovePin,
     RemoveQueued,
     RemoveRemoteDevice,
+    RemoveRule,
     RenameSession,
     ReplayDone,
+    ReplayEvents,
     ResetConfigValue,
     RestoreFileEntry,
     RestoreFiles,
+    RestoreGitState,
     RestoreJob,
+    RestoreLeftOut,
+    ResultFile,
     Resume,
     RetryTurn,
     ReviewPlan,
@@ -274,6 +308,7 @@ from tstd.protocol import (
     ScreenFrame,
     SearchSessions,
     SendQueued,
+    ServerReached,
     SessionGoal,
     SessionJobSource,
     SessionList,
@@ -283,7 +318,9 @@ from tstd.protocol import (
     SessionSummary,
     SessionWorktreeInfo,
     SetApiKey,
+    SetAwakeOnBattery,
     SetBranch,
+    SetClosedSpace,
     SetConfigValue,
     SetCoworker,
     SetCredential,
@@ -299,6 +336,7 @@ from tstd.protocol import (
     SetLoadGlobalMemory,
     SetMcpSecret,
     SetMcpServer,
+    SetPermissions,
     SetPhonePermission,
     SetPlan,
     SetPreset,
@@ -308,6 +346,7 @@ from tstd.protocol import (
     SetSessionStar,
     SetSkipAllApprovals,
     SetTier,
+    SetTierContextWindow,
     SetTierCredential,
     SetUltracode,
     SetupState,
@@ -316,6 +355,7 @@ from tstd.protocol import (
     ShellJobInfo,
     ShellJobs,
     ShellOutput,
+    ShowTurnChanges,
     Shutdown,
     SkillStackEntry,
     StartAutonomy,
@@ -332,6 +372,7 @@ from tstd.protocol import (
     StopCheckItem,
     StopJob,
     StopReadAloud,
+    StopTurn,
     StoreRecovered,
     SubmitLineComments,
     SwitchPreset,
@@ -349,10 +390,14 @@ from tstd.protocol import (
     Transcribe,
     Transcript,
     TrustWorkspaceConfig,
+    TurnCard,
+    TurnChanges,
     TurnComplete,
     TurnFailure,
     TurnNeed,
+    TurnResumed,
     TurnRetried,
+    UndoSize,
     UsageExported,
     UsageReport,
     UsageRollup,
@@ -411,6 +456,12 @@ FIXTURES = {
     # TD-5155: the person's choice on a message a restart left held.
     "send_queued": SendQueued(session_id="sess-1", queued_id="q-1"),
     "remove_queued": RemoveQueued(session_id="sess-1", queued_id="q-1"),
+    "edit_rule": EditRule(
+        session_id="sess-1",
+        text="never touch the css folder",
+        new_text="never touch the css folder, but for print.css",
+    ),
+    "remove_rule": RemoveRule(session_id="sess-1", text="never touch the css folder"),
     # TD-5132: the diff view's line comments, sent as one message.
     "submit_line_comments": SubmitLineComments(
         session_id="sess-1",
@@ -443,6 +494,25 @@ FIXTURES = {
         plan_id="0123456789abcdef0123",
         include_hand_edited=["notes.md"],
     ),
+    # TD-5585: the project's own git state too, and the undo of a restore.
+    "restore_files_git": RestoreFiles(
+        session_id="sess-1",
+        turn_id="turn-1",
+        plan_id="0123456789abcdef0123",
+        git_state=[""],
+        undoes=9,
+    ),
+    "preview_restore_files_undo": PreviewRestoreFiles(
+        session_id="sess-1", turn_id="turn-1", undoes=9
+    ),
+    # TD-5601: the end of a job shows its result.
+    "open_result": OpenResult(session_id="sess-1", path="out/cards.pdf"),
+    "open_result_send": OpenResult(session_id="sess-1", path="out/cards.pdf", send=True),
+    "show_turn_changes": ShowTurnChanges(session_id="sess-1", turn_id="turn-1"),
+    "stop_turn_good_enough": StopTurn(session_id="sess-1", good_enough=True),
+    "get_undo_size": GetUndoSize(),
+    "reach_server": ReachServer(session_id="sess-1", port=5173),
+    "free_up_undo": FreeUpUndo(),
     # TD-1709: additive field on an existing message, so the plain fixture
     # above is also the proof that a client sending none behaves as it did.
     # base64 is the payload because the daemon, not the client, decides
@@ -460,6 +530,7 @@ FIXTURES = {
         session_id="sess-1", content="Also run the linter", steer=True
     ),
     "approve": Approve(session_id="sess-1", tool_call_id="tc-1"),
+    "alert_seen": AlertSeen(ids=["al_0123456789abcdef"]),
     "deny": Deny(session_id="sess-1", tool_call_id="tc-1", reason="not safe"),
     "deny_no_reason": Deny(session_id="sess-1", tool_call_id="tc-1"),
     # TD-5421: the OS notification's buttons say so, for the audit log.
@@ -467,6 +538,15 @@ FIXTURES = {
         session_id="sess-1", tool_call_id="tc-1", via="os_notification"
     ),
     "always_allow": AlwaysAllow(session_id="sess-1", tool_call_id="tc-1"),
+    # TD-5586: a chat's own choice, and one yes for a whole outside tool.
+    "always_allow_tool": AlwaysAllowTool(session_id="sess-1", tool_call_id="tc-4"),
+    "set_permissions": SetPermissions(session_id="sess-1", permissions="free"),
+    "answer_held_asks": AnswerHeldAsks(
+        session_id="sess-1",
+        allow=["tc-1"],
+        deny=["tc-2"],
+        answers={"tc-q": [QuestionAnswer(selected=["Postgres"])]},
+    ),
     "answer_question": AnswerQuestion(
         session_id="sess-1",
         tool_call_id="tc-q",
@@ -498,6 +578,8 @@ FIXTURES = {
     "set_skip_all_approvals": SetSkipAllApprovals(enabled=True),
     "set_load_global_memory": SetLoadGlobalMemory(enabled=True),
     "set_coworker": SetCoworker(enabled=True),
+    "set_awake_on_battery": SetAwakeOnBattery(enabled=True),
+    "set_closed_space": SetClosedSpace(enabled=True, websites=["pypi.org", "registry.npmjs.org"]),
     "set_voice": SetVoice(enabled=True),
     "transcribe": Transcribe(audio_b64="AAAA", mime="audio/webm"),
     "install_read_aloud": InstallReadAloud(),
@@ -646,6 +728,9 @@ FIXTURES = {
     # TD-5126: no action asks the daemon; an unchanged worktree just goes.
     "close_worktree": CloseWorktree(session_id="sess-1"),
     "close_worktree_merge": CloseWorktree(session_id="sess-1", action="merge"),
+    "close_worktree_unchecked": CloseWorktree(
+        session_id="sess-1", action="merge", files=["src/app.ts"], skip_check=True
+    ),
     # Onboarding (TD-1101 first-run wizard)
     "get_setup_state": GetSetupState(),
     "set_api_key": SetApiKey(api_key="sk-or-test-key"),
@@ -761,7 +846,6 @@ FIXTURES = {
     "list_machines": ListMachines(),
     "reconnect_machine": ReconnectMachine(machine="mch_0123456789ab"),
     # Daemon events
-    "ready": Ready(version="0.1.0", protocol_version=PROTOCOL_VERSION),
     "session_state": SessionState(session_id="sess-1", state="running", engine="native", seq=2),
     "conversation_reset": ConversationReset(
         session_id="sess-1",
@@ -803,9 +887,100 @@ FIXTURES = {
         ),
         diff_truncated=False,
     ),
+    "result_file": ResultFile(
+        session_id="sess-1", path="out/cards.pdf", full_path="/home/dev/recipes/out/cards.pdf"
+    ),
+    "result_file_copy": ResultFile(
+        session_id="sess-1",
+        path="site/index.html",
+        file=ArtifactEntry(
+            artifact_id="0123456789abcdef0123456789abcdef",
+            title="index.html",
+            mime="text/html",
+            path="artifacts/0123456789abcdef0123456789abcdef",
+            kind="sent_file",
+            name="index.html",
+            size=2048,
+            sha256="a" * 64,
+            tool_call_id="",
+        ),
+        whole=False,
+    ),
+    "turn_changes": TurnChanges(
+        session_id="sess-1",
+        turn_id="turn-1",
+        files=[
+            ChangedFile(path="cards.html", change="added"),
+            ChangedFile(path="notes.md", change="changed", also=True),
+            ChangedFile(path="out/cards.pdf", change="added", unseen="text"),
+            ChangedFile(path=".env", change="changed", by="hand", unseen="keys"),
+        ],
+        diff=(
+            "diff --git a/cards.html b/cards.html\n"
+            "--- /dev/null\n+++ b/cards.html\n@@ -0,0 +1 @@\n+<h1>Pancakes</h1>\n"
+        ),
+    ),
     "files_restore_preview_empty": FilesRestorePreview(
         session_id="sess-1", turn_id="turn-2", plan_id="none"
     ),
+    # TD-5585: from the undo store, which also knows commands and other chats.
+    "files_restore_preview_project": FilesRestorePreview(
+        session_id="sess-1",
+        turn_id="turn-1",
+        plan_id="fedcba98765432100123",
+        covers="project",
+        files=[
+            RestoreFileEntry(path="src/app.py", change="modify", by="this"),
+            RestoreFileEntry(path="out/a.txt", change="delete", by="this", by_command=True),
+            RestoreFileEntry(
+                path="docs/intro.md", change="modify", by="this", by_command=True, keeps_others=True
+            ),
+            RestoreFileEntry(
+                path="shared.txt",
+                change="modify",
+                hand_edited=True,
+                by="other_chat",
+                by_command=True,
+                chats=["sess-2"],
+            ),
+            RestoreFileEntry(path="notes.md", change="modify", hand_edited=True, by="hand"),
+            RestoreFileEntry(
+                path=".env", change="modify", hand_edited=True, by="unsure", name_only=True
+            ),
+            RestoreFileEntry(
+                path="film.mp4",
+                change="modify",
+                hand_edited=True,
+                by="this",
+                by_command=True,
+                lost="lost",
+            ),
+        ],
+        diff=(
+            "diff --git a/src/app.py b/src/app.py\n"
+            "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +1 @@\n-old\n+new\n"
+        ),
+        not_covered=[
+            RestoreLeftOut(path="node_modules", why="tool"),
+            RestoreLeftOut(path="secret.txt", why="read"),
+        ],
+        git_state=[RestoreGitState(branch="main", branch_now="feature", commits=2)],
+    ),
+    "files_restored_undo": FilesRestored(
+        session_id="sess-1",
+        turn_id="turn-1",
+        restored=["src/app.py", "docs/intro.md"],
+        removed=["out/a.txt"],
+        left_alone=["shared.txt", "notes.md", ".env"],
+        root="/home/me/project",
+        not_done=[RestoreLeftOut(path="table.xlsx", why="in_use")],
+        git_state=[""],
+        undo_point=41,
+        seq=9,
+    ),
+    "server_reached": ServerReached(session_id="sess-1", port=5173, at=40123),
+    "undo_size": UndoSize(size_bytes=1_288_490_189),
+    "undo_size_freed": UndoSize(size_bytes=0, freed_bytes=1_288_490_189),
     "files_restored": FilesRestored(
         session_id="sess-1",
         turn_id="turn-1",
@@ -813,6 +988,7 @@ FIXTURES = {
         removed=["src/new.py"],
         left_alone=["notes.md"],
         lfs_pointers=[],
+        root="/home/me/project",
         seq=9,
     ),
     "session_state_paused": SessionState(
@@ -868,6 +1044,20 @@ FIXTURES = {
         session_id="sess-1", message_id="3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13"
     ),
     "replay_done": ReplayDone(session_id="sess-1", seq=12, message_ids=True),
+    # TD-5578: the second event is the pieces 11 and 12 of one answer.
+    "replay_events": ReplayEvents(
+        session_id="sess-1",
+        first_seq=10,
+        seq=12,
+        events=[
+            UserTurn(session_id="sess-1", turn_id="turn-3", content="Hi", seq=10).model_dump(
+                mode="json"
+            ),
+            AssistantDelta(session_id="sess-1", delta="Hello there.", seq=12).model_dump(
+                mode="json"
+            ),
+        ],
+    ),
     # TD-5155: messages a restart left held, whole each time.
     "queued_messages": QueuedMessages(
         session_id="sess-1",
@@ -1057,6 +1247,54 @@ FIXTURES = {
         ),
         seq=9,
     ),
+    # TD-5586: an outside tool's card offers the whole tool beside this one call.
+    "approval_request_allow_tool": ApprovalRequest(
+        session_id="sess-1",
+        tool_call_id="tc-4",
+        tool_name="mcp__notes__add",
+        arguments={"title": "Monday"},
+        decision_class="B",
+        summary="Call mcp__notes__add",
+        reason="decision class B requires approval",
+        proposed_always_allow=PolicyRuleSummary(
+            tool="mcp__notes__add", args='{"title": "Monday"}', effect="auto"
+        ),
+        proposed_allow_tool=PolicyRuleSummary(tool="mcp__notes__add", args="**", effect="auto"),
+        seq=10,
+    ),
+    # TD-5611: the answer, before the call runs.
+    "approval_answered": ApprovalAnswered(
+        session_id="sess-1", tool_call_id="tc-2", outcome="approved", seq=10
+    ),
+    "asks_waiting": AsksWaiting(
+        session_id="sess-1",
+        asks=[
+            HeldAsk(
+                id="tc-1",
+                kind="call",
+                tool_name="shell",
+                summary="Run `npm publish`",
+                reason="decision class C requires approval",
+                decision_class="C",
+                arguments={"command": "npm publish"},
+            ),
+            HeldAsk(
+                id="tc-q",
+                kind="question",
+                tool_name="ask_user",
+                summary="Which database?",
+                questions=[
+                    Question(
+                        question="Which database?",
+                        options=[QuestionOption(label="Postgres"), QuestionOption(label="SQLite")],
+                    )
+                ],
+            ),
+        ],
+        seq=12,
+    ),
+    "asks_answered": AsksWaiting(session_id="sess-1", asks=[], seq=13),
+    "chat_permissions": ChatPermissionsChanged(session_id="sess-1", permissions="free", seq=11),
     # TD-5471: a signed-in site's card offers its own Always allow.
     "approval_request_site": ApprovalRequest(
         session_id="sess-1",
@@ -1188,6 +1426,7 @@ FIXTURES = {
             TurnNeed(kind="blocked", text="Deploy the page", reason="No login for the host"),
             TurnNeed(kind="check", text="npm test", reason="exited with code 1"),
         ],
+        card=TurnCard(state="needs_you", line="Which login is for the host?", more=1),
         seq=14,
     ),
     "turn_complete_unchecked": TurnComplete(
@@ -1198,6 +1437,7 @@ FIXTURES = {
         duration=2.5,
         outcome="unchecked",
         needs=[TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")],
+        card=TurnCard(state="not_finished", line="A test still fails, so it may not work."),
         seq=14,
     ),
     "turn_complete_dropped": TurnComplete(
@@ -1214,6 +1454,7 @@ FIXTURES = {
                 reason="No caller uses the old name",
             )
         ],
+        card=TurnCard(state="done", line="One part was left out."),
         seq=14,
     ),
     "turn_complete_left_open": TurnComplete(
@@ -1227,6 +1468,7 @@ FIXTURES = {
             TurnNeed(kind="unclear", text="The agent did not say whether the goal is met"),
             TurnNeed(kind="left", text="The approved plan", reason="1. Write page.html."),
         ],
+        card=TurnCard(state="not_finished", line='Some of it is left. Write "continue" to go on.'),
         seq=14,
     ),
     "turn_complete_short": TurnComplete(
@@ -1243,6 +1485,7 @@ FIXTURES = {
                 reason="Fell short: the phone number is missing",
             )
         ],
+        card=TurnCard(state="not_finished", line='Some of it is left. Write "continue" to go on.'),
         seq=14,
     ),
     "turn_complete_changed": TurnComplete(
@@ -1253,6 +1496,7 @@ FIXTURES = {
         duration=2.5,
         outcome="unchecked",
         needs=[TurnNeed(kind="changed", text="CHANGELOG.md")],
+        card=TurnCard(state="unchecked", line="CHANGELOG.md was changed after the last test."),
         seq=14,
     ),
     "turn_complete_from_before": TurnComplete(
@@ -1266,6 +1510,7 @@ FIXTURES = {
             TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1"),
             TurnNeed(kind="blocked", text="Deploy the page", reason="No login for the host"),
         ],
+        card=TurnCard(state="done", line="An older test still fails."),
         seq=14,
     ),
     "turn_complete_not_run": TurnComplete(
@@ -1277,7 +1522,26 @@ FIXTURES = {
         not_run="Not run: npm run deploy",
         seq=14,
     ),
+    "turn_complete_result": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="checked",
+        card=TurnCard(state="done"),
+        result=["out/cards.pdf"],
+        changed=[
+            ChangedFile(path="cards.html", change="added"),
+            ChangedFile(path="out/cards.pdf", change="added"),
+        ],
+        changed_count=2,
+        turn_id="turn-1",
+        undo_point=7,
+        seq=14,
+    ),
     "turn_retried": TurnRetried(session_id="sess-1", turn_id="turn-1", seq=14),
+    "turn_resumed": TurnResumed(session_id="sess-1", turn_id="turn-1", seq=14),
     "provider_retry": ProviderRetry(
         session_id="sess-1", attempt=2, of=4, code="connection_error", seq=15
     ),
@@ -1634,6 +1898,7 @@ FIXTURES = {
                 content="Update the changelog",
                 status="blocked",
                 note="The changelog is generated at release",
+                ask="Should the changelog name this fix?",
             ),
         ],
         goal=WorkGoal(
@@ -1644,6 +1909,19 @@ FIXTURES = {
         seq=19,
     ),
     # A dropped step says why, and an item the app added is marked as its own.
+    "task_list_rules": TaskList(
+        session_id="sess-1",
+        rules=["keep it in Spanish", "never touch the css folder, but for print.css"],
+        lifted=[
+            LiftedRule(
+                text="never touch the css folder",
+                at=12,
+                now="never touch the css folder, but for print.css",
+            ),
+            LiftedRule(text="no tabs", at=40, by_agent=True),
+        ],
+        seq=1,
+    ),
     "task_list_dropped": TaskList(
         session_id="sess-1",
         items=[
@@ -1712,6 +1990,14 @@ FIXTURES = {
         scope="goal",
         answer="needs_user",
         reason="the login for the release server",
+        seq=19,
+    ),
+    "goal_check_waits": GoalCheck(
+        session_id="sess-1",
+        scope="goal",
+        answer="needs_user",
+        reason="the bank's list, which comes on Friday",
+        waits=True,
         seq=19,
     ),
     "shell_jobs": ShellJobs(
@@ -1952,6 +2238,10 @@ FIXTURES = {
         has_model=True,
         skip_all_approvals=False,
         coworker_enabled=True,
+        awake_on_battery=False,
+        closed_space=False,
+        closed_space_websites=["pypi.org", "registry.npmjs.org"],
+        closed_space_missing="This works on Linux only so far.",
         cu_glow=True,
         cu_agent_cursor=True,
         cu_show_on_real_display=False,
@@ -2071,6 +2361,12 @@ FIXTURES = {
         session_id="sess-1", seq=10, worker_id="run-0123456789ab", parent_call_id="call_0"
     ),
     "event_unreadable": EventUnreadable(session_id="s1", seq=10, kind="a_newer_event"),
+    "chat_recovered": ChatRecovered(
+        session_id="s1",
+        seq=10,
+        lost="conversation",
+        kept_as="conversation.json.damaged-20261228T040000Z",
+    ),
     "store_recovered": StoreRecovered(
         store="sessions", kept_as="sessions.json.damaged-20261128T040000Z", from_backup=3, rebuilt=1
     ),
@@ -2108,6 +2404,34 @@ FIXTURES = {
             ),
         ]
     ),
+    # What waits for the person, as a paired phone gets it when its alert
+    # connection begins: a call that Approve may stand on, and an ending (TD-5599).
+    "alerts": Alerts(
+        alerts=[
+            AlertCard(
+                id="al_0123456789abcdef",
+                kind="needs_you",
+                title="Approve?",
+                text="npm publish",
+                session_id="s1",
+                tool_call_id="tc-1",
+                can_approve=True,
+                can_deny=True,
+            ),
+            AlertCard(
+                id="al_1123456789abcdef", kind="ended", title="Done and checked", session_id="s2"
+            ),
+        ]
+    ),
+    "alert": Alert(
+        id="al_2123456789abcdef",
+        kind="needs_you",
+        title="Has a question",
+        text="Which branch?",
+        session_id="s1",
+        tool_call_id="tc-2",
+    ),
+    "alert_over": AlertOver(id="al_0123456789abcdef", how="denied", text="Denied on the computer."),
     # A drain that timed out with one turn still working and one parked on
     # an approval; the hold runs on (TD-5023).
     "drain_result": DrainResult(
@@ -2294,6 +2618,12 @@ FIXTURES = {
             ),
         ]
     ),
+    "memory_proposal_decision": MemoryProposalDecision(
+        session_id="sess-1",
+        proposal_id="prop-1",
+        decision="saved",
+        seq=9,
+    ),
     "memory_proposal": MemoryProposal(
         session_id="sess-1",
         proposal_id="mp-1",
@@ -2413,7 +2743,12 @@ FIXTURES = {
     "conversation_history": ConversationHistory(
         session_id="sess-1",
         messages=[
-            HistoryMessage(role="summary", text="Earlier turns, summarized.", folded_turns=2),
+            HistoryMessage(
+                role="summary",
+                text="Earlier turns, summarized.",
+                folded_turns=2,
+                whole="w0f1e2d3c4b5a6978",
+            ),
             HistoryMessage(role="user", text="Read the notes", user_index=2),
             HistoryMessage(
                 role="assistant",
@@ -2429,6 +2764,16 @@ FIXTURES = {
         ],
         user_turns=3,
         truncated=True,
+        older="z1",
+    ),
+    # TD-5597: what the frame above had no room for.
+    "load_history": LoadHistory(session_id="sess-1", part="z1"),
+    "history_part": HistoryPart(
+        session_id="sess-1",
+        part="z1",
+        messages=[HistoryMessage(role="user", text="Make some notes")],
+        truncated=True,
+        older="s901",
     ),
     # TD-5201: the same when the two could not be lined up: no rows, no number.
     "conversation_history_unaligned": ConversationHistory(session_id="sess-1", user_turns=None),
@@ -2503,6 +2848,7 @@ FIXTURES = {
     # TD-3407: episode open/close. Session-scoped; it lives in the session log.
     "cu_session": CuSession(session_id="sess-1", active=True, seq=24),
     "focus_window": FocusWindow(reason="cu_session_closed"),
+    "agent_browser_first_use": AgentBrowserFirstUse(name="Google Chrome"),
     "design_hit": DesignHit(
         session_id="sess-1",
         x=12.0,
@@ -2531,6 +2877,7 @@ FIXTURES = {
         xtest_applies=False,
         no_display="",
         no_display_applies=False,
+        agent_browser=AgentBrowser(name="Google Chrome", version="159.0.8154.112"),
     ),
     "list_jobs": ListJobs(),
     "get_code_feed": GetCodeFeed(),
@@ -2555,6 +2902,8 @@ FIXTURES = {
         # TD-3818: a real local calendar, not nulls.
         skip_calendar="/home/user/holidays.ics",
         skip_match="holiday|PTO|OOO",
+        # TD-5586: a real choice, not null, which would leave a job's own alone.
+        permissions="free",
     ),
     "delete_job": DeleteJob(job_id="job-1"),
     "parse_job": ParseJob(text="every 2 hours in /ws/proj summarize the inbox deliver to slack"),
@@ -2807,17 +3156,20 @@ FIXTURES = {
     "grok_extensions": GrokExtensions(
         items=[GrokExtension(kind="skill", name="review", detail="user")]
     ),
+    "set_tier_context_window": SetTierContextWindow(
+        preset="local", tier="brain", context_window=32_768
+    ),
 }
 
 
-def main() -> None:
-    output_path = (
-        Path(__file__).resolve().parent.parent.parent
-        / "ui"
-        / "src"
-        / "lib"
-        / "protocol-fixtures.json"
-    )
+def made_samples(wire: Wire) -> dict[str, BaseModel]:
+    """A sample of each message that has none in ``FIXTURES``, by its type."""
+    have = {getattr(sample, "type", None) for sample in FIXTURES.values()}
+    return missing_samples(wire, {name for name in have if name})
+
+
+def write_samples(wire: Wire) -> str:
+    """The text of ``ui/src/lib/protocol-fixtures.json``."""
     fixtures = {}
     for name, msg in FIXTURES.items():
         fixtures[name] = json.loads(msg.model_dump_json())
@@ -2833,8 +3185,24 @@ def main() -> None:
     # Not a message: the verbs a hub forwards for bridged ids (TD-5015). A
     # UI test pins its own list against this one.
     fixtures["forwarded_verbs"] = sorted(FORWARDED_VERBS)
-    output_path.write_text(json.dumps(fixtures, indent=2))
-    print(f"Wrote {len(fixtures)} fixtures to {output_path}")
+    for name, sample in made_samples(wire).items():
+        if name in fixtures:
+            raise ValueError(f"{name} is already the name of another sample")
+        fixtures[name] = json.loads(sample.model_dump_json())
+    return json.dumps(fixtures, indent=2)
+
+
+def main() -> None:
+    output_path = (
+        Path(__file__).resolve().parent.parent.parent
+        / "ui"
+        / "src"
+        / "lib"
+        / "protocol-fixtures.json"
+    )
+    text = write_samples(read_wire())
+    output_path.write_text(text, encoding="utf-8", newline="\n")
+    print(f"Wrote {len(json.loads(text))} fixtures to {output_path}")
 
 
 if __name__ == "__main__":

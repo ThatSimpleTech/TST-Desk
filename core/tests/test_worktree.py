@@ -11,6 +11,7 @@ import pytest
 
 from tstd import worktree_session
 from tstd.boundary_config import load_workspace_boundary
+from tstd.memory_store import scaffold_workspace_memory
 from tstd.session import Session
 from tstd.tools.shell import sanitized_env
 from tstd.workspace_trust import TrustStore, find_loosened, read_view
@@ -271,7 +272,10 @@ async def test_tst_desk_files_are_not_changes_but_a_new_rule_is(tmp_path: Path) 
     repo = make_repo(tmp_path / "repo")
     wt = await opened(repo, tmp_path)
     top = Path(wt.path)
-    for planted in (".tst/memory/notes.md", ".tst/autonomy/DECISIONS.md", ".tst/config.yaml"):
+    # Of the memory files only the empty templates are TST Desk's own: a note in
+    # one is work (TD-5581).
+    scaffold_workspace_memory(top)
+    for planted in (".tst/autonomy/DECISIONS.md", ".tst/config.yaml"):
         (top / planted).parent.mkdir(parents=True, exist_ok=True)
         (top / planted).write_text("planted\n", encoding="utf-8")
     assert not (await changes(wt, sanitized_env())).changed

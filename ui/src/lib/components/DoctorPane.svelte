@@ -35,6 +35,7 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="doctor-overlay"
+		data-part="doctor-overlay overlay"
 		role="dialog"
 		tabindex="-1"
 		aria-modal="true"
@@ -44,40 +45,40 @@
 			if (e.target === e.currentTarget) closeDoctor();
 		}}
 	>
-		<div class="doctor">
-			<div class="head">
-				<h1 class="title">Doctor</h1>
-				<button class="close" type="button" aria-label="Close" onclick={closeDoctor}>
+		<div class="doctor" data-part="doctor dialog">
+			<div class="head" data-part="doctor-head dialog-head">
+				<h1 class="title" data-part="doctor-title dialog-title title">Doctor</h1>
+				<button class="close" data-part="doctor-close icon-button" type="button" aria-label="Close" onclick={closeDoctor}>
 					<Icon name="x" size={14} />
 				</button>
 			</div>
 
-			<ul class="rows">
+			<ul class="rows" data-part="doctor-rows list">
 				{#each doctor.checks as row (row.name)}
-					<li class="row">
-						<span class="mark mark--{row.status}" aria-hidden="true"
+					<li class="row" data-part="doctor-row row">
+						<span class="mark mark--{row.status}" data-part="doctor-mark" data-state={row.status} aria-hidden="true"
 							><Icon name={STATUS_ICON[row.status]} size={13} /></span
 						>
-						<div class="row-body">
-							<span class="row-line">
-								<span class="row-name">{row.name}</span><span class="row-detail">{row.detail}</span>
+						<div class="row-body" data-part="doctor-row-body">
+							<span class="row-line" data-part="doctor-row-line">
+								<span class="row-name" data-part="doctor-row-name">{row.name}</span><span class="row-detail" data-part="doctor-row-detail">{row.detail}</span>
 							</span>
 							{#if row.fix}
-								<span class="row-fix">fix: {row.fix}</span>
+								<span class="row-fix" data-part="doctor-row-fix">fix: {row.fix}</span>
 							{/if}
 						</div>
 					</li>
 				{/each}
 			</ul>
 			{#if doctor.running}
-				<p class="running" aria-live="polite">Running checks…</p>
+				<p class="running" data-part="doctor-running" aria-live="polite">Running checks…</p>
 			{/if}
 
-			<div class="actions">
-				<button class="btn btn--primary" type="button" onclick={runDoctor} disabled={doctor.running}>
+			<div class="actions" data-part="doctor-actions actions dialog-actions">
+				<button class="btn btn--primary" data-part="doctor-button button button-primary" type="button" onclick={runDoctor} disabled={doctor.running}>
 					{doctor.running ? 'Running…' : 'Re-run'}
 				</button>
-				<button class="btn" type="button" onclick={copyReport} disabled={doctor.checks.length === 0}>
+				<button class="btn" data-part="doctor-button button" type="button" onclick={copyReport} disabled={doctor.checks.length === 0}>
 					{copied ? 'Copied' : 'Copy report'}
 				</button>
 			</div>
@@ -89,7 +90,7 @@
 	.doctor-overlay {
 		position: fixed;
 		inset: var(--notice-clear) 0 var(--stop-clear);
-		background: color-mix(in srgb, var(--color-ground) 78%, transparent);
+		background: var(--color-scrim-soft);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -118,7 +119,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-xl);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
 	}
@@ -226,9 +227,9 @@
 	}
 
 	.btn--primary {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn:disabled {

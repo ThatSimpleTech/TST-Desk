@@ -2,8 +2,12 @@
 
 These are fault reports, not permission requests: a trip sets
 ``session.autonomy_stop_reason`` and the scheduler notifies. Interactive
-sessions never record and never trip. Spend/wall-clock caps and Class C
-already stop elsewhere — this module does not rewrite those reasons.
+sessions never record and never trip. Spend/wall-clock caps stop elsewhere —
+this module does not rewrite those reasons.
+
+How far the work is stops nothing (TD-5593). It is weighed here in silence: what
+comes of it is a private note to the agent, and nothing of it reaches the chat, a
+card, a notice or an alert.
 """
 
 from __future__ import annotations
@@ -26,9 +30,10 @@ if TYPE_CHECKING:
 
 TESTS_RED = "breaker:tests_red"
 FILE_THRASH = "breaker:file_thrash"
-NO_DOD_PROGRESS = "breaker:no_dod_progress"
 TOOL_LOOP = "breaker:tool_loop"
-SEMANTIC_NO_PROGRESS = "breaker:no_semantic_progress"
+#: How these stops and the one for drift begin. They say how the work got on, so no alert
+#: and no message carries them.
+ABOUT_PROGRESS = "breaker:"
 
 DEFAULT_TESTS_RED_N = 3
 DEFAULT_FILE_THRASH_N = 15
@@ -44,10 +49,24 @@ _TOOL_LOOP_RE = re.compile(
     re.IGNORECASE,
 )
 
+#: What the agent reads, and nobody else, when the same lines stay red step after step.
+SAME_LINES_RED = (
+    "No further line of the definition of done has turned green in the last {steps} steps. Work "
+    "another way than so far on what is red, or take up another line of it."
+)
+#: The same when the model that looks at the last steps says that they lead nowhere.
+STEPS_LEAD_NOWHERE = (
+    "A look at the last {steps} steps says that they led no closer to the objective. Find out "
+    "what holds the work up, and go about it another way."
+)
+
 
 @dataclass(frozen=True)
 class BreakerLimits:
-    """N for each breaker. Charter ``stop_conditions`` override defaults."""
+    """N for each breaker. Charter ``stop_conditions`` override defaults.
+
+    ``no_dod_progress`` trips nothing: after so many steps the agent gets a note.
+    """
 
     tests_red: int
     file_thrash: int
@@ -141,13 +160,28 @@ def maybe_trip(session: Session) -> str | None:
     limits = limits_for(session)
     if session.red_dod_streak >= limits.tests_red:
         return TESTS_RED
-    if session.no_dod_progress_streak >= limits.no_dod_progress:
-        return NO_DOD_PROGRESS
     if any(count >= limits.file_thrash for count in session.file_write_counts.values()):
         return FILE_THRASH
     if session.tool_loop_streak >= limits.tool_loop:
         return TOOL_LOOP
     return None
+
+
+def same_lines_red(session: Session) -> str:
+    """The private note after as many steps with no further green line as the limit has, and
+    the count starts again; empty else. It stops nothing (TD-5593)."""
+    if not session.autonomy:
+        return ""
+    steps = session.no_dod_progress_streak
+    if steps < limits_for(session).no_dod_progress:
+        return ""
+    session.no_dod_progress_streak = 0
+    log.info("steps with no further green line", extra=_fields(session, steps))
+    return SAME_LINES_RED.format(steps=steps)
+
+
+def _fields(session: Session, steps: int) -> dict[str, Any]:
+    return {"extra_fields": {"session_id": session.id, "steps": steps}}
 
 
 def _ingest_dod_poll(session: Session) -> None:
@@ -185,14 +219,14 @@ def _green_count(poll: object) -> int:
     return sum(1 for item in results if getattr(item, "green", False))
 
 
-# ── Semantic no-progress breaker (TD-710, dev build) ───────────────────
+# ── A look at the last steps (TD-710, dev build) ───────────────────────
 #
-# The syntactic four cannot see a run that keeps *changing* things —
-# clicking, scrolling, navigating — without approaching the objective.
-# This breaker asks the judgment seam, once per autonomy turn, whether
-# the recent activity made measurable progress.  It is inert without a
-# backend, on a failed or low-confidence judgment, and for interactive
-# sessions: the fallback is exactly today's syntactic-only behavior.
+# The counters cannot see a run that keeps *changing* things — clicking,
+# scrolling, navigating — without approaching the objective.  This asks the
+# judgment seam, once per autonomy turn, whether the recent activity made
+# measurable progress.  It was a breaker; since TD-5593 its "no" is a private
+# note to the agent and stops nothing.  It is inert without a backend, on a
+# failed or low-confidence judgment, and for interactive sessions.
 
 _SEMANTIC_INSTRUCTION = (
     "An unattended agent run is in progress. Judge whether the recent activity "
@@ -201,23 +235,22 @@ _SEMANTIC_INSTRUCTION = (
 )
 
 
-async def maybe_trip_semantic(
+async def look_at_last_steps(
     session: Session,
     backend: JudgmentBackend | None,
     *,
     threshold: float = 0.6,
     limit: int = DEFAULT_SEMANTIC_NO_PROGRESS_N,
-) -> str | None:
-    """Trip ``breaker:no_semantic_progress`` after *limit* no-progress rounds.
+) -> str:
+    """The private note after *limit* steps in a row that led nowhere; empty else.
 
-    Returns ``None`` to continue.  Never trips on an error — a judgment
-    that cannot be made leaves the syntactic breakers to do their job.
+    The count starts again with the note.  A judgment that cannot be made says nothing.
     """
     if not session.autonomy or backend is None:
-        return None
+        return ""
     charter = session.charter
     if charter is None:
-        return None
+        return ""
     question = JudgmentQuestion(
         kind=JudgmentKind.NOUL,
         instructions=_SEMANTIC_INSTRUCTION,
@@ -231,17 +264,20 @@ async def maybe_trip_semantic(
     try:
         judgment = await backend.judge(question)
     except Exception:  # connectors should not raise; inert if one does
-        log.exception("semantic breaker judgment raised; breaker stays inert")
-        return None
+        log.exception("the look at the last steps raised; the run goes on")
+        return ""
     if not judgment.ok or judgment.confidence < threshold:
-        return None
+        return ""
     if judgment.label == "no":
         session.semantic_no_progress_streak += 1
     else:
         session.semantic_no_progress_streak = 0
-    if session.semantic_no_progress_streak >= limit:
-        return SEMANTIC_NO_PROGRESS
-    return None
+    steps = session.semantic_no_progress_streak
+    if steps < limit:
+        return ""
+    session.semantic_no_progress_streak = 0
+    log.info("the last steps led nowhere", extra=_fields(session, steps))
+    return STEPS_LEAD_NOWHERE.format(steps=steps)
 
 
 def _recent_activity(session: Session) -> str:

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// CU-01: with "Enable computer use" Off, the title bar said "Stop CU" as if
+// CU-01: with "Enable computer use" Off, the title bar said "Stop computer use" as if
 // computer use were live. It now says it is off, and offers nothing to stop.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -65,7 +65,7 @@ describe("the computer-use control in the title bar", () => {
 		settings.cuEnabled = true;
 		app = mount(CuKillSwitch, { target });
 		flushSync();
-		expect(shown().textContent?.trim()).toBe("Stop CU");
+		expect(shown().textContent?.trim()).toBe("Stop computer use");
 		expect(shown().disabled).toBe(false);
 	});
 });

@@ -16,17 +16,20 @@ server's token) is unknown to a later process that never read it.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 from collections.abc import Sequence
 from typing import Any
 
+from .compaction import is_window_turn
 from .hooks import HOOK_NOTE_HEADER
 from .local_time import SENT_NOTE_PREFIX
 from .logging import redact_secrets
 from .plan_mode import PLAN_NOTE
 from .protocol import HistoryMessage, HistoryTool
-from .provider import ChatMessage, MessageContent, content_as_text
+from .provider import ChatMessage, MessageContent, content_as_text, shown_text
 from .tools.delegate_named import WORKER_NOTE_PREFIX
+from .turn_wait import is_job_note, line_of
 
 MAX_ROWS = 400
 TEXT_CAP = 20_000
@@ -39,13 +42,21 @@ def newest_rows(
 ) -> tuple[list[HistoryMessage], bool]:
     """The chat's messages, in order, and whether older ones were left out.
 
-    No system prompt, no done-check feedback, no tool results. *owners*
+    No system prompt, no done-check feedback, no helper's note, no tool results. *owners*
     holds the message of each user turn (a summary once per turn it
     stands for); *first* is the window's first turn.
     """
+    rows, left_out, _ = rows_and_first(messages, owners, first)
+    return rows, left_out
+
+
+def rows_and_first(
+    messages: Sequence[ChatMessage], owners: Sequence[int], first: int
+) -> tuple[list[HistoryMessage], bool, int]:
+    """:func:`newest_rows`, and where in *messages* the first of the rows is."""
     turn_of = {owner: turn for turn, owner in enumerate(owners)}
     rows: list[HistoryMessage] = []
-    total = 0
+    total = begins = 0
     for index in range(len(messages) - 1, -1, -1):
         row = _row(messages[index], index, turn_of, owners, first)
         if row is None:
@@ -53,11 +64,12 @@ def newest_rows(
         size = _size(row)
         if len(rows) == MAX_ROWS or total + size > TOTAL_CAP:
             rows.reverse()
-            return rows, True
+            return rows, True, begins
         rows.append(row)
         total += size
+        begins = index
     rows.reverse()
-    return rows, False
+    return rows, False, begins
 
 
 def _row(
@@ -70,10 +82,19 @@ def _row(
     if index == 0 and message.role == "system":
         return None
     if message.role == "user":
-        if message.check:
+        if not is_window_turn(message):
             return None
-        text = _cap(_user_text(message.content), TEXT_CAP)
-        return HistoryMessage(role="user", text=text, user_index=turn_of.get(index))
+        typed = _user_text(message.content)
+        shown = redact_secrets(typed)
+        # The mask is only on the screen: the model reads the value (TD-5581).
+        return HistoryMessage(
+            role="user",
+            text=_cut(shown, TEXT_CAP),
+            user_index=turn_of.get(index),
+            masked=shown != typed or None,
+            whole=whole_key(typed, shown),
+            from_app=is_job_note(content_as_text(message.content)),
+        )
     if message.role == "assistant":
         return _assistant_row(message)
     if message.role == "tool":
@@ -82,8 +103,14 @@ def _row(
     folded = sum(1 for turn, owner in enumerate(owners) if owner == index and turn < first)
     if not folded:
         return None
-    text = _cap(content_as_text(message.content), TEXT_CAP)
-    return HistoryMessage(role="summary", text=text, folded_turns=folded)
+    summary = content_as_text(message.content)
+    shown = redact_secrets(summary)
+    return HistoryMessage(
+        role="summary",
+        text=_cut(shown, TEXT_CAP),
+        folded_turns=folded,
+        whole=whole_key(summary, shown),
+    )
 
 
 def _assistant_row(message: ChatMessage) -> HistoryMessage | None:
@@ -96,10 +123,36 @@ def _assistant_row(message: ChatMessage) -> HistoryMessage | None:
         for call in message.tool_calls or []
         if call.function is not None
     ]
-    text = _cap(content_as_text(message.content).strip(), TEXT_CAP)
-    if not text and not tools:
+    said = shown_text(message).strip()
+    shown = redact_secrets(said)
+    if not said and not tools:
         return None
-    return HistoryMessage(role="assistant", text=text, tools=tools)
+    return HistoryMessage(
+        role="assistant",
+        text=_cut(shown, TEXT_CAP),
+        tools=tools,
+        whole=whole_key(said, shown),
+        corrects=message.corrects,
+    )
+
+
+def message_text(message: ChatMessage) -> str:
+    """What the row of *message* shows, uncut and with what a mask hides."""
+    if message.role == "user":
+        return _user_text(message.content)
+    if message.role == "assistant":
+        return shown_text(message).strip()
+    return content_as_text(message.content)
+
+
+def whole_key(text: str, shown: str) -> str | None:
+    """What a window asks for the whole *text* with, when its row shows it cut (TD-5597).
+    *shown* is the text as a window may see it."""
+    return f"w{digest(text)}" if len(shown) > TEXT_CAP else None
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
 
 
 @functools.cache
@@ -111,6 +164,9 @@ def _note_prefixes() -> tuple[str, ...]:
     versions that stored it with the message. Imported here: the workflow tool's module pulls
     in the session and the delegate machinery.
     """
+    from .autonomy.runner import PRIVATE_NOTE_PREFIX
+    from .held_asks import ANSWER_NOTE_PREFIX
+    from .restored_note import RESTORED_NOTE_PREFIX
     from .tools.workflow import ULTRACODE_NOTE
 
     opening = (PLAN_NOTE, ULTRACODE_NOTE)
@@ -119,6 +175,9 @@ def _note_prefixes() -> tuple[str, ...]:
         HOOK_NOTE_HEADER,
         WORKER_NOTE_PREFIX,
         SENT_NOTE_PREFIX,
+        PRIVATE_NOTE_PREFIX,
+        ANSWER_NOTE_PREFIX,
+        RESTORED_NOTE_PREFIX,
     )
 
 
@@ -159,9 +218,16 @@ def _image_count(content: MessageContent | None) -> int:
     return sum(1 for part in content if part.get("type") == "image_url")
 
 
+def said_text(content: MessageContent | None) -> str:
+    """The words the chat shows for a user message: as typed, or the app's sentence for a
+    turn it began itself (TD-5602)."""
+    note = content_as_text(content)
+    return line_of(note) if is_job_note(note) else typed_text(content)
+
+
 def _user_text(content: MessageContent | None) -> str:
-    """A user message as typed. Images are counted; their bytes never go out."""
-    text = typed_text(content)
+    """A user message as the chat shows it. Images are counted; their bytes never go out."""
+    text = said_text(content)
     images = _image_count(content)
     if not images:
         return text
@@ -183,28 +249,31 @@ def _arguments(raw: str) -> dict[str, Any]:
     try:
         parsed = json.loads(raw) if raw else {}
     except ValueError:
-        return {"arguments": _cap(raw, ARGUMENT_CAP)}
+        return {"arguments": cap(raw, ARGUMENT_CAP)}
     if not isinstance(parsed, dict):
-        return {"arguments": _cap(raw, ARGUMENT_CAP)}
+        return {"arguments": cap(raw, ARGUMENT_CAP)}
     capped = _cap_strings(parsed, depth=0)
     return capped if isinstance(capped, dict) else {}
 
 
 def _cap_strings(value: object, depth: int) -> object:
     if isinstance(value, str):
-        return _cap(value, ARGUMENT_CAP)
+        return cap(value, ARGUMENT_CAP)
     if depth >= 4:
         return value if isinstance(value, int | float | bool) or value is None else "…"
     if isinstance(value, dict):
-        return {_cap(str(k), ARGUMENT_CAP): _cap_strings(v, depth + 1) for k, v in value.items()}
+        return {cap(str(k), ARGUMENT_CAP): _cap_strings(v, depth + 1) for k, v in value.items()}
     if isinstance(value, list):
         return [_cap_strings(v, depth + 1) for v in value]
     return value
 
 
-def _cap(text: str, limit: int) -> str:
+def cap(text: str, limit: int) -> str:
     """*text* redacted, then cut to *limit*: never the other way round."""
-    text = redact_secrets(text)
+    return _cut(redact_secrets(text), limit)
+
+
+def _cut(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[:limit].rstrip() + " …"

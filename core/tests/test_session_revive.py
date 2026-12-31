@@ -138,7 +138,9 @@ class TestRestoreHonesty:
         assert record is not None
         assert record.state == "interrupted"
 
-    async def test_events_without_conversation_replay_but_do_not_run(self, tmp_path: Path) -> None:
+    async def test_events_without_a_message_or_a_conversation_replay_but_do_not_run(
+        self, tmp_path: Path
+    ) -> None:
         data_dir = tmp_path / "data"
         workspace = tmp_path / "ws"
         workspace.mkdir()
@@ -149,9 +151,10 @@ class TestRestoreHonesty:
         persist.dir_for("half-1").mkdir(parents=True)
         persist.append_event(
             "half-1",
-            UserTurn(session_id="half-1", turn_id="t1", content="saved text", seq=1),
+            AssistantDelta(session_id="half-1", delta="saved text", seq=1),
         )
-        # No conversation.json — a transcript without a model context.
+        # No conversation.json, and no message in the log to make it anew from (one
+        # with a message goes on, TD-5574: test_chat_files_lost.py).
 
         daemon = Daemon(data_dir=data_dir)
         await daemon._restore_sessions()
@@ -159,8 +162,8 @@ class TestRestoreHonesty:
         assert sess is not None
         assert sess.state == "interrupted"
         assert daemon.session_registry.get_runner("half-1") is None
-        turns = [e for e in sess.event_log.all_events if isinstance(e, UserTurn)]
-        assert turns[0].content == "saved text"
+        said = [e for e in sess.event_log.all_events if isinstance(e, AssistantDelta)]
+        assert said[0].delta == "saved text"
 
         reply = await daemon._handle_message(
             json.dumps(

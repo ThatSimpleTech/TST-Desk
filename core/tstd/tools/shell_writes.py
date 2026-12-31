@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
+from ..scratch import SCRATCH_PARTS
 from .shell_syntax import INPUT_REDIRECTS, PIPES, Segment, Token, segments, tokenize
 from .shell_write_forms import (
     INTERPRETER,
@@ -100,10 +101,11 @@ class WriteScope:
         """Whether a write to *raw*, run from *cwd*, lands in the workspace.
 
         Scratch space (``/dev``, null devices, ``$TMPDIR``, a ``mktemp``
-        name), git's own ``.git/`` files and absolute paths elsewhere do
-        not count.  An expansion this cannot follow (``"$out"``) and a
-        relative path after an unknown ``cd`` do count: a nudge on a real
-        write matters more than silence on a rare scratch one.
+        name, the chat's own ``.tst/scratch/``, TD-5579), git's own ``.git/``
+        files and absolute paths elsewhere do not count.  An expansion this
+        cannot follow (``"$out"``) and a relative path after an unknown
+        ``cd`` do count: a nudge on a real write matters more than silence
+        on a rare scratch one.
         """
         target = raw.strip().lstrip("!")  # zsh clobber mark: `>!file`
         if target.count(")") > target.count("("):
@@ -118,6 +120,8 @@ class WriteScope:
         ):
             return False
         target = self.expand_home(target)
+        if self._is_scratch(target, cwd):
+            return False
         if "$" in target or "`" in target:
             return True
         if os.path.isabs(target):
@@ -133,6 +137,11 @@ class WriteScope:
                 rest = path[len(prefix) :]
                 return rest != ".git" and not rest.startswith(".git" + os.sep)
         return False
+
+    def _is_scratch(self, target: str, cwd: str | None) -> bool:
+        """Whether *target* is a file of the chat's scratch folder, whatever `$F` in it is."""
+        path = os.path.normpath(os.path.join(cwd or "", target))
+        return any(path.startswith(os.path.join(root, *SCRATCH_PARTS, "")) for root in self.roots)
 
     def next_cwd(self, arg: str | None, cwd: str | None) -> str | None:
         """The directory after ``cd arg``; None when it cannot be known."""
@@ -152,7 +161,7 @@ def writes_workspace_files(
     """Whether *command* looks like it writes a file inside *workspace*.
 
     Covers output redirection (not descriptor dups, ``/dev``, null
-    devices, temp space, ``.log`` captures, or absolute paths outside the
+    devices, temp space, the chat's scratch folder, ``.log`` captures, or absolute paths outside the
     workspace), ``sed -i``, ``perl -i``, ``gawk -i inplace``, ``tee``,
     ``dd of=``, inline ``python -c`` / ``node -e`` code or a heredoc fed to
     them that opens a file for writing, and any of those inside ``sh -c``.

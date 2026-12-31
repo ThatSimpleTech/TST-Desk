@@ -103,14 +103,14 @@ class TestFinishSubprocess:
 
         async def boom(
             awaitable: object,
-            timeout: float | None = None,  # noqa: ASYNC109 - matches asyncio.wait_for
+            timeout: float | None = None,  # noqa: ASYNC109 - matches in_time
         ) -> object:
             close = getattr(awaitable, "close", None)
             if close is not None:
                 close()
             raise TimeoutError
 
-        monkeypatch.setattr(asyncio, "wait_for", boom)
+        monkeypatch.setattr("tstd.proc_lifecycle.in_time", boom)
         with pytest.raises(TimeoutError):
             await finish_subprocess(proc, timeout=30)  # type: ignore[arg-type]
         assert proc.killed
@@ -119,6 +119,28 @@ class TestFinishSubprocess:
     async def test_cancel_kills_and_reaps(self) -> None:
         proc = _Hold()
         await _drive(proc, finish_subprocess(proc, timeout=30))  # type: ignore[arg-type]
+
+    async def test_a_cancel_as_it_ends_is_not_lost(self) -> None:
+        """A Stop that landed as git ended was dropped once in some 300 times: the check it
+        was for went on, and asked a model that never answered."""
+
+        class _Ends(_Hold):
+            async def communicate(self, input: bytes | None = None) -> tuple[bytes, bytes]:
+                loop = asyncio.get_running_loop()
+                ended = loop.create_future()
+
+                def end() -> None:
+                    ended.set_result(None)
+                    run.cancel()  # before who waits for the child goes on
+
+                loop.call_soon(end)
+                await ended
+                self.returncode = 0
+                return b"ok", b""
+
+        run = asyncio.ensure_future(finish_subprocess(_Ends(), timeout=30))  # type: ignore[arg-type]
+        with pytest.raises(asyncio.CancelledError):
+            await run
 
     async def test_cancelled_wait_is_retried(self) -> None:
         proc = _Hold()

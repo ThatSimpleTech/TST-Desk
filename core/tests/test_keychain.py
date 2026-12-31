@@ -14,6 +14,7 @@ import pytest
 import tstd.keychain as kc_mod
 import tstd.keychain_macos as keychain_macos  # must import off-macOS
 import tstd.keychain_windows as keychain_windows  # must import off-Windows
+import tstd.logging as tstd_logging
 from tstd.keychain import (
     DISCORD_WEBHOOK_ACCOUNT,
     NTFY_TOPIC_ACCOUNT,
@@ -41,6 +42,7 @@ from tstd.keychain import (
     store_smtp_password,
     store_telegram_bot_url,
 )
+from tstd.logging import REDACTED, redact_secrets
 from tstd.provider import ProviderClient
 
 # ── Mock backend ────────────────────────────────────────────────────────
@@ -108,7 +110,7 @@ class TestExtraNotifyAccounts:
     async def test_telegram_bot_is_tst_telegram_bot(self) -> None:
         assert TELEGRAM_BOT_ACCOUNT == "tst-telegram-bot"
         await store_telegram_bot_url("https://api.telegram.org/botx/sendMessage?chat_id=1")
-        assert "api.telegram.org" in await get_telegram_bot_url()
+        assert await get_telegram_bot_url() == "https://api.telegram.org/botx/sendMessage?chat_id=1"
 
     async def test_smtp_password_is_tst_smtp_password(self) -> None:
         assert SMTP_PASSWORD_ACCOUNT == "tst-smtp-password"
@@ -122,6 +124,23 @@ class TestExtraNotifyAccounts:
 
 class TestKeychainCRUD:
     """Test basic create, read, update, delete operations."""
+
+    @pytest.mark.parametrize("how", ["stored", "read"])
+    async def test_a_key_of_any_shape_is_hidden_from_then_on(
+        self, how: str, monkeypatch: pytest.MonkeyPatch, _patch_keychain: MockKeychain
+    ) -> None:
+        # TD-5568: a host of one's own gives keys no pattern knows, and the
+        # chat showed one the model said.
+        monkeypatch.setattr(tstd_logging, "_KNOWN_SECRETS", ())
+        key = "Quiet.Harbor.71.Lantern"
+        said = f"The key is {key}, as saved."
+        assert redact_secrets(said) == said
+        if how == "stored":
+            await store_api_key(key, "own-server")
+        else:
+            await _patch_keychain.set_secret("tst-own-server", key)
+            assert await get_api_key("own-server") == key
+        assert redact_secrets(said) == f"The key is {REDACTED}, as saved."
 
     async def test_store_and_read(self) -> None:
         await store_api_key("sk-test-key-12345")
@@ -160,6 +179,16 @@ class TestKeychainCRUD:
         assert await api_key_is_stored() is False
         await store_api_key("sk-test-key-12345")
         assert await api_key_is_stored() is True
+
+    async def test_a_locked_store_is_not_an_empty_one(
+        self, _patch_keychain: MockKeychain, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def locked(*_: object) -> str:
+            raise KeychainLockedError("locked")
+
+        monkeypatch.setattr(_patch_keychain, "get_secret", locked)
+        with pytest.raises(KeychainLockedError):
+            await api_key_is_stored()
 
     async def test_printable_ascii_round_trips(self) -> None:
         secret = "k" * 48

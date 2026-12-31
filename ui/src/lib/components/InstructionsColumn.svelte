@@ -36,12 +36,13 @@
 	let empty = $derived(instructions.files.length === 0);
 </script>
 
-<section class="col" aria-label="Instructions">
-	<div class="head">
-		<h2 class="section">Instructions</h2>
-		<div class="plus-wrap">
+<section class="col" data-part="instructions-column" aria-label="Instructions">
+	<div class="head" data-part="instructions-head">
+		<h2 class="section" data-part="instructions-section section-label">Instructions</h2>
+		<div class="plus-wrap" data-part="instructions-plus-wrap">
 			<button
 				class="icon-btn"
+				data-part="instructions-add icon-button"
 				type="button"
 				title="Add or open instructions"
 				aria-label="Add or open instructions"
@@ -55,48 +56,50 @@
 	{#if instructions.naming}
 		<form
 			class="name-row"
+			data-part="instructions-name-row"
 			onsubmit={(e) => {
 				e.preventDefault();
 				createRule();
 			}}
 		>
 			<input
+				data-part="field"
 				type="text"
 				placeholder="rule-name"
 				aria-label="New rule name"
 				value={instructions.draftName}
 				oninput={(e) => setDraftName(e.currentTarget.value)}
 			/>
-			<button class="text-btn" type="submit" disabled={instructions.draftName.trim() === ''}
+			<button class="text-btn" data-part="instructions-link link-button" type="submit" disabled={instructions.draftName.trim() === ''}
 				>Create rule</button
 			>
 			{#if root !== null}
-				<button class="text-btn" type="button" onclick={() => void openInEditor(root.path)}
+				<button class="text-btn" data-part="instructions-link link-button" type="button" onclick={() => void openInEditor(root.path)}
 					>Open {root.name}</button
 				>
 			{/if}
 		</form>
 		{#if instructions.error !== null}
-			<p class="err">{instructions.error}</p>
+			<p class="err" data-part="instructions-error error">{instructions.error}</p>
 		{/if}
 	{/if}
 	{#if empty && !instructions.naming}
 		<EmptyState align="start" body={instructionEmptyCopy()} />
 	{:else}
-		<ul class="list">
+		<ul class="list" data-part="instructions-list list">
 			{#if root !== null}
 				<li>
-					<button class="file" type="button" onclick={() => void openInEditor(root.path)}>
-						<span class="name">{root.name}</span>
-						<span class="kind">{root.kind === 'claude' ? 'CLAUDE.md fallback' : 'project'}</span>
+					<button class="file" data-part="instructions-file row-button" type="button" onclick={() => void openInEditor(root.path)}>
+						<span class="name" data-part="instructions-name">{root.name}</span>
+						<span class="kind" data-part="instructions-kind">{root.kind === 'claude' ? 'CLAUDE.md fallback' : 'project'}</span>
 					</button>
 				</li>
 			{/if}
 			{#each rules as file (file.path)}
 				<li>
-					<button class="file" type="button" onclick={() => void openInEditor(file.path)}>
-						<span class="name">{file.name}</span>
-						<span class="kind">rule</span>
+					<button class="file" data-part="instructions-file row-button" type="button" onclick={() => void openInEditor(file.path)}>
+						<span class="name" data-part="instructions-name">{file.name}</span>
+						<span class="kind" data-part="instructions-kind">rule</span>
 					</button>
 				</li>
 			{/each}
@@ -121,8 +124,8 @@
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
 		font-weight: var(--weight-semibold);
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
+		letter-spacing: var(--label-tracking);
+		text-transform: var(--label-case);
 		color: var(--color-ink-muted);
 	}
 
@@ -167,7 +170,7 @@
 	.text-btn {
 		border: none;
 		background: transparent;
-		color: var(--color-accent);
+		color: var(--color-link);
 		font-family: var(--font-sans);
 		font-size: var(--text-sm);
 		cursor: pointer;

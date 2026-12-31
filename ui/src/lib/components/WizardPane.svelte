@@ -26,8 +26,13 @@
 	} from '../onboarding.svelte.js';
 	import { MODELS_DOC_URL, openDoc } from '../docs-links';
 	import { refusedAttrs } from '../field-error';
+	import { windowLine } from '../model-card';
+	import { pickFolder } from '../pick-folder';
 	import LocalServerScan from './LocalServerScan.svelte';
 	import ModelWindow from './ModelWindow.svelte';
+	import WizardSide from './WizardSide.svelte';
+	import { states } from "../looks/parts";
+	import { look } from '../looks/store.svelte.js';
 
 	let urlInput = $state('');
 	let filter = $state('');
@@ -53,6 +58,8 @@
 		void tick().then(() => document.querySelector<HTMLElement>(".wizard-overlay .step-title")?.focus());
 	});
 	const form = $derived(onboarding.model);
+	// Retro keeps a step's buttons at the foot of its window, below everything else.
+	const manualFirst = $derived(look.current === 'retro');
 
 	// A failed check says why aloud and puts the person back on the field to
 	// correct (TD-5537); it used to be a line of text nothing announced.
@@ -80,17 +87,40 @@
 		return value === null || value === undefined ? '' : `$${value.toFixed(2)}`;
 	}
 
-	async function pickFolder(): Promise<void> {
-		const { open } = await import('@tauri-apps/plugin-dialog');
-		const chosen = await open({ directory: true, multiple: false });
-		if (typeof chosen === 'string' && chosen.length > 0) chooseWorkspace(chosen);
+	async function chooseFolder(): Promise<void> {
+		const chosen = await pickFolder();
+		if (chosen !== null) chooseWorkspace(chosen);
 	}
 </script>
+
+{#snippet manualId()}
+	<label class="field" data-part="wizard-field form-field">
+		<span class="field-label" data-part="wizard-field-label field-label">Or enter model ID manually</span>
+		<input
+			class="field-input"
+			data-part="wizard-field-input field"
+			type="text"
+			autocomplete="off"
+			placeholder="provider/model-name"
+			bind:value={manualSlug}
+		/>
+	</label>
+	<div class="actions actions--inline" data-part="wizard-actions wizard-inline actions dialog-actions">
+		<button
+			class="btn btn--ghost"
+			data-part="wizard-button button button-quiet"
+			type="button"
+			disabled={manualSlug.trim().length === 0}
+			onclick={() => pickManualModel(manualSlug)}>Use model ID</button
+		>
+	</div>
+{/snippet}
 
 {#if onboarding.open}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="wizard-overlay"
+		data-part="wizard-overlay overlay"
 		role="dialog"
 		tabindex="-1"
 		aria-modal="true"
@@ -100,35 +130,37 @@
 			if (e.target === e.currentTarget) closeWizard();
 		}}
 	>
-		<div class="wizard">
-			<div class="dots" aria-hidden="true">
+		<div class="wizard" data-part="wizard dialog" data-page={onboarding.step}>
+			<WizardSide />
+			<div class="dots" data-part="wizard-dots" aria-hidden="true">
 				{#each WIZARD_STEPS as _s, i}
-					<span class="dot" class:dot--done={i <= stepIndex}></span>
+					<span class="dot" data-part="wizard-dot dot" class:dot--done={i <= stepIndex} data-state={i <= stepIndex ? 'done' : undefined}></span>
 				{/each}
 			</div>
 
 			{#if onboarding.step === 'welcome'}
-				<h1 class="step-title" tabindex="-1">Welcome to TST Desk</h1>
-				<p class="step-body">
+				<h1 class="step-title" data-part="wizard-step-title dialog-title title" tabindex="-1">Welcome to TST Desk</h1>
+				<p class="step-body" data-part="wizard-step-body">
 					Add a model and pick a workspace folder. You can change both later in Settings.
 				</p>
-				<div class="actions">
-					<button class="btn btn--ghost" type="button" onclick={() => openDoc(MODELS_DOC_URL)}>
+				<div class="actions" data-part="wizard-actions actions dialog-actions">
+					<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={() => openDoc(MODELS_DOC_URL)}>
 						How models work
 					</button>
-					<button class="btn btn--primary" type="button" onclick={nextStep}>Get started</button>
-					<button class="btn btn--ghost" type="button" onclick={closeWizard}>Skip</button>
+					<button class="btn btn--primary" data-part="wizard-button button button-primary" type="button" onclick={nextStep}>Get started</button>
+					<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={closeWizard}>Skip</button>
 				</div>
 			{:else if onboarding.step === 'model'}
-				<h1 class="step-title" tabindex="-1">Add a model</h1>
+				<h1 class="step-title" data-part="wizard-step-title dialog-title title" tabindex="-1">Add a model</h1>
 				{#if form.sub === 'url'}
-					<p class="step-body">
-						Enter an OpenAI-compatible API URL (usually ends in <span class="mono">/v1</span>).
+					<p class="step-body" data-part="wizard-step-body">
+						Enter an OpenAI-compatible API URL (usually ends in <span class="mono" data-part="wizard-mono">/v1</span>).
 					</p>
-					<label class="field">
-						<span class="field-label">Server URL</span>
+					<label class="field" data-part="wizard-field form-field">
+						<span class="field-label" data-part="wizard-field-label field-label">Server URL</span>
 						<input
 							class="field-input"
+							data-part="wizard-field-input field"
 							type="url"
 							{...refusedAttrs(whyId, form.listError || undefined)}
 							autocomplete="off"
@@ -137,15 +169,17 @@
 						/>
 					</label>
 					{#if form.listing}
-						<p class="verdict verdict--pending" role="status">Loading models…</p>
+						<p class="verdict verdict--pending" data-part="wizard-verdict" data-state="pending" role="status">Loading models…</p>
 					{:else if form.listError}
-						<p class="verdict verdict--bad" id={whyId} role="alert">{form.listError}</p>
+						<p class="verdict verdict--bad" data-part="wizard-verdict" data-state="bad" id={whyId} role="alert">{form.listError}</p>
 					{/if}
 					<LocalServerScan />
-					<div class="actions">
-						<button class="btn btn--ghost" type="button" onclick={backModelStep}>Back</button>
+					{#if manualFirst && form.listError && form.baseUrl}{@render manualId()}{/if}
+					<div class="actions" data-part="wizard-actions actions dialog-actions">
+						<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={backModelStep}>Back</button>
 						<button
 							class="btn btn--primary"
+							data-part="wizard-button button button-primary"
 							type="button"
 							disabled={urlInput.trim().length === 0 || form.listing}
 							onclick={() => setModelUrl(urlInput)}>Continue</button
@@ -153,41 +187,24 @@
 						{#if isLocalUrl(urlInput)}
 							<button
 								class="btn btn--ghost"
+								data-part="wizard-button button button-quiet"
 								type="button"
 								disabled={form.listing}
 								onclick={() => useModelKeyStep(urlInput)}>Use API key</button
 							>
 						{/if}
-						<button class="btn btn--ghost" type="button" onclick={nextStep}>Skip for now</button>
+						<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={nextStep}>Skip for now</button>
 					</div>
-					{#if form.listError && form.baseUrl}
-						<label class="field">
-							<span class="field-label">Or enter model ID manually</span>
-							<input
-								class="field-input"
-								type="text"
-								autocomplete="off"
-								placeholder="provider/model-name"
-								bind:value={manualSlug}
-							/>
-						</label>
-						<div class="actions actions--inline">
-							<button
-								class="btn btn--ghost"
-								type="button"
-								disabled={manualSlug.trim().length === 0}
-								onclick={() => pickManualModel(manualSlug)}>Use model ID</button
-							>
-						</div>
-					{/if}
+					{#if !manualFirst && form.listError && form.baseUrl}{@render manualId()}{/if}
 				{:else if form.sub === 'key'}
-					<p class="step-body">
-						Enter your API key. Stored in your OS keychain and sent only to <span class="mono">{form.baseUrl}</span>.
+					<p class="step-body" data-part="wizard-step-body">
+						Enter your API key. Stored in your OS keychain and sent only to <span class="mono" data-part="wizard-mono">{form.baseUrl}</span>.
 					</p>
-					<label class="field">
-						<span class="field-label">API key</span>
+					<label class="field" data-part="wizard-field form-field">
+						<span class="field-label" data-part="wizard-field-label field-label">API key</span>
 						<input
 							class="field-input"
+							data-part="wizard-field-input field"
 							type="password"
 							{...refusedAttrs(whyId, form.listError || undefined)}
 							autocomplete="off"
@@ -196,64 +213,49 @@
 						/>
 					</label>
 					{#if form.listing}
-						<p class="verdict verdict--pending" role="status">Loading models…</p>
+						<p class="verdict verdict--pending" data-part="wizard-verdict" data-state="pending" role="status">Loading models…</p>
 					{:else if form.listError}
-						<p class="verdict verdict--bad" id={whyId} role="alert">{form.listError}</p>
+						<p class="verdict verdict--bad" data-part="wizard-verdict" data-state="bad" id={whyId} role="alert">{form.listError}</p>
 					{/if}
-					<div class="actions">
-						<button class="btn btn--ghost" type="button" onclick={backModelStep}>Back</button>
+					{#if manualFirst && form.listError}{@render manualId()}{/if}
+					<div class="actions" data-part="wizard-actions actions dialog-actions">
+						<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={backModelStep}>Back</button>
 						<button
 							class="btn btn--primary"
+							data-part="wizard-button button button-primary"
 							type="button"
 							disabled={form.apiKey.trim().length === 0 || form.listing}
 							onclick={() => listModels(form.apiKey)}>List models</button
 						>
 					</div>
-					{#if form.listError}
-						<label class="field">
-							<span class="field-label">Or enter model ID manually</span>
-							<input
-								class="field-input"
-								type="text"
-								autocomplete="off"
-								placeholder="provider/model-name"
-								bind:value={manualSlug}
-							/>
-						</label>
-						<div class="actions actions--inline">
-							<button
-								class="btn btn--ghost"
-								type="button"
-								disabled={manualSlug.trim().length === 0}
-								onclick={() => pickManualModel(manualSlug)}>Use model ID</button
-							>
-						</div>
-					{/if}
+					{#if !manualFirst && form.listError}{@render manualId()}{/if}
 				{:else if form.sub === 'pick'}
-					<p class="step-body">
+					<p class="step-body" data-part="wizard-step-body">
 						{form.models.length} model{form.models.length === 1 ? '' : 's'} at
-						<span class="mono">{form.baseUrl}</span>.
+						<span class="mono" data-part="wizard-mono">{form.baseUrl}</span>.
 					</p>
 					{#if form.models.length > 8}
 						<input
 							class="field-input"
+							data-part="wizard-field-input field"
 							type="search"
 							placeholder="Filter models"
 							aria-label="Filter models"
 							bind:value={filter}
 						/>
 					{/if}
-					<div class="preset-list model-list" role="listbox" aria-label="Models">
+					<div class="preset-list model-list" data-part="wizard-preset-list" role="listbox" aria-label="Models">
 						{#each shown as row (row.id)}
 							<button
 								class="preset"
+								data-part="wizard-preset option"
 								type="button"
 								role="option"
 								aria-selected={row.id === form.slug}
 								onclick={() => pickModel(row)}
 							>
-								<span class="preset-name mono">{row.id}</span>
-								<span class="preset-meta">
+								<span class="preset-name mono" data-part="wizard-preset-name">{row.id}</span>
+								<span class="preset-meta" data-part="wizard-preset-meta">
 									{#if row.context_window}{Math.round(row.context_window / 1000)}k{/if}
 									{#if row.input_price !== null && row.input_price !== undefined}
 										· {price(row.input_price)} / {price(row.output_price)} per M
@@ -262,10 +264,11 @@
 							</button>
 						{/each}
 					</div>
-					<div class="actions">
-						<button class="btn btn--ghost" type="button" onclick={backModelStep}>Back</button>
+					<div class="actions" data-part="wizard-actions actions dialog-actions">
+						<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={backModelStep}>Back</button>
 						<input
 							class="field-input"
+							data-part="wizard-field-input field"
 							type="text"
 							autocomplete="off"
 							placeholder="Or type model ID…"
@@ -274,40 +277,47 @@
 						/>
 						<button
 							class="btn btn--ghost"
+							data-part="wizard-button button button-quiet"
 							type="button"
 							disabled={manualSlug.trim().length === 0}
 							onclick={() => pickManualModel(manualSlug)}>Use ID</button
 						>
 					</div>
 				{:else if form.sub === 'label'}
-					<p class="step-body">
-						Name this model for the picker. <span class="mono">{form.slug}</span>
+					<p class="step-body" data-part="wizard-step-body">
+						Name this model for the picker. <span class="mono" data-part="wizard-mono">{form.slug}</span>
 					</p>
-					<label class="field">
-						<span class="field-label">Label</span>
+					{#if windowLine(form.contextWindow)}
+						<p class="hint" data-part="wizard-hint hint">{windowLine(form.contextWindow)}</p>
+					{/if}
+					<label class="field" data-part="wizard-field form-field">
+						<span class="field-label" data-part="wizard-field-label field-label">Label</span>
 						<input
 							class="field-input field-input--text"
+							data-part="wizard-field-input field"
 							maxlength="40"
 							{...refusedAttrs(whyId, form.addError || undefined)}
 							bind:value={labelInput}
 						/>
 					</label>
-					<label class="field">
-						<span class="field-label">Description (optional)</span>
+					<label class="field" data-part="wizard-field form-field">
+						<span class="field-label" data-part="wizard-field-label field-label">Description (optional)</span>
 						<input
 							class="field-input field-input--text"
+							data-part="wizard-field-input field"
 							maxlength="120"
 							placeholder="General coding and chat"
 							bind:value={descriptionInput}
 						/>
 					</label>
 					{#if form.addError}
-						<p class="verdict verdict--bad" id={whyId} role="alert">{form.addError}</p>
+						<p class="verdict verdict--bad" data-part="wizard-verdict" data-state="bad" id={whyId} role="alert">{form.addError}</p>
 					{/if}
-					<div class="actions">
-						<button class="btn btn--ghost" type="button" onclick={backModelStep}>Back</button>
+					<div class="actions" data-part="wizard-actions actions dialog-actions">
+						<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={backModelStep}>Back</button>
 						<button
 							class="btn btn--primary"
+							data-part="wizard-button button button-primary"
 							type="button"
 							disabled={labelInput.trim().length === 0 || form.adding}
 							onclick={() => addModel(labelInput, descriptionInput)}
@@ -315,35 +325,38 @@
 						>
 					</div>
 				{:else}
-					<p class="step-body">
+					<p class="step-body" data-part="wizard-step-body">
 						Saved as <strong>{form.label}</strong>. Testing connection:
 					</p>
 					{#if form.testing}
-						<p class="verdict verdict--pending" role="status">Waiting for a reply…</p>
+						<p class="verdict verdict--pending" data-part="wizard-verdict" data-state="pending" role="status">Waiting for a reply…</p>
 					{:else if form.test}
 						<p
 							class="verdict"
+							data-part="wizard-verdict"
 							class:verdict--ok={form.test.ok}
 							class:verdict--bad={!form.test.ok}
+							data-state={states({ ok: form.test.ok, bad: !form.test.ok })}
 							role={form.test.ok ? 'status' : 'alert'}
 						>
 							{form.test.ok ? `It replied: “${form.test.reply}”` : form.test.detail}
 						</p>
 						{#if form.test.leftOut?.length}
-							<p class="hint">
+							<p class="hint" data-part="wizard-hint hint">
 								This model doesn't take {form.test.leftOut.join(', ')}, so TST Desk leaves that out.
 							</p>
 						{/if}
 						{#if form.test.window}<ModelWindow window={form.test.window} />{/if}
 					{/if}
-					<div class="actions">
+					<div class="actions" data-part="wizard-actions actions dialog-actions">
 						{#if form.test && !form.test.ok}
-							<button class="btn" type="button" onclick={testModel}>Try again</button>
+							<button class="btn" data-part="wizard-button button" type="button" onclick={testModel}>Try again</button>
 						{:else if form.test?.window?.warning}
-							<button class="btn" type="button" onclick={testModel}>Check again</button>
+							<button class="btn" data-part="wizard-button button" type="button" onclick={testModel}>Check again</button>
 						{/if}
 						<button
 							class="btn btn--primary"
+							data-part="wizard-button button button-primary"
 							type="button"
 							disabled={form.testing}
 							onclick={() => (onboarding.addOnly ? finish() : nextStep())}
@@ -352,25 +365,25 @@
 					</div>
 				{/if}
 				{#if form.sub === 'url' && isLocalUrl(urlInput)}
-					<p class="hint">Local servers don't need an API key.</p>
+					<p class="hint" data-part="wizard-hint hint">Local servers don't need an API key.</p>
 				{/if}
 			{:else if onboarding.step === 'workspace'}
-				<h1 class="step-title" tabindex="-1">Workspace</h1>
-				<p class="step-body">
+				<h1 class="step-title" data-part="wizard-step-title dialog-title title" tabindex="-1">Workspace</h1>
+				<p class="step-body" data-part="wizard-step-body">
 					Choose the folder the agent will work in.
 				</p>
-				<div class="actions">
-					<button class="btn btn--ghost" type="button" onclick={backStep}>Back</button>
-					<button class="btn btn--primary" type="button" onclick={pickFolder}>Choose folder…</button>
-					<button class="btn btn--ghost" type="button" onclick={nextStep}>Skip for now</button>
+				<div class="actions" data-part="wizard-actions actions dialog-actions">
+					<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={backStep}>Back</button>
+					<button class="btn btn--primary" data-part="wizard-button button button-primary" type="button" onclick={chooseFolder}>Choose folder…</button>
+					<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={nextStep}>Skip for now</button>
 				</div>
 			{:else}
-				<h1 class="step-title" tabindex="-1">You're set</h1>
-				<p class="step-body">
+				<h1 class="step-title" data-part="wizard-step-title dialog-title title" tabindex="-1">You're set</h1>
+				<p class="step-body" data-part="wizard-step-body">
 					You're ready to start chatting.
 				</p>
-				<div class="actions">
-					<button class="btn btn--primary" type="button" onclick={finish}>Start working</button>
+				<div class="actions" data-part="wizard-actions actions dialog-actions">
+					<button class="btn btn--primary" data-part="wizard-button button button-primary" type="button" onclick={finish}>Start working</button>
 				</div>
 			{/if}
 		</div>
@@ -381,7 +394,7 @@
 	.wizard-overlay {
 		position: fixed;
 		inset: var(--notice-clear) 0 var(--stop-clear);
-		background: color-mix(in srgb, var(--color-ground) 78%, transparent);
+		background: var(--color-scrim-soft);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -415,21 +428,21 @@
 	}
 
 	.dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		background: var(--color-hairline);
 	}
 
 	.dot--done {
-		background: var(--color-accent);
+		background: var(--color-active-mark);
 	}
 
 	.step-title {
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-xl);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
 	}
@@ -522,13 +535,13 @@
 	}
 
 	.btn--primary {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--primary:hover:not(:disabled) {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.btn--ghost {
@@ -556,7 +569,7 @@
 	}
 
 	.preset[aria-selected='true'] {
-		border-color: var(--color-accent);
+		border-color: var(--color-active-mark);
 	}
 
 	.model-list {

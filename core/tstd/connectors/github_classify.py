@@ -41,3 +41,5 @@ GITHUB_NEVER_TOOLS = frozenset(
         "github_update_settings",
     }
 )
+
+GITHUB_TOOLS = GITHUB_READ_TOOLS | GITHUB_ASK_TOOLS | GITHUB_NEVER_TOOLS

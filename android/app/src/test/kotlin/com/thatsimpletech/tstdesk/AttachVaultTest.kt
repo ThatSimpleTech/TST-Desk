@@ -285,4 +285,37 @@ class AttachVaultTest {
         assertEquals("tstdesk://pair?h=100.64.7.7&p=39079&c=ABCD2345&n=tower", bridge.takePairLink())
         assertNull("taking the link clears it", bridge.takePairLink())
     }
+
+    @Test
+    fun lookingInChangesNothing() {
+        val store = MemoryStore()
+        val sealer = JvmSealer()
+        val vault = AttachVault(sealer, store)
+        assertEquals("none" to null, vault.peek())
+        assertTrue(vault.save(target))
+        assertEquals("ok" to target, vault.peek())
+        assertEquals("the page's own status stays its own", "none", vault.status)
+        val busy = AttachVault(FailingSealer(KeyStoreException("no attach key")), store)
+        assertEquals("unavailable" to null, busy.peek())
+        val foreign = AttachVault(JvmSealer(), store)
+        assertEquals("unreadable" to null, foreign.peek())
+        assertEquals("a blob that doesn't open is still there", target, vault.load())
+    }
+
+    @Test
+    fun theAlertsHearOfEveryChangeStillSealed() {
+        val told = ArrayList<String?>()
+        val store = MemoryStore()
+        val vault = AttachVault(JvmSealer(), store, told::add)
+        assertFalse(vault.save("not a target"))
+        assertTrue(vault.save(target))
+        assertEquals(listOf(store.read()), told)
+        assertFalse("ab".repeat(32) in told.single()!!)
+        vault.load()
+        vault.clear()
+        assertEquals(listOf(null), told.drop(1))
+        val stuck = AttachVault(StuckKeySealer(9), store, told::add)
+        assertFalse(stuck.save(target))
+        assertEquals("nothing kept, nothing told", 2, told.size)
+    }
 }

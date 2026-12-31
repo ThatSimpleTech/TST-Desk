@@ -23,6 +23,7 @@ from tstd.autonomy.dod import (
     DodItemResult,
     DodPoll,
     command_from_dod,
+    command_met,
     make_dod_poller,
     parse_dod_verdict,
     poll_definition_of_done,
@@ -87,7 +88,6 @@ class RecordingDispatcher:
 
     def __init__(self, output: str, status: str = "success") -> None:
         self.calls: list[tuple[str, str, dict[str, object]]] = []
-        self.on_class_c = None
         self.ledger: object | None = object()
         self._output = output
         self._status = status
@@ -130,6 +130,32 @@ class TestDodParse:
         assert shell_exit_zero("exit code: 0\n── stdout ──")
         assert not shell_exit_zero("exit code: 10\n── stdout ──")
         assert not shell_exit_zero("something exit code: 0 hidden")
+
+    @pytest.mark.parametrize(
+        ("command", "said", "met"),
+        [
+            ("npm test | tail -5", ["exit code 1 from: npm test"], False),
+            ("npm test | tail -5", ["exit code 0 from: npm test"], True),
+            ("npm test | tail -5", [], True),  # nobody knows it, as before
+            ("(cd web && npm test) 2>&1 | tail", ["exit code 1 from: cd web && npm test"], False),
+            ("{ npm run lint; npm test; } | cat", ["exit code 2 from: npm run lint"], False),
+            ("for d in a b; do npm test; done | tail", ["exit code 1 from: npm test"], False),
+            ("ls | wc -l; npm test | tail; ls", ["exit code 1 from: npm test"], False),
+            # No pipe took these codes: the command says itself that it goes on.
+            ("npm test || true", ["exit code 1 from: npm test"], True),
+            ("npm test; npm run lint", ["exit code 1 from: npm test"], True),
+            ("npm test; npm run lint | tail", ["exit code 1 from: npm test"], True),
+            ("ls | npm test || ls", ["exit code 1 from: npm test"], True),
+            ("case x in x) npm test;; esac; ls | cat", ["exit code 1 from: npm test"], True),
+        ],
+    )
+    def test_a_check_that_failed_into_a_pipe_is_red(
+        self, command: str, said: list[str], met: bool
+    ) -> None:
+        """TD-5608: `npm test | tail -5` ends with the 0 of `tail`."""
+        output = "\n".join(["exit code: 0", *said, "── stdout ──", "x", "── stderr ──", "(empty)"])
+        assert command_met(command, output, None) is met
+        assert not command_met(command, output.replace("exit code: 0", "exit code: 3"), None)
 
 
 # ── Poller ───────────────────────────────────────────────────────────────
@@ -213,12 +239,24 @@ class TestDodPoller:
         _arm_autonomy_shell(session, tmp_path, monkeypatch)
         dispatcher = make_shell_dispatcher(tmp_path, allowed_commands=("echo",))
         dispatcher.autonomy_fn = lambda: True
-        dispatcher.on_class_c = session.mark_class_c
+        dispatcher.on_refused = session.note_refusal
         session.dod_poller = make_dod_poller(session, dispatcher=dispatcher, ask_worker=None)
         poll = await session.dod_poller()
         assert not poll.all_green
-        assert not session.autonomy_class_c
+        assert session.autonomy_stop_reason is None
+        assert [r[:3] for r in session.autonomy_refusals] == ["Run"]
         assert (tmp_path / "AGENTS.md").read_text(encoding="utf-8") == "# hi\n"
+
+    async def test_a_code_that_the_line_printed_counts(self) -> None:
+        """In the container of an unattended run no shell says how the tests ended."""
+        command = "npm test | tail -5; echo t=${PIPESTATUS[0]}"
+        for code in (0, 1):
+            session = Session("/work")
+            session.charter = make_charter(definition_of_done=[f"$ {command}"])
+            printed = f"exit code: 0\n── stdout ──\nran\nt={code}\n── stderr ──\n(empty)"
+            dispatcher = RecordingDispatcher(printed)
+            poll = await make_dod_poller(session, dispatcher=dispatcher, ask_worker=None)()
+            assert poll.all_green is (code == 0)
 
     async def test_mixed_is_not_all_green(self) -> None:
         async def _shell(_command: str) -> tuple[bool, str]:

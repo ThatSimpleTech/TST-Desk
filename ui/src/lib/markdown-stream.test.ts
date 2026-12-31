@@ -257,7 +257,8 @@ describe("a message in the chat (TD-5540)", () => {
 		props.live = false;
 		flushSync();
 		expect(root.querySelector("h1")).toBe(heading);
-		expect(root.innerHTML).toBe(whole(props.text));
+		// The marks on short table cells come after the drawing (message-tables.ts).
+		expect(root.innerHTML.replaceAll(' data-short=""', "")).toBe(whole(props.text));
 		props.text = "Edited.";
 		flushSync();
 		expect(root.innerHTML).toBe(whole("Edited."));

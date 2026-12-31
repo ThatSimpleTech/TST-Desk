@@ -87,16 +87,18 @@
 	}
 </script>
 
-<div class="pane">
+<div class="pane" data-part="activity-pane">
 	{#if entries.length === 0}
 		<EmptyState icon="clock" title="No activity yet" />
 	{:else}
-		<div class="bar">
-			<div class="chips" role="group" aria-label="Filter activity">
+		<div class="bar" data-part="activity-filters">
+			<div class="chips" data-part="activity-chips" role="group" aria-label="Filter activity">
 				{#each TIMELINE_FILTERS as chip (chip.id)}
 					<button
 						class="chip"
+						data-part="activity-chip chip"
 						class:chip--on={filter === chip.id}
+						data-state={filter === chip.id ? 'active' : undefined}
 						type="button"
 						aria-pressed={filter === chip.id}
 						title={chip.hint}
@@ -104,22 +106,22 @@
 					>
 						{chip.label}
 						{#if chip.id !== 'all' && counts[chip.id] > 0}
-							<span class="chip-count">{counts[chip.id]}</span>
+							<span class="chip-count" data-part="activity-chip-count">{counts[chip.id]}</span>
 						{/if}
 					</button>
 				{/each}
 			</div>
 			{#if headers.length > 1}
-				<button class="fold-all" type="button" onclick={foldAll}>
+				<button class="fold-all" data-part="activity-fold-all link-button" type="button" onclick={foldAll}>
 					{anyCollapsed ? 'Expand all' : 'Collapse all'}
 				</button>
 			{/if}
 		</div>
-		<div class="timeline" bind:this={scrollEl} bind:clientHeight={viewportHeight} onscroll={onScroll}>
+		<div class="timeline" data-part="activity-list" bind:this={scrollEl} bind:clientHeight={viewportHeight} onscroll={onScroll}>
 			{#if view.rows.length === 0}
 				<EmptyState compact body={`No ${activeChip.label.toLowerCase()} in this session yet.`} />
 			{:else}
-				<div class="spacer" style={`height: ${win.topPad}px`} aria-hidden="true"></div>
+				<div class="spacer" data-part="activity-spacer" style={`height: ${win.topPad}px`} aria-hidden="true"></div>
 				{#each view.rows.slice(win.start, win.end) as entry (entry.id)}
 					{#if entry.kind === 'turn'}
 						{@const fold = view.turns.get(entry.id)}
@@ -142,7 +144,7 @@
 						/>
 					{/if}
 				{/each}
-				<div class="spacer" style={`height: ${win.bottomPad}px`} aria-hidden="true"></div>
+				<div class="spacer" data-part="activity-spacer" style={`height: ${win.bottomPad}px`} aria-hidden="true"></div>
 			{/if}
 		</div>
 	{/if}
@@ -171,9 +173,9 @@
 
 	.chips {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-1);
 		min-width: 0;
-		overflow-x: auto;
 	}
 
 	/* Same pill as the Usage pane's period picker. */
@@ -184,7 +186,7 @@
 		flex-shrink: 0;
 		padding: 2px var(--space-2);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		background: transparent;
 		color: var(--color-ink-secondary);
 		font-size: var(--text-xs);
@@ -194,15 +196,15 @@
 	}
 
 	.chip:hover {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 		color: var(--color-ink);
 	}
 
 	.chip--on,
 	.chip--on:hover {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.chip-count {

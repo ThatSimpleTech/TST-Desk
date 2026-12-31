@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 
@@ -157,6 +158,29 @@ async def test_finished_turn_is_not_sealed(tmp_path: Path) -> None:
         assert sess is not None
         assert _seals(list(sess.event_log.all_events)) == []
         assert [m.content for m in sess.conversation] == ["hi", "hello"]
+    finally:
+        await _stop(daemon)
+
+
+async def test_a_cancelled_turn_is_not_sealed_as_cut_off(tmp_path: Path) -> None:
+    """TD-5606: it carried the mark "cut off" after the next start."""
+    data_dir, workspace = tmp_path / "data", tmp_path / "ws"
+    data_dir.mkdir()
+    workspace.mkdir()
+    await _seed_cut_turn(data_dir, workspace)
+    cancelled = SessionState(session_id=SID, state="cancelled", reason="cancelled by user", seq=5)
+    SessionPersist(data_dir).append_event(SID, cancelled)
+    daemon = Daemon(data_dir=data_dir, provider=MockProvider(default=Script(kind="stream")))
+    try:
+        daemon._prepare_restore()
+        (row,) = json.loads(await daemon._handle_list_sessions())["sessions"]
+        assert (row["attention"], row["ended"]) == (None, None)
+        await daemon._restore_sessions()
+        sess = daemon.session_registry.get(SID)
+        assert sess is not None
+        assert _seals(list(sess.event_log.all_events)) == []
+        # A provider refuses a call without a reply.
+        assert [m.role for m in sess.conversation] == ["user", "assistant", "tool"]
     finally:
         await _stop(daemon)
 

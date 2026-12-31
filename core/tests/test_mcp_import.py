@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import json
 import logging
+import random
+import re
+import string
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +24,7 @@ from tests.test_mcp_secrets import MemoryKeychain, memory_keychain  # noqa: F401
 from tests.test_models_on_phone import _seeded
 from tstd import mcp_import, mcp_import_apply
 from tstd.config import load_config
-from tstd.mcp_import import McpImportError, parse_import, slug_id, strip_json_comments
+from tstd.mcp_import import McpImportError, _classify, parse_import, slug_id, strip_json_comments
 
 TOKEN = "ghp_IMPORT_TEST_TOKEN_0123456789"
 DESKTOP = {
@@ -169,6 +172,43 @@ def test_values_that_must_be_typed() -> None:
         {"mcpServers": {"h": {"url": "https://x.example.test", "headers": {"X-Mode": "a"}}}}
     )
     assert [v.disposition for v in header.values] == ["needs_input"]
+
+
+_STAND_INS = """YOUR_API_KEY_HERE|your-api-key|your_client_id|<your-token>|<API KEY>|yourtoken
+My-Token|changeme|change-me|CHANGE_ME_PLEASE|changeme-changeme|replace_me|replace-with-your-key
+change this|sk-xxxxxxxxxxxxxxxx|ghp_xxxxxxxxxxxx|sk-proj-xxxx-xxxx|XXXXXXXX
+xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx|sk-...|...|********|\u2026|Bearer YOUR_TOKEN|Bearer <token>
+token ghp_xxxxxxxx|[your token]|{{API_KEY}}|{token}|INSERT_TOKEN_HERE|insert your key here
+paste-your-key-here|enter_password_here|TOKEN_HERE|api key goes here
+xoxb-your-bot-token|xapp-your-app-token|ghp_your_token|sk-your-api-key|sk-ant-api03-your-key
+pk_live_your_key|YOUR_GITHUB_PAT|YOUR_ACCOUNT_SID|your_api_key_from_dashboard|placeholder
+example-token|sample_api_key|$API_KEY|$env:API_KEY|%API_KEY%|Bearer $GITHUB_TOKEN|AIzaSy..."""
+
+
+@pytest.mark.parametrize("value", re.split(r"[|\n]", _STAND_INS))
+def test_a_stand_in_is_asked_for_and_never_saved_as_the_key(value: str) -> None:
+    """TD-5581: YOUR_API_KEY_HERE went to the keychain as if it were a key."""
+    for target, name in (("env", "GITHUB_TOKEN"), ("env", "ROOT"), ("header", "Authorization")):
+        found = _classify(target, name, value)  # type: ignore[arg-type]
+        assert (found.disposition, found.value) == ("needs_input", ""), found
+
+
+def test_a_real_value_is_never_taken_for_a_stand_in() -> None:
+    rnd = random.Random(5581)
+    letters = string.ascii_letters + string.digits
+    real = [
+        *("hunter2-hunter2", "keyboard-cat-9", "https://api.example.com/v1", "/home/me/project"),
+        *('["/tmp", "/srv"]', '{"a": 1}', "production", "myproject-prod", "change-log-2026"),
+        *("yourname@example.com", "placement-key-7", "x86_64-linux", "token-9f8e7d6c5b4a"),
+        *("mind-your-step-9", "$ecret-Pa55", "$100-a-day", "exampleuser42", "place-of-key-3"),
+    ]
+    fronts = ("", "sk-", "sk-proj-", "ghp_", "xoxb-", "AKIA", "Bearer ", "glpat-", "my-", "key-")
+    for _ in range(20_000):
+        body = "".join(rnd.choices(letters, k=rnd.randint(16, 60)))
+        real.append(rnd.choice(fronts) + body)
+        real.append("-".join("".join(rnd.choices("0123456789abcdef", k=n)) for n in (8, 4, 4, 12)))
+    wrong = [v for v in real if "stand-in" in _classify("env", "API_TOKEN", v).reason]
+    assert wrong == []
 
 
 def test_ids_are_slugs_and_never_collide() -> None:

@@ -55,8 +55,8 @@ afterEach(() => {
 	target.remove();
 });
 
-function render(): void {
-	component = mount(ContextGauge, { target });
+function render(foot = false): void {
+	component = mount(ContextGauge, { target, props: { foot } });
 	flushSync();
 }
 
@@ -77,6 +77,18 @@ describe("ContextGauge", () => {
 		expect(target.querySelector(".label")!.textContent).toContain("40k / 64k");
 		expect(target.textContent).toContain("61%");
 		expect(target.textContent).toContain((49152).toLocaleString());
+	});
+
+	// TD-5567: cut in two, the words stand a hair elsewhere, so only the line
+	// at the foot has them in parts. The button is named the same in both.
+	it.each([[false, 0], [true, 1]])("has the window's size as a part of its own only at the foot (foot: %s)", (foot, parts) => {
+		adopt();
+		usage(40_000);
+		render(foot);
+		const button = target.querySelector<HTMLElement>(".label")!;
+		expect(button.querySelectorAll('[data-part="context-window"]')).toHaveLength(parts);
+		expect(button.textContent!.trim()).toBe("40k / 64k");
+		expect(button.getAttribute("aria-label") ?? button.textContent!.trim()).toBe("40k / 64k");
 	});
 
 	it("compacts on click, and not while a turn is live", () => {

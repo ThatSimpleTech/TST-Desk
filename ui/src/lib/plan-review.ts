@@ -20,6 +20,16 @@ export function planFromEvent(event: PlanReview): PendingPlan {
   return { sessionId: event.session_id, toolCallId: event.tool_call_id, plan: event.plan };
 }
 
+/** What the plan is called where there is one line for it: its heading, or its
+ *  first line where the heading only says that it is a plan. */
+export function planTitle(plan: string): string {
+  const lines = plan
+    .split("\n")
+    .map((line) => line.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+/, "").replace(/\*\*|`/g, "").trim())
+    .filter((line) => line !== "");
+  return lines.find((line) => !/^(?:the )?plan:?$/i.test(line)) ?? lines[0] ?? "";
+}
+
 /**
  * Approve the plan. `edited` is the card's editor text when the person
  * edited it: sent only when it differs, so an untouched plan approves the

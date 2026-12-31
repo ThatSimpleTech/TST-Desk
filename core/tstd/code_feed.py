@@ -39,8 +39,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import ConfigDict, Field, ValidationError, field_validator
 
+from .clip_text import keep_start
+from .late_model import BaseModel
 from .logging import get_logger, known_secrets_count, redact_secrets, redact_structure
 from .protocol import (
     CodeFeed,
@@ -199,7 +201,7 @@ class _Problems:
 
 
 def _clip(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[: limit - 1] + _CUT
+    return keep_start(text, limit, _CUT)
 
 
 #: What a validation error says, by its type: never pydantic's own message, which

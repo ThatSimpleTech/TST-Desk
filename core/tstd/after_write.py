@@ -44,8 +44,10 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .clip_text import keep_end, keep_start
 from .config import ConfigError
 from .hooks_config import AfterWriteHook, HooksConfig
+from .in_time import in_time
 from .logging import get_logger
 from .proc_lifecycle import (
     kill_left_leader_running,
@@ -76,7 +78,8 @@ def clip_output(text: str, limit: int = OUTPUT_CHARS) -> str:
         return text
     tail = limit - _OUTPUT_HEAD
     cut = len(text) - _OUTPUT_HEAD - tail
-    return f"{text[:_OUTPUT_HEAD]}\n[... {cut} characters cut ...]\n{text[-tail:]}"
+    head, end = keep_start(text, _OUTPUT_HEAD, ""), keep_end(text, tail)
+    return f"{head}\n[... {cut} characters cut ...]\n{end}"
 
 
 def workspace_hooks(data: dict[str, Any] | None) -> list[AfterWriteHook]:
@@ -180,7 +183,7 @@ async def _communicate(proc: asyncio.subprocess.Process, timeout: float) -> byte
     from .tools.shell import _kill_process_group, _kill_process_group_offloaded
 
     try:
-        out, _err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        out, _err = await in_time(proc.communicate(), timeout=timeout)
         return out
     except TimeoutError:
         note = await _kill_process_group_offloaded(proc)

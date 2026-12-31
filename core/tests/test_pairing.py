@@ -682,6 +682,23 @@ async def test_pairing_completed_reaches_the_computer_and_not_other_phones(tmp_p
                 await _recv(other_phone, within=0.3)
 
 
+async def test_the_other_window_shows_the_switch_that_pairing_turned_on(tmp_path: Path) -> None:
+    # TD-5568: told to the computer's own windows, once; a phone hears nothing.
+    async with running_daemon(tmp_path) as daemon:
+        port, token = daemon.ws_server.port, daemon.ws_server.token
+        async with (
+            attached(port, token, "/") as window,
+            attached(port, token, "/") as other,
+            attached(port, daemon.ws_server.remote_token) as phone,
+        ):
+            assert (await ask(window, {"type": "start_pairing"}))["type"] == "pairing_code"
+            told = await _recv(other)
+            assert (told["type"], told["remote_attach_enabled"]) == ("setup_state", True)
+            for quiet in (window, other, phone):
+                with pytest.raises(TimeoutError):
+                    await _recv(quiet, within=0.3)
+
+
 async def test_a_remote_peer_cannot_pair_cancel_or_remove(tmp_path: Path) -> None:
     async with running_daemon(tmp_path) as daemon:
         port = daemon.ws_server.port

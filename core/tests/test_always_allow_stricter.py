@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from tests.platform_helpers import listening
 from tests.test_approval_flow import _open_workspace, _park, _recv_until
 from tstd.autonomy.classifier import DecisionClass
 from tstd.daemon import Daemon
@@ -169,10 +170,7 @@ class TestExactText:
 async def _daemon(tmp_path: Path) -> AsyncIterator[Daemon]:
     daemon = Daemon(data_dir=tmp_path / "data")
     task = asyncio.create_task(daemon.run())
-    for _ in range(50):
-        if daemon.ws_server.port:
-            break
-        await asyncio.sleep(0.05)
+    await listening(daemon)
     try:
         yield daemon
     finally:

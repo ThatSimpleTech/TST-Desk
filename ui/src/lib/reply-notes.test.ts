@@ -31,7 +31,7 @@ const todo = (kind: TodoNote["kind"], extra: Partial<TodoNote> = {}): ChatPart =
 });
 const goal = (item: string, reason: string, extra: Partial<GoalNote> = {}): ChatPart => ({
   kind: "goal",
-  goal: { scope: "item", answer: "closer", items: [item], reason, ...extra } as GoalNote,
+  goal: { scope: "item", answer: "closer", items: [item], reason, undone: [], ...extra } as GoalNote,
 });
 
 /** The audit's example, "Fix the dates from UK sellers. Prove it works.",
@@ -69,7 +69,10 @@ describe("the loop's notes on a reply", () => {
   it("leave only the agent's words in the one-line-fix example", () => {
     const { rows, notes } = replyRows(oneLineFix(), true);
     expect(rows.some((row) => row.kind === "part" && ["todo", "goal"].includes(row.part.kind))).toBe(false);
-    expect(notes).toHaveLength(7);
+    // The list, the goal and the round: the three answers stand in no note (TD-5607).
+    expect(notes.map((part) => part.kind === "todo" && part.todo.kind)).toEqual([
+      ...["list_asked", "goal_set", "review_started", "review_clean"],
+    ]);
     expect(texts(oneLineFix())).toEqual([
       "Last is a real US and UK date.",
       "UK invoices now read the day first. US dates read as before.",
@@ -79,17 +82,20 @@ describe("the loop's notes on a reply", () => {
   it("keep what the person must know where it happened", () => {
     const parts = [
       text("Working."),
-      todo("goal_changed"),
-      todo("goal_set", { byApp: true }),
-      goal("Header", "the menu overlaps", { answer: "not_closer" }),
-      goal("Footer", "no check ran", { answer: "not_sure" }),
-      goal("", "the test broke", { scope: "step", answer: "not_closer" }),
+      goal("", "the test broke", { scope: "step", answer: "not_closer", undone: ["menu.js"] }),
       todo("paused", { openItems: 1 }),
       text("Done."),
     ];
     const { rows, notes } = replyRows(parts, true);
     expect(notes).toHaveLength(0);
     expect(rows).toHaveLength(parts.length);
+  });
+
+  it("say nothing of the goal in the reply, also when it changed or the app wrote it", () => {
+    const parts = [text("Working."), todo("goal_changed"), todo("goal_set", { byApp: true }), text("Done.")];
+    const { rows, notes } = replyRows(parts, true);
+    expect(notes).toEqual(parts.slice(1, 3));
+    expect(rows.map((row) => row.kind === "part" && row.part.kind)).toEqual(["text", "text"]);
   });
 
   it("never take away the last thing a reply says, or words the note does not repeat", () => {
@@ -103,6 +109,17 @@ describe("the loop's notes on a reply", () => {
     expect(texts(more)).toHaveLength(2);
     const other = [text("Yes: it works."), goal("Parser", "tests pass."), text("All done.")];
     expect(texts(other)).toHaveLength(2);
+  });
+
+  // The engine keeps 500 characters of a reason, so the line stood on in the reply.
+  it("take a long answer off too, whose note was cut", () => {
+    const reason = `all 41 tests passed ${"and the page of each order opens 🙂 ".repeat(20)}`;
+    const note = [...reason].slice(0, 500).join("");
+    const parts = [text(`Yes: ${reason}\n\nThe orders page loads.`), goal("Orders", note)];
+    expect(texts(parts)).toEqual(["The orders page loads."]);
+    // One a character shorter was not cut: the line says more than the note.
+    const whole = [text(`Yes: ${reason}\n\nThe orders page loads.`), goal("Orders", [...note].slice(0, 499).join(""))];
+    expect(texts(whole)[0]).toContain("all 41 tests passed");
   });
 
   it("put how the job ended last, under the notes", () => {
@@ -134,16 +151,15 @@ describe("the reply on screen", () => {
 
   it("has the notes one click away", () => {
     show(oneLineFix());
-    expect(target.textContent).not.toContain("does its part of the goal");
     expect(target.textContent).not.toContain("Review round");
     const line = [...target.querySelectorAll("button")].find((b) => b.textContent?.includes("Notes on the work"));
-    expect(line?.textContent).toContain("7");
+    expect(line?.textContent).toContain("4");
     line?.click();
     flushSync();
     const notes = [...target.querySelectorAll('[role="note"]')].map((n) => n.textContent ?? "");
-    expect(notes).toHaveLength(7);
+    expect(notes).toHaveLength(4);
     expect(notes[0]).toContain("Asked the agent to write its todo list");
-    expect(notes[6]).toContain("found nothing to fix");
+    expect(notes[3]).toContain("found nothing to fix");
   });
 
   it("says when the turn ran without the project's own files", () => {

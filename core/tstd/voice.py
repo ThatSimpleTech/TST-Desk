@@ -14,7 +14,6 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-import httpx
 import yaml
 
 from .config import VoiceConfig, is_loopback_url
@@ -25,6 +24,7 @@ from .keychain import (
     invalid_key_message,
     unsendable_key_position,
 )
+from .late import httpx
 from .logging import get_logger
 from .net import direct_transport
 
@@ -55,7 +55,7 @@ def load_voice(data_dir: str | Path) -> bool:
         return False
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return False
     if not isinstance(raw, dict):
         return False

@@ -30,16 +30,17 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
-import httpx
-from httpx_sse import aconnect_sse
-
+from .clip_text import keep_start
 from .credit import QUOTA_EXHAUSTED, names_quota, spent_code, spent_status
 from .keychain import invalid_key_message, unsendable_key_position
-from .logging import get_logger
+from .late import httpx, httpx_sse
+from .logging import get_logger, redact_secrets
 from .net import direct_transport
 from .net_log import REQUEST_HOOKS
+from .refusal_words import FALLBACK_TAIL, reason_in
 from .request_adapt import Adapting, RefusedSettings
-from .wires import CARRIED, ModelApi, wire_for
+from .valid_text import TextPieces, valid_structure, valid_text
+from .wires import CARRIED, ModelApi, error_object, wire_for
 
 log = get_logger("tstd.provider")
 
@@ -221,6 +222,9 @@ class ToolCall:
     id: str
     type: Literal["function"] = "function"
     function: FunctionCall | None = None
+    # What a newer version saved with the call and this one does not know
+    # (TD-5605): saved again as it was, never sent.
+    kept: dict[str, Any] | None = None
 
 
 MessageContent = str | list[dict[str, Any]]
@@ -282,6 +286,23 @@ class ChatMessage:
     # showed it, so it is not one of the window's numbered user turns.
     # Kept with the conversation, never sent.
     check: bool = False
+    # What the chat shows of an assistant message when that is less than ``content``
+    # (TD-5607), "" for nothing; the rest is for the app. ``corrects``: it takes the place
+    # of the report above it. Kept with the conversation, never sent.
+    shown: str | None = None
+    corrects: bool = False
+    # The ``turn_id`` of the ``user_turn`` that shows this message (TD-5587): a restart
+    # tells by it which messages of the queue file the agent has. Says nothing of what the
+    # message is, so two that read the same are equal. Kept with the conversation, never sent.
+    turn_id: str | None = field(default=None, compare=False)
+    # What a newer version saved with the message and this one does not know
+    # (TD-5605): saved again as it was, never sent.
+    kept: dict[str, Any] | None = None
+
+
+def shown_text(message: ChatMessage) -> str:
+    """What the chat shows of *message*, one of the agent's (TD-5607)."""
+    return content_as_text(message.content) if message.shown is None else message.shown
 
 
 def _prefix_content(prefix: str, content: MessageContent | None) -> MessageContent:
@@ -498,6 +519,10 @@ def wire_messages(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
 CACHE_CONTROL = {"type": "ephemeral"}
 
 
+#: The answer to a call made ``aside`` when its server has no slot free.
+SERVER_BUSY = "server_busy"
+
+
 @dataclass
 class ChatCompletionRequest:
     """A chat completion request to the OpenAI-compatible API."""
@@ -528,6 +553,10 @@ class ChatCompletionRequest:
     # server's slots (TD-5269) and False as it leaves it, so a caller with
     # a time limit of its own can leave the wait out of it (TD-5512).
     on_line: Callable[[bool], None] | None = field(default=None, compare=False, repr=False)
+    # Not sent. True for a call that nobody waits for (TD-5596, keep_warm.py): it stands
+    # in no line for its server's slots but comes back with ``SERVER_BUSY``, and what the
+    # server refuses about it is not learned, since the chat's own calls are made otherwise.
+    aside: bool = False
     # The next request starts with this one's messages, and its model keeps
     # a prompt only when asked to (TD-5526, prompt_caching.py). Off for a
     # one-off call: storing costs more than plain input, and nothing would
@@ -753,6 +782,10 @@ class ProviderError:
     """Seconds to wait before retrying, from a ``Retry-After`` header."""
     detail: str = ""
     """Upstream body, for logs only. Never copy this into assistant text."""
+    heard: str = ""
+    """The provider's message as it came, JSON and all, when ``message`` is
+    only its sentence (TD-5573). For the rules that look for a setting's name
+    in it, never to be shown: a key can stand in it."""
     provider_code: str = ""
     """The provider's own ``error.code`` (ERR2A-01), kept as a detail. The
     turn's ``code`` comes from the HTTP status, so a provider's word for a
@@ -1253,6 +1286,35 @@ def _is_prompt_progress(raw: str) -> bool:
     return isinstance(data, dict) and isinstance(data.get("prompt_progress"), dict)
 
 
+def _whole_characters(chunk: StreamChunk, pieces: TextPieces) -> None:
+    """Make the chunk's texts valid, each read after the piece before it (TD-5569).
+
+    Some servers cut a reply between the two halves of an emoji: alone, neither
+    can be stored or shown. A half that nothing completes is U+FFFD, at the
+    latest in the chunk that ends the reply.
+    """
+    delta = chunk.delta
+    ends = chunk.finish_reason is not None
+
+    def whole(text_id: tuple[object, ...], text: str) -> str:
+        return pieces.add(text_id, text) + (pieces.end(text_id) if ends else "")
+
+    if delta.content or ends:
+        text = whole(("content",), delta.content or "")
+        delta.content = text or ("" if delta.content else delta.content)
+    if delta.reasoning or ends:
+        delta.reasoning = whole(("reasoning",), delta.reasoning or "") or None
+    for detail in delta.reasoning_details or ():
+        for key, value in detail.items():
+            if isinstance(value, str):
+                detail[key] = whole(("detail", detail.get("index"), key), value)
+    for call in delta.tool_calls or ():
+        if call.function_name:
+            call.function_name = valid_text(call.function_name)
+        if call.function_arguments:
+            call.function_arguments = whole(("call", call.index), call.function_arguments)
+
+
 def _shows_nothing(chunk: StreamChunk) -> bool:
     """A chunk with no text, reasoning, tool call, finish or usage (TD-5158)."""
     delta = chunk.delta
@@ -1276,7 +1338,7 @@ def is_context_overflow(status: int, body: str) -> bool:
     """
     if status not in (400, 500) or not body:
         return False
-    folded = (body if status == 400 else body.split(_FALLBACK_TAIL, 1)[0]).casefold()
+    folded = (body if status == 400 else body.split(FALLBACK_TAIL, 1)[0]).casefold()
     return any(phrase in folded for phrase in _OVERFLOW_PHRASES)
 
 
@@ -1300,17 +1362,11 @@ _LLAMA_TEMPLATE_WRAPPER = re.compile(
     re.DOTALL,
 )
 
-# LiteLLM appends a failed fallback's error to the original one, which
-# keeps its own status. Only the text before this says why the request
-# failed; a template refusal from a fallback model must not stop the
-# retries a 503 from the primary deserves.
-_FALLBACK_TAIL = "Error doing the fallback:"
-
 
 def template_error_reason(text: str) -> str | None:
     """The template's own reason when *text* reports a chat-template
     failure ("" when it gives none), else None."""
-    own = text.split(_FALLBACK_TAIL, 1)[0]
+    own = text.split(FALLBACK_TAIL, 1)[0]
     match = _TEMPLATE_ERROR.search(own) or _LLAMA_TEMPLATE_WRAPPER.search(own)
     if match is None:
         return None
@@ -1331,7 +1387,7 @@ def about_the_request(status: int, message: str) -> bool:
     """
     if status != 500 or message.startswith(PROXY_PAGE_LEAD):
         return False
-    return _ABOUT_THE_REQUEST.search(message.split(_FALLBACK_TAIL, 1)[0]) is not None
+    return _ABOUT_THE_REQUEST.search(message.split(FALLBACK_TAIL, 1)[0]) is not None
 
 
 def template_error_message(reason: str) -> str:
@@ -1352,8 +1408,17 @@ def context_length_message(provider_detail: str = "") -> str:
         "trim the prompt), or use a model with a larger context window."
     )
     if provider_detail:
-        msg = f"{msg} Provider detail: {provider_detail}"
+        msg = f"{msg} Provider detail: {provider_detail.rstrip('.')}."
     return msg
+
+
+def no_reason_message(status: int) -> str:
+    """For an answer that says nothing but its status."""
+    return f"The provider gave no reason (HTTP {status})."
+
+
+# How much of an answer that is plain text, not JSON, is kept as its reason.
+_PLAIN_REASON_CHARS = 300
 
 
 def _parse_retry_after(value: str | None) -> float | None:
@@ -1474,13 +1539,19 @@ class ProviderClient:
         # TD-5517: the API this client's model entry names. None is Chat
         # Completions, until the server says a model needs another one.
         self.api: ModelApi | None = None
-        self._client = client or httpx.AsyncClient(
-            timeout=self.timeout.to_httpx_timeout(),
-            follow_redirects=True,
-            # A local model's prompts never ride a proxy (TD-5181).
-            transport=direct_transport(self.base_url),
-            event_hooks=REQUEST_HOOKS,
-        )
+        if client is None:
+            from .steady_connect import steady
+
+            client = steady(
+                httpx.AsyncClient(
+                    timeout=self.timeout.to_httpx_timeout(),
+                    follow_redirects=True,
+                    # A local model's prompts never ride a proxy (TD-5181).
+                    transport=direct_transport(self.base_url),
+                    event_hooks=REQUEST_HOOKS,
+                )
+            )
+        self._client = client
 
         log.info(
             "provider client created",
@@ -1513,6 +1584,12 @@ class ProviderClient:
         async def _attempt() -> ChatCompletionResponse | ProviderError:
             # One slot for this one exchange (TD-5269): the wait before a
             # retry is spent outside it.
+            if request.aside and self.gate is not None and self.gate.locked():
+                return ProviderError(
+                    code=SERVER_BUSY,
+                    message="Every slot of the model server is taken.",
+                    retryable=True,
+                )
             async with self._slot(request.on_line):
                 return await _exchange()
 
@@ -1523,6 +1600,8 @@ class ProviderClient:
             call = self._open(request, stream=False)
             while True:
                 answer = await _send(call)
+                if request.aside:
+                    return answer
                 if not isinstance(answer, ProviderError):
                     call.accepted()
                     return answer
@@ -1537,7 +1616,7 @@ class ProviderClient:
                     wire = wire_for(call.api)
                     response = await self._client.post(
                         f"{self.base_url}{wire.path}",
-                        json=call.body,
+                        json=valid_structure(call.body),
                         headers=wire.headers(self._headers()),
                     )
             except TimeoutError:
@@ -1584,7 +1663,7 @@ class ProviderClient:
 
             if response.is_success:
                 try:
-                    data = response.json()
+                    data = valid_structure(response.json())
                     embedded = wire.error(data)
                     if embedded is not None:
                         return self._parse_error(response, *embedded)
@@ -1595,7 +1674,7 @@ class ProviderClient:
                         extra={
                             "extra_fields": {
                                 "error": str(e),
-                                "body": response.text[:500],
+                                "body": redact_secrets(response.text)[:500],
                             }
                         },
                     )
@@ -1687,11 +1766,11 @@ class ProviderClient:
             wire = wire_for(call.api)
             reader = wire.reader(request, self.base_url)
             try:
-                async with aconnect_sse(
+                async with httpx_sse.aconnect_sse(
                     self._client,
                     "POST",
                     f"{self.base_url}{wire.path}",
-                    json=call.body,
+                    json=valid_structure(call.body),
                     headers=wire.headers(self._headers()),
                 ) as sse:
                     # Check for error responses
@@ -1730,6 +1809,7 @@ class ProviderClient:
                     # error event is the status it names and retried as
                     # one (TD-5158), and ``retry_stream`` sees it first.
                     held: list[StreamChunk] = []
+                    pieces = TextPieces()
                     events = sse.aiter_sse()
                     loop = asyncio.get_running_loop()
                     total_deadline = (
@@ -1799,6 +1879,7 @@ class ProviderClient:
                             if idle_deadline is not None and self.timeout.stream_idle:
                                 idle_deadline = loop.time() + self.timeout.stream_idle
                             for chunk in chunks:
+                                _whole_characters(chunk, pieces)
                                 if not yielded_any and _shows_nothing(chunk):
                                     # llama.cpp's ``prompt_progress`` while it reads
                                     # a long prompt (TD-5183): a sign of life for
@@ -2009,7 +2090,7 @@ class ProviderClient:
     def _inband_error(cls, raw: str) -> tuple[str, int] | None:
         """An SSE event that is an error, as ``(error JSON, status)`` (TD-5152).
 
-        Two shapes are in the wild, and either part alone is enough:
+        Three shapes are in the wild, and any part alone is enough:
 
         - LiteLLM reports an upstream failure partway through a stream as
           ``data: {"error": {...}}`` and then ends the body. The event has
@@ -2017,6 +2098,8 @@ class ProviderClient:
         - OpenRouter sends a top-level ``error`` beside a choice with an
           empty delta and ``finish_reason: "error"``. The chunk parser
           reads that as a finished reply, so the cut-off text would stand.
+        - A server whose ``error`` is a plain string, or that has none and
+          says ``"object": "error"`` (``wires.error_object``).
 
         A choice that finishes with ``"error"`` and no ``error`` object is
         an error too, with no status of its own (a 502) and a short reason
@@ -2030,7 +2113,7 @@ class ProviderClient:
             return None
         if not isinstance(data, dict):
             return None
-        error = data.get("error")
+        error = error_object(data)
         choices = data.get("choices")
         ended_in_error = isinstance(choices, list) and any(
             isinstance(c, dict) and c.get("finish_reason") == "error" for c in choices
@@ -2078,9 +2161,7 @@ class ProviderClient:
             error.status_code == 500 and error.code == "context_overflow"
         )
         reason = error.message.strip()
-        # An event with no message of its own leaves the raw JSON here; the
-        # chat would then show a generic rejection instead of this sentence.
-        if reason.startswith(("{", "[")) or '{"' in reason:
+        if reason == no_reason_message(error.status_code):
             reason = ""
         reason = f" ({reason.rstrip('.')})" if reason else ""
         return ProviderError(
@@ -2159,8 +2240,8 @@ class ProviderClient:
         """
         if not isinstance(data, dict) or "choices" in data:
             return None
-        err = data.get("error")
-        if not isinstance(err, dict):
+        err = error_object(data)
+        if err is None:
             return None
         code = err.get("code")
         status: int | None = None
@@ -2198,6 +2279,9 @@ class ProviderClient:
         ``status_override`` classifies a body that carries its own status —
         an error envelope delivered under a 2xx status line — so it is
         treated as the failure it is rather than the success it claims.
+
+        The message is one a person can read, whoever shows it: the sentence
+        in the body and never its JSON, without any key (TD-5573).
         """
         status = status_override or response.status_code
         body_text = body or response.text
@@ -2230,20 +2314,26 @@ class ProviderClient:
                         if raw:
                             provider_msg = raw
                         provider_hint = str(meta.get("remedy_hint", "") or "").strip()
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             pass
 
         if _looks_like_html(response, body_text):
             # ERR2A-02: a web page instead of the provider's JSON means a
             # proxy, firewall or gateway answered. Its markup is no reason.
             host = urlsplit(self.base_url).hostname or "the provider"
-            provider_msg = (
+            reason = provider_msg = (
                 f"{PROXY_PAGE_LEAD}{host} answered instead of the "
                 f"provider (a web page, HTTP {status}): usually a proxy, firewall or "
                 "gateway. Check the network or ask whoever runs it."
             )
-        elif not provider_msg:
-            provider_msg = body_text[:300]
+        else:
+            # TD-5573: the whole body is read for its sentence, and keys are
+            # hidden before anything is cut: half a key has no shape left.
+            reason = redact_secrets(reason_in(body_text)).strip()
+            if not provider_msg:
+                provider_msg = keep_start(body_text, 300, "")
+                if len(reason) > _PLAIN_REASON_CHARS:
+                    reason = reason[: _PLAIN_REASON_CHARS - 1].rstrip() + "…"
 
         # ERR2A-01: the code comes from the HTTP status; the provider's own
         # word (rate_limit_exceeded, model_not_found, …) is a detail. Taking
@@ -2294,16 +2384,19 @@ class ProviderClient:
         elif status == 401 or code == "auth_failed":
             message = auth_failure_message()
         elif status == 413 or code == "context_length_exceeded":
-            message = context_length_message(provider_msg)
+            message = context_length_message(reason)
         else:
             # The gateway's remedy hint names the way out (add a BYOK key,
             # route to another provider). It is the only actionable half of
             # an upstream-capacity refusal, so it travels with the reason.
-            message = f"{provider_msg} {provider_hint}".strip() if provider_hint else provider_msg
+            message = f"{reason} {provider_hint}".strip() or no_reason_message(status)
 
+        message = redact_secrets(message)
+        heard = f"{provider_msg} {provider_hint}".strip()
         return ProviderError(
             code=code,
             message=message,
+            heard="" if heard == message else heard,
             status_code=status,
             retryable=retryable,
             retry_after=retry_after,
@@ -2336,7 +2429,7 @@ class ProviderClient:
         try:
             data = __import__("json").loads(line)
         except ValueError:
-            raise ValueError(f"malformed stream event: {line[:200]!r}") from None
+            raise ValueError(f"malformed stream event: {redact_secrets(line)[:200]!r}") from None
 
         # Parse usage from the final chunk, if present
         usage = None

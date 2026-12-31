@@ -64,6 +64,101 @@ _OTHER_LABELS = (
 )
 
 
+_SOME = r"(?:[1-9]\d*|one|two|three|four|five|some|several|many|most|a\s+few|both|all)"
+_KIND = r"(?:unit|integration|e2e|ui|api|new|old|existing|other)"
+#: "2 of 9 tests", "the cart tests", "test_cart.py", "the suite". Not "the page lists tests".
+_TESTS = (
+    r"(?:"
+    rf"(?:(?:the|these|those|its|an?|{_SOME})\s+)+(?:of\s+(?:the\s+|its\s+)?)?"
+    r"(?:(?!(?:no|not|shows|lists|prints|counts|names|says|marks|runs|adds|fixes|covers|makes)\s)"
+    r"[\w./-]+\s+){0,2}?(?:tests?(?:\s+(?:cases?|suite))?|suite|specs?|assertions?)"
+    rf"|(?:{_KIND}\s+)?tests|\S{{0,80}}\btest_\S{{1,120}}|\S{{1,80}}[._](?:test|spec)\.\w+"
+    r")(?:\s+(?:in|for)\s+(?:the\s+)?[\w./-]+)?"
+)
+_RUN = (
+    r"(?:pytest|jest|vitest|mocha|(?:npm|yarn|pnpm|go|cargo)(?:\s+run)?\s+test|"
+    r"the\s+(?:test\s+)?(?:suite|run))"
+)
+#: What may follow "fail". Not "fail to run", "fail when", "failed before", "failing logins".
+_THEN = (
+    r"(?=\W*$|\s*(?:[,(]|:(?!\W*(?:0|none)\b))|\s+(?:in|on|for|with|under|at(?!\s+first)|again|here|now|locally|because|"
+    r"due|and|not|too|there)\b)"
+)
+_LEFT = r"(?=\W*$|\s*[,:(]|\s+(?:remain\w*|left)\b)"
+#: What says that tests fail, where a statement begins (TD-5549, TD-5605).
+_TESTS_FAIL = re.compile(
+    rf"{_TESTS}\s+(?:(?:still|now|also|all|are|is|do|have|has)\s+){{0,3}}"
+    rf"(?:(?:fail(?:s|ed|ing)?|red|broken)\b{_THEN}"
+    r"|(?:do|does|did|are|is)(?:\s+not|n['\u2019]t)\s+(?:(?:all|yet|even)\s+)?pass(?:ing)?\b"
+    rf"{_THEN})"
+    r"|not\s+all\s+(?:the\s+|of\s+the\s+)?(?:\w+\s+)?tests\s+pass"
+    rf"|(?:with|there\s+(?:is|are)(?:\s+still)?)\s+(?:an?|{_SOME})\s+(?:still\s+)?"
+    rf"(?:fail(?:ing|ed)\s+(?:\w+\s+)?tests?\b|test\s+failures?\b)(?:{_THEN}|{_LEFT})"
+    rf"|{_SOME}\s+(?:still\s+)?(?:fail(?:ing|ed)\s+(?:\w+\s+)?tests?|test\s+failures?)\b{_LEFT}"
+    rf"|(?:(?:{_KIND}|the|all)\s+)?tests?(?:\s+files?)?[\"'*_`]*\s*[:=]{_FEW_MARKS}"
+    rf"(?:[1-9]\d*\s+)?fail(?:s|ed|ing|ures?)?\b(?!\W{{0,5}}0\b){_THEN}(?!\s+(?:and|for)\b)"
+    r"|(?:(?:\d+\s+)?tests?(?:\s+files?)?\W+|results?\W+)?"
+    r"(?:\d+\s+passed\b\W{1,3}(?:and\s+)?[1-9]\d*\s+failed|"
+    r"[1-9]\d*\s+failed\b\W{1,3}(?:and\s+)?\d+\s+passed)\b"
+    rf"|{_RUN}\s*\b(?:still\s+|now\s+)?(?:(?:reports?|reported|shows?|showed|gives?|gave|has|had|"
+    r"ends?\s+with|ended\s+with|:)\s+[1-9]\d*\s+(?:\w+\s+)?fail(?:ures?|ed|ing)\b"
+    rf"|exit(?:s|ed)\s+with\s+(?:(?:code|status)\s+)?[1-9]|fail(?:s|ed)\b{_THEN})"
+    rf"|(?:(?:the\s+)?tests?\s+(?:were|was)\s+run|(?:i|we)\s+ran\s+(?:the|all|its)\s+(?:\w+\s+)?"
+    rf"tests?)\W+(?:(?:and|but)\s+)?{_SOME}\s+(?:of\s+them\s+)?(?:still\s+)?fail(?:s|ed)?\b{_THEN}"
+    r"|(?-i:FAILED)\s+\S{0,120}\btest",
+    re.IGNORECASE,
+)
+#: Where one may begin: with the sentence or a part of it, behind the verdict.
+_BEGINS = re.compile(
+    r"(?:^|[(,:\u2013\u2014]|\s-|\b(?:and|but|though|although|however|yet|that)\b)"
+    rf"{_MARKS}(?:[-+=]+\s+)?(?:(?:pass(?:es|ed)?|still|currently|now|also)\b\W*)*",
+    re.IGNORECASE,
+)
+#: The words before it make it a case, or another time.
+_ONLY_IF = re.compile(
+    r"\b(?:if(?!\s+(?:you|we|i)\s+run)|when|whenever|without|before|until|earlier|previously|first|"
+    r"would|could|should|used\s+to|expected)\b",
+    re.IGNORECASE,
+)
+#: And those behind it: the old code, or the same tests pass here.
+_ELSEWHERE = re.compile(
+    r"\bon\s+(?:the\s+)?(?:main|master|base|old|original|previous|first|parent|unchanged)\b(?!\.)"
+    r"|\b(?:old|original|previous)\s+(?:code|version)\b|\bas\s+(?:expected|asked|requested)\b"
+    r"|\b(?:on\s+purpose|by\s+design|before|earlier|without|until)\b"
+    r"|\b(?:and|but|both|all|they)\s+(?:(?:now|then|all|they)\s+)*pass",
+    re.IGNORECASE,
+)
+_ALL_PASS_NOW = re.compile(
+    r"\b(?:all|both|they)\b(?:\s+(?!others?\b|rest\b)[\w-]+){0,4}?\s+pass(?:es|ed)?\s+(?:now|again)\b"
+    r"|\bnow\s+(?:they\s+)?(?:all|both)\b(?:\s+(?!others?\b|rest\b)[\w-]+){0,3}?\s+pass",
+    re.IGNORECASE,
+)
+
+
+def names_failing_tests(reply: str) -> bool:
+    """Whether *reply* says that tests fail now: "Verdict: pass, but 2 tests fail" (TD-5549).
+
+    A sentence of another matter that only speaks of failing tests does not: "It fixes the
+    two failing tests" (TD-5605).
+    """
+    fails = False
+    for sentence in re.split(r"\n|(?<=[.;!?])\s", reply):
+        fails = (fails and not _ALL_PASS_NOW.search(sentence)) or _fail_now(sentence)
+    return fails
+
+
+def _fail_now(sentence: str) -> bool:
+    for begins in _BEGINS.finditer(sentence):
+        said = _TESTS_FAIL.match(sentence, begins.end())
+        if (
+            said is not None
+            and not _ONLY_IF.search(sentence, 0, begins.end())
+            and not _ELSEWHERE.search(sentence, said.end())
+        ):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Stated(Generic[V]):
     """A verdict a reply states, and where its statement ends."""

@@ -7,6 +7,7 @@ checked".
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -18,6 +19,7 @@ from tests.test_ending_table import TEST, project
 from tstd.job_checks import JobChecks
 from tstd.protocol import TodoLoop
 from tstd.session import Session
+from tstd.shell_edits import line_writes, shell_edits
 from tstd.tools.results import ToolResult
 from tstd.work_checks import WorkChecks, changed_files, changes_the_work
 
@@ -63,6 +65,13 @@ EDITS = [
     "cp /tmp/total.js {root}",
     "bash -c \"sed -i 's/119/107/' src/total.js\"",
     'echo x > "$OUT/total.js"',
+    # TD-5579: what a group prints, and what a test prints into a file of code.
+    "(cat a.js; echo x) > src/total.js",
+    "{ cat a.js; echo x; } > src/total.js",
+    "(cat a.js; echo x) >> src/total.js 2>/dev/null",
+    "npm test > src/total.js",
+    "(cd api && npm test) > src/total.js",
+    "npm test | tee src/total.js",
 ]
 #: These change nothing that a check looked at.
 NO_EDITS = [
@@ -90,6 +99,12 @@ NO_EDITS = [
     "cat > {root}/.tst/scratch/chat/try.js <<'JS'\nx\nJS",
     # What was printed is kept.
     "echo done >> build.log",
+    "npm test > test.txt 2>&1",
+    "(cd api && npm test) > result.txt",
+    "(npm test; npm run lint) 2>&1",
+    "npm run build > dist/total.js",
+    '(cat a.js; echo x) > "$TMPDIR/total.js"',
+    'echo x > ".tst/scratch/chat/$NAME.js"',
     "ls 2>/dev/null",
     # Nothing is written.
     "ls -la",
@@ -122,6 +137,13 @@ def _ran(command: str, code: int = 0) -> tuple[str, dict[str, str], ToolResult]:
 def test_a_command_that_changes_the_work(command: str, tmp_path: Path) -> None:
     command = command.replace("{root}", str(tmp_path))
     assert changes_the_work("shell", {"command": command}, tmp_path)
+
+
+def test_a_groups_file_is_named_from_the_folder_it_began_in(tmp_path: Path) -> None:
+    """TD-5579: the shell opens it before the `cd` in the group."""
+    for command in ("(cd api && cat x.js) > total.js", "bash -c 'cd api; cat x.js' > total.js"):
+        assert [w.file for w in line_writes(command, tmp_path).writes] == ["total.js"], command
+    assert shell_edits("cd api; (cd src; cat x.js) > total.js", tmp_path).after == ("api/total.js",)
 
 
 @pytest.mark.parametrize("command", NO_EDITS)
@@ -194,6 +216,16 @@ async def chat(project: Path) -> AsyncIterator[Chat]:
     await chat.close()
 
 
+def _kept_by_git(root: Path, *files: str) -> None:
+    who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    for args in (["init"], ["add", *files], ["commit", "-m", "x"]):
+        _git(root, *who, *args)
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
 def _rounds(chat: Chat) -> int:
     events = chat.session.event_log.all_events
     return sum(isinstance(e, TodoLoop) and e.kind == "review_started" for e in events)
@@ -248,6 +280,56 @@ async def test_a_command_that_leaves_the_work_alone_takes_nothing_back(
         "Fix the total.", *JOB, say("Fixed."), shell(TEST), after, say("Tidied up.")
     )
     assert (ended.outcome, _rounds(chat)) == ("checked", 1)
+
+
+@pytest.mark.parametrize(
+    ("command", "gone"),
+    [
+        ("rm notes.py", "notes.py"),
+        ("rm -r src", "src"),
+        ("git rm -q src/tax.py", "src/tax.py"),
+        ("mv notes.py /tmp/none/../", "notes.py"),
+        ("rm notes.py out.txt", "notes.py"),
+        # git does not keep these, or they are still there.
+        ("rm out.txt", None),
+        ("rm -r dist", None),
+        ("git rm -q --cached notes.py", None),
+        ("rm none.py", None),
+    ],
+)
+async def test_a_file_of_the_work_that_is_gone_after_the_last_pass(
+    project: Path, command: str, gone: str | None
+) -> None:
+    """What git keeps is work: the pass was one with it (TD-5580). Clearing up is no edit."""
+    for file in ("notes.py", "src/tax.py", "out.txt", "dist/app.js"):
+        (project / file).parent.mkdir(exist_ok=True)
+        (project / file).write_text("x", encoding="utf-8")
+    _kept_by_git(project, "notes.py", "src")
+    chat = Chat(project, mode="off")
+    write_and_test = [write("y", "page.py"), shell(TEST)]
+    command = command.replace("/tmp/none/../", str(project.parent))
+    ended = await chat.send("Fix the total.", *write_and_test, shell(command), say("Fixed."))
+    await chat.close()
+    expected = ("checked", []) if gone is None else ("unchecked", [("changed", gone)])
+    assert (ended.outcome, named(ended)) == expected
+
+
+async def test_a_helpers_branch_merged_after_the_last_pass(project: Path) -> None:
+    """A helper in the background writes on a branch of its own (TD-5299), so its files are
+    in the work once the agent merges them. That is a change like any other (TD-5580)."""
+    (project / "notes.py").write_text("x", encoding="utf-8")
+    _kept_by_git(project, "notes.py")
+    who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    _git(project, "checkout", "-q", "-b", "helper")
+    (project / "notes.py").write_text("y", encoding="utf-8")
+    _git(project, *who, "commit", "-qam", "helped")
+    _git(project, "checkout", "-q", "-")
+    chat = Chat(project, mode="off")
+    write_and_test = [write("y", "page.py"), shell(TEST)]
+    merged = shell("git merge -q helper")
+    ended = await chat.send("Fix the total.", *write_and_test, merged, say("Fixed."))
+    await chat.close()
+    assert (ended.outcome, named(ended)) == ("unchecked", [("changed", "the project folder")])
 
 
 @pytest.mark.parametrize(

@@ -6,19 +6,28 @@ thing the person sees. The loop already knows better, so the turn's end says
 which of the three it was, and lists what is left with its reason. It is a
 report, made once the turn is over: it stops nothing and sends nothing back.
 
+The next job reads the list, and so does the panel. What a person is told of it is
+the card made from it (``turn_card.py``, TD-5607).
+
 Only a job has an outcome: a turn that wrote a file or set out to, worked from a
-list, or was judged by a done-check. A question and its answer have none, and
-neither do plan mode, unattended steps and helpers, which have their own ends.
+list, or was judged by a done-check (and a helper that owns its request, TD-5604).
+A question and its answer have none, and neither do plan mode, unattended steps
+and workflow checkers, which have their own ends.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
-from .goal_end import NEVER_MADE, NO_ANSWER
-from .protocol import TaskListItem, TurnComplete, TurnNeed, TurnOutcome
+from .clip_text import keep_end, keep_start, one_line
+from .goal_end import AN_ANSWER, NEVER_MADE, NO_ANSWER, STILL_MISSING, WRITE_WHEN_READY
+from .protocol import TaskListItem, TurnNeed, TurnOutcome
+from .turn_owner import has_list, owns_request
+from .unmerged import UNMERGED
+from .work_checks import named_files, shown_file
 
 if TYPE_CHECKING:
     from .goal_steps import TurnGoalSteps
@@ -29,29 +38,6 @@ if TYPE_CHECKING:
 #: What a need shows of a done-check's item, or of what a reply named as missing.
 NEED_TEXT_CHARS = 200
 _REASON_CHARS = 500
-# How many a one-line text names before it counts the rest; the chat lists all.
-_LINE_NEEDS = 5
-
-#: Heads what an earlier job left, after this one's own ending.
-FROM_BEFORE = ". From before: "
-
-_TITLES = {
-    "checked": "Done and checked",
-    "unchecked": "Done, not checked",
-    "needs_you": "Needs you",
-}
-_NEED_WORDS = {
-    "goal": "no goal",
-    "blocked": "blocked",
-    "open": "not done",
-    "check": "check still fails",
-    "unsettled": "has not passed",
-    "short": "left as done",
-    "dropped": "dropped",
-    "left": "left open",
-    "unclear": "not clear",
-    "changed": "files changed after the last check passed",
-}
 #: Needs that wait for nobody: they are named, and never make it "Needs you".
 NAMED_ONLY = frozenset({"dropped", "left", "unclear"})
 #: Those that are commands: the rest of what an earlier job left is work.
@@ -75,26 +61,45 @@ def turn_ending(
     """How the turn these three watched ended, or None when it was no job."""
     session = todo.session
     router = session.router
-    if session.autonomy or session.delegate_depth >= 1:
+    if not owns_request(session):
         return None
     if router is not None and router.plan_mode:
         return None
+    if not has_list(session):
+        # TD-5604: a read-only helper has one comparison with its request and no list.
+        if todo.goal_answer == "not_closer":
+            return TurnEnding(
+                "needs_you", [TurnNeed(kind="left", text=todo.goal_reason or STILL_MISSING)]
+            )
+        if todo.goal_answer == "needs_user":
+            return TurnEnding(
+                "needs_you", [TurnNeed(kind="blocked", text=todo.goal_reason or AN_ANSWER)]
+            )
+        if todo.goal_unsettled:
+            return TurnEnding("unchecked", _unclear(todo))
+        return None
     work = todo.work
+    todo.take_ends()
     never_made = _never_made(todo)
     asked = stop_check.outcome or steps.gave_up_on_goal
-    if not (work.edited or never_made or todo.touched or asked):
+    unmerged = _unmerged(todo, todo.unmerged.left)
+    merged = bool(unmerged) and todo.unmerged.worked
+    mine = todo.mine()
+    if not (work.edited or never_made or todo.touched or asked or merged or mine):
         # It only answered, and did not say whether the older work was asked for; or it
         # worked where the app sees no file change, and ended without a clear answer.
         only = [*_unclear(todo), *_own_plan(todo)]
         older = _older(todo, todo.older_open()) if todo.older_left else _off_the_list(todo)
+        if todo.told_on:  # "Continue", and it only ran the check again (TD-5580)
+            older = [*_left("check", work.failing), *unmerged, *older]
         return TurnEnding(None, only, older) if only or older else None
     work.set_gone_aside()
-    needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
+    needs = [*_goal(steps), *_items(mine, todo.let_go()), *_checks(todo, stop_check)]
     settled = stop_check.outcome == "passed" and stop_check.ran_command
     open_checks = [] if settled else work.unsettled
     unsettled = _left("unsettled", open_checks)
-    counts = todo.left_named()
-    left = [*_unclear(todo), *never_made, *_let_go(todo), *_still_open(counts)]
+    counts = [item for item in todo.left_named() if item not in mine]
+    left = [*_unclear(todo), *never_made, *unmerged, *_let_go(todo), *_still_open(counts)]
     dropped = _dropped(todo)
     short = _short(steps, [*needs, *dropped])
     named = [*needs, *unsettled, *short, *left, *dropped]
@@ -105,8 +110,13 @@ def turn_ending(
     before = [
         *_left("check", (check for check in work.from_before if not check.unsettled)),
         *_left("unsettled", (check for check in work.from_before if check.unsettled)),
-        *_older(todo, [item for item in todo.older_open() if item not in counts]),
+        *_older(todo, [i for i in todo.older_open() if i not in counts and i not in mine]),
+        *_unmerged(todo, todo.unmerged.older),
+        *_older_short(todo, steps),
     ]
+    # A check of this job is not told again as one from before (TD-5580).
+    checks = {need.text for need in named if need.kind in ("check", "unsettled")}
+    before = [n for n in before if n.kind not in ("check", "unsettled") or n.text not in checks]
     if needs or given_up:
         return TurnEnding("needs_you", named, before)
     if unsettled or left:
@@ -146,20 +156,30 @@ def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
     ]
 
 
-def _items(todo: TurnTodoLoop) -> list[TurnNeed]:
-    """The steps of this turn that are not done, when it worked from the list."""
-    if not todo.touched:
-        return []
-    items = todo.session.task_list
-    blocked = [
-        TurnNeed(kind="blocked", text=item.content, reason=item.note)
-        for item in items
-        if item.status == "blocked" and item.content not in todo.older
-    ]
+def _items(mine: Iterable[TaskListItem], let_go: Container[TaskListItem]) -> list[TurnNeed]:
+    """The steps of this turn that are not done: those that wait for something, then the rest."""
+    left = [item for item in mine if item.status == "blocked" or item not in let_go]
     return [
-        *blocked,
-        *(TurnNeed(kind="open", text=item.content, reason=item.note) for item in todo.own_open()),
+        *(
+            TurnNeed(kind="blocked", text=item.content, reason=blocked_reason(item))
+            for item in left
+            if item.status == "blocked"
+        ),
+        *(
+            TurnNeed(kind="open", text=item.content, reason=item.note)
+            for item in left
+            if item.status != "blocked"
+        ),
     ]
+
+
+def blocked_reason(item: TaskListItem) -> str | None:
+    """What the ending says of a blocked step (TD-5607): the agent's sentence to the user, or
+    else its reason. What comes without them wakes nobody here, so they are to write then."""
+    if item.ask or not item.waits_for:
+        return item.ask or item.note
+    end = "" if item.waits_for[-1] in ".!?\u2026" else "."
+    return f"{item.waits_for}{end} {WRITE_WHEN_READY}"
 
 
 def _let_go(todo: TurnTodoLoop) -> list[TurnNeed]:
@@ -184,13 +204,21 @@ def _never_made(todo: TurnTodoLoop) -> list[TurnNeed]:
     if not todo.goal_unsettled:
         return []
     return [
-        TurnNeed(kind="left", text=file[:NEED_TEXT_CHARS], reason=NEVER_MADE)
+        TurnNeed(kind="left", text=keep_start(file, NEED_TEXT_CHARS, ""), reason=NEVER_MADE)
         for file in todo.never_made
     ]
 
 
+def _unmerged(todo: TurnTodoLoop, conflicts: Iterable[Path]) -> list[TurnNeed]:
+    """The files that a git command left with a conflict in them."""
+    root = Path(todo.session.workspace_path) if todo.session.workspace_path else None
+    files = [shown_file(str(file), root) for file in conflicts]
+    text = named_files(files, NEED_TEXT_CHARS)
+    return [TurnNeed(kind="left", text=text, reason=UNMERGED)] if text else []
+
+
 def _first_line(plan: str) -> str:
-    return plan.strip().split("\n")[0].lstrip("# ")[:_REASON_CHARS]
+    return keep_start(plan.strip().split("\n")[0].lstrip("# "), _REASON_CHARS, "")
 
 
 def _unclear(todo: TurnTodoLoop) -> list[TurnNeed]:
@@ -203,24 +231,35 @@ def _unclear(todo: TurnTodoLoop) -> list[TurnNeed]:
     named = [_missing(todo.goal_left)] if todo.goal_left else []
     why = todo.no_answer_why if todo.goal_answer == "unanswered" else ""
     if why or not named:
-        named.append(TurnNeed(kind="unclear", text=NO_ANSWER, reason=why[:_REASON_CHARS] or None))
+        why = keep_start(why, _REASON_CHARS, "")
+        named.append(TurnNeed(kind="unclear", text=NO_ANSWER, reason=why or None))
     return named
 
 
 def _missing(missing: str) -> TurnNeed:
-    long = len(missing) > NEED_TEXT_CHARS
-    cut = missing[: NEED_TEXT_CHARS - 1] + "\u2026" if long else missing
-    return TurnNeed(kind="unclear", text=cut, reason=missing if cut != missing else None)
+    whole = keep_start(missing, _REASON_CHARS, "")
+    cut = keep_start(whole, NEED_TEXT_CHARS)
+    return TurnNeed(kind="unclear", text=cut, reason=whole if cut != whole else None)
 
 
 def _short(steps: TurnGoalSteps, needs: list[TurnNeed]) -> list[TurnNeed]:
     """The steps left as done though they fell short; what else is said of one says why too."""
     said = {need.text for need in needs}
     return [
-        TurnNeed(kind="short", text=name, reason=" ".join(step.why.split())[:_REASON_CHARS])
+        TurnNeed(kind="short", text=name, reason=one_line(step.why, _REASON_CHARS, ""))
         for name, step in steps.short.items()
         if name not in said
     ]
+
+
+def _older_short(todo: TurnTodoLoop, steps: TurnGoalSteps) -> list[TurnNeed]:
+    """The same of an earlier job, named once like its open steps."""
+    left = [
+        TurnNeed(kind="short", text=name, reason=one_line(step.why, _REASON_CHARS, ""))
+        for name, step in steps.older_short.items()
+    ]
+    told = todo.told_steps() if left else {}
+    return [need for need in left if need.text not in told]
 
 
 def _dropped(todo: TurnTodoLoop) -> list[TurnNeed]:
@@ -238,7 +277,7 @@ def _older(todo: TurnTodoLoop, steps: Iterable[TaskListItem]) -> list[TurnNeed]:
         TurnNeed(
             kind="blocked" if item.status == "blocked" else "open",
             text=item.content,
-            reason=item.note,
+            reason=blocked_reason(item) if item.status == "blocked" else item.note,
         )
         for item in steps
     ]
@@ -269,7 +308,9 @@ def _checks(todo: TurnTodoLoop, stop_check: TurnStopCheck) -> list[TurnNeed]:
     if stop_check.outcome == "failed":
         items = [
             TurnNeed(
-                kind="check", text=item[:NEED_TEXT_CHARS], reason=detail[-_REASON_CHARS:] or None
+                kind="check",
+                text=keep_start(item, NEED_TEXT_CHARS, ""),
+                reason=keep_end(detail, _REASON_CHARS) or None,
             )
             for item, detail in stop_check.failing
         ]
@@ -283,60 +324,9 @@ def _left(kind: Literal["check", "unsettled"], checks: Iterable[LeftCheck]) -> l
     return [TurnNeed(kind=kind, text=check.command, reason=check.reason) for check in checks]
 
 
-def ending_line(
-    outcome: str | None,
-    needs: Iterable[Mapping[str, Any]],
-    before: Iterable[Mapping[str, Any]] = (),
-    not_run: str | None = None,
-) -> str | None:
-    """The ending in one line of plain text, for an alert, a receipt and the command line.
-
-    *needs*, *before* and *not_run* are the event's as JSON has them, which is
-    what a client reads.
-    """
-    title = _TITLES.get(outcome or "")
-    if title is None:
-        return not_run
-    # What failed goes first, so that the cut never takes it. That the agent did not
-    # answer is in the chat: here "not checked" says enough, unless there is a reason.
-    told = [need for need in needs if need.get("text") != NO_ANSWER or need.get("reason")]
-    left = _in_one_line([_need_line(need) for need in sorted(told, key=_no_failure)])
-    line = f"{title}: {left}" if left else title
-    old = _in_one_line([_before_line(need) for need in sorted(before, key=_no_failure)])
-    line = f"{line}{FROM_BEFORE}{old}." if old else line
-    return f"{line.rstrip('.')}. {not_run}" if not_run else line
-
-
-def _in_one_line(lines: list[str]) -> str:
-    more = len(lines) - _LINE_NEEDS
-    return "; ".join([*lines[:_LINE_NEEDS], *([f"and {more} more"] if more > 0 else [])])
-
-
-def _no_failure(need: Mapping[str, Any]) -> bool:
-    """False for a check that ran to its end and failed."""
-    failed = str(need.get("reason") or "").startswith("exited with")
-    return need.get("kind") != "check" and not (need.get("kind") == "unsettled" and failed)
-
-
-def _need_line(need: Mapping[str, Any]) -> str:
-    words = _NEED_WORDS.get(str(need.get("kind")), "left")
-    return f"{words}: {need.get('text')}{_in_brackets(need)}"
-
-
-def _before_line(need: Mapping[str, Any]) -> str:
-    kind = need.get("kind")
-    how = "has not passed" if kind in CHECKS else "is still open"
-    how = "is blocked" if kind == "blocked" else how
-    return f"{need.get('text')} {how}{_in_brackets(need)}"
-
-
-def _in_brackets(need: Mapping[str, Any]) -> str:
-    # A check's report can run over many lines; the last says how it ended.
-    reason = str(need.get("reason") or "").strip().rpartition("\n")[2]
-    return f" ({reason})" if reason else ""
-
-
-def ending_of(event: TurnComplete) -> str | None:
-    """:func:`ending_line` for the event itself."""
-    needs, before = ([need.model_dump() for need in left] for left in (event.needs, event.before))
-    return ending_line(event.outcome, needs, before)
+def waits_for_answer(ending: TurnEnding | None, need: TurnNeed | None) -> TurnEnding | None:
+    """*ending* of a turn that leaves *need*, what the chat held for the end (TD-5593)."""
+    if need is None:
+        return ending
+    before = ending.before if ending is not None else []
+    return TurnEnding("needs_you", [need, *(ending.needs if ending is not None else [])], before)

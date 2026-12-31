@@ -33,6 +33,7 @@ from ..context.skills import register_skill_handlers
 from ..cu_verify import DriverStateProbe
 from ..desktop import AccessibilityDriver, DesktopDriver, MockDesktopDriver
 from ..desktop.grounding_client import GroundingLocator
+from ..late import late_function
 from .ask_user import ask_user
 from .browser import register_browser_handlers
 from .consult import handle_consult
@@ -46,7 +47,7 @@ from .read_pdf import PDF_MAX_PAGE_IMAGES, PDF_MAX_PAGES, PagesError, looks_like
 from .results import DEFAULT_MAX_RESULT_CHARS, HandlerOutput, HandlerRefusal, ToolImage
 from .schedule_tools import schedule_list, schedule_propose
 from .search import DEFAULT_MAX_RESULTS, STOPPED, grep
-from .search_files import glob_crosses_folders, glob_matcher
+from .search_files import glob_crosses_folders, glob_matcher, names_from
 from .send_file import send_file
 from .session_search import SessionRecall, register_session_search_handler
 from .shell import OnTimeout, ShellPolicy, run_shell
@@ -56,7 +57,7 @@ from .steering_edit import propose_steering_edit
 from .stoppable import run_stoppable
 from .task_list import task_list
 from .tool_search import register_tool_search_handler
-from .web_search import web_fetch, web_search
+from .wait_for import wait_for
 from .workflow import register_workflow_handler
 from .write import fs_edit, fs_write
 
@@ -65,6 +66,10 @@ if TYPE_CHECKING:
     from ..sent_files import SentFiles
     from ..session import Session
     from ..shown_artifacts import ShownArtifacts
+    from .web_search import web_fetch, web_search
+else:
+    web_fetch = late_function("tstd.tools.web_search", "web_fetch")
+    web_search = late_function("tstd.tools.web_search", "web_search")
 
 # Handler-level cap on formatted lines.  Dispatch additionally caps the
 # returned string's byte length with its own truncation marker.
@@ -381,8 +386,9 @@ def _list_dir(
         if stop is not None and stop.is_set():
             return LIST_STOPPED
         dirnames[:] = sorted(d for d in dirnames if d not in skip)
+        start = names_from(root, dirpath)
         for name, end in [(d, "/") for d in dirnames] + [(f, "") for f in filenames]:
-            rel = (Path(dirpath) / name).relative_to(root).as_posix()
+            rel = start + name
             if matches(rel):
                 results.append(rel + end)
         if not recursive:
@@ -580,7 +586,8 @@ async def _shell_under_live_allowlist(
     *,
     allowlist: Callable[[], tuple[str, ...] | None],
     background: bool = False,
-    on_timeout: OnTimeout = "kill",
+    on_timeout: OnTimeout = "background",
+    outside: bool = False,
 ) -> str:
     """``run_shell`` with the allowlist read at the call, not at registration."""
     policy = ShellPolicy(allowed_commands=allowlist())
@@ -592,6 +599,7 @@ async def _shell_under_live_allowlist(
         policy=policy,
         background=background,
         on_timeout=on_timeout,
+        outside=outside,
     )
 
 
@@ -649,6 +657,7 @@ def register_builtin_handlers(
     dispatcher.register_handler("shell", shell)
     dispatcher.register_handler("shell_job_output", shell_job_output)
     dispatcher.register_handler("shell_job_stop", shell_job_stop)
+    dispatcher.register_handler("wait_for", wait_for)
     register_desktop_handlers(
         dispatcher,
         desktop_driver if desktop_driver is not None else MockDesktopDriver(),
@@ -678,7 +687,7 @@ def register_builtin_handlers(
     dispatcher.register_handler("show_artifact", partial(show_artifact, service=shown_artifacts))
     dispatcher.register_handler("propose_steering_edit", propose_steering_edit)
     # TD-5263: the job list is read from the daemon's own data dir.
-    dispatcher.register_handler("schedule_propose", schedule_propose)
+    dispatcher.register_handler("schedule_propose", partial(schedule_propose, data_dir=data_dir))
     dispatcher.register_handler("schedule_list", partial(schedule_list, data_dir=data_dir))
     dispatcher.register_handler("task_list", task_list)
     dispatcher.register_handler("ask_user", ask_user)

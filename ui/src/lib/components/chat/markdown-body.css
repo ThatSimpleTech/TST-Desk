@@ -13,7 +13,7 @@
 }
 
 :focus-visible {
-	outline: 2px solid var(--color-accent);
+	outline: var(--focus-ring);
 	outline-offset: 2px;
 }
 
@@ -49,7 +49,7 @@
 .markdown h4 {
 	margin: var(--space-4) 0 var(--space-2);
 	font-family: var(--font-display);
-	font-weight: var(--weight-medium);
+	font-weight: var(--weight-display);
 	letter-spacing: var(--tracking-display);
 	line-height: var(--leading-tight);
 }
@@ -70,23 +70,23 @@
 /* Links wear the accent and an underline in the accent's own tint: the
    underline is what says "link"; the colour just agrees with it. */
 .markdown a {
-	color: var(--color-accent);
+	color: var(--color-link);
 	text-decoration: underline;
 	text-decoration-thickness: 1px;
 	text-underline-offset: 0.15em;
-	text-decoration-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+	text-decoration-color: color-mix(in srgb, var(--color-link) 45%, transparent);
 }
 
 .markdown a:hover {
-	color: var(--color-accent-hover);
+	color: var(--color-link-hover);
 	text-decoration-color: currentColor;
 }
 
 .markdown code {
 	font-family: var(--font-mono);
 	font-size: var(--text-sm);
-	background: var(--color-sunken);
-	border-radius: var(--radius-sm);
+	background: var(--md-code-bg);
+	border-radius: var(--md-code-radius);
 	padding: 0 var(--space-1);
 }
 
@@ -97,11 +97,12 @@
 
 .markdown .code-block pre {
 	margin: 0;
-	padding: var(--space-4);
+	padding: var(--md-block-pad);
 	overflow-x: auto;
-	background: var(--color-sunken);
-	border: var(--border-width) solid var(--color-hairline);
-	border-radius: var(--radius-md);
+	background: var(--md-block-bg);
+	border: var(--md-block-line);
+	border-radius: var(--md-block-radius);
+	box-shadow: var(--md-block-shadow);
 }
 
 .markdown .code-block pre code {
@@ -149,7 +150,7 @@
 .markdown blockquote {
 	margin: var(--space-3) 0;
 	padding-left: var(--space-4);
-	border-left: var(--space-1) solid var(--color-hairline);
+	border-left: var(--md-quote-line);
 	color: var(--color-ink-secondary);
 }
 
@@ -165,14 +166,16 @@
 
 .markdown th,
 .markdown td {
-	border: var(--border-width) solid var(--color-hairline);
-	padding: var(--space-1) var(--space-3);
+	border: solid var(--color-hairline);
+	border-width: var(--md-cell-line);
+	padding: var(--md-cell-pad);
 	text-align: left;
 	vertical-align: top;
 }
 
 .markdown th {
-	background: var(--color-sunken);
+	background: var(--md-head-bg);
+	box-shadow: var(--md-head-shadow);
 	font-weight: var(--weight-semibold);
 }
 

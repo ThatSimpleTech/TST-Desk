@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import re
 import shlex
-from collections.abc import Sequence
-from itertools import takewhile
+from collections.abc import Callable, Sequence
+from itertools import pairwise, takewhile
 
 from .policy_shell_words import program_name
 from .shell_parts import Part, every_part
@@ -26,7 +26,7 @@ _LOOKS = frozenset(
     | {"jq", "last", "lsb_release", "lsblk", "lscpu", "lsof", "lspci", "lsusb", "md5sum"}
     | {"nl", "nproc", "pgrep", "printenv", "printf", "ps", "pstree", "readlink", "realpath"}
     | {"seq", "sha1sum", "sha256sum", "shasum", "sleep", "sw_vers", "test", "tr", "true"}
-    | {"tty", "type", "uname", "uptime", "vm_stat", "vmstat", "w", "wc", "whereis", "which"}
+    | {"top", "tty", "type", "uname", "uptime", "vm_stat", "vmstat", "w", "wc", "whereis", "which"}
     | {"who", "whoami"}
 )
 #: Those that show nothing of the work.
@@ -45,6 +45,7 @@ _IN_GIT = re.compile(r"(?!-|.*\.\.(?!/))(?:[^:]*:)?(.*\.[a-zA-Z]\w*)")
 #: be joined ("-uo") and long ones cut short ("--outp").
 _LOOKS_WITHOUT: dict[str, re.Pattern[str]] = {
     "date": re.compile(r"(^| )(-[ujnR]*s|--s)|^(-u |--u\S* )?\d{8}"),
+    "dmesg": re.compile(r"(^| )-(\w*[cCDEn]|-(cl|con|read))"),
     "hostname": re.compile(r"."),
     "journalctl": re.compile(r"(^| )--(va|ro|fl|syn|rel|sm|cursor-f)"),
     "nvidia-smi": re.compile(r"(^| )-(?!L( |$)|q( |$)|-query|-format|-list)"),
@@ -64,6 +65,25 @@ _LOOKS_WITH: dict[str, frozenset[str]] = {
 }
 #: Programs whose ``-v`` or ``-V`` asks for the version. To ``ctest`` it means "say more".
 _SHORT_VERSION = frozenset({"node", "npm", "npx", "php", "pnpm", "python", "python3", "yarn"})
+
+
+#: What an ``awk`` program needs to write a file or start another program.
+_AWK_WRITES = re.compile(r"\bprintf?\b[^;}\n]*>|(?<!\|)\|(?!\|)|\bsystem\s*\(|@")
+#: The parts of one in which a sign means nothing: a text, a pattern, a comment. A pattern
+#: stands where a value may begin: ``$1 / 2 > 3`` divides.
+_AWK_TEXT = re.compile(
+    r"\"(?:\\.|[^\"\\\n])*\"|((?:^|[(,~!{};&|\n])[ \t]*)/(?:\\.|[^/\\\n])+/"
+    r"|#[^\n]*|\\\n|(?<=,)\s*\n"
+)
+_AWK_OPTIONS = re.compile(r"-([Fv].+|-(csv|posix|re-interval|traditional))$")
+#: A ``sed`` script that only picks, deletes or replaces lines on their way out.
+_SED_LINE = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/I?)"
+_SED_COMMAND = (
+    rf"(?:{_SED_LINE}(?:,[+~]?{_SED_LINE})?\s*!?\s*)?"
+    r"(?:[=dDgGhHlnNpPqx]|s([/|#,:])(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpI\d]*)"
+)
+_SED_LOOKS = re.compile(rf"\s*{_SED_COMMAND}\s*")
+_SED_OPTIONS = re.compile(r"-([nErsuz]+|-(quiet|silent|regexp-extended|separate|null-data))$")
 
 
 def looks_only(command: str) -> bool:
@@ -105,6 +125,7 @@ def places_shown(part: Part) -> tuple[str, ...]:
         named = list(files) or [m[1] for m in map(_IN_GIT.fullmatch, args) if m]
     else:
         named = [word for word in _operands(program, args) if not word.isdigit()]
+    named += [part.source] if part.source else []  # `cat < page.html`
     here = program in _SHOWS_HERE or (program == "grep" and any(map(_WALKS.match, args)))
     return tuple(named) or ((".",) if here and part.joint != "|" else ())
 
@@ -119,7 +140,9 @@ def _operands(program: str, args: Sequence[str]) -> list[str]:
     """The words that are no option, nor the value or the pattern of one."""
     spec = SPECS.get(program, Spec())
     valued = {f"-{letter}" for letter in spec.value_short} | {f"--{n}" for n in spec.value_long}
-    searches = program in ("grep", "rg")
+    searches = program in ("grep", "rg", "sed")
+    if program in ("awk", "gawk", "mawk", "nawk"):  # its program stands first, as a pattern does
+        searches, valued = True, {"-F", "-v"}
     found: list[str] = []
     skip, pattern = False, searches
     for word in args:
@@ -140,7 +163,62 @@ def _looks(words: Sequence[str]) -> bool:
         return True
     if rest == ["--version"] or (rest in (["-v"], ["-V"]) and program in _SHORT_VERSION):
         return True
+    if program in _LOOKS_BY:
+        return _LOOKS_BY[program](rest)
     without = _LOOKS_WITHOUT.get(program)
     if without is not None:
         return not without.search(" ".join(rest))
     return bool(rest) and rest[0].partition("=")[0] in _LOOKS_WITH.get(program, frozenset())
+
+
+def _awk_looks(args: Sequence[str]) -> bool:
+    k = 0
+    while k < len(args) and args[k].startswith("-"):
+        if args[k] not in ("-F", "-v") and not _AWK_OPTIONS.match(args[k]):
+            return False  # `-f` runs a file, `-i inplace` writes one
+        k += 2 if args[k] in ("-F", "-v") else 1
+    if k >= len(args):
+        return False
+    # What follows the program is a file for awk, `-i` too.
+    signs = _AWK_TEXT.sub(lambda text: text[1] or " ", args[k])
+    return not (_AWK_WRITES.search(args[k]) or _AWK_WRITES.search(signs) or '"' in signs)
+
+
+def _sed_looks(args: Sequence[str]) -> bool:
+    scripts: list[str] = []
+    operands: list[str] = []
+    rest = iter(args)
+    for word in rest:
+        if word == "--":
+            operands += rest
+        elif re.fullmatch(r"-[nErsuz]*e|--expression", word):
+            scripts.append(next(rest, ""))
+        elif word == "-" or not word.startswith("-"):
+            operands.append(word)
+        elif not _SED_OPTIONS.match(word):
+            return False  # `-i` edits, `-f` runs a file, wherever it stands (TD-5605)
+    scripts = scripts or operands[:1]
+    pieces = [piece for script in scripts for piece in re.split(r"[;\n]", script) if piece.strip()]
+    return bool(pieces) and all(_SED_LOOKS.fullmatch(piece) for piece in pieces)
+
+
+def _uniq_looks(args: Sequence[str]) -> bool:
+    """``uniq in out`` writes the second one."""
+    named = [w for before, w in pairwise(("", *args)) if before not in ("-f", "-s", "-w")]
+    return sum(not word.startswith("-") for word in named) < 2
+
+
+def _ip_looks(args: Sequence[str]) -> bool:
+    """``ip addr``, ``ip -br a show dev eth0``."""
+    if any(re.match(r"-(b$|ba|fo|n$|net|a$|al)", word) for word in args):
+        return False  # from a file, by force, in another network
+    said = [word for word in args if not word.startswith("-")]
+    return bool(said) and (len(said) < 2 or said[1] in ("get", "list", "ls", "lst", "sh", "show"))
+
+
+_LOOKS_BY: dict[str, Callable[[Sequence[str]], bool]] = {
+    **dict.fromkeys(("awk", "gawk", "mawk", "nawk"), _awk_looks),
+    "ip": _ip_looks,
+    "sed": _sed_looks,
+    "uniq": _uniq_looks,
+}

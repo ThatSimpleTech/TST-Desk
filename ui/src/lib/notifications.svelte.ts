@@ -20,6 +20,7 @@
 
 import pkg from "../../package.json";
 import {
+	agentBrowserNotice,
 	checkpointNoticeCopy,
 	daemonErrorCopy,
 	machineErrorCopy,
@@ -29,14 +30,17 @@ import {
 	storeRecoveredNotice,
 	eventUnreadableNotice,
 	configBrokenNotice,
+	configPutBackNotice,
 	unknownConfigKeysNotice,
 	newerDataNotice,
 	failClosedNotice,
 } from "./error-copy";
+import { hub } from "./hub.svelte.js";
 import { claimedInline } from "./inline-errors";
 import { managedBrokenNotice } from "./managed";
 import { phoneChangeNotice, phoneLapseNotice } from "./phone-permissions";
 import type { DaemonEventUnion } from "./protocol";
+import { staysInChat } from "./undo-rows";
 import { redact } from "./redact";
 import { session } from "./session-status.svelte.js";
 
@@ -59,10 +63,6 @@ const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
 /** Recent events, kept for the diagnostics report. Types + seqs only. */
 const MAX_RECENT_EVENTS = 25;
 const recentEvents: { type: string; seq: number | null }[] = [];
-
-/** Versions from the daemon's `ready` event, for the diagnostics report. */
-let daemonVersion: string | null = null;
-let protocolVersion: number | null = null;
 
 /**
  * Raise a notice. An existing notice with the same key is replaced (and a
@@ -133,16 +133,13 @@ function startToastTimer(id: number): void {
 const unreadableTold = new Set<string>();
 /** Whether this window has named config.yaml's unknown keys yet (UPGRADE-02). */
 let unknownKeysTold = false;
+let putBackTold = false;
 
 export function notifyEvent(event: DaemonEventUnion): void {
 	recentEvents.push({ type: event.type, seq: "seq" in event ? event.seq : null });
 	if (recentEvents.length > MAX_RECENT_EVENTS) recentEvents.shift();
 
 	switch (event.type) {
-		case "ready":
-			daemonVersion = event.version;
-			protocolVersion = event.protocol_version;
-			break;
 		case "turn_complete":
 			if (!event.failed) {
 				// TD-5233: a turn that answered means "ran out of room to answer"
@@ -154,7 +151,8 @@ export function notifyEvent(event: DaemonEventUnion): void {
 			// TD-5530: the chat shows a card with the reason and its fix. A second
 			// message about it would only name the way through Settings.
 			if (!event.failure) {
-				const spec = turnFailureCopy(event.error_code);
+				const engine = event.session_id === session.sessionId ? session.engine : null;
+				const spec = turnFailureCopy(event.error_code, engine);
 				if (spec !== null) notify(`turn:${event.error_code}`, spec);
 			}
 			break;
@@ -179,7 +177,12 @@ export function notifyEvent(event: DaemonEventUnion): void {
 		// this case the event passed the client gate and died at the sink, so
 		// a user with a non-git workspace was never told undo was off.
 		case "checkpoint_notice":
+			// TD-5585: what holds for the whole chat is a line in it instead.
+			if (staysInChat(event)) break;
 			notify(`checkpoint:${event.code}`, checkpointNoticeCopy(event.code, event.message));
+			break;
+		case "agent_browser_first_use":
+			notify("agent-browser", agentBrowserNotice(event.name));
 			break;
 		case "event_unreadable":
 			// ERR2B-05: once per chat in this window, however many lines were
@@ -196,6 +199,11 @@ export function notifyEvent(event: DaemonEventUnion): void {
 				notify("config:broken", configBrokenNotice(event.config_running_on ?? "defaults"));
 			} else if (shown) {
 				dismiss(shown.id);
+			}
+			// TD-5542: said once per window; nothing is asked of the person.
+			if (!putBackTold && event.config_put_back) {
+				putBackTold = true;
+				notify("config:put_back", configPutBackNotice());
 			}
 			// UPGRADE-02: once per window, so a typo in config.yaml is never silent.
 			if (!unknownKeysTold && event.config_unknown_keys && event.config_unknown_keys.length > 0) {
@@ -271,13 +279,13 @@ export interface ConnectionSnapshot {
 export function buildDiagnostics(conn: ConnectionSnapshot): string {
 	const lines = [
 		"## tst-desk diagnostics",
-		`app: ui ${pkg.version}, daemon ${daemonVersion ?? "unknown"}, protocol ${protocolVersion ?? "unknown"}`,
+		`app: ui ${pkg.version}, protocol ${hub.protocol ?? "unknown"}`,
 		`connection: ws ${conn.ws}, daemon ${conn.daemonState}${conn.daemonRestart > 0 ? ` (restarted ${conn.daemonRestart}x)` : ""}`,
 		`session: ${session.state}${session.reason ? ` (${redact(session.reason)})` : ""}, tier ${session.tier}${session.tierOverride ? ` [pinned: ${session.tierOverride}]` : ""}`,
 		`cost: turn $${session.cost.turn.toFixed(4)}, session $${session.cost.session.toFixed(4)}, total $${session.cost.total.toFixed(4)}`,
 	];
 	for (const n of [...banners, ...toasts]) {
-		lines.push(`notification [${n.severity}] ${n.title}: ${redact(n.body)}`);
+		lines.push(`notification [${n.severity}] ${n.title}${n.code === undefined ? "" : ` (${redact(n.code)})`}: ${redact(n.body)}`);
 	}
 	if (recentEvents.length > 0) {
 		lines.push(`recent events (${recentEvents.length}): ${recentEvents.map((e) => (e.seq !== null ? `${e.type}#${e.seq}` : e.type)).join(", ")}`);

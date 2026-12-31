@@ -7,6 +7,7 @@ crash and stall as ordinary tool_result errors.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClass, Decision
 from tstd.browser import (
     TINY_PNG,
     MockBrowserDriver,
-    PanelBrowserDriver,
+    PanelAndChrome,
     PlaywrightBrowserDriver,
     browser_driver_from_config,
     playwright_available,
@@ -115,6 +116,9 @@ class TestSixVerbsAndGate:
         assert (session.persist_dir / saved).read_bytes().startswith(b"\x89PNG")
         sidecar = session.persist_dir / saved.replace(".png", ".dataurl")
         assert sidecar.read_text(encoding="utf-8").startswith("data:image/png;base64,")
+        if sys.platform != "win32":
+            for kept in (sidecar, session.persist_dir / saved):
+                assert kept.stat().st_mode & 0o777 == 0o600
         # The model gets a copy its own tools can open (test_screenshot_path.py).
         assert body["path"] == f".tst/scratch/{session.id}/{saved}"
         dumped = json.loads(frames[0].model_dump_json())
@@ -244,10 +248,14 @@ class TestFactoryAndMock:
         else:
             assert isinstance(live, MockBrowserDriver)
 
-    def test_panel_is_the_apps_socket_in_the_data_dir(self, tmp_path: Path) -> None:
+    def test_panel_is_the_apps_socket_in_the_data_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Only the macOS app serves it; elsewhere it is Chrome (test_browser_backend, TD-5591).
+        monkeypatch.setattr("tstd.browser.factory.sys.platform", "darwin")
         panel = browser_driver_from_config(_config(browser="panel"), tmp_path)
-        assert isinstance(panel, PanelBrowserDriver)
-        assert panel.sock_path == tmp_path / "browser.sock"
+        assert isinstance(panel, PanelAndChrome)
+        assert panel.panel.sock_path == tmp_path / "browser.sock"
 
     def test_shipped_browser_default_is_the_panel_and_it_does_not_ask(self) -> None:
         assert ComputerUseConfig().browser == "panel"

@@ -302,12 +302,6 @@ QUESTIONS = {
 @pytest.mark.parametrize(
     ("line", "one"),
     [
-        # The tests may have failed: they are named, and nothing passed.
-        ("npm test; rc=$?; if {q}; then exit $rc; fi", {"hidden": ["test"]}),
-        ("npm test; rc=$?; {q} && exit $rc; echo ok", {"hidden": ["test"]}),
-        ("for p in a b; do npm test; rc=$?; if {q}; then exit 1; fi; done", {"hidden": ["test"]}),
-        # An own script has no name to be left with, so the code is taken as its own.
-        ("python3 convert.py; rc=$?; if {q}; then exit $rc; fi", {"failed": ["convert.py"]}),
         # Nothing else ran that can have failed: what was asked is what fell short.
         ("if {q}; then echo bad; exit 1; fi", {"failed": ["asked"]}),
         ("bad=0; for p in a b; do if {q}; then bad=1; fi; done; exit $bad", {"failed": ["asked"]}),
@@ -379,10 +373,9 @@ def test_a_line_with_a_sum_or_a_double_bracket(
     "command",
     [
         "if [[ $(npm test 2>&1 | grep -c fail) -gt 0 ]]; then echo bad; fi",
-        "files=(a b); npm test 2>&1 | tail -3; echo ${files[0]}",
         "((cd api && npm test) || true)",
         "x=$(( $(cat n) + 1 )); npm test",
-        "bash -c 'files=(a b); npm test'",
+        "bash -c 'if [[ $(npm test 2>&1 | grep -c fail) -gt 0 ]]; then echo bad; fi'",
     ],
 )
 def test_a_line_that_cannot_be_cut_never_passes(command: str) -> None:
@@ -394,10 +387,28 @@ def test_a_line_that_cannot_be_cut_never_passes(command: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "line", ["words=(a b); echo ${words[0]}", "a=(x y); git commit -m 'npm test passes'"]
+    "line", ["x=$(( $(cat n) + 1 )); echo $x", "make x=$(( $(cat n) + 1 )) 'npm test passes'"]
 )
 def test_a_line_that_cannot_be_cut_and_names_no_check(line: str) -> None:
     assert (_said(line, 0), _said(line, 1)) == ({"hidden": [line]}, {"failed": [line]})
+
+
+@pytest.mark.parametrize("question", QUESTIONS.values(), ids=QUESTIONS)
+@pytest.mark.parametrize(
+    ("line", "name"),
+    [
+        ("npm test; rc=$?; if {q}; then exit $rc; fi", "test"),
+        ("npm test; rc=$?; {q} && exit $rc; echo ok", "test"),
+        ("for p in a b; do npm test; rc=$?; if {q}; then exit 1; fi; done", "test"),
+        ("python3 convert.py; rc=$?; if {q}; then exit $rc; fi", "convert.py"),
+    ],
+)
+def test_a_question_about_a_saved_code_tells_how_the_check_ended(
+    question: str, line: str, name: str
+) -> None:
+    """The line leaves with 1 when the check failed, and only then (TD-5580)."""
+    command = line.format(q=question)
+    assert (_said(command, 0), _said(command, 1)) == ({"passed": [name]}, {"failed": [name]})
 
 
 def test_a_long_line_of_double_brackets_is_read_at_once() -> None:
@@ -507,6 +518,18 @@ def test_the_same_check_however_it_is_written(first: str, again: str, same: bool
     one, two = read_line(first, root), read_line(again, root)
     assert one is not None and two is not None
     assert (one.names == two.names) is same
+
+
+def test_the_pattern_of_a_case_ends_no_group() -> None:
+    """Its ``)`` leaves the folder as it is, and the one of the group goes back."""
+    line = "(cd web; case $1 in a) npm test;; b) pytest;; esac); ruff check ."
+    found = read_line(line, Path("/work/site"))
+    assert found is not None
+    assert found.plain == {
+        ("cd", "web", "npm", "test"),
+        ("cd", "web", "pytest"),
+        ("ruff", "check", "."),
+    }
 
 
 # ── An exit code the line prints itself ──────────────────────────────────

@@ -52,15 +52,17 @@ from .cli import (
     config_trust_notice,
     fallback_notice,
     folder_trust_notice,
+    gap,
     retract_notice,
+    steering_written_notice,
     stop_check_notice,
 )
 from .cli_approvals import prompt_approval
 from .cli_questions import prompt_questions
 from .cli_questions import summary as question_summary
 from .logging import REDACTED
-from .turn_outcome import ending_line
-from .turn_report import LiveText, TurnReport, go_on, holds
+from .turn_card import card_line
+from .turn_report import CORRECTED, LiveText, TurnReport, go_on, holds
 
 Status = Literal["success", "refused", "approval_needed", "error"]
 Output = Literal["text", "json", "ndjson"]
@@ -86,8 +88,16 @@ EXIT_CODES: dict[Status, int] = {
 #: failure is not a refusal.
 #: ``plan_mode``: the session is planning and refused a change (TD-5123).
 #: ``hook_blocked``: a ``before_tool`` hook refused the call (TD-5134).
+#: ``ask_held``: the chat asks once, at the end, and nobody has said yes yet (TD-5593).
 REFUSAL_CODES = frozenset(
-    {"boundary_refusal", "policy_denied", "approval_denied", "plan_mode", "hook_blocked"}
+    {
+        "boundary_refusal",
+        "policy_denied",
+        "approval_denied",
+        "plan_mode",
+        "hook_blocked",
+        "ask_held",
+    }
 )
 
 APPROVAL_NEEDED = "approval_needed"
@@ -114,6 +124,8 @@ class TurnOutcome:
     ending: str | None = None
     needs: list[dict[str, Any]] = field(default_factory=list)
     before: list[dict[str, Any]] = field(default_factory=list)
+    # TD-5607: what a person is told of it, as the window's card shows it.
+    card: dict[str, Any] | None = None
     # TD-5524: what never ran because no goal was written.
     not_run: str | None = None
 
@@ -133,6 +145,7 @@ class TurnOutcome:
             "cost": self.cost,
             "error": error,
             "outcome": self.ending,
+            "card": self.card,
             "needs": self.needs,
             "before": self.before,
             "not_run": self.not_run,
@@ -208,6 +221,8 @@ class _TurnReader:
     live: LiveText = field(default_factory=LiveText)
     live_response: Any = None
     shown: str = ""
+    # A reply begins: a gap stands between it and the text on the open line (TD-5605).
+    apart: bool = False
     # What the agent said since the app asked whether the message wants the
     # older work, or to do now what it only promised: "Not asked for" and
     # "Nothing to do now" are withdrawn, anything else is a reply.
@@ -219,6 +234,7 @@ class _TurnReader:
     ending: str | None = None
     needs: list[dict[str, Any]] = field(default_factory=list)
     before: list[dict[str, Any]] = field(default_factory=list)
+    card: dict[str, Any] | None = None
     not_run: str | None = None
     refusals: list[_Refusal] = field(default_factory=list)
     tool_names: dict[str, str] = field(default_factory=dict)
@@ -243,12 +259,16 @@ class _TurnReader:
             ending=self.ending,
             needs=self.needs,
             before=self.before,
+            card=self.card,
             not_run=self.not_run,
         )
 
     def write(self, text: str) -> None:
         """Reply text for a person or a pipe (text mode)."""
         if text:
+            if self.apart and self.line_open:
+                text = gap(self.shown, text) + text
+            self.apart = False
             sys.stdout.write(text)
             sys.stdout.flush()
             self.line_open = True
@@ -261,11 +281,15 @@ class _TurnReader:
 
     def show(self, event: dict[str, Any]) -> None:
         """Text mode: a delta that came before the agent took the turn for over."""
+        if self.report.aside:
+            return  # the report has it, when nothing else was said
         response = event.get("response_id")
         if response != self.live_response:
-            # The app asks about a step only after a call.
-            self.write(self.live.close(asked=bool(self.tool_names)))
+            # The app asks about a step only after a call, and an engine that sorts its replies
+            # (TD-5607) has taken the answer out.
+            self.write(self.live.close(asked=bool(self.tool_names) and not self.report.clean))
             self.live_response = response
+            self.apart = not self.report.continues
         self.write(self.live.feed(str(event.get("delta") or "")))
 
     def release(self) -> None:
@@ -281,8 +305,12 @@ class _TurnReader:
         self.finished = True
         self.release()
         self.write(self.live.let_go())
+        corrected = self.report.corrected and bool(self.shown)
         for part in self.report.parts():
             if not holds(self.shown, part):
+                if corrected:
+                    self.write_below(CORRECTED)
+                    corrected = False
                 self.write_below(go_on(self.shown, part))
         self.end_line()
 
@@ -340,9 +368,8 @@ class _TurnReader:
         if typ == "question_request":
             return await self._question(ws, event)
         if typ == "session_state" and event.get("state") == "paused":
-            # TD-5161: the progress guard or a spend cap paused the turn for
-            # a person (a run that keeps retrying a refused call trips the
-            # guard). Say so now rather than wait out the budget.
+            # TD-5161: a cap paused the turn for a person. Say so now rather
+            # than wait out the budget.
             self.end_line()
             reason = str(event.get("reason") or "paused")
             waiting = f"the turn paused ({reason}); resume or stop it in the TST Desk window"
@@ -368,6 +395,7 @@ class _TurnReader:
             return None
         if typ == "tool_call":
             self.release()
+            self.apart = True
             self.tool_names[str(event.get("tool_call_id"))] = str(event.get("name") or "tool")
             return None
         if typ == "tool_result":
@@ -391,6 +419,11 @@ class _TurnReader:
             if self.output == "text":
                 self.end_line()
                 print(stop_check_notice(event), file=sys.stderr)
+            return None
+        if typ == "steering_written":
+            if self.output == "text":
+                self.end_line()
+                print(steering_written_notice(event), file=sys.stderr)
             return None
         if typ == "todo_loop":
             if event.get("kind") in ("older_asked", "promise_asked"):
@@ -495,11 +528,12 @@ class _TurnReader:
         self.finish_text()
         self.cost = float(event.get("cost") or 0.0)
         self.ending = event.get("outcome")
+        self.card = event.get("card")
         self.needs = [need for need in event.get("needs") or [] if isinstance(need, dict)]
         # TD-5521: stderr, like the done-check's line; stdout stays the reply.
         self.before = [need for need in event.get("before") or [] if isinstance(need, dict)]
         self.not_run = event.get("not_run")
-        line = ending_line(self.ending, self.needs, self.before, self.not_run)
+        line = card_line(event)
         if line is not None and self.output == "text":
             print(line, file=sys.stderr)
         if event.get("failed"):

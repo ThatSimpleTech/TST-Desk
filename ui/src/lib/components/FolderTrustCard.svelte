@@ -8,6 +8,7 @@
 	// files. A file with characters that show as nothing opens them itself.
 	import { decideFolderTrust, followingRemoteSession, session } from '../session-status.svelte.js';
 	import { hasInvisible, markedParts, previewOf } from '../trust-preview';
+	import CardSign from './CardSign.svelte';
 
 	const KIND_LABELS: Record<string, string> = {
 		instructions: 'Instructions',
@@ -45,50 +46,53 @@
 </script>
 
 {#if trust !== null}
-	<section class="trust-bar" aria-label="Project instructions trust" data-toasts-above>
+	<section class="trust-bar" data-part="trust-bar bar" aria-label="Project instructions trust" data-toasts-above>
 		{#if reviewing || hidden}
-			<article class="card" aria-label="Load this project's instructions?">
-				<header class="card-head">
-					<span class="card-title"
+			<article class="card" data-part="trust-card card card-box" aria-label="Load this project's instructions?">
+				<header class="card-head" data-part="trust-card-head card-head">
+					<CardSign name="warn" icon="folder" />
+					<span class="card-title" data-part="trust-card-title card-title title"
 						>{added ? 'New instructions in this project' : "Load this project's instructions?"}</span
 					>
-					<span class="badge">{trust.files.length} file{trust.files.length === 1 ? '' : 's'}</span>
+					<span class="badge" data-part="trust-badge badge">{trust.files.length} file{trust.files.length === 1 ? '' : 's'}</span>
 					{#if reviewing}
-						<button class="btn btn--link" type="button" onclick={() => (reviewing = false)}>Hide</button>
+						<button class="btn btn--link" data-part="trust-button link-button" type="button" onclick={() => (reviewing = false)}>Hide</button>
 					{/if}
 				</header>
-				<p class="lede">
+				<p class="lede" data-part="trust-lede hint">
 					Trust this folder to load its project instructions and settings.
 				</p>
-				<ul class="rules">
+				<ul class="rules" data-part="trust-rules list">
 					{#each trust.files as file (file.path)}
-						<li class="rule">
-							<span class="rule-key">{KIND_LABELS[file.kind] ?? file.kind}</span>
+						<li class="rule" data-part="trust-rule row">
+							<span class="rule-key" data-part="trust-rule-key">{KIND_LABELS[file.kind] ?? file.kind}</span>
 							<code>{file.path}</code>
-							{#if file.changed}<span class="badge">Changed</span>{/if}
+							{#if file.changed}<span class="badge" data-part="trust-badge badge">Changed</span>{/if}
 						</li>
 						{#if file.text}
 							{@const local = localFor(file.path, file.sha256)}
 							{@const preview = previewOf(local?.text ?? file.text, expanded[file.path] === true)}
 							{@const parts = markedParts(preview.shown, local?.marks)}
 							{@const hasInvisible = parts.some((p) => p.invisible)}
-							<li class="file-text">
-								<details class="preview-fold" open={hasInvisible}>
-									<summary>Preview {file.path}</summary>
+							<li class="file-text" data-part="trust-file-text row">
+								<details class="preview-fold" data-part="trust-preview-fold fold" open={hasInvisible}>
+									<summary data-part="fold-summary">Preview {file.path}</summary>
 									<pre aria-label={`Text of ${file.path}`}>{#each parts as part, i (i)}{#if part.invisible}<span
 													class="invisible"
+													data-part="trust-invisible"
 													title="A character that shows as nothing; the agent reads it">{part.text}</span
 												>{:else if part.local}<mark
 													class="local"
+													data-part="trust-local"
 													title="Shown only on this computer">{part.text}</mark
 												>{:else}{part.text}{/if}{/each}</pre>
 									{#if (local?.marks?.length ?? 0) > 0}
-										<span class="lede local-note"
+										<span class="lede local-note" data-part="trust-lede hint"
 											>Marked values are shown only on this computer.</span
 										>
 									{/if}
 									{#if preview.hidden > 0}
-										<button class="btn btn--link" type="button" onclick={() => (expanded[file.path] = true)}
+										<button class="btn btn--link" data-part="trust-button link-button" type="button" onclick={() => (expanded[file.path] = true)}
 											>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
 										>
 									{/if}
@@ -98,36 +102,36 @@
 					{/each}
 				</ul>
 				{#if (trust.more ?? 0) > 0}
-					<p class="lede">
+					<p class="lede" data-part="trust-lede hint">
 						+{trust.more} more file{trust.more === 1 ? '' : 's'} in this folder.
 					</p>
 				{/if}
 				{#if remote}
-					<p class="lede">Decide on the computer this session runs on.</p>
+					<p class="lede" data-part="trust-lede hint">Decide on the computer this session runs on.</p>
 				{:else}
-					<footer class="card-actions">
-						<button class="btn btn--accept" type="button" onclick={() => decideFolderTrust(true)}
+					<footer class="card-actions" data-part="trust-card-actions card-actions actions">
+						<button class="btn btn--accept" data-part="trust-accept button button-primary" type="button" onclick={() => decideFolderTrust(true)}
 							>Trust this folder</button
 						>
-						<button class="btn btn--reject" type="button" onclick={() => decideFolderTrust(false)}
+						<button class="btn btn--reject" data-part="trust-reject button" type="button" onclick={() => decideFolderTrust(false)}
 							>Run without them</button
 						>
 					</footer>
 				{/if}
 			</article>
 		{:else}
-			<div class="notice">
-				<span class="names" title={trust.files.map((file) => file.path).join('\n')}
+			<div class="notice" data-part="trust-notice notice">
+				<span class="names" data-part="trust-names" title={trust.files.map((file) => file.path).join('\n')}
 					>{added ? 'New instructions in this project: ' : ''}{names} not loaded</span
 				>
-				<span class="notice-actions">
+				<span class="notice-actions" data-part="trust-notice-actions actions">
 					{#if trust.state === 'pending' && !remote}
-						<button class="btn btn--accept" type="button" onclick={() => decideFolderTrust(true)}>Trust</button>
-						<button class="btn btn--reject" type="button" onclick={() => decideFolderTrust(false)}
+						<button class="btn btn--accept" data-part="trust-accept button button-primary" type="button" onclick={() => decideFolderTrust(true)}>Trust</button>
+						<button class="btn btn--reject" data-part="trust-reject button" type="button" onclick={() => decideFolderTrust(false)}
 							>Run without</button
 						>
 					{/if}
-					<button class="btn btn--link" type="button" onclick={() => (reviewing = true)}>Review</button>
+					<button class="btn btn--link" data-part="trust-button link-button" type="button" onclick={() => (reviewing = true)}>Review</button>
 				</span>
 			</div>
 		{/if}
@@ -198,7 +202,7 @@
 		font-weight: var(--weight-semibold);
 		padding: var(--space-1) var(--space-2);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		color: var(--color-ink-secondary);
 		flex-shrink: 0;
 	}
@@ -259,6 +263,7 @@
 	}
 	.card-actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-2);
 	}
@@ -271,8 +276,8 @@
 		cursor: pointer;
 	}
 	.btn--accept {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 	.btn--reject {
 		background: transparent;
@@ -281,7 +286,7 @@
 	}
 	.btn--link {
 		background: transparent;
-		color: var(--color-accent);
+		color: var(--color-link);
 		padding: var(--space-1) var(--space-2);
 	}
 	mark.local {

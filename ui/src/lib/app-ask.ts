@@ -86,6 +86,7 @@ export function createAppAsk(): AppAsk {
       let before = "";
       if (responseId !== current) {
         before = rest();
+        if (before !== "") before += "\n\n";
         current = responseId;
         shown = false;
       }

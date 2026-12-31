@@ -2,8 +2,9 @@
 
 The four webhook channels and email read one mapping. A pause a person
 must lift is one alert that carries the reason; a Stop they clicked is
-none. ``setup_state`` names the channels an alert would go out on, so the
-window can say when there is none.
+none. Whether the work gets on is no news to anybody outside: a pause for that
+says that the chat waits, and not why. ``setup_state`` names the channels an
+alert would go out on, so the window can say when there is none.
 """
 
 from __future__ import annotations
@@ -45,12 +46,15 @@ from tstd.protocol import (
     QuestionRequest,
     TodoLoop,
     TodoLoopKind,
+    TurnCard,
     TurnComplete,
     TurnNeed,
     TurnOutcome,
+    UserTurn,
 )
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.session import Session
+from tstd.turn_card import make_card
 from tstd.turn_seal import LOOP_CRASHED
 
 REASON = "spend cap exceeded ($2.01 of $2.00)"
@@ -165,9 +169,11 @@ async def test_a_pause_sends_one_alert_on_every_channel(tmp_path: Path, sent: Se
     await session.resume()
     await _settle()
     assert len(sent) == 5
-    await session.pause_at_cap("progress guard: the same tool call repeated 6 times")
+    sent.clear()
+    await session.pause_at_cap("progress guard: the same tool call repeated 6 times", stuck=True)
     await _settle()
-    assert len(sent) == 10
+    assert sorted(name for name, _ in sent) == sorted([*WEBHOOKS, "email"])
+    assert {text for _, text in sent} == {"Paused: The chat is waiting for you"}
     await _close(daemon, session)
 
 
@@ -261,6 +267,35 @@ async def test_a_charter_run_that_crashes_is_mailed(tmp_path: Path, sent: Sent) 
     await _close(daemon, session)
 
 
+async def test_ten_rounds_of_an_unattended_run_ring_for_the_one_that_failed(
+    tmp_path: Path, sent: Sent
+) -> None:
+    """TD-5599: each round ends a turn, and nine alerts of ten said only that it goes on."""
+    daemon, session = await _open(tmp_path, *WEBHOOKS)
+    session.autonomy = True
+    for number in range(10):
+        failed = number == 4
+        await session.event_log.add(
+            TurnComplete(
+                session_id=session.id,
+                tokens=1,
+                cost=0,
+                tier="worker",
+                duration=0.1,
+                failed=failed,
+                error_code="model_error" if failed else None,
+                seq=1,
+            )
+        )
+    await _settle()
+    assert sorted(sent) == sorted((name, "Turn failed: model_error") for name in WEBHOOKS)
+    # The run tells its own end, once.
+    sent.clear()
+    await daemon._notify_unattended_stop("Autonomy complete: definition of done met")
+    assert len(sent) == len(WEBHOOKS)
+    await _close(daemon, session)
+
+
 def _loop(session: Session, kind: TodoLoopKind) -> TodoLoop:
     return TodoLoop(session_id=session.id, kind=kind, round=5, round_limit=5, seq=1)
 
@@ -275,6 +310,7 @@ def _ended(session: Session, outcome: TurnOutcome) -> TurnComplete:
         duration=0.1,
         outcome=outcome,
         needs=needs if outcome != "checked" else [],
+        card=make_card(outcome, needs if outcome != "checked" else [], []),
         seq=1,
     )
 
@@ -288,8 +324,32 @@ async def test_a_chat_that_used_up_its_rounds_is_mailed_when_it_needs_the_person
     await session.event_log.add(_loop(session, "review_limit"))
     await session.event_log.add(_ended(session, "needs_you"))
     await _settle()
-    text = "Needs you: has not passed: npm test (exited with code 1)"
+    text = "Not finished: A test still fails, so it may not work."
     assert sent == [("email", text)]
+    await _close(daemon, session)
+
+
+async def test_an_end_that_a_command_goes_on_from_is_told_when_the_woken_turn_ends(
+    tmp_path: Path, sent: Sent
+) -> None:
+    """TD-5602: on every channel, also by mail once the rounds are used up."""
+    daemon, session = await _open(tmp_path, *WEBHOOKS, "email")
+    card = TurnCard(state="waiting", line="The build is running.", wakes=True)
+    waits = _ended(session, "needs_you").model_copy(update={"card": card})
+    await session.event_log.add(_loop(session, "review_limit"))
+    await session.event_log.add(waits)
+    await _settle()
+    assert sent == []
+
+    await session.event_log.add(
+        UserTurn(session_id=session.id, turn_id="t2", content="It ended.", from_app=True, seq=1)
+    )
+    await session.event_log.add(_loop(session, "review_limit"))
+    alone = card.model_copy(update={"wakes": False})
+    await session.event_log.add(waits.model_copy(update={"card": alone}))
+    await _settle()
+    assert sorted(name for name, _ in sent) == sorted([*WEBHOOKS, "email"])
+    assert {text for _, text in sent} == {"Waiting: The build is running."}
     await _close(daemon, session)
 
 

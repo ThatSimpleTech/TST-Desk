@@ -34,7 +34,7 @@ from .provider import (
     content_as_text,
     folded,
 )
-from .wires import Reader, call_id, carried, carried_back, error_event
+from .wires import Reader, call_id, carried, carried_back, error_event, error_object
 
 #: The version every server with this API knows. The one after it refuses
 #: ``temperature`` for the older models that still take it.
@@ -239,8 +239,7 @@ def _error(event: dict[str, Any], ending: Any) -> tuple[str, int] | None:
     A refused reply arrives as a finished one. What there is of it is not
     an answer, and a call in it is not to be run.
     """
-    found = event.get("error")
-    if isinstance(found, dict):
+    if (found := error_object(event)) is not None:
         return error_event(found)
     if not isinstance(ending, dict) or ending.get("stop_reason") != "refusal":
         return None

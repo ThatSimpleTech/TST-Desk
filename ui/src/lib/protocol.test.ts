@@ -5,6 +5,10 @@
 import { describe, it, expect } from "vitest";
 import fixtures from "./protocol-fixtures.json";
 import type {
+  Alert,
+  AlertOver,
+  Alerts,
+  AlertSeen,
   Hello,
   HelloAck,
   OpenWorkspace,
@@ -71,7 +75,6 @@ import type {
   SteeringReject,
   Shutdown,
   ListSessions,
-  Ready,
   SessionState,
   AssistantDelta,
   AssistantReasoning,
@@ -128,6 +131,10 @@ import type {
   DeleteMcpSecret,
   SetSkipAllApprovals,
   SetLoadGlobalMemory,
+  ReachServer,
+  ServerReached,
+  SetAwakeOnBattery,
+  SetClosedSpace,
   SetCoworker,
   SetRemoteAttach,
   SetCuIndicators,
@@ -156,6 +163,7 @@ import type {
   AuditRows,
   AuditRow,
   AuditExported,
+  UndoSize,
   UsageReport,
   UsageExported,
   LogTrimmed,
@@ -266,6 +274,12 @@ describe("Client message fixtures match TypeScript types", () => {
     expect(isString(m.tool_call_id)).toBe(true);
   });
 
+  it("alert_seen", () => {
+    const m = fixtures.alert_seen as AlertSeen;
+    expect(m.type).toBe("alert_seen");
+    expect(m.ids.every(isString)).toBe(true);
+  });
+
   it("deny", () => {
     const m = fixtures.deny as Deny;
     expect(m.type).toBe("deny");
@@ -319,6 +333,21 @@ describe("Client message fixtures match TypeScript types", () => {
     expect(m.type).toBe("set_load_global_memory");
     expect(isBoolean(m.enabled)).toBe(true);
     expect("session_id" in m).toBe(false);
+  });
+
+  it("set_closed_space, reach_server and server_reached (TD-5592)", () => {
+    const set = fixtures.set_closed_space as SetClosedSpace;
+    expect([set.enabled, set.websites]).toEqual([true, ["pypi.org", "registry.npmjs.org"]]);
+    const ask = fixtures.reach_server as ReachServer;
+    expect([ask.session_id, ask.port]).toEqual(["sess-1", 5173]);
+    const told = fixtures.server_reached as ServerReached;
+    expect([told.session_id, told.port, told.at]).toEqual(["sess-1", 5173, 40123]);
+  });
+
+  it("set_awake_on_battery", () => {
+    const m = fixtures.set_awake_on_battery as SetAwakeOnBattery;
+    expect(m.type).toBe("set_awake_on_battery");
+    expect(isBoolean(m.enabled)).toBe(true);
   });
 
   it("set_coworker", () => {
@@ -676,25 +705,32 @@ describe("Client message fixtures match TypeScript types", () => {
     const m = fixtures.hello_ack as HelloAck;
     expect(m.type).toBe("hello_ack");
     expect(isNumber(m.version)).toBe(true);
+    expect(m.alerts).toBe(true);
   });
 });
 
 // ── Daemon events ─────────────────────────────────────────────────────
 
 describe("Daemon event fixtures match TypeScript types", () => {
-  it("ready", () => {
-    const m = fixtures.ready as Ready;
-    expect(m.type).toBe("ready");
-    expect(isString(m.version)).toBe(true);
-    expect(isNumber(m.protocol_version)).toBe(true);
-    expect(isNumber(m.seq)).toBe(true);
-  });
-
   it("session_state", () => {
     const m = fixtures.session_state as SessionState;
     expect(m.type).toBe("session_state");
     expect(m.state).toBe("running");
     expect(isNumber(m.seq)).toBe(true);
+  });
+
+  // The window never gets these three: they go to a phone's alert connection (TD-5599).
+  it("alerts, alert and alert_over", () => {
+    const open = fixtures.alerts as Alerts;
+    expect(open.type).toBe("alerts");
+    expect(open.alerts.map((one) => [one.kind, one.title, one.text, one.tool_call_id, one.can_approve])).toEqual([
+      ["needs_you", "Approve?", "npm publish", "tc-1", true],
+      ["ended", "Done and checked", "", null, false],
+    ]);
+    const one = fixtures.alert as Alert;
+    expect([one.type, one.kind, one.session_id, one.can_approve, one.can_deny]).toEqual(["alert", "needs_you", "s1", false, false]);
+    const over = fixtures.alert_over as AlertOver;
+    expect([over.type, over.how, over.text]).toEqual(["alert_over", "denied", "Denied on the computer."]);
   });
 
   it("session_state_paused", () => {
@@ -1196,6 +1232,8 @@ describe("Daemon event fixtures match TypeScript types", () => {
     // TD-5459: a check and a note ride on the item; a blocked one says why.
     expect(m.items[1].check).toBe("pytest tests/test_dates.py");
     expect(m.items[3].note).toBe("The changelog is generated at release");
+    // TD-5607: and what the person must decide.
+    expect(m.items.map((i) => i.ask)).toEqual([null, null, null, "Should the changelog name this fix?"]);
     // TD-5466: the goal heads the list.
     expect(m.goal?.request).toBe("Dates before 1970 parse correctly");
   });
@@ -1335,6 +1373,12 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.has_model).toBe(true);
     expect(isBoolean(m.skip_all_approvals)).toBe(true);
     expect(isBoolean(m.coworker_enabled)).toBe(true);
+    expect(isBoolean(m.awake_on_battery)).toBe(true);
+    expect([m.closed_space, m.closed_space_websites?.length, m.closed_space_missing]).toEqual([
+      false,
+      2,
+      "This works on Linux only so far.",
+    ]);
     expect(isBoolean(m.cu_glow)).toBe(true);
     expect(isBoolean(m.cu_agent_cursor)).toBe(true);
     expect(isBoolean(m.cu_show_on_real_display)).toBe(true);
@@ -1411,6 +1455,18 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(isBoolean(m.diff_truncated)).toBe(true);
     const empty = fixtures.files_restore_preview_empty as FilesRestorePreview;
     expect(empty.files).toEqual([]);
+  });
+
+  // TD-5585: from the undo store.
+  it("files_restore_preview, files_restored and undo_size of the undo store", () => {
+    const m = fixtures.files_restore_preview_project as FilesRestorePreview;
+    expect(m.covers).toBe("project");
+    expect(m.files.map((f) => f.by)).toEqual(["this", "this", "this", "other_chat", "hand", "unsure", "this"]);
+    expect(m.git_state?.map((g) => [g.folder, g.branch, g.commits])).toEqual([["", "main", 2]]);
+    const done = fixtures.files_restored_undo as FilesRestored;
+    expect([done.undo_point, done.undoes, done.git_state]).toEqual([41, null, [""]]);
+    const size = fixtures.undo_size_freed as UndoSize;
+    expect([size.size_bytes, size.freed_bytes]).toEqual([0, 1_288_490_189]);
   });
 
   it("files_restored", () => {
@@ -1670,12 +1726,15 @@ describe("Daemon event fixtures match TypeScript types", () => {
 describe("All fixtures have required shape", () => {
   it("every client message has a type field", () => {
     const clientTypes = [
-      "hello", "open_workspace", "user_message", "user_message_steer", "fork_from", "set_branch", "preview_restore_files", "restore_files", "approve", "deny",
+      "hello", "open_workspace", "user_message", "user_message_steer", "fork_from", "set_branch", "preview_restore_files", "restore_files", "preview_restore_files_undo", "restore_files_git", "get_undo_size", "free_up_undo", "approve", "alert_seen", "deny",
       "deny_no_reason", "approve_from_notification", "always_allow", "answer_question", "answer_question_declined", "review_plan", "review_plan_reject", "list_policy_rules", "revoke_policy_rule",
       "trust_workspace_config",
       "set_skip_all_approvals",
       "set_load_global_memory",
       "set_coworker",
+      "set_awake_on_battery",
+      "set_closed_space",
+      "reach_server",
       "set_voice",
       "set_cu_indicators",
       "set_cu_policy",
@@ -1727,6 +1786,7 @@ describe("All fixtures have required shape", () => {
       "google_disconnect",
       "close_worktree",
       "close_worktree_merge",
+      "close_worktree_unchecked",
     ];
     for (const key of clientTypes) {
       const msg = (fixtures as Record<string, unknown>)[key] as Record<string, unknown>;
@@ -1736,13 +1796,13 @@ describe("All fixtures have required shape", () => {
 
   it("every daemon event has a type and seq field", () => {
     const eventTypes = [
-      "ready", "session_state", "conversation_reset", "files_restore_preview", "files_restored", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "assistant_retract_goal_met", "tool_call", "tool_result",
+      "session_state", "conversation_reset", "files_restore_preview", "files_restored", "files_restore_preview_project", "files_restored_undo", "undo_size", "undo_size_freed", "server_reached", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "assistant_retract_goal_met", "tool_call", "tool_result",
       "tool_result_truncated", "tool_result_diff", "tool_result_read_only", "tool_result_denied",
       "shell_output", "tool_progress", "approval_request", "approval_request_always_allow", "question_request", "question_answered", "plan_review", "plan_reviewed", "plan_reviewed_rejected", "plan_pinned", "plan_pinned_open", "decision_logged",
       "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete", "turn_complete_dropped", "turn_complete_left_open", "turn_retried", "provider_retry", "provider_retry_waiting",
       "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "task_list_dropped", "todo_loop", "todo_loop_advice", "todo_loop_older_asked", "todo_loop_compared", "todo_loop_goal_changed", "todo_loop_goal_by_app", "goal_check", "goal_check_goal", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "session_list_waiting", "steering_reloaded", "rule_activated", "tier_switched",
       "model_fallback", "context_usage_fallback", "tier_state_fallback",
-      "instruction_stack", "instruction_files", "command_list", "context_pins", "session_search_results", "memory_files", "charter", "autonomy_start", "autonomy_summary", "memory_proposal", "steering_proposal", "steering_decision", "session_list", "policy_rules", "error",
+      "instruction_stack", "instruction_files", "command_list", "context_pins", "session_search_results", "memory_files", "charter", "autonomy_start", "autonomy_summary", "memory_proposal", "memory_proposal_decision", "chat_recovered", "steering_proposal", "steering_decision", "session_list", "policy_rules", "error",
       "error_with_session", "setup_state", "api_key_validated", "endpoint_models", "local_servers", "model_tested",
       "config_editor", "config_value_rejected",
       "diagnostics_report", "usage_report", "usage_exported", "audit_rows", "audit_exported",

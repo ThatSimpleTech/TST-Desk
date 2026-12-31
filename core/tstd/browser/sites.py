@@ -91,6 +91,16 @@ def site_of_url(url: str) -> str | None:
     return site_of(parts.hostname)
 
 
+def place_of_url(url: str) -> str:
+    """What a click on this page is for: its site, with the port when the address has one, or
+    the address itself of a page that is on none; "" when there is no page."""
+    parts = urlsplit(url.strip())
+    site = site_of_url(url)
+    if site is None:
+        return parts._replace(query="", fragment="").geturl()
+    return f"{site}:{parts.port}" if parts.port is not None else site
+
+
 class SiteGrants:
     """The sites the person always allows, kept in the data dir."""
 

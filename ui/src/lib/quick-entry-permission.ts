@@ -7,7 +7,7 @@ export const QUICK_ENTRY_PERMISSION_EVENT = "quick-entry-permission";
 export async function startQuickEntryPermission(): Promise<() => void> {
 	try {
 		const { listen } = await import("@tauri-apps/api/event");
-		return listen<{ title?: string; body?: string; url?: string }>(
+		return await listen<{ title?: string; body?: string; url?: string }>(
 			QUICK_ENTRY_PERMISSION_EVENT,
 			(ev) => {
 				const payload = ev.payload;

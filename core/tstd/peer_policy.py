@@ -32,7 +32,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from .phone_permissions import LABELS
-from .phone_verbs import PHONE_OPEN, PHONE_OPT_IN, never_from_a_phone, required_capability
+from .phone_verbs import PHONE_OPEN, PHONE_OPT_IN, never_from_a_phone, required_capabilities
 from .protocol import (
     ClientMessage,
     DaemonEvent,
@@ -55,6 +55,15 @@ LOCAL_CARD_FEATURE = "local_card"
 # TD-5411: a window that announces finished replies wants ``replay_done``
 # after an attach's replay; a CLI or a script never asks for it.
 REPLAY_DONE_FEATURE = "replay_done"
+# TD-5578: a client that reads a replay in ``replay_events``, many events to a
+# message. The window asks; an older one, a CLI or a hub gets them one by one.
+REPLAY_EVENTS_FEATURE = "replay_events"
+# TD-5599: a paired phone's connection for its alerts alone. It carries no broadcast
+# and no other push, so a phone that lies asleep is woken for nothing else.
+ALERTS_FEATURE = "alerts"
+# With it: the phone's alerts were off until now. Only the phone knows that. It asks for
+# this until it has the first list.
+ALERTS_BEGIN_FEATURE = "alerts_begin"
 # A client that applies Code feed deltas (TD-5442): its pushes carry only what changed.
 CODE_FEED_DELTA_FEATURE = "code_feed_delta"
 
@@ -64,7 +73,8 @@ CODE_FEED_DELTA_FEATURE = "code_feed_delta"
 # always_allow needs a pending approval and writes the narrowest rule (never
 # class C). The approval
 # switches themselves (set_skip_all_approvals, set_grok_mode,
-# approve_grok_plan, start_autonomy) are not here.
+# approve_grok_plan, start_autonomy, and TD-5586's set_permissions and
+# always_allow_tool, the switch for one chat and for one tool) are not here.
 MACHINE_PEER_VERBS: frozenset[str] = frozenset(
     {
         "list_sessions",
@@ -75,6 +85,13 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         # wrote; sending or dropping it is the same act.
         "send_queued",
         "remove_queued",
+        # TD-5597: a rule under "You asked for" is the person's own word to that
+        # chat's agent, like a message. It grants nothing and blocks nothing.
+        "edit_rule",
+        "remove_rule",
+        # TD-5597: older messages of a chat that an attach already shows the
+        # newest of. It reads that chat and changes nothing.
+        "load_history",
         "stop_turn",
         "cancel",
         "resume",
@@ -84,6 +101,9 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         # TD-5121: the person's answer to an ask_user question. Weaker than
         # approve: it only hands the model words, and changes no setting.
         "answer_question",
+        # TD-5593: approve, deny, answer_question and review_plan for what a chat
+        # held for the end. Each yes is for one call, once, as approve's is.
+        "answer_held_asks",
         # TD-5123: approving or rejecting the agent's plan. Approving only
         # turns plan mode off (which set_plan already may), so normal
         # approvals apply again; it approves no tool call.
@@ -94,6 +114,8 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         "fork_from",
         # TD-5530: the failed last turn again, as it stands.
         "retry_turn",
+        # TD-5602: the agent goes on without what it waits for.
+        "end_wait",
         "set_branch",
         # TD-5154: /compact, "Summarize from here" and the gauge's button.
         # Like fork_from it rewrites only that session's model context.
@@ -103,6 +125,11 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         # leaves a file changed by hand alone unless the person ticks it.
         "preview_restore_files",
         "restore_files",
+        # TD-5601: the end of a job shows its result. The one opens a file that
+        # this chat's own log names as a result, and no other; the other reads
+        # which files a turn changed, as the preview above does.
+        "open_result",
+        "show_turn_changes",
         "set_tier",
         "set_plan",
         "set_effort",
@@ -144,7 +171,7 @@ FORWARDED_VERBS: frozenset[str] = MACHINE_PEER_VERBS - {"remove_remote_device", 
 # could land after the person stopped expecting it. An answer to a question
 # (TD-5121) and a plan review (TD-5123) are the same kind of decision.
 APPROVAL_VERBS: frozenset[str] = frozenset(
-    {"approve", "deny", "always_allow", "answer_question", "review_plan"}
+    {"approve", "deny", "always_allow", "answer_question", "answer_held_asks", "review_plan"}
 )
 
 # The four machine verbs. ``list_machines`` is also open to viewers.
@@ -185,6 +212,9 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
         # TD-5399: carrying on with a newer version's data is this computer's call.
         "plan_data_backup",
         "continue_with_backup",
+        # TD-5585: room on this computer's disk. It takes the way back of every chat with it.
+        "get_undo_size",
+        "free_up_undo",
         "delete_preset",
         "drain",
         "trust_workspace_config",
@@ -194,6 +224,9 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
         "get_config_editor",
         "set_config_value",
         "reset_config_value",
+        # TD-5592: what commands may reach on this computer, and that they no longer ask.
+        "set_closed_space",
+        "reach_server",
         # SETMODEL-04: putting config.yaml's last copy back is the computer's call.
         "restore_last_good_config",
         # SECUX2-01: what a folder's own files may tell the agent is the
@@ -253,8 +286,14 @@ class PeerView:
     local_card_asked: bool = False
     # A client that wants ``replay_done`` after each attach's replay (TD-5411).
     replay_done: bool = False
+    # A client that reads a replay in ``replay_events`` (TD-5578).
+    replay_events: bool = False
     # A viewer that applies Code feed deltas (TD-5442).
     feed_delta: bool = False
+    # A paired phone's connection for its alerts alone (TD-5599).
+    alerts: bool = False
+    # Those alerts were switched on just now.
+    alerts_begin: bool = False
 
     @property
     def loopback(self) -> bool:
@@ -272,9 +311,10 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
     """
     wanted = set(features)
     machine = device_kind == "machine" or BRIDGE_FEATURE in wanted
-    viewer = not machine and VIEWER_FEATURE in wanted and (not remote or device_kind == "phone")
-    history = HISTORY_FEATURE in wanted
     phone = remote and not machine and device_kind == "phone"
+    alerts = phone and ALERTS_FEATURE in wanted
+    viewer = not (machine or alerts) and VIEWER_FEATURE in wanted and (not remote or phone)
+    history = HISTORY_FEATURE in wanted
     local_card = LOCAL_CARD_FEATURE in wanted and not remote and not machine
     local_card_asked = LOCAL_CARD_FEATURE in wanted and not machine
     return PeerView(
@@ -286,7 +326,10 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
         local_card=local_card,
         local_card_asked=local_card_asked,
         replay_done=REPLAY_DONE_FEATURE in wanted,
+        replay_events=REPLAY_EVENTS_FEATURE in wanted and not machine,
         feed_delta=CODE_FEED_DELTA_FEATURE in wanted,
+        alerts=alerts,
+        alerts_begin=alerts and ALERTS_BEGIN_FEATURE in wanted,
     )
 
 
@@ -440,12 +483,12 @@ def check(
     # TD-5279: only a paired phone can use a grant. The legacy remote token
     # is no device, so nothing switches these on for it; another computer
     # is refused below as it always was. A device with full trust needs none.
-    capability = required_capability(msg)
-    wants_grant = capability is not None and peer.remote and not peer.machine and not trusted
-    if wants_grant and not (peer.phone and capability in grants):
+    held = grants if peer.phone else ()
+    missing = [c for c in required_capabilities(msg) if c not in held]
+    if missing and peer.remote and not peer.machine and not trusted:
         return build_error(
             "phone_permission_off",
-            f"Turn on '{LABELS[capability or '']}' under Settings, Phones and devices "
+            f"Turn on '{LABELS[missing[0]]}' under Settings, Phones and devices "
             "on the computer to do this from a phone.",
             in_reply_to=msg.type,
         )

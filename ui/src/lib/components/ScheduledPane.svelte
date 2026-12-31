@@ -22,6 +22,7 @@
 		scheduled,
 		setAllowSkipAll,
 		setDraftField,
+		setJobChoice,
 		setParseText,
 		stopJob,
 	} from '../scheduled.svelte.js';
@@ -32,7 +33,8 @@
 		jobFormCopy,
 		jobMeta,
 		jobMissed,
-		jobNeedsYou,
+		jobCard,
+		jobLeft,
 		jobSkipped,
 		jobSpent,
 		jobWaiting,
@@ -40,27 +42,35 @@
 		sessionMissingCopy,
 		workspaceSuggestions,
 	} from '../scheduled';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import { FOLDER_FIELD, pickPath } from '../pick-folder';
+	import { above, tickClosed } from '../chat-permissions.svelte.js';
+	import { endsFree, jobChoice } from '../job-permissions';
 	import type { JobEntry } from '../protocol';
 	import { showHome } from '../projects.svelte.js';
 	import { findOrFetchSession, selectRow } from '../sessions.svelte.js';
 	import { visibleRecents, workspaces } from '../workspaces.svelte.js';
 	import { workspaceName } from '../session-status.svelte.js';
+	import { settings } from '../settings.svelte.js';
 	import AlertChannelNote from './AlertChannelNote.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import Icon from './Icon.svelte';
+	import JobPermissions from './JobPermissions.svelte';
 	import ScheduledCalendarField from './ScheduledCalendarField.svelte';
 	import ScheduledFieldError from './ScheduledFieldError.svelte';
 	import ScheduledGraceField from './ScheduledGraceField.svelte';
 	import ScheduledMaxRunField from './ScheduledMaxRunField.svelte';
+	import SheetGroup from './SheetGroup.svelte';
 	import ScheduledHistory from './ScheduledHistory.svelte';
 	import ScheduledRetriesField from './ScheduledRetriesField.svelte';
 	import ScheduledThenField from './ScheduledThenField.svelte';
 	import ScheduledPinFields from './ScheduledPinFields.svelte';
 	import ScheduledTemplateFields from './ScheduledTemplateFields.svelte';
+	import { states } from '../looks/parts';
 
 	let empty = $derived(jobsEmptyCopy());
 	let editing = $derived(scheduled.editingId !== null);
+	let edited = $derived(scheduled.items.find((row) => row.id === scheduled.editingId));
 	let missing = $state<Record<string, true>>({});
 	let undoable = $derived(scheduled.deleted.filter((row) => scheduled.restorable.includes(row.id)));
 
@@ -129,6 +139,25 @@
 		showHome();
 	}
 	let formCopy = $derived(jobFormCopy(editing));
+
+	// The jobs and the form need room to stand beside each other. Where there is
+	// none, one of them shows at a time (TD-5567, in Classic too since TD-5575):
+	// the jobs first, the form with a way back. The size decides, in the styles.
+	let pane = $state<HTMLElement | null>(null);
+	let turned = false;
+	$effect(() => {
+		const page = scheduled.page;
+		if (!turned) {
+			turned = true;
+			return;
+		}
+		void tick().then(() => {
+			const turn = pane?.querySelector<HTMLElement>(`[data-page-turn="${page}"]`);
+			if (turn != null && turn.getClientRects().length > 0) turn.focus();
+		});
+	});
+	onDestroy(() => (scheduled.page = 'list'));
+
 	let known = $derived(
 		workspaceSuggestions(
 			workspaces.pinned,
@@ -138,64 +167,85 @@
 
 	// Same native dialog the wizard and title bar use; a typed path still works.
 	async function browse(): Promise<void> {
-		const { open } = await import('@tauri-apps/plugin-dialog');
-		const chosen = await open({ directory: true, multiple: false });
-		if (typeof chosen === 'string' && chosen.length > 0) setDraftField('workspace', chosen);
+		const chosen = await pickPath({ directory: true }, FOLDER_FIELD);
+		if (chosen !== null) setDraftField('workspace', chosen);
 	}
 </script>
 
 {#snippet card(row: JobEntry)}
+	{@const end = jobCard(row)}
 	<div
 		class="card"
-		class:card-failed={jobFailed(row)}
+		data-part="scheduled-card card"
+		class:card-failed={jobFailed(row) || end === 'not_finished'}
 		class:card-missed={jobMissed(row)}
 		class:card-skipped={jobSkipped(row)}
 		class:card-waiting={jobWaiting(row)}
-		class:card-needs-you={jobNeedsYou(row)}
+		class:card-needs-you={end === 'needs_you'}
+		data-state={states({ failed: jobFailed(row) || end === 'not_finished', missed: jobMissed(row), skipped: jobSkipped(row), waiting: jobWaiting(row), 'needs-you': end === 'needs_you' })}
 	>
-		<span class="card-name">{row.instruction}</span>
+		<span class="card-name" data-part="scheduled-card-name">{row.instruction}</span>
 		{#if row.origin === 'agent'}
-			<span class="card-origin">Proposed by the agent</span>
-			<label class="card-tick">
-				<input
-					type="checkbox"
-					checked={row.allow_skip_all ?? false}
-					onchange={(e) => setAllowSkipAll(row.id, e.currentTarget.checked)}
+			<span class="card-origin" data-part="scheduled-card-origin">Proposed by the agent</span>
+			{#if settings.chatPermissions}
+				<JobPermissions
+					choice={jobChoice(row)}
+					origin="agent"
+					job={row.instruction.split('\n')[0]}
+					onpick={(choice) => setJobChoice(row.id, choice)}
 				/>
-				Run without approval prompts
-			</label>
+			{:else}
+				<!-- An older engine knows only whether the job follows the switch for all chats. -->
+				{@const why = row.allow_skip_all ? '' : tickClosed()}
+				<label class="card-tick" data-part="scheduled-card-tick check-label">
+					<input
+						data-part="checkbox"
+						type="checkbox"
+						checked={row.allow_skip_all ?? false}
+						disabled={why !== ''}
+						onchange={(e) => setAllowSkipAll(row.id, e.currentTarget.checked)}
+					/>
+					Run without approval prompts
+				</label>
+				{#if why}<span class="card-tick" data-part="scheduled-hint hint">{why}</span>{/if}
+			{/if}
 		{/if}
-		<span class="card-meta">{jobMeta(row, undefined, scheduled.items)}</span>
-		<span class="card-path">{row.workspace}</span>
+		<span class="card-meta" data-part="scheduled-card-meta">{jobMeta(row, undefined, scheduled.items)}</span>
+		<span class="card-path" data-part="scheduled-card-path">{row.workspace}</span>
 		<span
 			class="card-run"
-			class:run-failed={jobFailed(row) && !row.running}
+			data-part="scheduled-card-run"
+			class:run-failed={(jobFailed(row) || end === 'not_finished') && !row.running}
 			class:run-missed={jobMissed(row) && !row.running}
 			class:run-skipped={jobSkipped(row) && !row.running}
 			class:run-waiting={jobWaiting(row) && !row.running}
-			class:run-needs-you={jobNeedsYou(row) && !row.running}>{jobActivity(row)}</span
+			class:run-needs-you={end === 'needs_you' && !row.running}
+			data-state={states({ failed: (jobFailed(row) || end === 'not_finished') && !row.running, missed: jobMissed(row) && !row.running, skipped: jobSkipped(row) && !row.running, waiting: jobWaiting(row) && !row.running, 'needs-you': end === 'needs_you' && !row.running })}>{jobActivity(row)}</span
 		>
 		{#if row.last_summary}
-			<p class="card-summary">{row.last_summary}</p>
+			<p class="card-summary" data-part="scheduled-card-summary">{row.last_summary}</p>
 		{/if}
 		<ScheduledHistory jobId={row.id} />
-		{#if (jobWaiting(row) || jobNeedsYou(row)) && row.last_session_id}
+		{#if (jobWaiting(row) || jobLeft(row)) && row.last_session_id}
 			{#if missing[row.last_session_id]}
-				<p class="gone">{sessionMissingCopy()}</p>
+				<p class="gone" data-part="scheduled-gone">{sessionMissingCopy()}</p>
 			{:else}
 				<button
 					class="action"
+					data-part="scheduled-action button"
 					type="button"
+					aria-label={`Open session: last run of ${row.instruction.split("\n")[0]}`}
 					onclick={() => openSession(row.last_session_id)}
 				>
 					Open session
 				</button>
 			{/if}
 		{/if}
-		<div class="actions">
-			<button class="action" type="button" onclick={() => editJob(row.id)}>Edit</button>
+		<div class="actions" data-part="scheduled-actions actions">
+			<button class="action" data-part="scheduled-action button" type="button" onclick={() => editJob(row.id)}>Edit</button>
 			<button
 				class="action"
+				data-part="scheduled-action button"
 				type="button"
 				disabled={row.running}
 				onclick={() => runJob(row.id)}
@@ -203,17 +253,18 @@
 				{jobSpent(row) ? 'Run again' : 'Run now'}
 			</button>
 			{#if !jobSpent(row)}
-				<button class="action" type="button" onclick={() => pauseJob(row.id)}>
+				<button class="action" data-part="scheduled-action button" type="button" onclick={() => pauseJob(row.id)}>
 					{row.paused ? 'Resume' : 'Pause'}
 				</button>
 			{/if}
-			<button class="action action-danger" type="button" onclick={() => deleteScheduledJob(row.id)}>
+			<button class="action action-danger" data-part="scheduled-action button button-danger" type="button" onclick={() => deleteScheduledJob(row.id)}>
 				Delete
 			</button>
 			{#if row.running}
 				<!-- Not in Run now's place: a double click there would start and stop. -->
 				<button
 					class="action"
+					data-part="scheduled-action button"
 					type="button"
 					disabled={row.stopping}
 					onclick={() => stopJob(row.id)}
@@ -228,24 +279,28 @@
 	</div>
 {/snippet}
 
-<div class="pane">
-	<section class="list-col" aria-label="Scheduled">
-		<h1 class="title">Scheduled</h1>
-		<p class="lede">Jobs run on a schedule.</p>
+<div class="pane" data-part="scheduled-pane" data-page={scheduled.page} bind:this={pane}>
+	<section class="list-col" data-part="scheduled-list-col" aria-label="Scheduled">
+		<h1 class="title" data-part="scheduled-title title">Scheduled</h1>
+		<p class="lede" data-part="scheduled-lede hint">Jobs run on a schedule.</p>
+		<button class="action turn" data-part="scheduled-action page-turn button button-primary" data-page-turn="list" type="button" onclick={() => (scheduled.page = 'form')}>
+			{formCopy.title}
+		</button>
 		{#if scheduled.unreadable > 0}
-			<p class="unreadable" role="status">
+			<p class="unreadable" data-part="scheduled-unreadable notice" role="status">
 				{scheduled.unreadable === 1 ? '1 scheduled job' : `${scheduled.unreadable} scheduled jobs`}
 				in scheduler/jobs.json could not be read by this version and
 				{scheduled.unreadable === 1 ? 'was' : 'were'} skipped. Nothing was deleted.
 			</p>
 		{/if}
-		<div class="undo" role="status">
+		<div class="undo" data-part="scheduled-undo notice" role="status">
 			{#each undoable as row (row.id)}
-				<div class="undo-line">
-					<span class="undo-name">Deleted “{row.name}”</span>
-					<button class="action" type="button" onclick={() => restoreJob(row.id)}>Undo</button>
+				<div class="undo-line" data-part="scheduled-undo-line">
+					<span class="undo-name" data-part="scheduled-undo-name">Deleted “{row.name}”</span>
+					<button class="action" data-part="scheduled-action button" type="button" onclick={() => restoreJob(row.id)}>Undo</button>
 					<button
 						class="undo-close"
+						data-part="scheduled-undo-close icon-button"
 						type="button"
 						aria-label="Dismiss"
 						onclick={() => dismissDeleted(row.id)}
@@ -259,16 +314,16 @@
 			<EmptyState align="start" body={empty} />
 		{:else}
 			{#if current.length > 0}
-				<ul class="list">
+				<ul class="list" data-part="scheduled-list list">
 					{#each current as row (row.id)}
 						<li>{@render card(row)}</li>
 					{/each}
 				</ul>
 			{/if}
 			{#if finished.length > 0}
-				<details class="finished" bind:open={finishedOpen}>
-					<summary>Finished ({finished.length})</summary>
-					<ul class="list">
+				<details class="finished" data-part="scheduled-finished fold" bind:open={finishedOpen}>
+					<summary data-part="fold-summary">Finished ({finished.length})</summary>
+					<ul class="list" data-part="scheduled-list list">
 						{#each finished as row (row.id)}
 							<li>{@render card(row)}</li>
 						{/each}
@@ -277,120 +332,143 @@
 			{/if}
 		{/if}
 	</section>
-	<section class="form-col" bind:this={form} aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
-		<h2 class="form-title">{formCopy.title}</h2>
-		<p class="lede">{formCopy.lede}</p>
-		<label class="field">
-			<span>Describe the job</span>
-			<textarea
-				rows="2"
-				value={scheduled.parseText}
-				oninput={(e) => setParseText(e.currentTarget.value)}
-				placeholder="every 2 hours in /home/me/proj summarize the inbox deliver to slack"
-			></textarea>
-		</label>
-		<button class="action" type="button" onclick={() => parseJobRequest()}>Parse</button>
-		<label class="field">
-			<span>Workspace</span>
-			<span class="row">
-				<input
-					{...refusedJobField('workspace')}
-					type="text"
-					list="scheduled-workspaces"
-					value={scheduled.draft.workspace}
-					oninput={(e) => setDraftField('workspace', e.currentTarget.value)}
-					placeholder="~/Documents/project"
-				/>
-				<button class="action" type="button" onclick={browse}>Browse…</button>
-			</span>
-			<datalist id="scheduled-workspaces">
-				{#each known as path (path)}
-					<option value={path} label={workspaceName(path)}></option>
-				{/each}
-			</datalist>
-		</label>
-		<ScheduledFieldError name="workspace" />
-		<label class="field">
-			<span>Instruction</span>
-			<textarea
-				{...refusedJobField('instruction')}
-				rows="3"
-				value={scheduled.draft.instruction}
-				oninput={(e) => setDraftField('instruction', e.currentTarget.value)}
-			></textarea>
-		</label>
-		<ScheduledFieldError name="instruction" />
-		<label class="field">
-			<span>Cadence</span>
-			<input
-				{...refusedJobField('cadence')}
-				type="text"
-				value={scheduled.draft.cadence}
-				oninput={(e) => setDraftField('cadence', e.currentTarget.value)}
-				placeholder="weekdays at 7:45"
-			/>
-			<span class="hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
-		</label>
-		<ScheduledFieldError name="cadence" />
-		<label class="field">
-			<span>Deliver to</span>
-			<select
-				{...refusedJobField('deliver_to')}
-				value={scheduled.draft.deliver_to}
-				onchange={(e) =>
-					setDraftField('deliver_to', e.currentTarget.value as typeof scheduled.draft.deliver_to)}
-			>
-				<option value="window">window</option>
-				<option value="slack">slack</option>
-				<option value="ntfy">ntfy</option>
-				<option value="email">email</option>
-			</select>
-		</label>
-		<ScheduledFieldError name="deliver_to" />
-		{#if scheduled.draft.deliver_to === 'email'}
-			<label class="field">
-				<span>Email address</span>
-				<input
-					{...refusedJobField('email_to')}
-					type="email"
-					value={scheduled.draft.email_to}
-					oninput={(e) => setDraftField('email_to', e.currentTarget.value)}
-					placeholder="owner@example.com"
-				/>
+	<section class="form-col" data-part="scheduled-form-col" bind:this={form} aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
+		<button class="action turn" data-part="scheduled-action page-back button" data-page-turn="form" type="button" onclick={() => (scheduled.page = 'list')}>
+			<Icon name="chevron-left" size={14} />
+			All jobs
+		</button>
+		<h2 class="form-title" data-part="scheduled-form-title">{formCopy.title}</h2>
+		<p class="lede" data-part="scheduled-lede hint">{formCopy.lede}</p>
+		<SheetGroup>
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Describe the job</span>
+				<textarea
+					data-part="field"
+					rows="2"
+					value={scheduled.parseText}
+					oninput={(e) => setParseText(e.currentTarget.value)}
+					placeholder="every 2 hours in /home/me/proj summarize the inbox deliver to slack"
+				></textarea>
 			</label>
-			<ScheduledFieldError name="email_to" />
-		{/if}
-		<details class="advanced-fold" bind:open={advancedOpen}>
-			<summary>Advanced options</summary>
-			<div class="advanced-body">
-				<ScheduledTemplateFields />
-				<label class="field">
-					<span>Next run</span>
+			<button class="action" data-part="scheduled-action button" type="button" onclick={() => parseJobRequest()}>Parse</button>
+		</SheetGroup>
+		<SheetGroup>
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Workspace</span>
+				<span class="row" data-part="scheduled-row">
 					<input
-						{...refusedJobField('next_run')}
+						data-part="field"
+						{...refusedJobField('workspace')}
 						type="text"
-						value={scheduled.draft.next_run}
-						oninput={(e) => setDraftField('next_run', e.currentTarget.value)}
+						list="scheduled-workspaces"
+						value={scheduled.draft.workspace}
+						oninput={(e) => setDraftField('workspace', e.currentTarget.value)}
+						placeholder="~/Documents/project"
+					/>
+					<button class="action" data-part="scheduled-action button" type="button" onclick={browse}>Browse…</button>
+				</span>
+				<datalist id="scheduled-workspaces">
+					{#each known as path (path)}
+						<option value={path} label={workspaceName(path)}></option>
+					{/each}
+				</datalist>
+			</label>
+			<ScheduledFieldError name="workspace" />
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Instruction</span>
+				<textarea
+					data-part="field"
+					{...refusedJobField('instruction')}
+					rows="3"
+					value={scheduled.draft.instruction}
+					oninput={(e) => setDraftField('instruction', e.currentTarget.value)}
+				></textarea>
+			</label>
+			<ScheduledFieldError name="instruction" />
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Cadence</span>
+				<input
+					data-part="field"
+					{...refusedJobField('cadence')}
+					type="text"
+					value={scheduled.draft.cadence}
+					oninput={(e) => setDraftField('cadence', e.currentTarget.value)}
+					placeholder="weekdays at 7:45"
+				/>
+				<span class="hint" data-part="scheduled-hint hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
+			</label>
+			<ScheduledFieldError name="cadence" />
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Deliver to</span>
+				<select
+					data-part="field"
+					{...refusedJobField('deliver_to')}
+					value={scheduled.draft.deliver_to}
+					onchange={(e) =>
+						setDraftField('deliver_to', e.currentTarget.value as typeof scheduled.draft.deliver_to)}
+				>
+					<option value="window">window</option>
+					<option value="slack">slack</option>
+					<option value="ntfy">ntfy</option>
+					<option value="email">email</option>
+				</select>
+			</label>
+			<ScheduledFieldError name="deliver_to" />
+			{#if scheduled.draft.deliver_to === 'email'}
+				<label class="field" data-part="scheduled-field form-field">
+					<span data-part="field-label">Email address</span>
+					<input
+						data-part="field"
+						{...refusedJobField('email_to')}
+						type="email"
+						value={scheduled.draft.email_to}
+						oninput={(e) => setDraftField('email_to', e.currentTarget.value)}
+						placeholder="owner@example.com"
 					/>
 				</label>
-				<ScheduledFieldError name="next_run" />
-				<ScheduledGraceField />
-				<ScheduledRetriesField />
-				<ScheduledMaxRunField />
-				<ScheduledThenField />
-				<ScheduledCalendarField />
-				<ScheduledPinFields />
-			</div>
-		</details>
+				<ScheduledFieldError name="email_to" />
+			{/if}
+			{#if settings.chatPermissions}
+				<JobPermissions
+					choice={scheduled.draft.permissions}
+					origin={edited?.origin}
+					ends={edited !== undefined && endsFree(scheduled.draft, edited, above().mayFree)}
+					onpick={(choice) => setDraftField('permissions', choice)}
+				/>
+			{/if}
+			<details class="advanced-fold" data-part="scheduled-advanced-fold fold" bind:open={advancedOpen}>
+				<summary data-part="fold-summary">Advanced options</summary>
+				<div class="advanced-body" data-part="scheduled-advanced-body">
+					<ScheduledTemplateFields />
+					<label class="field" data-part="scheduled-field form-field">
+						<span data-part="field-label">Next run</span>
+						<input
+							data-part="field"
+							{...refusedJobField('next_run')}
+							type="text"
+							value={scheduled.draft.next_run}
+							oninput={(e) => setDraftField('next_run', e.currentTarget.value)}
+						/>
+					</label>
+					<ScheduledFieldError name="next_run" />
+					<ScheduledGraceField />
+					<ScheduledRetriesField />
+					<ScheduledMaxRunField />
+					<ScheduledThenField />
+					<ScheduledCalendarField />
+					<ScheduledPinFields />
+				</div>
+			</details>
+		</SheetGroup>
 		{#if scheduled.error !== null}
-			<p class="error" role="alert">{scheduled.error}</p>
+			<p class="error" data-part="scheduled-error error" role="alert">{scheduled.error}</p>
 		{/if}
-		<div class="row">
-			<button class="action create" type="button" onclick={submit}>
+		<div class="row" data-part="scheduled-row">
+			<button class="action create" data-part="scheduled-action button" type="button" onclick={submit}>
 				{formCopy.submit}
 			</button>
 			{#if editing}
-				<button class="action" type="button" onclick={() => cancelEdit()}>Cancel</button>
+				<button class="action" data-part="scheduled-action button" type="button" onclick={() => cancelEdit()}>Cancel</button>
 			{/if}
 		</div>
 		{#if !editing}
@@ -428,6 +506,35 @@
 		overflow: auto;
 	}
 
+	.turn {
+		display: none;
+	}
+
+	/* One column at a time where two do not fit. */
+	.pane {
+		container: columns / inline-size;
+	}
+
+	@container columns (max-width: 559px) {
+		.turn {
+			display: inline-flex;
+			align-items: center;
+			align-self: flex-start;
+			gap: var(--space-1);
+		}
+
+		[data-page='list'] > .form-col,
+		[data-page='form'] > .list-col {
+			display: none;
+		}
+
+		[data-page] > .list-col,
+		[data-page] > .form-col {
+			flex: 1 1 auto;
+			border: 0;
+		}
+	}
+
 	.list-col {
 		flex: 1;
 		padding: var(--space-8) var(--space-6);
@@ -448,7 +555,7 @@
 	.form-title {
 		margin: 0;
 		font-family: var(--font-display);
-		font-weight: var(--weight-normal);
+		font-weight: var(--weight-title);
 		letter-spacing: var(--tracking-display);
 		line-height: var(--leading-tight);
 		color: var(--color-ink);
@@ -597,11 +704,11 @@
 
 	/* Waiting is an approval card, not a failed or skipped turn. */
 	.run-waiting {
-		color: var(--color-accent);
+		color: var(--color-live-ink);
 	}
 
 	.card-waiting {
-		border-color: var(--color-accent);
+		border-color: var(--color-ask);
 	}
 
 	/* A calendar block is expected. It is not a late slot and not a failure. */

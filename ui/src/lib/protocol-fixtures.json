@@ -47,6 +47,17 @@
     "session_id": "sess-1",
     "queued_id": "q-1"
   },
+  "edit_rule": {
+    "type": "edit_rule",
+    "session_id": "sess-1",
+    "text": "never touch the css folder",
+    "new_text": "never touch the css folder, but for print.css"
+  },
+  "remove_rule": {
+    "type": "remove_rule",
+    "session_id": "sess-1",
+    "text": "never touch the css folder"
+  },
   "submit_line_comments": {
     "type": "submit_line_comments",
     "session_id": "sess-1",
@@ -93,7 +104,8 @@
   "preview_restore_files": {
     "type": "preview_restore_files",
     "session_id": "sess-1",
-    "turn_id": "turn-1"
+    "turn_id": "turn-1",
+    "undoes": null
   },
   "restore_files": {
     "type": "restore_files",
@@ -102,7 +114,59 @@
     "plan_id": "0123456789abcdef0123",
     "include_hand_edited": [
       "notes.md"
-    ]
+    ],
+    "git_state": [],
+    "undoes": null
+  },
+  "restore_files_git": {
+    "type": "restore_files",
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "plan_id": "0123456789abcdef0123",
+    "include_hand_edited": [],
+    "git_state": [
+      ""
+    ],
+    "undoes": 9
+  },
+  "preview_restore_files_undo": {
+    "type": "preview_restore_files",
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "undoes": 9
+  },
+  "open_result": {
+    "type": "open_result",
+    "session_id": "sess-1",
+    "path": "out/cards.pdf",
+    "send": false
+  },
+  "open_result_send": {
+    "type": "open_result",
+    "session_id": "sess-1",
+    "path": "out/cards.pdf",
+    "send": true
+  },
+  "show_turn_changes": {
+    "type": "show_turn_changes",
+    "session_id": "sess-1",
+    "turn_id": "turn-1"
+  },
+  "stop_turn_good_enough": {
+    "type": "stop_turn",
+    "session_id": "sess-1",
+    "good_enough": true
+  },
+  "get_undo_size": {
+    "type": "get_undo_size"
+  },
+  "reach_server": {
+    "type": "reach_server",
+    "session_id": "sess-1",
+    "port": 5173
+  },
+  "free_up_undo": {
+    "type": "free_up_undo"
   },
   "user_message_attachments": {
     "type": "user_message",
@@ -143,6 +207,12 @@
     "tool_call_id": "tc-1",
     "via": null
   },
+  "alert_seen": {
+    "type": "alert_seen",
+    "ids": [
+      "al_0123456789abcdef"
+    ]
+  },
   "deny": {
     "type": "deny",
     "session_id": "sess-1",
@@ -167,6 +237,36 @@
     "type": "always_allow",
     "session_id": "sess-1",
     "tool_call_id": "tc-1"
+  },
+  "always_allow_tool": {
+    "type": "always_allow_tool",
+    "session_id": "sess-1",
+    "tool_call_id": "tc-4"
+  },
+  "set_permissions": {
+    "type": "set_permissions",
+    "session_id": "sess-1",
+    "permissions": "free"
+  },
+  "answer_held_asks": {
+    "type": "answer_held_asks",
+    "session_id": "sess-1",
+    "allow": [
+      "tc-1"
+    ],
+    "deny": [
+      "tc-2"
+    ],
+    "answers": {
+      "tc-q": [
+        {
+          "selected": [
+            "Postgres"
+          ],
+          "text": ""
+        }
+      ]
+    }
   },
   "answer_question": {
     "type": "answer_question",
@@ -239,6 +339,18 @@
   "set_coworker": {
     "type": "set_coworker",
     "enabled": true
+  },
+  "set_awake_on_battery": {
+    "type": "set_awake_on_battery",
+    "enabled": true
+  },
+  "set_closed_space": {
+    "type": "set_closed_space",
+    "enabled": true,
+    "websites": [
+      "pypi.org",
+      "registry.npmjs.org"
+    ]
   },
   "set_voice": {
     "type": "set_voice",
@@ -573,15 +685,18 @@
     "session_id": "sess-1"
   },
   "shutdown": {
-    "type": "shutdown"
+    "type": "shutdown",
+    "stop_work": false
   },
   "drain": {
     "type": "drain",
+    "between_steps": false,
     "timeout_s": 120,
     "hold_s": 120
   },
   "drain_release": {
     "type": "drain",
+    "between_steps": false,
     "timeout_s": 0,
     "hold_s": 0
   },
@@ -630,12 +745,25 @@
   "close_worktree": {
     "type": "close_worktree",
     "session_id": "sess-1",
-    "action": null
+    "action": null,
+    "files": null,
+    "skip_check": false
   },
   "close_worktree_merge": {
     "type": "close_worktree",
     "session_id": "sess-1",
-    "action": "merge"
+    "action": "merge",
+    "files": null,
+    "skip_check": false
+  },
+  "close_worktree_unchecked": {
+    "type": "close_worktree",
+    "session_id": "sess-1",
+    "action": "merge",
+    "files": [
+      "src/app.ts"
+    ],
+    "skip_check": true
   },
   "get_setup_state": {
     "type": "get_setup_state"
@@ -960,12 +1088,6 @@
     "type": "reconnect_machine",
     "machine": "mch_0123456789ab"
   },
-  "ready": {
-    "type": "ready",
-    "seq": 1,
-    "version": "0.1.0",
-    "protocol_version": 1
-  },
   "session_state": {
     "type": "session_state",
     "seq": 2,
@@ -1021,25 +1143,124 @@
       {
         "path": "src/app.py",
         "change": "modify",
-        "hand_edited": false
+        "hand_edited": false,
+        "kind": "file",
+        "by": null,
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
       },
       {
         "path": "src/new.py",
         "change": "delete",
-        "hand_edited": false
+        "hand_edited": false,
+        "kind": "file",
+        "by": null,
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
       },
       {
         "path": "notes.md",
         "change": "modify",
-        "hand_edited": true
+        "hand_edited": true,
+        "kind": "file",
+        "by": null,
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
       },
       {
         "path": "old.txt",
         "change": "recreate",
-        "hand_edited": false
+        "hand_edited": false,
+        "kind": "file",
+        "by": null,
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
       }
     ],
     "diff": "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +1 @@\n-old\n+new\n",
+    "diff_truncated": false,
+    "covers": "file_edits",
+    "not_covered": [],
+    "git_state": [],
+    "undoes": null
+  },
+  "result_file": {
+    "type": "result_file",
+    "seq": 1,
+    "session_id": "sess-1",
+    "path": "out/cards.pdf",
+    "full_path": "/home/dev/recipes/out/cards.pdf",
+    "file": null,
+    "whole": true
+  },
+  "result_file_copy": {
+    "type": "result_file",
+    "seq": 1,
+    "session_id": "sess-1",
+    "path": "site/index.html",
+    "full_path": null,
+    "file": {
+      "artifact_id": "0123456789abcdef0123456789abcdef",
+      "title": "index.html",
+      "mime": "text/html",
+      "path": "artifacts/0123456789abcdef0123456789abcdef",
+      "kind": "sent_file",
+      "name": "index.html",
+      "size": 2048,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "caption": null,
+      "tool_call_id": ""
+    },
+    "whole": false
+  },
+  "turn_changes": {
+    "type": "turn_changes",
+    "seq": 1,
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "files": [
+      {
+        "path": "cards.html",
+        "change": "added",
+        "by": "this",
+        "also": false,
+        "unseen": null
+      },
+      {
+        "path": "notes.md",
+        "change": "changed",
+        "by": "this",
+        "also": true,
+        "unseen": null
+      },
+      {
+        "path": "out/cards.pdf",
+        "change": "added",
+        "by": "this",
+        "also": false,
+        "unseen": "text"
+      },
+      {
+        "path": ".env",
+        "change": "changed",
+        "by": "hand",
+        "also": false,
+        "unseen": "keys"
+      }
+    ],
+    "diff": "diff --git a/cards.html b/cards.html\n--- /dev/null\n+++ b/cards.html\n@@ -0,0 +1 @@\n+<h1>Pancakes</h1>\n",
     "diff_truncated": false
   },
   "files_restore_preview_empty": {
@@ -1050,7 +1271,180 @@
     "plan_id": "none",
     "files": [],
     "diff": "",
-    "diff_truncated": false
+    "diff_truncated": false,
+    "covers": "file_edits",
+    "not_covered": [],
+    "git_state": [],
+    "undoes": null
+  },
+  "files_restore_preview_project": {
+    "type": "files_restore_preview",
+    "seq": 1,
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "plan_id": "fedcba98765432100123",
+    "files": [
+      {
+        "path": "src/app.py",
+        "change": "modify",
+        "hand_edited": false,
+        "kind": "file",
+        "by": "this",
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": "out/a.txt",
+        "change": "delete",
+        "hand_edited": false,
+        "kind": "file",
+        "by": "this",
+        "by_command": true,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": "docs/intro.md",
+        "change": "modify",
+        "hand_edited": false,
+        "kind": "file",
+        "by": "this",
+        "by_command": true,
+        "chats": [],
+        "keeps_others": true,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": "shared.txt",
+        "change": "modify",
+        "hand_edited": true,
+        "kind": "file",
+        "by": "other_chat",
+        "by_command": true,
+        "chats": [
+          "sess-2"
+        ],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": "notes.md",
+        "change": "modify",
+        "hand_edited": true,
+        "kind": "file",
+        "by": "hand",
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": ".env",
+        "change": "modify",
+        "hand_edited": true,
+        "kind": "file",
+        "by": "unsure",
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": true
+      },
+      {
+        "path": "film.mp4",
+        "change": "modify",
+        "hand_edited": true,
+        "kind": "file",
+        "by": "this",
+        "by_command": true,
+        "chats": [],
+        "keeps_others": false,
+        "lost": "lost",
+        "name_only": false
+      }
+    ],
+    "diff": "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +1 @@\n-old\n+new\n",
+    "diff_truncated": false,
+    "covers": "project",
+    "not_covered": [
+      {
+        "path": "node_modules",
+        "why": "tool"
+      },
+      {
+        "path": "secret.txt",
+        "why": "read"
+      }
+    ],
+    "git_state": [
+      {
+        "folder": "",
+        "by": "this",
+        "branch": "main",
+        "branch_now": "feature",
+        "commits": 2,
+        "commits_back": 0
+      }
+    ],
+    "undoes": null
+  },
+  "files_restored_undo": {
+    "type": "files_restored",
+    "seq": 9,
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "restored": [
+      "src/app.py",
+      "docs/intro.md"
+    ],
+    "removed": [
+      "out/a.txt"
+    ],
+    "left_alone": [
+      "shared.txt",
+      "notes.md",
+      ".env"
+    ],
+    "lfs_pointers": [],
+    "root": "/home/me/project",
+    "not_done": [
+      {
+        "path": "table.xlsx",
+        "why": "in_use"
+      }
+    ],
+    "git_state": [
+      ""
+    ],
+    "undo_point": 41,
+    "undoes": null
+  },
+  "server_reached": {
+    "type": "server_reached",
+    "seq": 1,
+    "session_id": "sess-1",
+    "port": 5173,
+    "at": 40123
+  },
+  "undo_size": {
+    "type": "undo_size",
+    "seq": 1,
+    "size_bytes": 1288490189,
+    "freed_bytes": null
+  },
+  "undo_size_freed": {
+    "type": "undo_size",
+    "seq": 1,
+    "size_bytes": 0,
+    "freed_bytes": 1288490189
   },
   "files_restored": {
     "type": "files_restored",
@@ -1067,7 +1461,12 @@
     "left_alone": [
       "notes.md"
     ],
-    "lfs_pointers": []
+    "lfs_pointers": [],
+    "root": "/home/me/project",
+    "not_done": [],
+    "git_state": [],
+    "undo_point": null,
+    "undoes": null
   },
   "session_state_paused": {
     "type": "session_state",
@@ -1088,7 +1487,9 @@
     "run_permissions": null,
     "line_comments": null,
     "typed": null,
-    "attachments": null
+    "attachments": null,
+    "masked": null,
+    "from_app": false
   },
   "user_turn_steer": {
     "type": "user_turn",
@@ -1107,7 +1508,9 @@
     "run_permissions": null,
     "line_comments": null,
     "typed": null,
-    "attachments": null
+    "attachments": null,
+    "masked": null,
+    "from_app": false
   },
   "user_turn_line_comments": {
     "type": "user_turn",
@@ -1128,7 +1531,9 @@
       }
     ],
     "typed": null,
-    "attachments": null
+    "attachments": null,
+    "masked": null,
+    "from_app": false
   },
   "user_turn_run_permissions": {
     "type": "user_turn",
@@ -1155,7 +1560,9 @@
     },
     "line_comments": null,
     "typed": null,
-    "attachments": null
+    "attachments": null,
+    "masked": null,
+    "from_app": false
   },
   "user_message_accepted": {
     "type": "user_message_accepted",
@@ -1168,6 +1575,35 @@
     "seq": 12,
     "session_id": "sess-1",
     "message_ids": true
+  },
+  "replay_events": {
+    "type": "replay_events",
+    "seq": 12,
+    "session_id": "sess-1",
+    "first_seq": 10,
+    "events": [
+      {
+        "type": "user_turn",
+        "seq": 10,
+        "session_id": "sess-1",
+        "turn_id": "turn-3",
+        "content": "Hi",
+        "steer": null,
+        "run_permissions": null,
+        "line_comments": null,
+        "typed": null,
+        "attachments": null,
+        "masked": null,
+        "from_app": false
+      },
+      {
+        "type": "assistant_delta",
+        "seq": 12,
+        "session_id": "sess-1",
+        "delta": "Hello there.",
+        "response_id": null
+      }
+    ]
   },
   "queued_messages": {
     "type": "queued_messages",
@@ -1184,7 +1620,8 @@
         "content": "Look at this\n\n[Images attached: shot.png (2048 bytes)]",
         "images_dropped": 1
       }
-    ]
+    ],
+    "following": []
   },
   "assistant_delta": {
     "type": "assistant_delta",
@@ -1198,7 +1635,8 @@
     "seq": 3,
     "session_id": "sess-1",
     "delta": "Let me think",
-    "response_id": null
+    "response_id": null,
+    "for_app": false
   },
   "assistant_delta_response": {
     "type": "assistant_delta",
@@ -1249,7 +1687,9 @@
     "hooks": [],
     "worker_id": null,
     "parent_call_id": null,
-    "waits_for": null
+    "waits_for": null,
+    "masked": null,
+    "check_code": null
   },
   "tool_result_truncated": {
     "type": "tool_result",
@@ -1266,7 +1706,9 @@
     "hooks": [],
     "worker_id": null,
     "parent_call_id": null,
-    "waits_for": null
+    "waits_for": null,
+    "masked": null,
+    "check_code": null
   },
   "tool_result_diff": {
     "type": "tool_result",
@@ -1283,7 +1725,9 @@
     "hooks": [],
     "worker_id": null,
     "parent_call_id": null,
-    "waits_for": null
+    "waits_for": null,
+    "masked": null,
+    "check_code": null
   },
   "tool_result_read_only": {
     "type": "tool_result",
@@ -1303,7 +1747,9 @@
     "hooks": [],
     "worker_id": null,
     "parent_call_id": null,
-    "waits_for": null
+    "waits_for": null,
+    "masked": null,
+    "check_code": null
   },
   "tool_result_delegate": {
     "type": "tool_result",
@@ -1349,7 +1795,9 @@
     "hooks": [],
     "worker_id": null,
     "parent_call_id": null,
-    "waits_for": null
+    "waits_for": null,
+    "masked": null,
+    "check_code": null
   },
   "tool_result_after_write": {
     "type": "tool_result",
@@ -1381,7 +1829,9 @@
     ],
     "worker_id": null,
     "parent_call_id": null,
-    "waits_for": null
+    "waits_for": null,
+    "masked": null,
+    "check_code": null
   },
   "tool_result_denied": {
     "type": "tool_result",
@@ -1398,7 +1848,9 @@
     "hooks": [],
     "worker_id": null,
     "parent_call_id": null,
-    "waits_for": null
+    "waits_for": null,
+    "masked": null,
+    "check_code": null
   },
   "question_request": {
     "type": "question_request",
@@ -1528,6 +1980,7 @@
     "reason": "decision class C requires approval",
     "proposed_always_allow": null,
     "always_allow_label": null,
+    "proposed_allow_tool": null,
     "sandbox": null,
     "worker": null,
     "worker_id": null,
@@ -1553,10 +2006,122 @@
       "exact": "npm test"
     },
     "always_allow_label": null,
+    "proposed_allow_tool": null,
     "sandbox": null,
     "worker": null,
     "worker_id": null,
     "parent_call_id": null
+  },
+  "approval_request_allow_tool": {
+    "type": "approval_request",
+    "seq": 10,
+    "session_id": "sess-1",
+    "tool_call_id": "tc-4",
+    "tool_name": "mcp__notes__add",
+    "arguments": {
+      "title": "Monday"
+    },
+    "diff": null,
+    "decision_class": "B",
+    "summary": "Call mcp__notes__add",
+    "reason": "decision class B requires approval",
+    "proposed_always_allow": {
+      "tool": "mcp__notes__add",
+      "args": "{\"title\": \"Monday\"}",
+      "effect": "auto",
+      "exact": null
+    },
+    "always_allow_label": null,
+    "proposed_allow_tool": {
+      "tool": "mcp__notes__add",
+      "args": "**",
+      "effect": "auto",
+      "exact": null
+    },
+    "sandbox": null,
+    "worker": null,
+    "worker_id": null,
+    "parent_call_id": null
+  },
+  "approval_answered": {
+    "type": "approval_answered",
+    "seq": 10,
+    "session_id": "sess-1",
+    "tool_call_id": "tc-2",
+    "outcome": "approved"
+  },
+  "asks_waiting": {
+    "type": "asks_waiting",
+    "seq": 12,
+    "session_id": "sess-1",
+    "asks": [
+      {
+        "id": "tc-1",
+        "tool_call_id": "",
+        "place": "",
+        "kind": "call",
+        "tool_name": "shell",
+        "summary": "Run `npm publish`",
+        "reason": "decision class C requires approval",
+        "decision_class": "C",
+        "arguments": {
+          "command": "npm publish"
+        },
+        "diff": null,
+        "sandbox": null,
+        "worker": null,
+        "questions": [],
+        "plan": "",
+        "ahead": false,
+        "parts": []
+      },
+      {
+        "id": "tc-q",
+        "tool_call_id": "",
+        "place": "",
+        "kind": "question",
+        "tool_name": "ask_user",
+        "summary": "Which database?",
+        "reason": "",
+        "decision_class": "B",
+        "arguments": {},
+        "diff": null,
+        "sandbox": null,
+        "worker": null,
+        "questions": [
+          {
+            "question": "Which database?",
+            "header": "",
+            "options": [
+              {
+                "label": "Postgres",
+                "description": ""
+              },
+              {
+                "label": "SQLite",
+                "description": ""
+              }
+            ],
+            "multi_select": false
+          }
+        ],
+        "plan": "",
+        "ahead": false,
+        "parts": []
+      }
+    ]
+  },
+  "asks_answered": {
+    "type": "asks_waiting",
+    "seq": 13,
+    "session_id": "sess-1",
+    "asks": []
+  },
+  "chat_permissions": {
+    "type": "chat_permissions",
+    "seq": 11,
+    "session_id": "sess-1",
+    "permissions": "free"
   },
   "approval_request_site": {
     "type": "approval_request",
@@ -1574,6 +2139,7 @@
     "reason": "The model wants to act on google.com, where you are signed in.",
     "proposed_always_allow": null,
     "always_allow_label": "Always allow on google.com",
+    "proposed_allow_tool": null,
     "sandbox": null,
     "worker": null,
     "worker_id": null,
@@ -1662,7 +2228,8 @@
       "worker": 0.1
     },
     "unpriced_calls": 0,
-    "unpriced_models": []
+    "unpriced_models": [],
+    "full_reads": []
   },
   "boundary_update": {
     "type": "boundary_update",
@@ -1741,9 +2308,16 @@
     "outcome": null,
     "needs": [],
     "before": [],
+    "card": null,
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_failed": {
     "type": "turn_complete",
@@ -1758,6 +2332,7 @@
     "outcome": null,
     "needs": [],
     "before": [],
+    "card": null,
     "not_loaded": null,
     "not_run": null,
     "failure": {
@@ -1766,7 +2341,13 @@
       "model": "test-brain-slug",
       "host": "mock.local",
       "credential": "mock"
-    }
+    },
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_needs_you": {
     "type": "turn_complete",
@@ -1792,9 +2373,21 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "needs_you",
+      "line": "Which login is for the host?",
+      "more": 1,
+      "wakes": false
+    },
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_unchecked": {
     "type": "turn_complete",
@@ -1815,9 +2408,21 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "not_finished",
+      "line": "A test still fails, so it may not work.",
+      "more": 0,
+      "wakes": false
+    },
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_dropped": {
     "type": "turn_complete",
@@ -1838,9 +2443,21 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "done",
+      "line": "One part was left out.",
+      "more": 0,
+      "wakes": false
+    },
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_left_open": {
     "type": "turn_complete",
@@ -1866,9 +2483,21 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "not_finished",
+      "line": "Some of it is left. Write \"continue\" to go on.",
+      "more": 0,
+      "wakes": false
+    },
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_short": {
     "type": "turn_complete",
@@ -1889,9 +2518,21 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "not_finished",
+      "line": "Some of it is left. Write \"continue\" to go on.",
+      "more": 0,
+      "wakes": false
+    },
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_changed": {
     "type": "turn_complete",
@@ -1912,9 +2553,21 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "unchecked",
+      "line": "CHANGELOG.md was changed after the last test.",
+      "more": 0,
+      "wakes": false
+    },
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_from_before": {
     "type": "turn_complete",
@@ -1940,9 +2593,21 @@
         "reason": "No login for the host"
       }
     ],
+    "card": {
+      "state": "done",
+      "line": "An older test still fails.",
+      "more": 0,
+      "wakes": false
+    },
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
   },
   "turn_complete_not_run": {
     "type": "turn_complete",
@@ -1957,12 +2622,71 @@
     "outcome": null,
     "needs": [],
     "before": [],
+    "card": null,
     "not_loaded": null,
     "not_run": "Not run: npm run deploy",
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [],
+    "changed": [],
+    "changed_count": null,
+    "turn_id": null,
+    "undo_point": null
+  },
+  "turn_complete_result": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "checked",
+    "needs": [],
+    "before": [],
+    "card": {
+      "state": "done",
+      "line": null,
+      "more": 0,
+      "wakes": false
+    },
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null,
+    "asks_waiting": 0,
+    "result": [
+      "out/cards.pdf"
+    ],
+    "changed": [
+      {
+        "path": "cards.html",
+        "change": "added",
+        "by": "this",
+        "also": false,
+        "unseen": null
+      },
+      {
+        "path": "out/cards.pdf",
+        "change": "added",
+        "by": "this",
+        "also": false,
+        "unseen": null
+      }
+    ],
+    "changed_count": 2,
+    "turn_id": "turn-1",
+    "undo_point": 7
   },
   "turn_retried": {
     "type": "turn_retried",
+    "seq": 14,
+    "session_id": "sess-1",
+    "turn_id": "turn-1"
+  },
+  "turn_resumed": {
+    "type": "turn_resumed",
     "seq": 14,
     "session_id": "sess-1",
     "turn_id": "turn-1"
@@ -2117,10 +2841,13 @@
     "message": "fail",
     "machine": null,
     "in_reply_to": null,
+    "tool_call_id": null,
     "proposal_id": null,
     "comment_ids": null,
     "message_id": null,
-    "fields": null
+    "fields": null,
+    "files": null,
+    "check_lacks": null
   },
   "error_with_session": {
     "type": "error",
@@ -2130,10 +2857,13 @@
     "message": "fail",
     "machine": null,
     "in_reply_to": null,
+    "tool_call_id": null,
     "proposal_id": null,
     "comment_ids": null,
     "message_id": null,
-    "fields": null
+    "fields": null,
+    "files": null,
+    "check_lacks": null
   },
   "error_message_id": {
     "type": "error",
@@ -2143,10 +2873,13 @@
     "message": "fail",
     "machine": null,
     "in_reply_to": "user_message",
+    "tool_call_id": null,
     "proposal_id": null,
     "comment_ids": null,
     "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
-    "fields": null
+    "fields": null,
+    "files": null,
+    "check_lacks": null
   },
   "shell_output": {
     "type": "shell_output",
@@ -2202,6 +2935,7 @@
     "total_tokens": 500,
     "token_method": "cl100k_base",
     "last_cached_tokens": null,
+    "last_prompt_tokens": null,
     "cache_observed": false,
     "memory": [],
     "memory_dropped": [],
@@ -2288,7 +3022,8 @@
     "ledger_excerpt": "## 2026-08-26T12:00:00Z \u00b7 Class A \u00b7 commit abc123\n**Chose:** format\n**Why:** ruff",
     "steering_proposals": [
       "AGENTS.md (replace)"
-    ]
+    ],
+    "waiting": []
   },
   "memory_files": {
     "type": "memory_files",
@@ -2479,7 +3214,9 @@
         "check": null,
         "note": "Fails on dates before 1970",
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Fix the date parser",
@@ -2487,7 +3224,9 @@
         "check": "pytest tests/test_dates.py",
         "note": null,
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Run the suite",
@@ -2495,7 +3234,9 @@
         "check": null,
         "note": null,
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Update the changelog",
@@ -2503,14 +3244,43 @@
         "check": null,
         "note": "The changelog is generated at release",
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": "Should the changelog name this fix?",
+        "waits_for": null
       }
     ],
     "goal": {
       "request": "Dates before 1970 parse correctly",
       "quality": "Every date test passes and no other test breaks",
       "check": "pytest tests/test_dates.py, then the full suite"
-    }
+    },
+    "rules": null,
+    "lifted": null
+  },
+  "task_list_rules": {
+    "type": "task_list",
+    "seq": 1,
+    "session_id": "sess-1",
+    "items": [],
+    "goal": null,
+    "rules": [
+      "keep it in Spanish",
+      "never touch the css folder, but for print.css"
+    ],
+    "lifted": [
+      {
+        "text": "never touch the css folder",
+        "at": 12,
+        "now": "never touch the css folder, but for print.css",
+        "by_agent": false
+      },
+      {
+        "text": "no tabs",
+        "at": 40,
+        "now": null,
+        "by_agent": true
+      }
+    ]
   },
   "task_list_dropped": {
     "type": "task_list",
@@ -2523,7 +3293,9 @@
         "check": null,
         "note": null,
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Rename the parser module",
@@ -2531,7 +3303,9 @@
         "check": null,
         "note": "No caller uses the old name",
         "by_app": false,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       },
       {
         "content": "Cover dates after 2038",
@@ -2539,10 +3313,14 @@
         "check": null,
         "note": null,
         "by_app": true,
-        "kept_open": false
+        "kept_open": false,
+        "ask": null,
+        "waits_for": null
       }
     ],
-    "goal": null
+    "goal": null,
+    "rules": null,
+    "lifted": null
   },
   "todo_loop": {
     "type": "todo_loop",
@@ -2560,7 +3338,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_advice": {
     "type": "todo_loop",
@@ -2578,7 +3357,8 @@
     "about": null,
     "asks_goal": false,
     "model": "planner-large",
-    "advice": "The parser reads the year twice. Drop the second read, then run the tests."
+    "advice": "The parser reads the year twice. Drop the second read, then run the tests.",
+    "result": []
   },
   "todo_loop_older_asked": {
     "type": "todo_loop",
@@ -2596,7 +3376,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_compared": {
     "type": "todo_loop",
@@ -2614,7 +3395,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_goal_changed": {
     "type": "todo_loop",
@@ -2636,7 +3418,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "todo_loop_goal_by_app": {
     "type": "todo_loop",
@@ -2650,7 +3433,7 @@
     "goal": {
       "request": "Fix the dates before 1970",
       "quality": "Everything the request names is there and works.",
-      "check": "Run or open the result and compare it with the request, point by point."
+      "check": "Open the result, or run it if that does nothing twice, and compare it with the request, point by point."
     },
     "by_app": true,
     "blocked_items": [],
@@ -2658,7 +3441,8 @@
     "about": null,
     "asks_goal": false,
     "model": null,
-    "advice": null
+    "advice": null,
+    "result": []
   },
   "goal_check": {
     "type": "goal_check",
@@ -2669,6 +3453,7 @@
     "reason": "the new regex rejects valid dates",
     "item": "Fix the date parser",
     "left": null,
+    "waits": false,
     "kept": false,
     "undone": [
       "src/dates.py"
@@ -2684,6 +3469,21 @@
     "reason": "the login for the release server",
     "item": null,
     "left": null,
+    "waits": false,
+    "kept": false,
+    "undone": [],
+    "undo_note": null
+  },
+  "goal_check_waits": {
+    "type": "goal_check",
+    "seq": 19,
+    "session_id": "sess-1",
+    "scope": "goal",
+    "answer": "needs_user",
+    "reason": "the bank's list, which comes on Friday",
+    "item": null,
+    "left": null,
+    "waits": true,
     "kept": false,
     "undone": [],
     "undo_note": null
@@ -2699,7 +3499,8 @@
         "status": "running",
         "exit_code": null,
         "started_at": 1760000000.0,
-        "ended_at": null
+        "ended_at": null,
+        "awaited": false
       },
       {
         "job_id": "job-2",
@@ -2707,7 +3508,8 @@
         "status": "exited",
         "exit_code": 1,
         "started_at": 1760000010.0,
-        "ended_at": 1760000070.0
+        "ended_at": 1760000070.0,
+        "awaited": false
       }
     ]
   },
@@ -2885,6 +3687,7 @@
         },
         "attention": null,
         "ended": null,
+        "card": null,
         "waiting_for_server": false
       }
     ]
@@ -2909,6 +3712,7 @@
         "worktree": null,
         "attention": null,
         "ended": null,
+        "card": null,
         "waiting_for_server": true
       }
     ]
@@ -2953,6 +3757,7 @@
         "worktree": null,
         "attention": null,
         "ended": null,
+        "card": null,
         "waiting_for_server": false
       },
       {
@@ -2971,6 +3776,7 @@
         "worktree": null,
         "attention": null,
         "ended": null,
+        "card": null,
         "waiting_for_server": false
       }
     ]
@@ -3004,6 +3810,7 @@
     "seq": 1,
     "in_reply_to": null,
     "has_api_key": false,
+    "key_store_locked": false,
     "key_required": true,
     "presets": [
       "budget",
@@ -3029,8 +3836,16 @@
     "preset_slots": {},
     "has_model": true,
     "skip_all_approvals": false,
+    "chat_permissions": false,
     "load_global_memory": false,
     "coworker_enabled": true,
+    "awake_on_battery": false,
+    "closed_space": false,
+    "closed_space_websites": [
+      "pypi.org",
+      "registry.npmjs.org"
+    ],
+    "closed_space_missing": "This works on Linux only so far.",
     "cu_glow": true,
     "cu_agent_cursor": true,
     "cu_show_on_real_display": false,
@@ -3089,6 +3904,7 @@
     "cu_policy_damaged": null,
     "config_error": null,
     "config_running_on": null,
+    "config_put_back": false,
     "judgments_verification": false,
     "judgments_semantic_breaker": false,
     "judgments_candidate_selection": false,
@@ -3244,7 +4060,12 @@
     "timezone": "Europe/London",
     "next_runs": [
       "2026-11-23T08:00:00Z"
-    ]
+    ],
+    "job_id": null,
+    "stop": false,
+    "paused": false,
+    "asks_again": false,
+    "was": null
   },
   "schedule_proposal_decision": {
     "type": "schedule_proposal_decision",
@@ -3309,6 +4130,14 @@
     "session_id": "s1",
     "kind": "a_newer_event"
   },
+  "chat_recovered": {
+    "type": "chat_recovered",
+    "seq": 10,
+    "session_id": "s1",
+    "lost": "conversation",
+    "kept_as": "conversation.json.damaged-20261228T040000Z",
+    "gaps": false
+  },
   "store_recovered": {
     "type": "store_recovered",
     "seq": 1,
@@ -3359,6 +4188,57 @@
         "detail": "Can't reach desk. Trying again in 30 s."
       }
     ]
+  },
+  "alerts": {
+    "type": "alerts",
+    "seq": 1,
+    "alerts": [
+      {
+        "id": "al_0123456789abcdef",
+        "kind": "needs_you",
+        "title": "Approve?",
+        "text": "npm publish",
+        "session_id": "s1",
+        "chat_name": null,
+        "tool_call_id": "tc-1",
+        "can_approve": true,
+        "can_deny": true,
+        "open": false
+      },
+      {
+        "id": "al_1123456789abcdef",
+        "kind": "ended",
+        "title": "Done and checked",
+        "text": "",
+        "session_id": "s2",
+        "chat_name": null,
+        "tool_call_id": null,
+        "can_approve": false,
+        "can_deny": false,
+        "open": false
+      }
+    ]
+  },
+  "alert": {
+    "type": "alert",
+    "seq": 1,
+    "id": "al_2123456789abcdef",
+    "kind": "needs_you",
+    "title": "Has a question",
+    "text": "Which branch?",
+    "session_id": "s1",
+    "chat_name": null,
+    "tool_call_id": "tc-2",
+    "can_approve": false,
+    "can_deny": false,
+    "open": false
+  },
+  "alert_over": {
+    "type": "alert_over",
+    "seq": 1,
+    "id": "al_0123456789abcdef",
+    "how": "denied",
+    "text": "Denied on the computer."
   },
   "drain_result": {
     "type": "drain_result",
@@ -3786,6 +4666,13 @@
       }
     ]
   },
+  "memory_proposal_decision": {
+    "type": "memory_proposal_decision",
+    "seq": 9,
+    "session_id": "sess-1",
+    "proposal_id": "prop-1",
+    "decision": "saved"
+  },
   "memory_proposal": {
     "type": "memory_proposal",
     "seq": 21,
@@ -3972,14 +4859,22 @@
         "text": "Earlier turns, summarized.",
         "tools": [],
         "user_index": null,
-        "folded_turns": 2
+        "folded_turns": 2,
+        "masked": null,
+        "corrects": false,
+        "whole": "w0f1e2d3c4b5a6978",
+        "from_app": false
       },
       {
         "role": "user",
         "text": "Read the notes",
         "tools": [],
         "user_index": 2,
-        "folded_turns": 0
+        "folded_turns": 0,
+        "masked": null,
+        "corrects": false,
+        "whole": null,
+        "from_app": false
       },
       {
         "role": "assistant",
@@ -3994,11 +4889,42 @@
           }
         ],
         "user_index": null,
-        "folded_turns": 0
+        "folded_turns": 0,
+        "masked": null,
+        "corrects": false,
+        "whole": null,
+        "from_app": false
       }
     ],
     "user_turns": 3,
-    "truncated": true
+    "truncated": true,
+    "older": "z1"
+  },
+  "load_history": {
+    "type": "load_history",
+    "session_id": "sess-1",
+    "part": "z1"
+  },
+  "history_part": {
+    "type": "history_part",
+    "seq": 1,
+    "session_id": "sess-1",
+    "part": "z1",
+    "messages": [
+      {
+        "role": "user",
+        "text": "Make some notes",
+        "tools": [],
+        "user_index": null,
+        "folded_turns": 0,
+        "masked": null,
+        "corrects": false,
+        "whole": null,
+        "from_app": false
+      }
+    ],
+    "truncated": true,
+    "older": "s901"
   },
   "conversation_history_unaligned": {
     "type": "conversation_history",
@@ -4006,7 +4932,8 @@
     "session_id": "sess-1",
     "messages": [],
     "user_turns": null,
-    "truncated": false
+    "truncated": false,
+    "older": null
   },
   "artifact_ready": {
     "type": "artifact_ready",
@@ -4109,6 +5036,11 @@
     "seq": 1,
     "reason": "cu_session_closed"
   },
+  "agent_browser_first_use": {
+    "type": "agent_browser_first_use",
+    "seq": 1,
+    "name": "Google Chrome"
+  },
   "design_hit": {
     "type": "design_hit",
     "seq": 1,
@@ -4162,7 +5094,12 @@
     "fix_screen_recording": "",
     "fix_accessibility": "",
     "reset_supported": false,
-    "reset_error": ""
+    "reset_error": "",
+    "agent_browser": {
+      "name": "Google Chrome",
+      "version": "159.0.8154.112",
+      "why": ""
+    }
   },
   "list_jobs": {
     "type": "list_jobs"
@@ -4177,6 +5114,7 @@
     "proposal_id": null,
     "proposal_session_id": null,
     "allow_skip_all": null,
+    "permissions": "free",
     "workspace": "/home/user/project",
     "instruction": "summarize the inbox",
     "cadence": "every 1 hour",
@@ -4317,6 +5255,7 @@
         "last_run": "2026-08-21T15:00:00+00:00",
         "last_status": "ok",
         "last_outcome": null,
+        "last_card": null,
         "last_summary": "3 threads need a reply",
         "last_session_id": "sess-1",
         "email_to": null,
@@ -4324,6 +5263,7 @@
         "last_delivery_error": null,
         "origin": "user",
         "allow_skip_all": false,
+        "permissions": "ask",
         "running": false,
         "stopping": false
       }
@@ -4345,6 +5285,7 @@
         "trigger": "schedule",
         "status": "ok",
         "outcome": null,
+        "card": null,
         "summary": "3 threads need a reply",
         "session_id": "sess-1",
         "attempt": 2,
@@ -4359,6 +5300,7 @@
         "trigger": "schedule",
         "status": "missed",
         "outcome": null,
+        "card": null,
         "summary": "Skipped the 7:45 AM run \u2014 10 h late",
         "session_id": null,
         "attempt": null,
@@ -4373,6 +5315,7 @@
         "trigger": "schedule",
         "status": "waiting",
         "outcome": null,
+        "card": null,
         "summary": "Run `echo hi`",
         "session_id": "sess-park",
         "attempt": null,
@@ -4387,6 +5330,7 @@
         "trigger": "chained",
         "status": "ok",
         "outcome": null,
+        "card": null,
         "summary": "draft ready",
         "session_id": "sess-chain",
         "attempt": null,
@@ -4401,6 +5345,7 @@
         "trigger": "schedule",
         "status": "skipped",
         "outcome": null,
+        "card": null,
         "summary": "calendar",
         "session_id": null,
         "attempt": null,
@@ -4604,11 +5549,18 @@
       }
     ]
   },
+  "set_tier_context_window": {
+    "type": "set_tier_context_window",
+    "preset": "local",
+    "tier": "brain",
+    "context_window": 32768
+  },
   "hello_ack": {
     "type": "hello_ack",
     "version": 1,
     "message_ids": true,
     "retry_turn": true,
+    "alerts": true,
     "machine_id": "mid_0123456789abcdef",
     "desktop_name": "desk"
   },
@@ -4623,6 +5575,7 @@
   },
   "forwarded_verbs": [
     "always_allow",
+    "answer_held_asks",
     "answer_question",
     "approve",
     "archive_session",
@@ -4633,18 +5586,23 @@
     "deny",
     "deny_verify",
     "detach",
+    "edit_rule",
     "end_session",
+    "end_wait",
     "extract_attachment",
     "fork_from",
     "get_instruction_stack",
     "list_sessions",
+    "load_history",
     "memory_accept",
     "memory_edit",
     "memory_reject",
     "new_session",
+    "open_result",
     "preview_restore_files",
     "read_artifact_chunk",
     "remove_queued",
+    "remove_rule",
     "rename_session",
     "restore_files",
     "resume",
@@ -4660,7 +5618,186 @@
     "set_session_star",
     "set_tier",
     "set_ultracode",
+    "show_turn_changes",
     "stop_turn",
     "user_message"
-  ]
+  ],
+  "end_wait": {
+    "type": "end_wait",
+    "session_id": "session_id"
+  },
+  "compact_context": {
+    "type": "compact_context",
+    "session_id": "session_id",
+    "guidance": "guidance",
+    "user_index": 1
+  },
+  "restore_last_good_config": {
+    "type": "restore_last_good_config"
+  },
+  "decide_folder_trust": {
+    "type": "decide_folder_trust",
+    "session_id": "session_id",
+    "trust": true,
+    "shown": {
+      "shown": "shown"
+    }
+  },
+  "revoke_folder_trust": {
+    "type": "revoke_folder_trust",
+    "folder": "folder"
+  },
+  "set_fast": {
+    "type": "set_fast",
+    "session_id": "session_id",
+    "on": true
+  },
+  "new_session": {
+    "type": "new_session",
+    "session_id": "session_id",
+    "preset": "preset"
+  },
+  "set_spend_cap": {
+    "type": "set_spend_cap",
+    "session_id": "session_id",
+    "spend_usd": 1.0
+  },
+  "set_tier_slug": {
+    "type": "set_tier_slug",
+    "preset": "preset",
+    "tier": "tier",
+    "slug": "slug"
+  },
+  "split_shared_role": {
+    "type": "split_shared_role",
+    "preset": "preset",
+    "tier": "tier"
+  },
+  "set_brain_every_message": {
+    "type": "set_brain_every_message",
+    "preset": "preset",
+    "on": true
+  },
+  "refresh_model_cards": {
+    "type": "refresh_model_cards",
+    "preset": "preset",
+    "tier": "tier"
+  },
+  "set_prompt_cache": {
+    "type": "set_prompt_cache",
+    "preset": "preset",
+    "tier": "tier",
+    "on": true
+  },
+  "plan_data_backup": {
+    "type": "plan_data_backup"
+  },
+  "continue_with_backup": {
+    "type": "continue_with_backup"
+  },
+  "plan_support_bundle": {
+    "type": "plan_support_bundle"
+  },
+  "save_support_bundle": {
+    "type": "save_support_bundle",
+    "plan_id": "plan_id"
+  },
+  "reset_cu_permissions": {
+    "type": "reset_cu_permissions"
+  },
+  "rotate_remote_token": {
+    "type": "rotate_remote_token"
+  },
+  "assistant_model": {
+    "type": "assistant_model",
+    "seq": 1,
+    "session_id": "session_id",
+    "response_id": "response_id",
+    "tier": "brain",
+    "model": "model",
+    "continues": true,
+    "clean": true,
+    "corrects": true
+  },
+  "turn_wait": {
+    "type": "turn_wait",
+    "seq": 1,
+    "session_id": "session_id",
+    "waiting": {
+      "job_id": "job_id",
+      "command": "command",
+      "file": "file",
+      "until": 1.0,
+      "why": "why"
+    },
+    "woken_by": "job"
+  },
+  "steering_written": {
+    "type": "steering_written",
+    "seq": 1,
+    "session_id": "session_id",
+    "workspace_path": "workspace_path",
+    "files": [
+      {
+        "path": "path",
+        "kind": "skill",
+        "new": true
+      }
+    ],
+    "more": 1
+  },
+  "folder_trust_local": {
+    "type": "folder_trust_local",
+    "seq": 1,
+    "session_id": "session_id",
+    "files": [
+      {
+        "path": "path",
+        "text": "text",
+        "marks": [
+          [
+            1
+          ]
+        ],
+        "sha256": "sha256"
+      }
+    ]
+  },
+  "data_backup_plan": {
+    "type": "data_backup_plan",
+    "seq": 1,
+    "target": "target",
+    "files": 1,
+    "size_bytes": 1,
+    "free_bytes": 1,
+    "enough_space": true,
+    "written_by": "written_by"
+  },
+  "data_backup_done": {
+    "type": "data_backup_done",
+    "seq": 1,
+    "ok": true,
+    "target": "target",
+    "files": 1,
+    "size_bytes": 1,
+    "error": "error"
+  },
+  "support_bundle_plan": {
+    "type": "support_bundle_plan",
+    "seq": 1,
+    "plan_id": "plan_id",
+    "entries": [
+      {
+        "name": "name",
+        "what": "what",
+        "size_bytes": 1
+      }
+    ]
+  },
+  "support_bundle_saved": {
+    "type": "support_bundle_saved",
+    "seq": 1,
+    "path": "path",
+    "size_bytes": 1
+  }
 }

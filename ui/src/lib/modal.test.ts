@@ -242,3 +242,146 @@ describe("an inline confirm", () => {
 		expect(document.activeElement).toBe(opener);
 	});
 });
+
+describe("what Tab goes round in", () => {
+	it("counts a fold's heading, and leaves out what a closed fold or a locked group holds", () => {
+		host.innerHTML = `
+			<button id="a">A</button>
+			<details><summary id="b">More</summary><button id="inside">Inside</button>
+				<details open><summary id="deep">Deep</summary><button id="deeper">Deeper</button></details></details>
+			<fieldset disabled><button id="locked">Locked</button></fieldset>
+			<details open><summary id="c">Open</summary><button id="d">D</button></details>
+			<details><summary id="last">Setup guide</summary><a href="#x" id="hidden">x</a></details>`;
+		expect(focusables(host).map((el) => el.id)).toEqual(["a", "b", "c", "d", "last"]);
+	});
+
+	// On a narrow window Settings has a select in place of its list of pages. The
+	// list's first button was given the focus and could not take it: Tab never
+	// came into the dialog (TD-5567).
+	describe("where the first control is not drawn", () => {
+		let box: HTMLElement;
+		let open: { destroy(): void };
+		const tab = (shiftKey = false): string => {
+			document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }));
+			return document.activeElement!.id;
+		};
+
+		beforeEach(async () => {
+			host.innerHTML = '<div id="box" role="dialog"><nav><button id="unseen">Model</button></nav><button id="a">Close</button><button id="b">Save</button></div>';
+			box = host.querySelector("#box")!;
+			const nav = box.querySelector("nav")!;
+			for (const el of box.querySelectorAll<HTMLElement>("*")) el.checkVisibility = () => !nav.contains(el);
+			open = modal(box);
+			await settle();
+		});
+		afterEach(() => open.destroy());
+
+		it("the dialog itself takes the focus, without a ring", () => {
+			expect(focusables(box).map((el) => el.id)).toEqual(["a", "b"]);
+			expect(document.activeElement).toBe(box);
+			expect(box.style.outline).toContain("none");
+		});
+
+		it("Tab goes to the first that is drawn, and round", () => {
+			expect(tab()).toBe("a");
+			document.getElementById("b")!.focus();
+			expect(tab()).toBe("a");
+			expect(tab(true)).toBe("b");
+		});
+
+		it("Shift+Tab goes to the last, and closing gives the focus back", async () => {
+			expect(tab(true)).toBe("b");
+			open.destroy();
+			await settle();
+			expect(document.activeElement).toBe(opener);
+		});
+	});
+
+
+	describe("a row of a list that goes with the focus in it (W-FO1)", () => {
+		let node: HTMLElement;
+		let close: { destroy(): void };
+		const row = (name: string): HTMLElement => node.querySelector<HTMLElement>(`#${name}`)!;
+		const remove = (name: string): HTMLButtonElement => row(name).querySelector<HTMLButtonElement>("button:last-child")!;
+
+		beforeEach(async () => {
+			node = document.createElement("div");
+			node.innerHTML =
+				'<button>Close</button><h2>Saved rules</h2><div id="list"><ul>' +
+				["a", "b", "c"].map((n) => `<li id="${n}"><button>Test</button><button>Remove ${n}</button></li>`).join("<!---->") +
+				'</ul></div><h2>Memory</h2><button id="memory">On</button>';
+			host.appendChild(node);
+			close = modal(node);
+			await settle();
+		});
+
+		afterEach(() => close.destroy());
+
+		it("gives it to the next row, then to the one before, then to the heading over the list", async () => {
+			remove("b").focus();
+			row("b").remove();
+			await settle();
+			expect(document.activeElement).toBe(remove("c"));
+			row("c").remove();
+			await settle();
+			expect(document.activeElement).toBe(remove("a"));
+			// The last one takes the list along.
+			node.querySelector("#list")!.innerHTML = "<p>No saved rules.</p>";
+			await settle();
+			expect(document.activeElement?.textContent).toBe("Saved rules");
+		});
+
+		it("takes it from nobody: another control, and what is no row", async () => {
+			remove("b").focus();
+			remove("a").focus();
+			row("b").remove();
+			await settle();
+			expect(document.activeElement).toBe(remove("a"));
+			row("memory").focus();
+			row("memory").remove();
+			await settle();
+			expect(document.activeElement).toBe(document.body);
+		});
+
+		it("Tab from a control that can no longer hold it goes on from there", () => {
+			const button = remove("b");
+			button.focus();
+			button.blur();
+			button.disabled = true;
+			const tab = (shiftKey: boolean): void => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }));
+			tab(false);
+			expect(document.activeElement).toBe(row("c").querySelector("button"));
+			(document.activeElement as HTMLElement).blur();
+			tab(true);
+			expect(document.activeElement).toBe(row("b").querySelector("button"));
+		});
+	});
+
+	it("Decisions opens on the filter that is on (W-EY8)", async () => {
+		openDecisions();
+		apps.push(mount(DecisionsPane, { target: host }));
+		await settle();
+		await settle();
+		expect(document.activeElement?.getAttribute("aria-pressed")).toBe("true");
+		expect(document.activeElement?.textContent?.trim()).toBe("All");
+	});
+
+	it("reaches a fold that is the last thing in the dialog, both ways", () => {
+		host.innerHTML = '<div id="box"><button id="a">A</button><details><summary id="last">Setup guide</summary><button>x</button></details></div>';
+		const box = host.querySelector<HTMLElement>("#box")!;
+		const open = modal(box);
+		const tab = (shiftKey: boolean) => {
+			const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+			document.activeElement!.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		host.querySelector<HTMLElement>("#a")!.focus();
+		// Not taken over: the browser itself goes on to the fold.
+		expect(tab(false)).toBe(false);
+		expect(tab(true)).toBe(true);
+		expect(document.activeElement?.id).toBe("last");
+		expect(tab(false)).toBe(true);
+		expect(document.activeElement?.id).toBe("a");
+		open.destroy();
+	});
+});

@@ -33,31 +33,36 @@ All of it is read from the log, so it survives a restart and follows the branch.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .app_goal import says_a_job, words_of
 from .branch_log import branch_events, jobs
-from .check_commands import CheckLine, CheckName, inline_program, read_line
+from .check_commands import STILL_RAN, CheckLine, CheckName, inline_program, read_line
 from .checks_gone import checks_gone
+from .clip_text import keep_start
 from .goal_end import NEVER_MADE, says_go_on
-from .job_checks import HIDDEN, JobChecks, LeftCheck, helpers_files
+from .job_checks import HIDDEN, JobChecks, LeftCheck, helpers_files, shown_name
 from .plain_checks import INTERPRETERS, kinds_of
 from .protocol import (
     DaemonEvent,
     StopCheck,
+    TaskList,
     TaskListItem,
     ToolCall,
     TurnComplete,
     TurnNeed,
     UserTurn,
+    WorkGoal,
 )
 from .protocol import ToolResult as ToolResultEvent
 from .task_list import explained, names_step, shares_word
 from .tools.results import ToolResult
 from .turn_outcome import NEED_TEXT_CHARS
+from .turn_wait import GO_ON
+from .unmerged import UNMERGED
 from .work_checks import changed_files, shown_command, took_effect
 
 if TYPE_CHECKING:
@@ -88,6 +93,11 @@ class Asked:
             return _names_it(self._message, left)
         return names_step(self._message, left.content)
 
+    def names_file(self, files: str) -> bool:
+        """Whether the message names one of the *files*, as an ending lists them."""
+        said = {Path(word).name for word in re.findall(_SAID, self._message.casefold())}
+        return any(Path(file).name in said for file in files.casefold().split(", "))
+
 
 class LastEnding:
     """How the last job on the chat's branch ended, and what was logged since."""
@@ -107,10 +117,29 @@ class LastEnding:
         named = [need.text for need in self.needs if need.reason == NEVER_MADE]
         return [file for file in named if not (self._root and (self._root / file).exists())]
 
+    def _asked(self) -> Asked:
+        """What the message that this turn answers says."""
+        said = [e for e in self._since if isinstance(e, UserTurn) and e.steer is None][-1:]
+        if said and said[0].from_app:
+            return Asked(GO_ON)
+        return Asked(" ".join(words_of(said)))
+
+    def conflict(self) -> tuple[str, bool] | None:
+        """The files it named that git could not merge, and whether the message goes on with
+        them. One told as from before is told again only then (TD-5605)."""
+        asked = self._asked()
+        for told, needs in ((False, self.needs), (True, self.before)):
+            for need in needs:
+                if need.reason != UNMERGED:
+                    continue
+                own = asked.goes_on if told else asked.no_job
+                own = own or asked.names_file(need.text)
+                return (need.text, own) if own or not told else None
+        return None
+
     def carry_into(self, work: JobChecks) -> None:
         """Give the checks it named that have not passed since to the turn's *work*."""
-        said = [e for e in self._since if isinstance(e, UserTurn) and e.steer is None][-1:]
-        asked = Asked(" ".join(words_of(said)))
+        asked = self._asked()
         work.before = self._checks()
         for check in list(work.before):
             check.told = check.told and (not asked.goes_on or _inline(check) == check.left)
@@ -124,7 +153,8 @@ class LastEnding:
         told: dict[str, TurnNeed] = {}
         for event in (*self._before, *self._since):
             if isinstance(event, TurnComplete):
-                told.update({need.text: need for need in event.before if need.kind in _STEPS})
+                named = [need for need in event.before if need.kind in _STEPS | {"short"}]
+                told.update({need.text: need for need in named})
                 for need in event.needs:
                     told.pop(need.text, None)
             elif isinstance(event, UserTurn) and event.steer is None:
@@ -132,6 +162,16 @@ class LastEnding:
                     told.clear()
         now = words_of(self._since)
         return {n: need for n, need in told.items() if not any(names_step(w, n) for w in now)}
+
+    def goal_of(self, steps: Collection[str]) -> WorkGoal | None:
+        """The goal of the last job that ended with one of *steps* still to do, or None."""
+        for n, job in reversed(list(enumerate(self._jobs, start=1))):
+            ended = job[-1] if job else None
+            needs = ended.needs if isinstance(ended, TurnComplete) else []
+            if any(need.kind in _STEPS and need.text in steps for need in needs):
+                lists = [e for events in self._jobs[:n] for e in events if isinstance(e, TaskList)]
+                return lists[-1].goal if lists else None
+        return None
 
     def may_bring(self, step: TaskListItem) -> bool:
         """Whether a message since then may bring what *step* waits for: it has a word of it.
@@ -150,18 +190,24 @@ class LastEnding:
         if not named:
             return []
         work = JobChecks(self._session)
-        before, since = _runs(self._before), _runs(self._since)
+        before, since = runs_of(self._before), runs_of(self._since)
         work.track(before[_first_of_last_runs(before, named) :], self._root)
         # One line can leave two: `npm run lint; npm test` hides how the first ended.
         known = {(check.command, check.reason): check for check in work.left}
-        left = [
-            known.get((need.text, need.reason or "")) or self._unseen(need, before)
-            for need in named
-        ]
-        for check, need in zip(left, named, strict=True):
-            check.unsettled = need.kind == "unsettled"
+        left = []
+        for need in named:
+            check = known.get((need.text, need.reason or ""))
+            if check is None and need.reason == STILL_RAN and work.has_ended(need.text):
+                # The log has a read from when it ran; how it ended since is known (TD-5602).
+                check = next((c for c in work.left if c.command == need.text), None)
+                if check is None:
+                    continue  # it passed
+            elif check is None or check.failed or not check.job:
+                check = check or self._unseen(need, before)
+                check.unsettled = need.kind == "unsettled"
             check.told = need not in self.needs
             check.files, check.steps = self._job_of(need)
+            left.append(check)
         # An inline script has no name to be run again by: nobody can settle it.
         found = [replace(c, left=code, gone=True) for c in left if (code := _inline(c))]
         left = [replace(check, left=check.left - _inline(check)) for check in left]
@@ -205,7 +251,7 @@ class LastEnding:
         return files, steps or frozenset()
 
     def _files_of(self, job: Sequence[DaemonEvent]) -> frozenset[str]:
-        ran = (run for run in _runs(job) if took_effect(run[2]))
+        ran = (run for run in runs_of(job) if took_effect(run[2]))
         own = (changed_files(name, args, self._root) for name, args, _ in ran)
         first, last = job[0].seq, job[-1].seq
         logged = self._session.event_log.all_events
@@ -216,7 +262,7 @@ class LastEnding:
         """The commands it named. The done-check's items are left out: the
         done-check runs again at the end of every turn."""
         items = {
-            item.item[:NEED_TEXT_CHARS]
+            keep_start(item.item, NEED_TEXT_CHARS, "")
             for event in self._before
             if isinstance(event, StopCheck)
             for item in event.items
@@ -282,12 +328,14 @@ def _fell_short(line: CheckLine, reason: str) -> frozenset[CheckName]:
     """The checks of *line* that *reason* speaks of; all of them if it is unclear."""
     if reason == HIDDEN:
         return line.read(0).hidden or line.names
+    if named := frozenset(name for name in line.names if f": {shown_name(line, name)}" in reason):
+        return line.names if reason.endswith("\u2026") else named
     code = _CODE.search(reason)
     found = line.read(int(code.group(1)) if code is not None else None)
     return found.failed or found.unended or line.names
 
 
-def _runs(events: Sequence[DaemonEvent]) -> list[_Run]:
+def runs_of(events: Sequence[DaemonEvent]) -> list[_Run]:
     """The tool calls that ran to a result, in the order the results came."""
     calls = {e.tool_call_id: e for e in events if isinstance(e, ToolCall)}
     return [
@@ -300,6 +348,7 @@ def _runs(events: Sequence[DaemonEvent]) -> list[_Run]:
                 status=e.status,
                 output=e.output,
                 error_code=e.error_code,
+                check_code=e.check_code,
             ),
         )
         for e in events

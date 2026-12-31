@@ -6,6 +6,8 @@
 // the UI does not invent a file tree.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { projects } from "./projects.svelte.js";
+import { claimInline } from "./inline-errors";
 import { artifactPreviewKind, isSentFile, isWorkspaceArtifact, type ArtifactPreviewKind } from "./artifacts";
 import { hostCommandError, readTextFileCommand } from "./host-read";
 import { isBridged } from "./bridged-id";
@@ -119,6 +121,15 @@ export function selectArtifact(artifactId: string): boolean {
 	return artifacts.loading;
 }
 
+/** Back to the list, where the list and the preview do not fit beside each other (TD-5567). */
+export function closeArtifact(): void {
+	previewToken += 1;
+	artifacts.selectedId = null;
+	artifacts.preview = null;
+	artifacts.error = null;
+	artifacts.loading = false;
+}
+
 function reduce(event: DaemonEventUnion): void {
 	if ("session_id" in event && isBridged(event.session_id)) return;
 	if (event.type === "artifact_list") {
@@ -168,6 +179,7 @@ function reduce(event: DaemonEventUnion): void {
 		if (event.session_id != null && event.session_id !== artifacts.sessionId) return;
 		artifacts.loading = false;
 		artifacts.error = event.message;
+		if (projects.surface === "artifacts") claimInline(event);
 	}
 }
 

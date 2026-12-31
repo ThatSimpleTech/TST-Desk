@@ -9,11 +9,14 @@ to ``max_retries`` times; then the turn ends with the failure shown.
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.shell_told import BOTH, told
 from tests.test_cap_enforcement import make_echo_session
 from tests.test_dispatch import make_classifier, make_config, start_loop, wait_for_turn
 from tests.test_progress_guard import _echoes
@@ -39,6 +42,8 @@ from tstd.protocol import ToolCall as ToolCallEvent
 from tstd.protocol import ToolResult as ToolResultEvent
 from tstd.provider import ChatMessage, content_as_text
 from tstd.router import TierRouter
+from tstd.scheduler.email_delivery import final_assistant_text
+from tstd.seen_checks import SEEN_NOTE
 from tstd.session import Session
 from tstd.session_goal import (
     MAX_GOAL_CHARS,
@@ -50,6 +55,8 @@ from tstd.session_goal import (
 from tstd.session_persist import chat_message_from_dict, chat_message_to_dict
 from tstd.stop_check import TurnStopCheck, clip_detail, feedback_text, outcome_for
 from tstd.workspace_trust import TrustStore, read_view
+
+__all__ = ["told"]
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -418,6 +425,34 @@ class TestShellCheck:
         assert len(_turns(session)) == 1
         await runner.cancel()
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX command line")
+    @pytest.mark.parametrize("told", BOTH, indirect=True)
+    async def test_tests_that_failed_in_front_of_a_pipe_go_back(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, told: bool
+    ) -> None:
+        """TD-5608: `npm test | tail -3` ended with the 0 of `tail`, and the check was green."""
+        npm = tmp_path / "bin" / "npm"
+        npm.parent.mkdir()
+        npm.write_text("#!/bin/sh\necho 1 failed\n[ -f fixed ]\n", encoding="utf-8")
+        npm.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{npm.parent}{os.pathsep}{os.environ['PATH']}")
+        arguments = json.dumps({"command": "touch fixed"})
+        brain = [
+            _say("All done."),
+            Script(kind="tool_call", tool_name="shell", tool_arguments=arguments),
+            _say("Now it is really done."),
+            _say("Goal: met"),
+        ]
+        session, mock, runner = await _shell_run(tmp_path, brain, _boundary("$ npm test | tail -3"))
+        await wait_for_turn(session, 1, 15.0)
+        # Where nobody says how the tests ended, the command's own code is all there is.
+        assert [c.outcome for c in _checks(session)] == (
+            ["retry", "passed"] if told else ["passed"]
+        )
+        if told:
+            assert "exit code 1 from: npm test" in _last_user(_brain(mock)[1])
+        await runner.cancel()
+
     async def test_the_turn_ends_failed_after_max_retries(self, tmp_path: Path) -> None:
         brain = [_say("Done."), _say("Done, really."), _say("Should not be asked.")]
         session, mock, runner = await _shell_run(
@@ -559,6 +594,21 @@ class TestWorkerCheckAndGoal:
         assert second.startswith("The headline has them too now.\n")
         await runner.cancel()
 
+    async def test_the_judge_reads_how_a_long_report_ends(self, tmp_path: Path) -> None:
+        """The result of a long report stands below everything else (TD-5580)."""
+        middle = "\n".join(f"- Line {n} of the invoice was added up." for n in range(200))
+        report = f"I added up the invoice.\n\n{middle}\n\nThe total with tax is 119 dollars."
+        session, mock, runner = await _text_run(
+            tmp_path, [_say(report)], ["GREEN"], _boundary("The reply names the total")
+        )
+        await wait_for_turn(session, 1, 10.0)
+        judged = _last_user(_worker(mock)[0]).split("Last assistant: ")[1]
+        judged = judged.split("\n<seen_by_tst_desk>")[0]
+        assert judged.startswith("I added up the invoice.")
+        assert f"The total with tax is 119 dollars.\n{SEEN_NOTE}" in judged
+        assert len(judged) < len(report) / 2
+        await runner.cancel()
+
     @pytest.mark.parametrize("command", [False, True], ids=["words failed", "a command failed"])
     async def test_what_was_written_before_words_failed_is_not_judged_again(
         self, tmp_path: Path, command: bool
@@ -661,6 +711,30 @@ class TestWorkerCheckAndGoal:
         assert turn.error_code == "stop_check_failed"
         assert session.goal == "ship it"
         assert session.goal_checks == 2
+        await runner.cancel()
+
+    @pytest.mark.parametrize(
+        ("verdicts", "message"),
+        [
+            (["RED", "GREEN"], "Sources: the two pages."),
+            (["RED", "RED"], "Sources: the two pages."),
+            (["GREEN"], "Prices rose."),
+        ],
+        ids=["met later", "never met", "met at once"],
+    )
+    async def test_what_a_job_sends_says_that_a_text_was_refused(
+        self, tmp_path: Path, verdicts: list[str], message: str
+    ) -> None:
+        """TD-5579: the mail held the refused report as if it had passed."""
+        session, _mock, runner = await _text_run(
+            tmp_path,
+            [_say("Prices rose."), _say("Sources: the two pages.")],
+            verdicts,
+            _boundary(max_retries=1),
+            messages=("/goal name the sources",),
+        )
+        await wait_for_turn(session, 1, 10.0)
+        assert final_assistant_text(session.event_log.all_events) == message
         await runner.cancel()
 
     async def test_goal_status_and_clear_need_no_model(self, tmp_path: Path) -> None:

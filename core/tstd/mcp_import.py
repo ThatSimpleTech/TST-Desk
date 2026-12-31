@@ -32,6 +32,25 @@ Disposition = Literal["keychain", "literal", "needs_input"]
 _ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _PLACEHOLDER = "${"
 _SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|COOKIE", re.IGNORECASE)
+# What a README writes where the reader's own value goes: YOUR_API_KEY_HERE,
+# <your-token>, changeme, sk-xxxxxxxx, "Bearer ...", xoxb-your-bot-token, $API_KEY.
+# The whole value, never a part.
+_STAND_IN = re.compile(
+    r"""(?:(?:bearer|basic|token)\s+)?
+    (?:<[^<>]+> | \[[\w .-]+\] | \{\{?[\w .-]+\}?\}
+      | (?:[a-z0-9]{2,10}[-_])* (?:x{4,}(?:[-_]x+)* | \.{3,} | \*{3,} | \u2026+)
+      | (?:change|replace)[-_ ]?(?:me|this|with)(?:[-_ ][\w -]*)?
+      | (?:[a-z0-9]{2,10}[-_])*your[-_ ](?:[a-z0-9]+[-_ ])*?
+        (?:key|token|secret|password|pat|sid|dsn)(?:[-_ ](?:here|from[-_ ][\w -]+))?
+      | (?:sample|example|dummy|test|fake)(?:[-_ ][a-z0-9]+)*[-_ ](?:key|token|secret|password)
+      | place[-_ ]?holder | aizasy\.{3,}
+      | (?-i:\$(?:env:)?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+) | %[a-z]\w*%
+      | (?:your|my|insert|enter|put|paste|add)[-_ ]?(?:[a-z0-9]+[-_ ])*?
+        (?:[a-z]*(?:key|token|secret|password|credential|value)s?|id)(?:(?:[-_ ]goes)?[-_ ]?here)?
+      | [\w -]*(?:key|token|secret|password|value)(?:[-_ ]goes)?[-_ ]?here
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
 # Keys that make a client run something else or sign in; the server is not imported.
 _REFUSED_KEYS = {
     "headersHelper": "it names a command to run for its headers",
@@ -206,7 +225,10 @@ def _server(name: str, raw: Any) -> ImportServer:
     not_imported = tuple(sorted(str(k) for k in raw if k not in _KNOWN_KEYS))
     notes: list[str] = []
     if "sandbox" in raw or "sandboxEnabled" in raw:
-        notes.append("The snippet expects a sandbox. TST Desk will not put this server in one.")
+        notes.append(
+            "The snippet asks for a closed-off space (sandbox). "
+            "TST Desk will not put this server in one."
+        )
     url = raw.get("url")
     if url is not None or kind in _HTTP_TYPES:
         if not isinstance(url, str) or not url.strip():
@@ -298,6 +320,11 @@ def _classify(target: Literal["env", "header"], name: str, value: str) -> Import
     if _PLACEHOLDER in value:
         return ImportValue(
             name, target, "needs_input", "The snippet reads this from a variable. Type the value."
+        )
+    if _STAND_IN.fullmatch(value.strip()):
+        # It was saved to the keychain as if it were the key (TD-5581).
+        return ImportValue(
+            name, target, "needs_input", "The snippet has a stand-in here. Type the real value."
         )
     problem = check_secret(value)
     if problem is None:

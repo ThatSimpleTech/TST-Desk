@@ -79,6 +79,7 @@ READ_ONLY_MESSAGES = frozenset(
         "list_sessions",
         "preview_mcp_import",
         "preview_restore_files",
+        "show_turn_changes",
         "read_artifact_chunk",
         "search_sessions",
         "check_cu_permissions",

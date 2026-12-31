@@ -30,6 +30,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 import CommentableDiff from "./components/CommentableDiff.svelte";
 import ReviewBar from "./components/ReviewBar.svelte";
 import SentComments from "./components/SentComments.svelte";
+import { resetRowGuard } from "./row-guard";
 import { bindReviewComments, review } from "./review-comments.svelte.js";
 import type { SentComment } from "./review-comments";
 
@@ -150,6 +151,36 @@ describe("CommentableDiff + ReviewBar", () => {
     expect(target.textContent).toContain("1 comment sent, waiting");
   });
 
+  it("asks before it throws the comments away", () => {
+    comment(1, null, "first");
+    comment(2, null, "second");
+    byText("Discard comments").click();
+    flushSync();
+    expect(target.textContent).toContain("Discard 2 comments?");
+    expect(review.drafts).toHaveLength(2);
+    target.querySelector<HTMLButtonElement>('[data-part~="confirm-cancel"]')!.click();
+    flushSync();
+    expect(review.drafts.map((d) => d.body)).toEqual(["first", "second"]);
+
+    byText("Discard comments").click();
+    flushSync();
+    byText("Discard").click();
+    flushSync();
+    expect(review.drafts).toEqual([]);
+    resetRowGuard();
+  });
+
+  it("asks about nothing once the comments were sent", () => {
+    comment(1, null, "first");
+    byText("Discard comments").click();
+    flushSync();
+    expect(target.textContent).toContain("Discard 1 comment?");
+    byText("Send comments to agent").click();
+    flushSync();
+    expect(target.textContent).not.toContain("Discard 0");
+    expect(byText("Discard comments").disabled).toBe(true);
+  });
+
   it("the session ending before the turn hands the waiting comments back", () => {
     comment(1, null, "keep me");
     byText("Send comments to agent").click();
@@ -172,6 +203,16 @@ describe("CommentableDiff + ReviewBar", () => {
       messages: [{ queued_id: "q1", content: "Review comments", images_dropped: 0 }],
       seq: 4,
     });
+    expect(review.waiting).toEqual([]);
+    expect(review.drafts).toEqual([]);
+  });
+
+  it("and so does one that begins by itself after a restart (TD-5587)", () => {
+    comment(1, null, "next");
+    byText("Send comments to agent").click();
+    flushSync();
+    const following = [{ queued_id: "q1", content: "Review comments", images_dropped: 0 }];
+    emit({ type: "queued_messages", session_id: "s1", messages: [], following, seq: 4 });
     expect(review.waiting).toEqual([]);
     expect(review.drafts).toEqual([]);
   });

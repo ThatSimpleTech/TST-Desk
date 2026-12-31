@@ -13,6 +13,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -25,14 +26,15 @@ from tstd.autonomy import DecisionClass
 from tstd.config import DelegateBackgroundConfig
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ToolResult as ToolResultEvent
-from tstd.protocol import WorkerJobInfo, WorkerJobs, WorkerResult
+from tstd.protocol import TurnComplete, UserTurn, WorkerJobInfo, WorkerJobs, WorkerResult
 from tstd.provider import ChatCompletionRequest
 from tstd.router import TierRouter
-from tstd.session import Session
+from tstd.session import SHUTDOWN_REASON, Session
 from tstd.tools.delegate import handle_delegate
 from tstd.tools.delegate_background import delegate_output, delegate_stop
 from tstd.tools.results import HandlerRefusal
 from tstd.worker_restore import restore_workers
+from tstd.worker_turn import inject_worker_notes
 
 
 def _settings(parent: Session, **over: object) -> None:
@@ -150,8 +152,8 @@ async def test_a_child_cannot_start_or_read_workers(tmp_path: Path) -> None:
 
 
 def _writer(request: ChatCompletionRequest) -> Script:
-    if request.messages[-1].role == "tool":
-        return _text("Wrote it.")
+    if any(m.role == "tool" for m in request.messages):
+        return _text("Goal: met") if request.messages[-1].role == "user" else _text("Wrote it.")
     return Script(
         kind="tool_call",
         tool_name="fs_write",
@@ -230,6 +232,53 @@ async def test_a_restart_interrupts_live_workers_once(tmp_path: Path) -> None:
     assert new.id == "w-4"
 
 
+@pytest.mark.parametrize("how", ["quit", "kill"])
+@pytest.mark.parametrize("found", ["the key is under the mat", None])
+async def test_a_worker_the_model_had_not_heard_of_is_told_after_a_restart(
+    tmp_path: Path, how: str, found: str | None
+) -> None:
+    """TD-5605: the chat said that its result will arrive as a note. *found* is what a worker
+    had that was done; without it the end of the app cut the worker."""
+    session = Session(str(tmp_path))
+    await session.set_state("running")
+    jobs = session.workers
+    await session.event_log.add(UserTurn(session_id="s", turn_id="1", content="one", seq=1))
+    old = jobs.new(call_id="a", label="old", kind="research", task="t", agent=None)
+    old.state = "running"
+    await jobs.changed(old)
+    await jobs.settle(old, "done", "told long ago")
+    await inject_worker_notes(session, session.conversation)
+    await session.event_log.add(UserTurn(session_id="s", turn_id="2", content="two", seq=1))
+    heard = jobs.new(call_id="b", label="heard", kind="research", task="t", agent=None)
+    late = jobs.new(call_id="c", label="look", kind="research", task="t", agent=None)
+    heard.state = late.state = "running"
+    await jobs.changed(late)
+    await jobs.settle(heard, "done", "told just now")
+    await inject_worker_notes(session, session.conversation)
+    if found is not None:
+        await jobs.settle(late, "done", found)
+    if how == "quit":
+        await session.cancel(SHUTDOWN_REASON)
+    events, talk = session.event_log.all_events, session.conversation
+    for _ in range(2):  # a second start before the next message changes nothing
+        after = Session(str(tmp_path))
+        after.event_log.replace(events)
+        after.conversation[:] = talk
+        await restore_workers(after, events)
+        events = [*after.event_log.all_events, _sealed(after.event_log.last_seq + 1)]
+        [note] = after.workers.take_notes()
+        assert note.startswith("[Worker w-3 (look)")
+    assert found is None or found in note
+    if found is None and how == "quit":
+        assert "stopped: TST Desk quit" in note
+
+
+def _sealed(seq: int) -> TurnComplete:
+    return TurnComplete(
+        session_id="s", tokens=0, cost=0, tier="brain", duration=0, failed=True, seq=seq
+    )
+
+
 def test_the_read_and_stop_tools_are_class_a_only_as_builtins() -> None:
     for name in ("delegate_output", "delegate_stop"):
         decision = classify(boundary(), req(tool_name=name))
@@ -273,6 +322,8 @@ async def test_the_turn_waits_for_its_worker_and_hears_the_note(tmp_path: Path) 
             # The router gives the parent's later calls to this tier too.
             "test-worker": [
                 Script(kind="text", content="notes.md says hello from notes."),
+                # TD-5604: the research helper's one comparison with its request.
+                Script(kind="text", content="Goal: met"),
                 Script(kind="stream", content="The worker says hello."),
                 Script(kind="stream", content="Goal: met"),
             ],
@@ -320,3 +371,94 @@ async def test_stop_ends_every_worker_and_leaves_no_worktree_folder(tmp_path: Pa
     assert job.state == "stopped" and job.stopped == "the turn was stopped"
     assert not await asyncio.to_thread(folder.exists)
     assert len(git(repo, "worktree", "list").splitlines()) == 1
+
+
+class _HelperThenFailure(MockProvider):
+    """The helper reads and then thinks for good; only then does the chat's model fail."""
+
+    def __init__(self, **scripts: Any) -> None:
+        super().__init__(**scripts)
+        self.thinks = asyncio.Event()
+
+    async def chat_completion_stream(self, request: ChatCompletionRequest):  # type: ignore[no-untyped-def]
+        answered = request.messages[-1].role == "tool"
+        if request.model == "test-worker" and answered:
+            self.thinks.set()
+            await asyncio.Event().wait()
+        if request.model == "test-brain" and answered:
+            await asyncio.wait_for(self.thinks.wait(), 5)
+        async for chunk in super().chat_completion_stream(request):
+            yield chunk
+
+
+async def test_a_failed_turn_keeps_what_its_helpers_had(tmp_path: Path) -> None:
+    """TD-5574: the helper is stopped with the turn, and its work goes into the chat."""
+    ws = _workspace(tmp_path)
+    (ws / "notes.md").write_text("the port is 7431")
+    session = Session(str(ws))
+    dispatcher = _parent_dispatcher(ws)
+    spawn = json.dumps({"task": "Read notes.md", "kind": "research", "background": True})
+    read = json.dumps({"path": "notes.md"})
+    mock = _HelperThenFailure(
+        sequences={
+            "test-brain": [
+                Script(kind="tool_call", tool_name="delegate", tool_arguments=spawn),
+                Script(kind="error", status_code=400, error_code="bad_request"),
+                Script(kind="stream", content="It had found the port."),
+                Script(kind="stream", content="Goal: met"),
+            ],
+            "test-worker": [Script(kind="tool_call", tool_name="fs_read", tool_arguments=read)],
+        }
+    )
+    runner = await start_loop(
+        session,
+        TierRouter(lead_turns=80),
+        mock,
+        make_config(),
+        registry=dispatcher.registry,
+        dispatcher=dispatcher,
+    )
+    try:
+        await session.add_user_message("Look in the background")
+        failed = await wait_for_turn(session, 1, _timeout=8.0)
+        assert failed.failed
+        [job] = session.workers.all()
+        assert (job.state, job.stopped) == ("stopped", "the turn failed")
+        # Shown: the window's own event says what it had.
+        [told] = [e for e in session.event_log.all_events if isinstance(e, WorkerResult)]
+        assert "the port is 7431" in told.summary
+        # Kept: in the chat, before the next message, and no turn is owed for it.
+        note = session.conversation[-1]
+        assert note.role == "user" and "[Worker w-1" in str(note.content)
+        assert "the port is 7431" in str(note.content)
+        assert not session.workers.owed()
+
+        await session.add_user_message("Go on")
+        assert not (await wait_for_turn(session, 2, _timeout=8.0)).failed
+        first = next(c for c in mock.calls if "Go on" in str(c.messages))
+        assert "the port is 7431" in str(first.messages)
+    finally:
+        await runner.cancel()
+
+
+async def test_a_stopped_writer_names_the_branch_with_its_files(tmp_path: Path) -> None:
+    """TD-5574: its files are on a branch, and nobody was told which."""
+
+    wrote = asyncio.Event()
+
+    def slow_after_writing(request: ChatCompletionRequest) -> float:
+        if request.messages[-1].role != "tool":
+            return 0
+        wrote.set()
+        return 60
+
+    provider = _Provider(_writer, delay=slow_after_writing)
+    repo, parent = _repo_parent(tmp_path, provider)
+    await _bg(parent, "write a.txt")
+    await asyncio.wait_for(wrote.wait(), 10)
+    await parent.workers.stop_all("the turn failed")
+    [job] = parent.workers.all()
+    assert git(repo, "show", f"{job.branch}:a.txt") == "a body\n"
+    assert f"`git merge {job.branch}`" in job.summary
+    [note] = parent.workers.take_notes()
+    assert f"`git merge {job.branch}`" in note

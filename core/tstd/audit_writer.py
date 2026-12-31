@@ -23,7 +23,7 @@ import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -50,6 +50,7 @@ from .protocol import (
 from .protocol import ToolCall as ToolCallEvent
 from .sandbox.proxy import EgressDecision
 from .session import EventSubscriber, Session, SessionEventLog
+from .turn_retry import last_turn
 
 if TYPE_CHECKING:
     from .audit_chain import ChainReport
@@ -182,21 +183,30 @@ class AuditWriter:
         if self._drain_task is None:
             self._drain_task = asyncio.create_task(self._drain())
 
-    async def close(self) -> None:
-        """Flush pending work, drain the queue, stop the drain task, and close
-        the store."""
+    async def settle(self, *, held: bool) -> None:
+        """At a quit: what is queued now is in the file when this returns (TD-5574).
+
+        *held* writes the approvals that wait for their call's row, too; without it
+        they still wait, for a chat that is not stopped yet.
+        """
         # From here a lock is waited on briefly, so draining the queue and
         # closing stay inside the shutdown budget (TD-5420, review round 8).
         self._store.begin_closing()
-        for sid in list(self._pending_calls):
+        for sid in list(self._pending_calls) if held else ():
             self._flush_held_approvals(sid)
         if self._drain_task is not None:
             await self._queue.join()
+
+    async def close(self, until: float | None = None) -> None:
+        """Flush pending work, drain the queue, stop the drain task, and close
+        the store: *until* as in :meth:`AuditStore.close`."""
+        await self.settle(held=True)
+        if self._drain_task is not None:
             self._drain_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._drain_task
             self._drain_task = None
-        await asyncio.to_thread(self._store.close)
+        await asyncio.to_thread(self._store.close, until=until)
 
     async def read_cut_turn_spend(
         self, session_id: str, folder: Path | None = None, since: float = 0.0
@@ -288,7 +298,9 @@ class AuditWriter:
             sid,
             lambda: self._store.record_session_attach(sid, workspace, time.time()),
         )
-        session.event_log.subscribe(self._make_subscriber(session))
+        # Before the others (TD-5574): it only queues the row, and they wait for the
+        # disk. A quit just then ended the chat's loop there, and the turn's row with it.
+        session.event_log.subscribe(self._make_subscriber(session), first=True)
         session.approval_recorder = lambda decision: self.record_approval(sid, decision)
 
     def record_judgment(self, session_id: str, record: JudgmentAudit) -> None:
@@ -393,6 +405,8 @@ class AuditWriter:
         key: str | None = None
         if not (is_classifier or between_turns):
             key = self._turn_keys.setdefault(session_id, uuid.uuid4().hex)
+            if session is not None and session.turn_place is not None:
+                session.turn_place.audit_key = key
         self._enqueue(
             session_id,
             lambda: _write_model_call(self._store, session_id, key, record, is_classifier),
@@ -436,6 +450,27 @@ class AuditWriter:
             # Other event types carry no audit obligation.
 
         return _on_event
+
+    def goes_on(self, sid: str, events: Sequence[DaemonEvent], key: str) -> None:
+        """The chat goes on with a turn that a restart cut (TD-5587). Its model calls stay
+        one turn's, under *key*, and the calls of its log that have no result yet get one
+        now, each under its own name."""
+        if key:
+            self._turn_keys[sid] = key
+        turn = last_turn(events)
+        for event in events:
+            if turn is not None and event.seq < turn.seq:
+                continue
+            if isinstance(event, ToolCallEvent):
+                self._on_tool_call(sid, event)
+            elif isinstance(event, ToolResult):
+                self._pending_calls.get(sid, {}).pop(event.tool_call_id, None)
+
+    def knows(self, sid: str, calls: Iterable[ToolCallEvent]) -> None:
+        """Calls from before a restart that get their result now, each under its name."""
+        for call in calls:
+            if call.tool_call_id not in self._pending_calls.get(sid, {}):
+                self._on_tool_call(sid, call)
 
     def _on_tool_call(self, sid: str, event: ToolCallEvent) -> None:
         calls = self._pending_calls.setdefault(sid, {})

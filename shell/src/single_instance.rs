@@ -13,19 +13,28 @@ use tauri::Wry;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SecondInstanceAction {
     Show,
+    /// The start with the computer, and the app was open already (TD-5603).
+    Nothing,
 }
 
-/// TST Desk takes no launch arguments, so the second launch's argv and
-/// cwd are ignored, and never logged.
-pub(crate) fn on_second_instance() -> SecondInstanceAction {
-    SecondInstanceAction::Show
+/// Only `--background` is looked for. The second launch's argv and cwd are
+/// never logged.
+pub(crate) fn on_second_instance(argv: &[String]) -> SecondInstanceAction {
+    if crate::background::asked(argv) {
+        SecondInstanceAction::Nothing
+    } else {
+        SecondInstanceAction::Show
+    }
 }
 
 pub(crate) fn plugin() -> TauriPlugin<Wry> {
-    tauri_plugin_single_instance::init(|app, _argv, _cwd| match on_second_instance() {
+    tauri_plugin_single_instance::init(|app, argv, _cwd| match on_second_instance(&argv) {
         SecondInstanceAction::Show => {
             log::info!("second launch; showing the running app");
             crate::show_any_window(app);
+        }
+        SecondInstanceAction::Nothing => {
+            log::info!("second launch without a window; the app is running");
         }
     })
 }
@@ -36,6 +45,14 @@ mod tests {
 
     #[test]
     fn second_launch_shows_the_running_app() {
-        assert_eq!(on_second_instance(), SecondInstanceAction::Show);
+        let launched = |args: &[&str]| {
+            let argv: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            on_second_instance(&argv)
+        };
+        assert_eq!(launched(&["tst-desk"]), SecondInstanceAction::Show);
+        assert_eq!(
+            launched(&["tst-desk", "--background"]),
+            SecondInstanceAction::Nothing
+        );
     }
 }

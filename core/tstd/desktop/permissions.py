@@ -27,6 +27,7 @@ import yaml
 
 from ..data_version import read_only
 from ..protocol import CuPermissions
+from ..store_recovery import keep_damaged
 from .permissions_linux import LINUX_FLAG_NAME, build_linux_cu_permissions
 
 CuPlatform = Literal["macos", "windows", "linux"]
@@ -121,7 +122,8 @@ def load_shown(data_dir: str | Path, platform: str = "macos") -> bool:
         return False
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        keep_damaged(path, "setting", exc)
         return False
     return isinstance(data, dict) and data.get("shown") is True
 

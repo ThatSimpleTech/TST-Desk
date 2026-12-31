@@ -122,8 +122,9 @@ comment is the very next line.
 
 ### Things worth knowing about discovery
 
-- **A missing file is never an error.** Neither is an unreadable one, or one that is not valid
-  UTF-8 — it is logged and skipped, and the rest of the stack assembles normally.
+- **A missing file is never an error.** Neither is one that cannot be read as text: it is skipped,
+  the context list and Doctor name it, and the rest of the stack assembles normally. UTF-8 is best;
+  UTF-16 with a byte order mark and Windows-1252 are read too.
 - **`.tst/rules/` is not recursive.** Only `*.md` directly inside it is picked up.
   `.tst/rules/python/style.md` is silently invisible.
 - **Rules load in byte order of their filename**, which puts capitals first: `Mid.md`,
@@ -160,6 +161,10 @@ has one, 4 characters per token before (TD-5013). A git repo maps what `git ls-f
 folder that is not a repo is walked instead, and that walk skips hidden directories (`.cache`,
 `.local`, `.npm` and the like), which on a home folder are nearly every file. The agent can
 still list or read anything the map leaves out; the map only saves it a first look.
+
+A model with a window of 32,768 tokens or less gets the folders with the number of files in each
+when the list of files would take more than 3% of its window (TD-5595). When even the folders are
+too many, the deeper ones are counted in the ones above them.
 
 ### When an edit takes effect
 

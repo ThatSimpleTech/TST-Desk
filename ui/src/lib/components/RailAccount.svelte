@@ -15,6 +15,7 @@
 		accountRow(settings.activePreset, settings.hasApiKey, {
 			labels: settings.presetLabels,
 			keyRequired: settings.keyRequired,
+			keyStoreLocked: settings.keyStoreLocked,
 			hasModel: settings.hasModel,
 		})
 	);
@@ -23,23 +24,25 @@
 
 <button
 	class="account"
+	data-part="rail-account row-button"
 	class:account-compact={compact}
+	data-state={compact ? 'compact' : undefined}
 	type="button"
 	title={`${account.label} · ${account.note} — open settings`}
 	aria-label={`Account: ${account.label}, ${account.note}. Open settings`}
 	onclick={() => openSettings()}
 >
-	<span class="avatar" aria-hidden="true">
+	<span class="avatar" data-part="rail-account-avatar" aria-hidden="true">
 		{#if account.initial === null}<Icon name="user" size={14} />{:else}{account.initial}{/if}
 	</span>
 	{#if !compact}
-		<span class="account-text">
-			<span class="account-label">{account.label}</span>
+		<span class="account-text" data-part="rail-account-text">
+			<span class="account-label" data-part="rail-account-label">{account.label}</span>
 			{#if showNote}
-				<span class="account-note">{account.note}</span>
+				<span class="account-note" data-part="rail-account-note">{account.note}</span>
 			{/if}
 		</span>
-		<span class="account-gear" aria-hidden="true"><Icon name="settings" size={14} /></span>
+		<span class="account-gear" data-part="rail-account-gear" aria-hidden="true"><Icon name="settings" size={14} /></span>
 	{/if}
 </button>
 
@@ -82,8 +85,8 @@
 		height: 24px;
 		flex-shrink: 0;
 		border-radius: var(--radius-full);
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-avatar);
+		color: var(--color-on-avatar);
 		font-size: var(--text-xs);
 		font-weight: var(--weight-semibold);
 		line-height: 1;

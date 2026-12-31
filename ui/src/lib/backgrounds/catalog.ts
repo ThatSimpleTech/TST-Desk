@@ -1,7 +1,8 @@
 // The backgrounds a person can pick (TD-5202), in the order Settings →
-// Appearance shows their tiles. Classic stays the default so nobody's
-// window changes on upgrade; Off paints the plain ground and schedules
-// nothing at all.
+// Appearance shows their tiles. Halo stays the default of the Classic look
+// so nobody's window changes on upgrade; Off paints the plain ground and
+// schedules nothing at all. Halo's id is still "classic", the name it had
+// before there was a look called Classic (TD-5567): devices have it stored.
 
 export const BACKGROUND_IDS = [
 	"off",
@@ -26,7 +27,7 @@ export interface BackgroundInfo {
 
 export const BACKGROUNDS: readonly BackgroundInfo[] = [
 	{ id: "off", label: "Off", blurb: "The plain ground colour. Nothing moves and clicks don't ripple." },
-	{ id: "classic", label: "Classic", blurb: "The orbit halo, drifting dust and light under the header." },
+	{ id: "classic", label: "Halo", blurb: "The orbit halo, drifting dust and light under the header." },
 	{ id: "galaxy", label: "Galaxy", blurb: "A spiral galaxy that turns about once every ten minutes." },
 	{ id: "deep-space", label: "Deep space", blurb: "Stars drift toward you, with the odd shooting star." },
 	{ id: "aurora", label: "Aurora", blurb: "Ribbons of light ripple slowly across the top of the window." },

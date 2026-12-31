@@ -21,7 +21,6 @@ from ..git_restore import restore_blobs
 from ..git_safe import git_command
 from ..logging import get_logger
 from ..proc_lifecycle import finish_subprocess
-from ..protocol import VerifyResult
 from .checkpoint import auto_branch, auto_ref
 
 if TYPE_CHECKING:
@@ -30,12 +29,6 @@ if TYPE_CHECKING:
 log = get_logger("tstd.autonomy.revert")
 
 DRIFT_STOP = "breaker:drift"
-#: What the window shows when the supervising model gave no readable answer.
-NOT_CHECKED = (
-    "The unattended run's check gave no answer that could be read, so the work since the last "
-    "check was not checked. The run goes on, the last good point stays where it was, and the "
-    "next check covers this part too."
-)
 _GIT_TIMEOUT = 30.0
 _PROTECTED_REFS = frozenset({"refs/heads/main", "refs/heads/master", "HEAD"})
 
@@ -52,6 +45,8 @@ class RevertOutcome:
     deleted: tuple[str, ...] = ()
     #: git-lfs paths written as a pointer: the object is not in the local store.
     pointers: tuple[str, ...] = ()
+    #: The commit that holds the work as it was before.
+    undone_sha: str | None = None
 
 
 async def apply_drift_result(session: Session, result: object | None) -> bool:
@@ -59,19 +54,18 @@ async def apply_drift_result(session: Session, result: object | None) -> bool:
 
     ``result is None`` means no check ran this turn — streak and last-good
     are left alone. So does a check with no readable answer (TD-5520): the
-    run goes on, nobody approved the work, and the window says so. A clean
-    check resets the streak and records the auto tip as last good. Drift
-    increments the streak, reverts when a last good SHA exists, and re-plans
-    on brain unless the streak reaches 2.
+    run goes on, nobody approved the work, and the next check covers this part
+    too. A clean check resets the streak and records the auto tip as last good.
+    Drift increments the streak, reverts when a last good SHA exists, and
+    re-plans on brain unless the streak reaches 2.
+
+    What the check was asked and what it said stand in the engine's log, and the
+    agent reads it with its next step. The chat shows only what happened to the
+    files (TD-5593).
     """
     if result is None:
         return False
     if bool(getattr(result, "unparseable", False)):
-        await session.event_log.add(
-            VerifyResult(
-                session_id=session.id, verdict="error", summary=NOT_CHECKED, cost=0.0, seq=1
-            )
-        )
         return False
     if not bool(getattr(result, "drift_detected", False)):
         session.autonomy_drift_streak = 0
@@ -102,8 +96,43 @@ async def apply_drift_result(session: Session, result: object | None) -> bool:
     if session.autonomy_drift_streak >= 2:
         session.autonomy_stop_reason = DRIFT_STOP
         return True
+    session.autonomy_note = _undone_note(outcome)
+    session.tell_agent(
+        f"TST Desk's check of this run judged the last steps wrong: {_drift_reason(result)}."
+    )
     _force_brain(session)
     return False
+
+
+#: The files the note names for each of what was put back and what was taken away.
+_NAMED_FILES = 20
+
+
+def _undone_note(outcome: RevertOutcome) -> str:
+    """What the next step is told of files that went back (TD-5579); empty when none did.
+
+    The agent went on from files that were gone or old again. The chat shows it too, so
+    it does not say what the check thought.
+    """
+    if not outcome.restored and not outcome.deleted:
+        return ""
+
+    def named(files: tuple[str, ...]) -> str:
+        more = f" and {len(files) - _NAMED_FILES} more" if len(files) > _NAMED_FILES else ""
+        return ", ".join(files[:_NAMED_FILES]) + more
+
+    parts = [
+        f"TST Desk put the files back as they were at the last good point, commit "
+        f"{(outcome.good_sha or '')[:12]}."
+    ]
+    if outcome.restored:
+        parts.append(f"Back to their older state: {named(outcome.restored)}.")
+    if outcome.deleted:
+        parts.append(f"Gone, because they were made since: {named(outcome.deleted)}.")
+    if outcome.undone_sha:
+        parts.append(f"The state before that is still in git as commit {outcome.undone_sha[:12]}.")
+    parts.append("Read these files again before you build on them.")
+    return " ".join(parts)
 
 
 async def revert_to_last_good(session: Session) -> RevertOutcome:
@@ -169,6 +198,7 @@ async def restore_auto_branch(
             restored=written.restored,
             deleted=written.removed,
             pointers=written.pointers,
+            undone_sha=tip,
         )
     return RevertOutcome(
         status="reverted",
@@ -178,6 +208,7 @@ async def restore_auto_branch(
         restored=written.restored,
         deleted=written.removed,
         pointers=written.pointers,
+        undone_sha=tip,
     )
 
 

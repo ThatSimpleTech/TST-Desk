@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
 	controlNames,
+	holdReadiness,
 	installShell,
 	openPalette,
 	readCensus,
@@ -26,6 +27,8 @@ let info: Runtime;
 test.describe.configure({ mode: "serial" });
 
 let page: Page;
+/** Lets the daemon's word on which models can run through to the window. */
+let tellReadiness: () => void;
 
 test.beforeAll(async ({ browser }) => {
 	info = runtime();
@@ -35,6 +38,7 @@ test.beforeAll(async ({ browser }) => {
 		permissions: ["clipboard-read", "clipboard-write"],
 	});
 	page.on("pageerror", (err) => pageErrors.push(err.message));
+	tellReadiness = await holdReadiness(page, info);
 	await installShell(page, info);
 	await expect(page.getByRole("textbox", { name: "Filter sessions" })).toBeVisible();
 	await expect(page.getByRole("dialog", { name: "First-run setup" })).toHaveCount(0);
@@ -88,6 +92,7 @@ test("opens a workspace and gets a mock reply", async () => {
 	await expect(attachMenu).toHaveCount(0);
 
 	await walkModelBar();
+	await walkPermissions();
 	await walkReadAloud();
 	await walkMessageActions();
 });
@@ -118,7 +123,10 @@ async function walkModelBar(): Promise<void> {
 	await picker.click();
 	const menu = page.getByRole("menu", { name: "Model and effort" });
 	const models = menu.getByRole("menuitemradio");
+	// Nothing answers at the address of the walk's models, and the row says so in place of the
+	// description once the daemon has looked. So its word waits until the description was read.
 	await expect(menu.getByText("General coding and chat")).toBeVisible();
+	tellReadiness();
 	await expect(menu.getByRole("menuitem", { name: "How models work" })).toBeVisible();
 	await expect(menu.getByRole("menuitem", { name: "Add a model" })).toBeVisible();
 	await models.filter({ hasText: "Fast" }).first().click();
@@ -188,6 +196,33 @@ async function walkModelBar(): Promise<void> {
 	await expect(picker).toHaveText(/ Medium\s*$/);
 }
 
+/** Work freely and back (TD-5586). The chip follows the daemon's word, and the
+ *  line about it goes with the choice. */
+async function walkPermissions(): Promise<void> {
+	const chip = page.getByRole("button", { name: /^Permissions: / });
+	const choices = page.getByRole("menu", { name: "Permissions" }).getByRole("menuitemradio");
+	const line = page.getByText("The agent runs commands without asking you.");
+	await expect(chip).toHaveText(/^Ask me\s*$/);
+	await chip.click();
+	await choices.filter({ hasText: "Work freely" }).click();
+	await expect(chip).toHaveText(/^Work freely\s*$/);
+	await expect(line).toBeVisible();
+
+	// At a phone's width the menu stays on the screen.
+	await page.setViewportSize({ width: 360, height: 740 });
+	await chip.click();
+	const frame = await page.getByRole("menu", { name: "Permissions" }).boundingBox();
+	expect(frame).not.toBeNull();
+	expect(frame!.x).toBeGreaterThanOrEqual(0);
+	expect(frame!.x + frame!.width).toBeLessThanOrEqual(360);
+	await page.setViewportSize({ width: 1280, height: 800 });
+
+	// By what it does: "Ask me once, at the end" (TD-5593) begins with the same words.
+	await choices.filter({ hasText: "Asks before commands" }).click();
+	await expect(chip).toHaveText(/^Ask me\s*$/);
+	await expect(line).toHaveCount(0);
+}
+
 /** The speaker offers its one-time download and takes no for an answer (TD-5509).
  *  The walk does not say yes: that would fetch the voice from the internet. */
 async function walkReadAloud(): Promise<void> {
@@ -233,12 +268,15 @@ async function walkMessageActions(): Promise<void> {
 	// TD-5125: Edit and resend offers the restore first. The walk's model
 	// writes no files, so there is nothing to put back and Resend forks.
 	const restore = page.getByRole("dialog", { name: "Restore files to here" });
-	const nothing = restore.getByText("The agent hasn't changed any files since this message.");
+	const nothing = restore.getByText("No change is known since this message.");
 	await edit.click();
 	await chat.locator("textarea.edit").fill("Say hello once more");
 	await chat.getByRole("checkbox", { name: "Restore files to here too" }).check();
 	await chat.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(nothing).toBeVisible();
+	// It stands where Cancel stood until now: a press on its way there counts for
+	// nothing for the time of a double press (TD-5611).
+	await page.waitForTimeout(550);
 	await restore.getByRole("button", { name: "Resend", exact: true }).click();
 	await expect(restore).toHaveCount(0);
 	await expect(chat.getByText("4/4", { exact: true })).toBeVisible();
@@ -359,7 +397,7 @@ test("plans read-only and reviews the plan on a phone's width", async () => {
 
 	// `/plan <task>` plans that task; Reject keeps plan mode on.
 	await composer.fill("/plan Add a farewell");
-	await send.click();
+	await sendAfterTurn(send);
 	await expect(card).toBeVisible();
 	await expect(chip).toHaveAttribute("aria-pressed", "true");
 	await card.getByRole("textbox", { name: "Note for the agent" }).fill("Not yet");
@@ -367,7 +405,7 @@ test("plans read-only and reviews the plan on a phone's width", async () => {
 	await expect(card).toHaveCount(0);
 	await expect(chip).toHaveAttribute("aria-pressed", "true");
 	await composer.fill("/plan off");
-	await send.click();
+	await sendAfterTurn(send);
 	await expect(chip).toHaveAttribute("aria-pressed", "false");
 
 	await page.setViewportSize({ width: 1280, height: 800 });
@@ -415,6 +453,12 @@ test("visits every rail surface", async () => {
 	}
 	await snap("scheduled-list", page.getByRole("region", { name: "Scheduled" }));
 	await snap("scheduled-form", page.getByRole("region", { name: "New scheduled job" }));
+	// TD-5586: a new job asks until the person says otherwise.
+	const permissions = page.getByRole("combobox", { name: /^Permissions/ });
+	await expect(permissions).toHaveValue("ask");
+	await permissions.selectOption({ label: "Work freely" });
+	await expect(permissions).toHaveValue("free");
+	await permissions.selectOption({ label: "Ask me" });
 	// TD-5440: the Code surface; its region is read-only.
 	await surfaces.getByRole("button", { name: "Code", exact: true }).click();
 	await expect(surfaces.getByRole("button", { name: "Code — you are here" })).toBeVisible();
@@ -480,6 +524,13 @@ test("walks every settings section and its enabled controls", async () => {
 		// Before `exercise`: its "Add a model" click reopens Settings elsewhere.
 		if (section === "Model") await walkModelCatalog(dialog);
 		await exercise(page, content);
+		// It has pressed every look, and the last one would stay (TD-5567). The
+		// census has the names as Classic writes them. The last button of the
+		// page, "Set the server", has led to Configuration, so go back first.
+		if (section === "Appearance") {
+			await dialog.getByRole("button", { name: section, exact: true }).click();
+			await dialog.getByRole("radio", { name: "Classic" }).click();
+		}
 		if (section === "MCP servers") await removeWalkServer(dialog);
 		await expect(dialog).toBeVisible();
 	}
@@ -618,6 +669,9 @@ test("runs the command palette actions that stay in this window", async () => {
 		"Open plan",
 		"Open settings",
 		"Toggle theme",
+		"Retro look",
+		"Classic look",
+		"Modern look",
 		"Toggle background",
 		"Stop computer use",
 		"Resume computer use",
@@ -659,6 +713,14 @@ async function saveWalkSecret(dialog: Locator): Promise<void> {
 	await dialog.getByRole("button", { name: "Remove WALK_TOKEN from walk", exact: true }).click();
 	await confirmRow(dialog, "Remove WALK_TOKEN from walk?");
 	await expect(dialog.getByText("env WALK_TOKEN")).toHaveCount(0);
+}
+
+/** Send stands where Stop stood while the turn ran: a press for Stop on its way
+ *  there sends nothing for the time of a double press (TD-5611). */
+async function sendAfterTurn(send: Locator): Promise<void> {
+	await expect(send).toBeVisible();
+	await page.waitForTimeout(550);
+	await send.click();
 }
 
 /** A destructive row action asks first and arms after 400 ms (INTERACT-12). */

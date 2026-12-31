@@ -6,7 +6,8 @@ programs that are known to write a file, and from inline Python or JavaScript
 that opens one. A command that writes outside the workspace or to the chat's
 scratch folder, or prints into a ``.log``, changes nothing a check looked at. One
 that only removes files wrote nothing that wants a check, but what passed before
-it may not pass now. Whether the files are others afterwards, and which ones a
+it may not pass now: a file that git keeps was work, and its going is an edit.
+Whether the files are others afterwards, and which ones a
 script wrote without saying so, is for :mod:`tstd.file_changes` to tell.
 """
 
@@ -21,8 +22,8 @@ from pathlib import Path
 
 from .check_commands import CheckName, folders_of, read_line
 from .command_runners import bare
-from .look_only import answers_by_code, part_shows, places_shown
-from .scratch import SCRATCH_PARTS
+from .look_only import answers_by_code, part_looks, part_shows, places_shown
+from .plain_checks import kinds_of
 from .shell_parts import Part, parts
 from .shell_scripts import with_scripts
 from .tools.shell_write_forms import (
@@ -47,6 +48,19 @@ _NEW_BRANCH = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "
 _STASH_KEEPS = frozenset({"clear", "create", "drop", "list", "show", "store"})
 _APPLY_KEEPS = frozenset({"--cached", "--check", "--numstat", "--stat", "--summary"})
 
+#: What a check prints is no such file, so `npm test > src/app.js` is an edit (TD-5579).
+_CODE = frozenset(
+    {".c", ".cc", ".cjs", ".cpp", ".cs", ".css", ".go", ".h", ".hpp", ".java", ".js", ".jsx"}
+    | {".kt", ".mjs", ".php", ".py", ".rb", ".rs", ".scss", ".sh", ".sql", ".svelte", ".swift"}
+    | {".ts", ".tsx", ".vue"}
+)
+
+#: Programs that take no file away, or say which: all others may (TD-5605).
+_TAKES_NONE = frozenset(
+    {"break", "cat", "chmod", "cmp", "continue", "cp", "curl", "exit", "export", "for", "git"}
+    | {"gunzip", "kill", "ln", "mkdir", "mktemp", "patch", "pkill", "set", "tar", "tee", "touch"}
+    | {"unzip", "wait", "wget"}
+)
 #: What stands before a command that may not have run.
 _BRANCH = frozenset({"then", "elif", "else", "do"})
 
@@ -112,6 +126,9 @@ class LineWrites:
     #: The place of its last command that may write without saying so: a script, and no
     #: test or build.
     script: int = -1
+    #: The place of its last command that may take files away without saying which: a
+    #: script, ``find -delete``, ``rm $f``. -1 for none.
+    takes: int = -1
     #: One of its checks plainly is one: a test, a build.
     plainly: bool = False
     looks: tuple[Look, ...] = ()
@@ -119,11 +136,16 @@ class LineWrites:
     length: int = 0
 
     def edits(
-        self, happened: Callable[[FileWrite], bool] = lambda _: True, unsaid: Iterable[str] = ()
+        self,
+        happened: Callable[[FileWrite], bool] = lambda _: True,
+        unsaid: Iterable[str] = (),
+        taken: Iterable[str] = (),
     ) -> ShellEdits:
-        """The writes that *happened*, and the files it wrote *unsaid*."""
+        """The writes that *happened*, and the files it wrote *unsaid* or that were *taken*
+        away without a word."""
         done = [write for write in self.writes if happened(write)]
         done += [FileWrite(self.script, file) for file in unsaid]
+        done += [FileWrite(self.takes, file) for file in taken]
         last, places = max(self.checks, default=-1), [write.at for write in done]
         wrote = [write for write in done if not (write.gone or write.undone)]
         then = max(places, default=-1)
@@ -173,13 +195,20 @@ def line_writes(command: str, root: Path | None) -> LineWrites:
                 if work.has(name, printed=not gone):
                     writes.append(FileWrite(at, name, gone=gone, by_git=by_git))
 
-    for k, (part, folder) in enumerate(zip(found, folders_of(found, root), strict=True)):
+    folders = folders_of(found, root)
+    for k, (part, folder) in enumerate(zip(found, folders, strict=True)):
         if part_shows(part):
             places = tuple(_from(folder, place) for place in places_shown(part))
             looks.append(Look(k, places, answers_by_code(part)))
         note(k, folder, _by_code(part))
-        if any(place in checks for place in _pipe_to(found, k)):
-            continue  # `npm test | tee out.txt` keeps what the check printed
+        here = os.path.join(root or "", folder)
+        group = folders[group_begins(found, k)] if part.group_targets else folder
+        if checked := [found[place] for place in _pipe_to(found, k) if place in checks]:
+            # `npm test | tee out.txt` keeps what the check printed.
+            if not any("build" in kinds_of(bare(check.words)) for check in checked):
+                note(k, folder, _over_code(_written(part, here)))
+                note(k, group, _over_code(part.group_targets))
+            continue
         at = len(writes)
         note(k, folder, _removed(part), gone=True)
         if _surely_removes(part):
@@ -188,10 +217,32 @@ def line_writes(command: str, root: Path | None) -> LineWrites:
             writes[:at] = [
                 replace(w, undone=w.undone or (not w.gone and w.file in taken)) for w in writes[:at]
             ]
-        note(k, folder, _written(part, os.path.join(root or "", folder)))
+        note(k, folder, _written(part, here))
+        note(k, group, part.group_targets)
     scripts = [k for k, name in checks.items() if name not in plain]
     script = max(scripts, default=-1 if checks else len(found))
-    return LineWrites(tuple(writes), checks, script, bool(plain), tuple(looks), len(found))
+    named = {k for k, name in checks.items() if name in plain}
+    takes = max((k for k, p in enumerate(found) if k not in named and _may_take(p)), default=-1)
+    return LineWrites(tuple(writes), checks, script, takes, bool(plain), tuple(looks), len(found))
+
+
+def named_files(part: Part, here: str) -> tuple[list[str], list[str]]:
+    """The files that *part*, run in the folder *here*, writes and those that it takes
+    away, wherever they are: for the check of dangerous commands (TD-5579)."""
+
+    def spelled(words: Iterable[str]) -> list[str]:
+        return [file for word in words for file in _spelled_out(word, here)]
+
+    return spelled([*_by_code(part), *_written(part, here)]), spelled(_removed(part))
+
+
+def _may_take(part: Part) -> bool:
+    """Whether *part* may take files away that its words do not name."""
+    program, *args = bare(part.words) or [""]
+    if program in ("mv", "rm") or (program == "git" and _git_command(args)[1] == "rm"):
+        named = _removed(part)
+        return not named or any(map(UNREAD.search, named))  # `xargs rm`, `rm $f`
+    return bool(program) and program not in _TAKES_NONE and not part_looks(part)
 
 
 def _surely_removes(part: Part) -> bool:
@@ -219,10 +270,6 @@ class _Work:
             return False
         if self._scope is None:
             return True
-        for top in self._scope.roots:
-            path = os.path.normpath(os.path.join(top, file))
-            if path.startswith(os.path.join(top, *SCRATCH_PARTS) + os.sep):
-                return False
         # `git checkout .` names the workspace itself.
         return any(self._scope.inside(f, self._scope.roots[0]) for f in (file, f"{file}/*"))
 
@@ -246,6 +293,20 @@ def _pipe_to(found: Sequence[Part], k: int) -> list[int]:
         if found[at].depth == found[k].depth:
             places.append(at)
     return places
+
+
+def group_begins(found: Sequence[Part], k: int) -> int:
+    """The place where the outermost group that ends with command *k* begins."""
+    at, open_ = k, len(found[k].closes)
+    while at and (open_ := open_ - len(found[at].opens)) > 0:
+        at -= 1
+        open_ += len(found[at].closes)
+    return at
+
+
+def _over_code(files: Iterable[str]) -> list[str]:
+    """Those of *files* that are code: `npm test > src/app.js` writes over it."""
+    return [file for file in files if os.path.splitext(file)[1].lower() in _CODE]
 
 
 def _by_code(part: Part) -> list[str]:
@@ -298,8 +359,10 @@ def _removed(part: Part) -> list[str]:
     """What *part* takes away."""
     program, *args = bare(part.words) or [""]
     if program == "git":
-        folder, command, _ = _git_command(args)
-        return [_in(folder)] if command in ("clean", "rm") else []
+        folder, command, rest = _git_command(args)
+        if command == "rm":
+            return [os.path.normpath(os.path.join(folder, file)) for file in _operands(rest)]
+        return [_in(folder)] if command == "clean" else []
     if program == "mv":
         return _moved(args)[0]
     return _operands(args) if program == "rm" else []

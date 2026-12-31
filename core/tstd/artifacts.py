@@ -28,13 +28,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import Field, ValidationError
 
 from .autonomy.classifier import Boundary, canonical_path
 from .data_version import guard_write
+from .late_model import BaseModel
 from .logging import get_logger, redact_secrets
 from .protocol import ArtifactEntry, ArtifactReady
 from .session_persist import SessionPersist
+from .store_recovery import keep_damaged
 from .tools.boundary import PathGuard, RefusalError, windows_unsafe_reason
 
 log = get_logger("tstd.artifacts")
@@ -375,19 +377,23 @@ class ArtifactStore:
         )
         if first:
             self._swept.add(session_id)
+            # The files of an index that was kept aside stand in no other (TD-5569).
+            first = not any(path.parent.glob(f"{_META}.damaged-*"))
         if not path.is_file():
             if first:
                 self._sweep(session_id, [])
             return []
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             log.warning(
                 "artifacts index unreadable",
                 extra={"extra_fields": {"path": str(path), "error": str(exc)}},
             )
+            keep_damaged(path, "chat_files", exc)
             return []
         if not isinstance(raw, list):
+            keep_damaged(path, "chat_files")
             return []
         if first:
             self._sweep(session_id, raw)

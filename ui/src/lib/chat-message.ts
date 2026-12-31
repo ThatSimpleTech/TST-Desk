@@ -6,15 +6,16 @@
 
 import type { AttachmentChip } from "./attachments";
 import type { ResponseMark } from "./chat-retract";
+import type { LeftBehind } from "./job-result";
 import type { SentFileRef } from "./sent-files";
 import type {
   GoalCheck,
   StopCheck,
   StopCheckItem,
   TodoLoopKind,
+  TurnCard,
   TurnFailure,
   TurnNeed,
-  TurnOutcome,
   WorkGoal,
   WorkerStep,
 } from "./protocol";
@@ -22,12 +23,16 @@ import type {
 /** What a "notice" row tells the reader about messages it cannot show
  *  (TD-5201): gone from the log with nothing saved, left out to keep the
  *  history small, or folded into a compaction summary. */
-export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover";
+export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover" | "gap" | "recovered" | "shortened" | "restored";
 
 /** The tier and model that wrote a reply (JOURNEY1-10), from `assistant_model`. */
 export interface ReplyAuthor {
   tier: "brain" | "worker" | "validator";
   model: string;
+  /** It goes on from where the response before it was cut (TD-5502). */
+  continues?: boolean;
+  /** The engine took out what the agent wrote for the app (TD-5607). */
+  clean?: boolean;
 }
 
 export interface ChatMessage {
@@ -38,10 +43,17 @@ export interface ChatMessage {
   text: string;
   /** On a notice row: which one. */
   notice?: NoticeKind;
+  /** On a "restored" notice: the restore that can be taken back from here (TD-5585). */
+  undo?: { turnId: string; seq: number; gitState: string[] };
   /** On an assistant row: who wrote its text, as the daemon said. */
   author?: ReplyAuthor;
   /** On a "summarized" notice: the user turns the summary stands for. */
   foldedTurns?: number;
+  /** What `load_history` is asked with for what this row leaves out (TD-5597):
+   *  on a "truncated" notice the messages before it, on any other its whole text. */
+  part?: string;
+  /** That was asked for, and the answer has yet to come. */
+  loading?: boolean;
   /** Rebuilt from the saved conversation, not replayed from the log
    *  (TD-5201): no thinking, no file cards, and never a send's echo. */
   restored?: boolean;
@@ -89,9 +101,17 @@ export interface ChatMessage {
   /** Daemon-issued id for this user turn. Stamps a local echo so replay
    *  of `user_turn` does not duplicate the row. */
   turnId?: string;
+  /** The app began this turn, for a background command that ended (TD-5602): the text is
+   *  the app's, and the row a quiet line. It is numbered like the person's own. */
+  fromApp?: boolean;
+  /** [REDACTED] in a user row's text hides a value the model did read (TD-5581). */
+  masked?: boolean;
   /** The `message_id` this window sent the row with (TD-5508). The daemon's
    *  `user_turn` for it carries the same id as its `turn_id`. */
   sentId?: string;
+  /** Where in `text` the report begins that takes the place of the one above it
+   *  (TD-5607): copying and reading aloud begin there. */
+  standsFrom?: number;
   /** Where the latest model response began on this assistant row, so an
    *  `assistant_retract` can take it back off (TD-5159, chat-retract.ts). */
   responseMark?: ResponseMark;
@@ -99,6 +119,10 @@ export interface ChatMessage {
    *  under this row says why and offers the fix. Nobody said it. */
   failure?: FailedTurn;
 }
+
+/** Said beside a [REDACTED] that only the screen shows (TD-5581). */
+export const MASKED_NOTE =
+  "[REDACTED] hides a key or a password on this screen only. The model did read it.";
 
 /** A failed turn as its card needs it (TD-5530), from `turn_complete`. */
 export interface FailedTurn extends TurnFailure {
@@ -116,18 +140,31 @@ export interface FailedTurn extends TurnFailure {
  *  segment renders intact. Thinking splits the same way, so each step's
  *  thinking sits right before what that step did, and the live step's is
  *  the last thing on the row. `moved` says that the account behind the model
- *  is empty and which backup answers from there. */
+ *  is empty and which backup answers from there, or that a new report stands
+ *  below (TD-5607); a `goal` is `clean` when the engine took the answer it
+ *  repeats out of the text; `steers` that a file the
+ *  agent wrote loads in later chats (TD-5579). */
 export type ChatPart =
   | { kind: "text"; text: string }
   | { kind: "reasoning"; thinking: ThinkingPart }
   | { kind: "tool"; tool: ToolBlock }
   | { kind: "check"; check: CheckBlock }
   | { kind: "todo"; todo: TodoNote }
-  | { kind: "goal"; goal: GoalNote }
+  | { kind: "goal"; goal: GoalNote; clean?: boolean }
   | { kind: "moved"; line: string }
+  | { kind: "resumed" }
+  | { kind: "steers"; written: WrittenSteering }
   | { kind: "ending"; ending: TurnEnding }
-  | { kind: "not_run"; text: string }
   | { kind: "not_loaded"; files: string };
+
+/** The files of a `steering_written` event: their paths in `folder`, and how
+ *  many more there are. */
+export interface WrittenSteering {
+  sessionId: string;
+  folder: string;
+  files: string[];
+  more: number;
+}
 
 /** One step's thinking on an assistant row (TD-5470). `startedAt` is the
  *  epoch ms of its first delta; `ms` is how long it ran, set once the step
@@ -137,6 +174,16 @@ export interface ThinkingPart {
   text: string;
   startedAt?: number;
   ms?: number;
+  /** Nothing but what the agent wrote for the app (TD-5607): no time was measured. */
+  forApp?: boolean;
+}
+
+/** What stands above a report that takes the place of the one before it (TD-5607). */
+export const CORRECTED = "This replaces the reply above:";
+
+/** The text of a reply that still stands: what copying and reading aloud take. */
+export function standingText(message: Pick<ChatMessage, "text" | "standsFrom">): string {
+  return message.standsFrom === undefined ? message.text : message.text.slice(message.standsFrom).trimStart();
 }
 
 /** What the todo loop did at this point in the reply (TD-5459), from a
@@ -158,16 +205,23 @@ export interface TodoNote {
   model?: string;
   /** What it answered, on `advice_given`. */
   advice?: string;
+  /** The file to look at while the first round checks it (TD-5601). */
+  result?: string;
 }
 
 /** How the job on this reply ended (TD-5521), from its `turn_complete`,
- *  which replays on attach. No outcome: the turn was no job, and only names
- *  steps of the list. */
+ *  which replays on attach. */
 export interface TurnEnding {
-  outcome: TurnOutcome | null;
+  /** What the person is shown (TD-5607). None: the turn was no job, and only the
+   *  Plan pane has something about it. */
+  card: TurnCard | null;
   needs: TurnNeed[];
   /** Checks an earlier job left, which did not decide the outcome. */
   before: TurnNeed[];
+  /** What never ran for want of a goal, in the engine's words (TD-5579). */
+  notRun: string | null;
+  /** The result and the files that changed, below the card (TD-5601). */
+  left?: LeftBehind;
 }
 
 /** The agent's answer about a step or an item against its goal (TD-5466),
@@ -178,6 +232,8 @@ export interface GoalNote {
   reason: string | null;
   item: string | null;
   kept: boolean;
+  /** It waits for something that comes without the person (TD-5607). */
+  waits?: boolean;
   undone: string[];
   undoNote: string | null;
 }
@@ -196,6 +252,16 @@ export interface CheckBlock {
  *  written, or before a question or a check is answered (GATE_CODE in
  *  core/tstd/goal_steps.py). Nothing broke, so it is not shown as a failure. */
 export const HELD_BACK = "goal_gate";
+/** The error code of a call that never ran because Stop came first (TURN_STOPPED in
+ *  core/tstd/tools/results.py, TD-5574). Nothing broke here either. */
+export const NOT_RUN = "turn_stopped";
+/** The person is asked about this call when the turn has ended (TD-5593). */
+export const ASK_HELD = "ask_held";
+/** The error code of a call that never ran because TST Desk stopped first
+ *  (NOT_BEGUN_CODE in core/tstd/turn_seal.py, TD-5587). */
+export const NOT_BEGUN = "not_begun";
+/** The error code of a call that was running when TST Desk stopped (CUT_CODE there). */
+export const CUT = "cut_by_restart";
 
 /** One tool call on an assistant row (TD-1902). `status` is unset while
  *  the call is still running — that is what keeps the disclosure open. */
@@ -215,4 +281,6 @@ export interface ToolBlock {
   files?: SentFileRef[];
   /** A `delegate` call's worker transcript (TD-5117), from its result. */
   transcript?: WorkerStep[];
+  /** [REDACTED] in `output` hides a value the model did read (TD-5581). */
+  masked?: boolean;
 }

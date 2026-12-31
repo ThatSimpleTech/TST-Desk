@@ -10,16 +10,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import os
 import struct
 import uuid
 from pathlib import Path
 from typing import Any
 
 from ..data_writes import write_off_loop
+from ..held_folder import held
 from ..protocol import ScreenFrame
 from ..scratch import ensure_scratch
 
 _SCREENS = "screens"
+_ANEW = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+_ANEW |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
 
 
 def png_size(data: bytes) -> tuple[int, int]:
@@ -38,13 +42,18 @@ def persist_dir_of(session: object) -> Path | None:
     return Path(raw)
 
 
+def _write_new(path: Path, data: bytes) -> None:
+    """A picture of somebody's screen is for them alone (TD-5591)."""
+    with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
+        file.write(data)
+
+
 def _write_pair(dest_dir: Path, png: bytes) -> str:
     dest_dir.mkdir(parents=True, exist_ok=True)
     stem = uuid.uuid4().hex
     png_name = f"{stem}.png"
-    (dest_dir / png_name).write_bytes(png)
-    dataurl = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-    (dest_dir / f"{stem}.dataurl").write_text(dataurl, encoding="utf-8")
+    _write_new(dest_dir / png_name, png)
+    _write_new(dest_dir / f"{stem}.dataurl", b"data:image/png;base64," + base64.b64encode(png))
     return f"{_SCREENS}/{png_name}"
 
 
@@ -81,14 +90,16 @@ async def persist_screen_frame(
 def _write_copy(scratch: Path, name: str, png: bytes) -> str | None:
     if not ensure_scratch(scratch):
         return None
-    target = scratch / _SCREENS / name
     try:
-        target.parent.mkdir(exist_ok=True)
-        target.write_bytes(png)
+        # The agent's commands can write there too (TD-5592).
+        with held(scratch / _SCREENS, scratch, make=True) as folder:
+            fd = os.open(folder / name, _ANEW, 0o666)
+        with open(fd, "wb") as file:
+            file.write(png)
     except OSError:
         return None
     # ``<workspace>/.tst/scratch/<chat id>`` is the folder's fixed shape.
-    return target.relative_to(scratch.parents[2]).as_posix()
+    return (scratch / _SCREENS / name).relative_to(scratch.parents[2]).as_posix()
 
 
 async def save_for_model(session: object, frame: dict[str, Any], png: bytes) -> str | None:

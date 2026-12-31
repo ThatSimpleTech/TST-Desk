@@ -53,6 +53,7 @@ from .e2e_live import (
     raise_on_contract_failure,
 )
 from .e2e_plan import HarnessPlan
+from .in_time import in_time
 from .mock import MockProvider, Script
 from .policy import save_policy
 
@@ -213,7 +214,7 @@ async def run(workspace: Path, data_dir: Path, plan: HarnessPlan | None = None) 
             deadline = time.monotonic() + plan.turn_timeout
             while time.monotonic() < deadline:
                 remaining = max(0.1, deadline - time.monotonic())
-                raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
+                raw = await in_time(ws.recv(), timeout=remaining)
                 event = json.loads(raw)
                 events.append(event)
                 # TD-802 registers the pending approval when it emits
@@ -234,7 +235,7 @@ async def run(workspace: Path, data_dir: Path, plan: HarnessPlan | None = None) 
 
             await _send(ws, {"type": "shutdown"})
 
-        await asyncio.wait_for(daemon_task, timeout=10.0)
+        await in_time(daemon_task, timeout=10.0)
     finally:
         if not daemon_task.done():
             daemon_task.cancel()

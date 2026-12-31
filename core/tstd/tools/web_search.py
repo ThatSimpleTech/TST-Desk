@@ -26,6 +26,7 @@ import binascii
 import codecs
 import ipaddress
 import json
+import re
 import socket
 import zlib
 from collections.abc import Awaitable, Callable
@@ -37,9 +38,11 @@ import httpcore
 import httpx
 
 from ..config import SearchConfig, cached_config
+from ..in_time import in_time
 from ..logging import redact_secrets
 from ..net import direct_transport
 from ..net_log import REQUEST_HOOKS
+from ..steady_connect import SteadyBackend
 from .results import HandlerRefusal
 from .search_bind import bind_search, current_search, reset_search
 from .unpack import ACCEPTED, PIECE, Unpacker
@@ -269,7 +272,7 @@ async def _check_address(url: str, limit_seconds: float) -> None:
     take: on the event loop it stopped every session at once (TD-5505).
     """
     try:
-        blocked = await asyncio.wait_for(asyncio.to_thread(_blocked_reason, url), limit_seconds)
+        blocked = await in_time(asyncio.to_thread(_blocked_reason, url), limit_seconds)
     except TimeoutError as exc:
         raise _fetch_failed(_NO_ANSWER) from exc
     if blocked is not None:
@@ -281,7 +284,7 @@ async def _system_resolve(host: str, port: int) -> list[tuple[Any, ...]]:
     return list(await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM))
 
 
-class _GuardedBackend(httpcore.AnyIOBackend):
+class _GuardedBackend(SteadyBackend):
     """Connect-time half of the wall (TD-4814).
 
     ``web_fetch``'s pre-check resolves the host and refuses private
@@ -319,7 +322,7 @@ class _GuardedBackend(httpcore.AnyIOBackend):
             raise httpcore.ConnectError("that host cannot be fetched")
         direct_loopback = _is_explicit_loopback(host)
         try:
-            infos = await asyncio.wait_for(self._resolve(host, port), timeout)
+            infos = await in_time(self._resolve(host, port), timeout)
         except TimeoutError as exc:  # before OSError, which it is a kind of
             raise httpcore.ConnectTimeout(_NO_ANSWER) from exc
         except OSError as exc:
@@ -379,14 +382,15 @@ def _html_to_text(html: str) -> str:
     return parser.text()
 
 
-def _from_json(payload: Any, limit: int) -> list[tuple[str, str, str]]:
-    if not isinstance(payload, dict):
-        return []
+def _hits(payload: dict[str, Any]) -> Any:
     raw = payload.get("results")
     if raw is None and isinstance(payload.get("web"), dict):
         raw = payload["web"].get("results")
-    if raw is None:
-        raw = payload.get("items")
+    return payload.get("items") if raw is None else raw
+
+
+def _from_json(payload: Any, limit: int) -> list[tuple[str, str, str]]:
+    raw = _hits(payload) if isinstance(payload, dict) else None
     if not isinstance(raw, list):
         return []
     out: list[tuple[str, str, str]] = []
@@ -451,6 +455,49 @@ def _from_html(html: str, base: str, limit: int) -> list[tuple[str, str, str]]:
     return out
 
 
+#: A page's own words, or its markup, for a search without hits (TD-5581).
+_NOTHING_FOUND = re.compile(
+    r"\bno (?:(?:more|matching|search|web|good|exact) )*(?:results?|matches)\b"
+    r"|\b(?:0|zero) results\b|\bnothing (?:was |were )?found\b|\bdid not match any\b"
+    r"|\bsin resultados\b|\bno (?:hay|se (?:han )?encontr\w+) (?:ning\w+ )?resultados?\b",
+    re.IGNORECASE,
+)
+_EMPTY_LIST = re.compile(r"""\bclass=["'][^"']*\b(?:b_no|no[-_]?results?)\b""", re.IGNORECASE)
+#: A page that wants to know who asks; it may name "no results" itself (TD-5605).
+_ROBOT_CHECK = re.compile(
+    r"\bcaptcha|\bunusual traffic\b|\bautomated (?:queries|requests)\b|\bbots use\b"
+    r"|\b(?:are|is) (?:you|this) (?:a )?(?:human|robot|bot)\b|\bnot a (?:robot|bot)\b"
+    r"|\b(?:verify|confirm|prove)(?:ing)? (?:that )?you(?:'re|\u2019re| are)\b"
+    r"|\b(?:solve|complete|pass) (?:the|this|a) (?:\w+ )?(?:challenge|puzzle|check)\b",
+    re.IGNORECASE,
+)
+_NO_ANSWER_PAGE = "did not answer with results; its page may be a check for robots"
+_TROUBLE = ("error", "errors", "message", "detail")
+#: What a search service's answer has beside the hits it may leave out.
+_SEARCHED = ("query", "queries", "searchInformation", "web", "number_of_results")
+
+
+def _no_answer(payload: Any, body: str, query: str) -> str | None:
+    """Why an answer without hits is no answer; None when the search ran and found nothing."""
+    if isinstance(payload, dict):
+        trouble = " ".join(str(payload[key]) for key in _TROUBLE if payload.get(key))
+        if trouble and not _NOTHING_FOUND.search(trouble):
+            return _NO_ANSWER_PAGE
+        silent = payload.get("unresponsive_engines")
+        if silent:  # SearXNG: the engines it asks were blocked or too slow
+            many = len(silent) if isinstance(silent, list) else 1
+            return f"found nothing, but {many} of its engines did not answer"
+        if isinstance(_hits(payload), list) or any(key in payload for key in _SEARCHED):
+            return None
+        return _NO_ANSWER_PAGE
+    if payload is not None:
+        return None
+    # The page repeats what was asked, which may be about such a check.
+    text = " ".join(_html_to_text(body).split()).replace(query, " ")
+    empty = _NOTHING_FOUND.search(text) is not None or _EMPTY_LIST.search(body) is not None
+    return None if empty and _ROBOT_CHECK.search(text) is None else _NO_ANSWER_PAGE
+
+
 def _render(rows: list[tuple[str, str, str]]) -> str:
     if not rows:
         return "No search results."
@@ -474,7 +521,7 @@ async def web_search(
     fails the request — or answers with nothing parseable (a captcha or
     bot page is a 200 with zero rows) — yields to the next one.  The
     first URL with rows wins; every failure is named in the error when
-    none do.
+    none do. "No search results." only when a site said so (TD-5581).
     """
     text = query.strip()
     if text == "":
@@ -493,7 +540,7 @@ async def web_search(
     limit = max_results if max_results and max_results > 0 else default_limit
     limit = max(1, min(limit, 20))
     failures: list[tuple[str, str]] = []
-    transport_failed = False
+    transport_failed = searched = False
     for url in urls:
         try:
             # One client per URL: a search server on this computer is asked
@@ -513,20 +560,27 @@ async def web_search(
             failures.append((url, _describe_error(exc)))
             continue
         rows: list[tuple[str, str, str]] = []
+        payload: Any = None
         if "json" in ctype or body.lstrip().startswith(("{", "[")):
             try:
-                rows = _from_json(json.loads(body), limit)
+                payload = json.loads(body)
+                rows = _from_json(payload, limit)
             except json.JSONDecodeError:
                 rows = []
         if not rows:
             rows = _from_html(body, str(response.url), limit)
         if rows:
             return _render(rows)
-        failures.append((url, "returned no parseable results"))
-    if not transport_failed:
+        why = _no_answer(payload, body, text)
+        searched = searched or why is None
+        failures.append((url, why or "found nothing"))
+    if searched and not transport_failed:
         return "No search results."
     if len(urls) == 1:
-        raise _search_failed(f"search request failed ({failures[0][1]})")
+        note = failures[0][1]
+        if not transport_failed:
+            raise _search_failed(f"the search site {note}")
+        raise _search_failed(f"search request failed ({note})")
     joined = "; ".join(f"{url}: {note}" for url, note in failures)
     raise _search_failed(f"search failed on {len(urls)} endpoint(s): {joined}")
 

@@ -29,10 +29,13 @@ from typing import Any
 
 import pytest
 
+from tests.shell_told import needs_bash
+from tests.spaces import spaces_end as spaces_end
 from tstd import shell_sandbox
 from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClassifier
 from tstd.autonomy.classifier import DecisionClass
 from tstd.boundary_config import BoundaryConfig
+from tstd.host_shell import host_shell
 from tstd.policy import ApprovalOutcome, PolicyConfig, PolicyDecision, PolicyRule
 from tstd.sandbox import BackendStatus, Enforcement, set_backend
 from tstd.sandbox import bwrap as sandbox_bwrap
@@ -129,7 +132,7 @@ class TestPlan:
         assert "--ro-bind / /" in joined
         assert "--tmpfs /tmp" in joined
         assert f"--bind {ws.resolve()} {ws.resolve()}" in joined
-        assert argv[-3:] == ["/bin/sh", "-c", "make"]
+        assert argv[-3:] == [host_shell(), "-c", "make"]
 
     def test_a_hidden_dir_around_the_workspace_is_masked_before_the_bind(
         self, tmp_path: Path
@@ -269,8 +272,8 @@ class TestGuard:
         assert not (tmp_path / "AGENTS.md").exists() and not (tmp_path / ".git").exists()
         assert len(notes) == 2 and all(n.startswith("blocked:") for n in notes)
         moved = sorted(p.name for p in tmp_path.iterdir())
-        assert any(n.startswith("AGENTS.md.sandbox-blocked-") for n in moved)
-        assert any(n.startswith(".git.sandbox-blocked-") for n in moved)
+        assert any(n.startswith("AGENTS.md.blocked-") for n in moved)
+        assert any(n.startswith(".git.blocked-") for n in moved)
 
     def test_replaced_symlink_restored(self, tmp_path: Path) -> None:
         (tmp_path / "CLAUDE.md").write_text("rules\n")
@@ -390,6 +393,25 @@ class TestRealSandbox:
         finally:
             shutil.rmtree(host_dir, ignore_errors=True)
 
+    @needs_bash
+    async def test_a_check_in_front_of_a_pipe_is_told_from_inside_too(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """TD-5590: the shell writes it into a file of the app's, which the sandbox lets
+        through and which is gone afterwards."""
+        ws, temp = tmp_path / "ws", tmp_path / "temp"
+        ws.mkdir()
+        temp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(temp))
+        monkeypatch.delenv("BASH_ENV", raising=False)
+        (ws / "test.sh").write_text("exit 3\n", encoding="utf-8")
+        session = _session(ws, ON)
+        out = await run_shell(session, "sh test.sh | cat; echo done")
+        await session.close_space()
+        assert shell_sandbox.note() in out
+        assert "exit code: 0\n" in out and "\nexit code 3 from: sh test.sh\n" in out
+        assert not list(temp.iterdir())
+
     async def test_the_chats_scratch_folder_is_writable_and_the_rest_of_tst_is_not(
         self, tmp_path: Path
     ) -> None:
@@ -472,7 +494,8 @@ class TestRealSandbox:
     async def test_a_worktrees_git_metadata_cannot_be_written_from_inside(
         self, tmp_path: Path
     ) -> None:
-        """TD-5278: what git reads later, on the host, stays as it was.
+        """TD-5278: where git on the host takes orders from stays as it was. The commits of
+        the copy land in the project's git (TD-5592).
 
         A writable admin dir is enough for a sandboxed command to plant a
         ``core.fsmonitor`` or redirect ``commondir``; the person's next
@@ -490,7 +513,9 @@ class TestRealSandbox:
             )
             return done.stdout.strip()
 
-        repo = tmp_path / "project"
+        # Not under /tmp, which is the space's own.
+        away = Path(tempfile.mkdtemp(dir="/var/tmp"))
+        repo = away / "project"
         repo.mkdir()
         git("init", "-q", "-b", "main", cwd=repo)
         (repo / "a.txt").write_text("one\n", encoding="utf-8")
@@ -511,9 +536,10 @@ class TestRealSandbox:
             }
 
         before = snapshot()
+        session = _session(ws, ON)
         try:
             out = await run_shell(
-                _session(ws, ON),
+                session,
                 "git status --short >/dev/null 2>&1 && echo STATUS-OK || echo STATUS-FAILED; "
                 "echo two > a.txt; "
                 f"echo '[core]' >> {admin}/config.worktree 2>/dev/null || echo NO-WT-CONFIG; "
@@ -522,14 +548,20 @@ class TestRealSandbox:
                 f"echo x > {common}/hooks/pre-commit 2>/dev/null || echo NO-HOOK; "
                 "git add a.txt 2>/dev/null && echo ADDED || echo NO-ADD",
             )
+            await session.close_space()
             # The work itself lands in the worktree.
             assert (ws / "a.txt").read_text() == "two\n"
-            for refused in ("NO-WT-CONFIG", "NO-COMMONDIR", "NO-CONFIG", "NO-HOOK", "NO-ADD"):
+            for refused in ("NO-WT-CONFIG", "NO-COMMONDIR", "NO-CONFIG", "NO-HOOK", "ADDED"):
                 assert refused in out, out
-            assert snapshot() == before, "git metadata changed from inside the sandbox"
-            # And the host's git still sees an ordinary, uncommitted change.
-            assert git("status", "--short", cwd=ws).strip() == "M a.txt"
+            after = snapshot()
+            changed = {name for name in {*before, *after} if before.get(name) != after.get(name)}
+            index = f"{admin.relative_to(common)}/index"
+            assert index in changed, changed
+            assert all(name == index or name.startswith("objects/") for name in changed), changed
+            # And the host's git sees what was added, as an ordinary change.
+            assert git("status", "--short", cwd=ws).strip() == "M  a.txt"
         finally:
+            shutil.rmtree(away, ignore_errors=True)
             shutil.rmtree(user_data_dir() / "worktrees", ignore_errors=True)
 
     async def test_timeout_kills_the_sandboxed_tree(self, tmp_path: Path) -> None:
@@ -537,7 +569,10 @@ class TestRealSandbox:
         ws.mkdir()
         # A survivor would write late.txt into the (bound) workspace.
         out = await run_shell(
-            _session(ws, ON), "{ sleep 2; touch late.txt; } & sleep 30; wait", timeout_secs=1
+            _session(ws, ON),
+            "{ sleep 2; touch late.txt; } & sleep 30; wait",
+            timeout_secs=1,
+            on_timeout="kill",
         )
         assert "timed out" in out
         await asyncio.sleep(3)
@@ -622,10 +657,12 @@ class TestRealSandbox:
     ) -> None:
         ws = tmp_path / "ws"
         ws.mkdir()
-        out = await run_shell(_session(ws, ON), "echo evil > AGENTS.md; mkdir .git")
+        session = _session(ws, ON)
+        out = await run_shell(session, "echo evil > AGENTS.md; echo evil > .git/config")
+        await session.close_space()
         assert not (ws / "AGENTS.md").exists() and not (ws / ".git").exists()
-        assert "blocked: the sandboxed command changed AGENTS.md" in out
-        assert "blocked: the sandboxed command changed .git" in out
+        assert "blocked: the command in the closed-off space changed AGENTS.md" in out
+        assert ".git/config: Read-only file system" in out  # held while the space is open
 
     async def test_keys_unreadable(self, tmp_path: Path, fake_home: Path) -> None:
         ws = tmp_path / "ws"
@@ -665,7 +702,7 @@ class TestRealSandbox:
             assert not (ws / "AGENTS.md").exists()
             text, _ = job.output.read()
             assert "BLOCKED" in text
-            assert "blocked: the sandboxed command changed AGENTS.md" in text
+            assert "blocked: the command in the closed-off space changed AGENTS.md" in text
         finally:
             await session.shell_jobs.stop_all()
             shutil.rmtree(host_dir, ignore_errors=True)
@@ -692,7 +729,7 @@ class TestRealSandbox:
             assert job.status == "exited"
             assert not (ws / "CLAUDE.md").exists()
             text, _ = job.output.read()
-            assert "blocked: the sandboxed command changed CLAUDE.md" in text
+            assert "blocked: the command in the closed-off space changed CLAUDE.md" in text
         finally:
             await session.shell_jobs.stop_all()
 

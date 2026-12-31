@@ -223,7 +223,7 @@ def _read_jobs(data_dir: str | Path) -> list[Job]:
     error = ""
     try:
         raw: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         error, raw = str(exc), None
     rows = None if error else _rows_from_envelope(raw)
     if rows is None:
@@ -295,11 +295,11 @@ def _rows_from_envelope(raw: Any) -> list[Any] | None:
                 extra={"extra_fields": {"version": version}},
             )
             return None
-        rows = raw.get("jobs")
-        return rows if isinstance(rows, list) else None
-    if isinstance(raw, list):
-        return raw
-    return None
+        raw = raw.get("jobs")
+    if not isinstance(raw, list):
+        return None
+    # Entries that are all no job at all are no jobs list (TD-5606).
+    return raw if not raw or any(isinstance(row, dict) for row in raw) else None
 
 
 def _write_jobs(data_dir: Path, jobs: list[Job]) -> None:

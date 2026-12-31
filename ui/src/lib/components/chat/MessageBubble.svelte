@@ -15,17 +15,20 @@
 	// stay when the fold collapses (TD-5144).
 	import { tierLabel } from '../../chat-events';
 	import type { ChatMessage } from "../../chat-store";
+	import { CORRECTED, MASKED_NOTE, standingText } from "../../chat-message";
 	import { composing } from '../../ime';
 	import { readAloud } from "../../read-aloud.svelte.js";
-	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
+	import { chat, forkFrom, loadPart, requestCompact, setBranch } from "../../chat-store.svelte.js";
 	import { openRestore, takeUnsentEdit } from "../../rewind-store.svelte.js";
 	import { replyRows } from "../../reply-parts";
 	import { hasReasoning, hasThinkingParts } from "../../reasoning-disclosure.svelte.js";
 	import Icon from "../Icon.svelte";
 	import AttachmentChips from "./AttachmentChips.svelte";
 	import FileCards from "./FileCards.svelte";
+	import FirstVersionRow from "./FirstVersionRow.svelte";
 	import Markdown from "./Markdown.svelte";
 	import ReasoningBlock from "./ReasoningBlock.svelte";
+	import SteeringWrittenRow from "./SteeringWrittenRow.svelte";
 	import ThinkingFold from "./ThinkingFold.svelte";
 	import ToolFold from "./ToolFold.svelte";
 	import ToolRunFold from "./ToolRunFold.svelte";
@@ -33,9 +36,12 @@
 	import CheckFold from "./CheckFold.svelte";
 	import TodoNoteRow from "./TodoNoteRow.svelte";
 	import TurnEndingRow from "./TurnEndingRow.svelte";
+	import LoadPart from "./LoadPart.svelte";
 	import NoticeRow from "./NoticeRow.svelte";
+	import ResumedRow from "./ResumedRow.svelte";
 	import ReadAloudButton from "./ReadAloudButton.svelte";
 	import ReadAloudNote from "./ReadAloudNote.svelte";
+	import { states } from "../../looks/parts";
 
 	let {
 		message,
@@ -60,6 +66,11 @@
 	let restoreToo = $state(false);
 
 	function startEdit(): void {
+		// Of a message that was cut, the whole is what gets edited (TD-5597).
+		if (message.part !== undefined) {
+			loadPart(message.id, startEdit);
+			return;
+		}
 		editDraft = message.text;
 		restoreToo = false;
 		editing = true;
@@ -98,7 +109,7 @@
 
 	function copyMarkdown(): void {
 		navigator.clipboard
-			.writeText(message.text)
+			.writeText(standingText(message))
 			.then(() => {
 				copied = true;
 				if (copiedTimer !== null) clearTimeout(copiedTimer);
@@ -125,7 +136,10 @@
 	// ends in text: a row ending in a running tool already shows life in
 	// the fold's shimmer.
 	const parts = $derived(message.parts);
-	const reply = $derived(replyRows(parts ?? [], message.complete));
+	// A message that joins the turn closes this row, and the check goes on (TD-5601).
+	const checking = $derived(turnLive && (!message.complete || chat.firstVersion === message.id));
+	const reply = $derived(replyRows(parts ?? [], message.complete, checking));
+	const lastResumed = $derived(parts?.findLastIndex((part) => part.kind === "resumed") ?? -1);
 	const lastTextIndex = $derived.by(() => {
 		if (parts === undefined) return -1;
 		for (let i = parts.length - 1; i >= 0; i--) {
@@ -143,14 +157,19 @@
 
 <div
 	class="row"
+	data-part="message"
 	class:user={message.role === "user"}
 	class:turn-start={message.role === "user" && !first}
+	data-state={states({ own: message.role === "user", "turn-start": message.role === "user" && !first })}
 >
 	{#if message.role === "notice"}
 		<NoticeRow {message} />
+	{:else if message.fromApp}
+		<!-- TD-5602: a background command ended, and the agent goes on by itself. -->
+		<p class="from-app" data-part="message-resumed" role="note">{message.text}</p>
 	{:else if message.role === "assistant"}
-		<div class="assistant-msg">
-			{#if showAuthor && message.author}<p class="author">{tierLabel(message.author.tier)} · {message.author.model}</p>{/if}
+		<div class="assistant-msg" data-part="message-reply">
+			{#if showAuthor && message.author}<p class="author" data-part="message-author">{tierLabel(message.author.tier)} · {message.author.model}</p>{/if}
 			<!-- TD-1902: thinking above the answer, folded. -->
 			<!-- TD-5470: a row that keeps its thinking as ordered parts shows each
 			     step's in place below; only an older row gets the one block. -->
@@ -170,12 +189,18 @@
 						{#if part.tool.name === "send_file"}<FileCards block={part.tool} live={!message.complete} />{/if}
 					{:else if part.kind === "check"}
 						<CheckFold check={part.check} />
+					{:else if part.kind === "todo" && part.todo.result !== undefined}
+						<FirstVersionRow path={part.todo.result} />
 					{:else if part.kind === "todo"}
 						<TodoNoteRow note={part.todo} />
 					{:else if part.kind === "goal"}
 						<TodoNoteRow goal={part.goal} />
 					{:else if part.kind === "moved"}
-						<p class="moved" role="note">{part.line}</p>
+						<p class="moved" class:corrected={part.line === CORRECTED} data-part="message-moved" role="note">{part.line}</p>
+					{:else if part.kind === "resumed"}
+						<ResumedRow live={turnLive && !message.complete && i === lastResumed} />
+					{:else if part.kind === "steers"}
+						<SteeringWrittenRow written={part.written} />
 					{:else if part.kind === "text" && part.text !== ""}
 						<Markdown text={part.text} live={!message.complete && i === lastTextIndex} />
 						<!-- The caret marks the answer being written. Over an
@@ -185,19 +210,18 @@
 						     running tool shows life in the fold, not here. -->
 						{#if !message.complete && i === lastTextIndex && endsInText}<span
 								class="cursor"
+								data-part="message-cursor"
 								aria-hidden="true">▍</span
 							>{/if}
 					{/if}
 					{/if}
 				{/each}
-				{#if reply.notes.length > 0}<WorkNotes messageId={message.id} notes={reply.notes} />{/if}
+				{#if reply.notes.length + reply.after.length > 0}<WorkNotes messageId={message.id} notes={reply.notes} after={reply.after} />{/if}
 				{#each reply.closing as part, i (i)}
 					{#if part.kind === "ending"}
-						<TurnEndingRow ending={part.ending} />
-					{:else if part.kind === "not_run"}
-						<p class="closing-note not-run" role="note">{part.text}</p>
+						<TurnEndingRow ending={part.ending} messageId={message.id} />
 					{:else if part.kind === "not_loaded"}
-						<p class="closing-note not-loaded" role="note">Ran without {part.files}</p>
+						<p class="closing-note not-loaded" data-part="message-note" role="note">Ran without {part.files}</p>
 					{/if}
 				{/each}
 			{:else}
@@ -213,13 +237,16 @@
 				     block above, not into `text` (TD-1901). -->
 				{#if !message.complete && message.text !== ""}<span
 						class="cursor"
+						data-part="message-cursor"
 						aria-hidden="true">▍</span
 					>{/if}
 			{/if}
+			<LoadPart {message} label="Show the whole message" />
 			{#if message.complete}
-				<div class="actions" class:held={readAloud.messageId === message.id}>
+				<div class="actions" data-part="message-actions actions" class:held={readAloud.messageId === message.id} data-state={readAloud.messageId === message.id ? 'held' : undefined}>
 					<button
 						class="action"
+						data-part="message-action icon-button"
 						type="button"
 						title={copied ? "Copied" : "Copy markdown"}
 						aria-label="Copy message as markdown"
@@ -229,6 +256,7 @@
 					</button>
 					<button
 						class="action"
+						data-part="message-action icon-button"
 						type="button"
 						title={turnLive ? "Retry is available when the turn ends" : "Retry — resend your last message"}
 						aria-label="Retry: resend your last message"
@@ -238,21 +266,22 @@
 						<Icon name="retry" size={14} />
 					</button>
 					{#if readAloud.voice !== null && message.text.trim() !== ""}
-						<ReadAloudButton messageId={message.id} text={message.text} />
+						<ReadAloudButton messageId={message.id} text={standingText(message)} />
 					{/if}
 					{#if message.at !== null}
-						<span class="stamp">{formatClock(message.at)}</span>
+						<span class="stamp" data-part="message-stamp">{formatClock(message.at)}</span>
 					{/if}
 				</div>
 				<ReadAloudNote messageId={message.id} />
 			{/if}
 		</div>
 	{:else}
-		<div class="user-wrap">
-			<div class="bubble">
+		<div class="user-wrap" data-part="message-own">
+			<div class="bubble" data-part="message-bubble">
 				{#if editing}
 					<textarea
 						class="edit"
+						data-part="message-edit field"
 						aria-label="Edit message"
 						bind:value={editDraft}
 						onkeydown={(e) => {
@@ -268,25 +297,27 @@
 						}}
 					></textarea>
 					{#if message.turnId !== undefined}
-						<label class="restore-too">
-							<input type="checkbox" bind:checked={restoreToo} />
+						<label class="restore-too" data-part="message-restore-too check-label">
+							<input data-part="checkbox" type="checkbox" bind:checked={restoreToo} />
 							Restore files to here too
 						</label>
 					{/if}
-					<div class="edit-actions">
-						<button class="action" type="button" onclick={commitEdit}>Save</button>
-						<button class="action" type="button" onclick={() => (editing = false)}>Cancel</button>
+					<div class="edit-actions" data-part="message-edit-actions actions">
+						<button class="action" data-part="message-edit-save button" type="button" onclick={commitEdit}>Save</button>
+						<button class="action" data-part="message-edit-cancel button" type="button" onclick={() => (editing = false)}>Cancel</button>
 					</div>
 				{:else if message.text !== ""}
 					<!-- CHAT-04: your own words exactly as you typed and sent them. Not
 					     markdown: Vec<String>, a leading #, __init__.py and line breaks
 					     all stay as they are. Svelte escapes it, so nothing in it runs. -->
-					<p class="user-text">{message.text}</p>
+					<p class="user-text" data-part="message-text">{message.text}</p>
+					{#if message.masked}<p class="masked" data-part="message-note" role="note">{MASKED_NOTE}</p>{/if}
+					<LoadPart {message} label="Show the whole message" />
 				{/if}
 				{#if message.attachments !== undefined}
 					<!-- TD-1709: the row shows what went with it. No remove control —
 					     a message already sent cannot lose a file it carried. -->
-					<div class="sent-attachments">
+					<div class="sent-attachments" data-part="message-attachments">
 						<AttachmentChips chips={message.attachments} label="Files sent with this message" />
 					</div>
 				{/if}
@@ -294,11 +325,12 @@
 			<!-- Compact hover/focus icon toolbar matching assistant actions; branch
 			     pager stays visible whenever siblings exist. -->
 			{#if !editing && (message.userIndex !== undefined || message.turnId !== undefined)}
-				<div class="user-bar">
+				<div class="user-bar" data-part="message-own-bar">
 					{#if message.userIndex !== undefined && (message.siblingCount ?? 1) > 1}
-						<span class="branch-pager">
+						<span class="branch-pager" data-part="message-branch-pager">
 							<button
 								class="action"
+								data-part="message-action icon-button"
 								type="button"
 								disabled={turnLive || (message.siblingIndex ?? 0) <= 0}
 								aria-label="Previous branch"
@@ -308,11 +340,12 @@
 							>
 								<Icon name="chevron-left" size={14} />
 							</button>
-							<span class="stamp"
+							<span class="stamp" data-part="message-stamp"
 								>{(message.siblingIndex ?? 0) + 1}/{message.siblingCount}</span
 							>
 							<button
 								class="action"
+								data-part="message-action icon-button"
 								type="button"
 								disabled={turnLive ||
 									(message.siblingIndex ?? 0) + 1 >= (message.siblingCount ?? 1)}
@@ -325,10 +358,11 @@
 							</button>
 						</span>
 					{/if}
-					<span class="user-actions">
+					<span class="user-actions" data-part="message-own-actions">
 						{#if message.userIndex !== undefined}
 							<button
 								class="action"
+								data-part="message-action icon-button"
 								type="button"
 								disabled={turnLive}
 								title="Edit message"
@@ -339,6 +373,7 @@
 							</button>
 							<button
 								class="action"
+								data-part="message-action icon-button"
 								type="button"
 								disabled={turnLive}
 								title="Summarize from here — condense earlier messages in model context"
@@ -351,6 +386,7 @@
 						{#if message.turnId !== undefined}
 							<button
 								class="action"
+								data-part="message-action icon-button"
 								type="button"
 								disabled={turnLive}
 								title="Restore files to here — previews changes first"
@@ -368,6 +404,13 @@
 </div>
 
 <style>
+	.from-app {
+		margin: var(--space-1) 0;
+		font-size: var(--text-sm);
+		color: var(--color-ink-secondary);
+		overflow-wrap: anywhere;
+	}
+
 	.closing-note,
 	.moved {
 		overflow-wrap: anywhere;
@@ -377,6 +420,11 @@
 	}
 	.moved {
 		color: var(--color-ink);
+	}
+
+	.moved.corrected {
+		margin-top: var(--space-4);
+		font-weight: var(--weight-semibold);
 	}
 
 	.row {
@@ -390,9 +438,9 @@
 	/* A hairline, not a bubble, marks where one turn ends and the next
 	   begins. */
 	.turn-start {
-		margin-top: var(--space-2);
-		padding-top: var(--space-5);
-		border-top: var(--border-width) solid var(--color-hairline);
+		margin-top: var(--turn-gap);
+		padding-top: var(--turn-pad);
+		border-top: var(--turn-line);
 	}
 
 	.assistant-msg {
@@ -436,7 +484,7 @@
 	}
 
 	.action:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
@@ -462,8 +510,9 @@
 	.bubble {
 		max-width: 100%;
 		padding: var(--space-2) var(--space-4);
-		border-radius: var(--radius-lg);
-		border-bottom-right-radius: var(--radius-sm);
+		border: var(--bubble-line);
+		border-radius: var(--bubble-radius);
+		border-bottom-right-radius: var(--bubble-tail-radius);
 		background: var(--color-user-bubble);
 		color: var(--color-ink);
 		font-size: var(--text-base);
@@ -536,7 +585,7 @@
 
 	.cursor {
 		display: inline-block;
-		color: var(--color-accent);
+		color: var(--color-live-ink);
 		animation: blink 1s step-start infinite;
 	}
 
@@ -557,7 +606,14 @@
 		overflow-wrap: anywhere;
 	}
 
-	.user-text + .sent-attachments {
+	.masked {
+		margin: var(--space-1) 0 0;
+		font-size: var(--text-xs);
+		color: var(--color-ink-muted);
+	}
+
+	.user-text + .sent-attachments,
+	.masked + .sent-attachments {
 		margin-top: var(--space-2);
 	}
 

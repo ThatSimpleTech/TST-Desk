@@ -104,11 +104,18 @@ _NAME = "agent-desktop.exe" if sys.platform == "win32" else "agent-desktop"
 
 
 def bundled_binary() -> Path | None:
-    """The copy shipped beside the packaged daemon, when this is a packaged run."""
+    """The copy shipped with the packaged daemon, when this is a packaged run.
+
+    It lies beside the daemon, or, where that has a folder of its own (TD-5572:
+    ``/usr/libexec/tst-desk/engine/tstd``), beside what starts it: ``/usr/bin``.
+    """
     if not getattr(sys, "frozen", False):
         return None
-    beside = Path(sys.executable).resolve().parent / _NAME
-    return beside if beside.is_file() else None
+    daemon = Path(sys.executable).resolve()
+    places = [daemon.parent]
+    if daemon.parts[-4:-1] == ("libexec", "tst-desk", "engine"):
+        places.append(daemon.parents[3] / "bin")
+    return next((place / _NAME for place in places if (place / _NAME).is_file()), None)
 
 
 def resolve_binary(configured: str) -> Path | None:

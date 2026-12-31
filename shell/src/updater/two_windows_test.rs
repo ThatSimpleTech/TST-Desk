@@ -128,6 +128,8 @@ fn a_windows_installer_runs_from_its_own_folder() {
         stage,
         &payload,
         Some(&dest),
+        None,
+        &["--background"],
     )
     .unwrap();
     // It waits for this process to quit, so it is still running.
@@ -142,6 +144,7 @@ fn a_windows_installer_runs_from_its_own_folder() {
     assert!(script.is_file());
     let command = String::from_utf8_lossy(&command);
     assert!(command.contains(&*script.to_string_lossy()), "{command:?}");
+    assert!(command.ends_with("\0--background\0"), "{command:?}");
     assert!(!dest.exists());
     let _ = std::fs::remove_dir_all(&data);
 }

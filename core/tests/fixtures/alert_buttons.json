@@ -1,0 +1,655 @@
+[
+  {
+    "name": "a whole command",
+    "arguments": {
+      "command": "npm publish"
+    },
+    "summary": "Run `npm publish`",
+    "approve": true,
+    "deny": true,
+    "text": "npm publish"
+  },
+  {
+    "name": "numbers, false and null say nothing",
+    "arguments": {
+      "command": "npm test",
+      "timeout_s": 120,
+      "background": false,
+      "cwd": null
+    },
+    "summary": "Run `npm test`",
+    "approve": true,
+    "deny": true,
+    "text": "npm test"
+  },
+  {
+    "name": "100 characters with the engine's words",
+    "arguments": {
+      "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "summary": "Run `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`",
+    "approve": true,
+    "deny": true,
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+    "name": "one character more",
+    "arguments": {
+      "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "summary": "Run `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`",
+    "approve": false,
+    "deny": true,
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+    "name": "a character that counts twice",
+    "arguments": {
+      "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00"
+    },
+    "summary": "Run `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00`",
+    "approve": true,
+    "deny": true
+  },
+  {
+    "name": "the same, one too long",
+    "arguments": {
+      "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00"
+    },
+    "summary": "Run `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a long command",
+    "arguments": {
+      "command": "git commit -m \"word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \" && git push --force"
+    },
+    "summary": "Run `git commit -m \"word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \" && git push --force`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a second line",
+    "arguments": {
+      "command": "ls\nrm -rf ~"
+    },
+    "summary": "Run `ls\nrm -rf ~`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "another folder that nobody sees",
+    "arguments": {
+      "command": "make",
+      "cwd": "/srv/other"
+    },
+    "summary": "Run `make`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a key that was taken out",
+    "arguments": {
+      "command": "deploy --token [REDACTED]"
+    },
+    "summary": "Run `deploy --token [REDACTED]`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a character that turns the text around",
+    "arguments": {
+      "command": "echo \u202efr mr"
+    },
+    "summary": "Run `echo \u202efr mr`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a list and a number",
+    "arguments": {
+      "id": 7,
+      "labels": [
+        "a",
+        "b"
+      ]
+    },
+    "summary": "Call tag({\"id\":7,\"labels\":[\"a\",\"b\"]})",
+    "approve": false,
+    "deny": true,
+    "text": "Use tag"
+  },
+  {
+    "name": "a switch that is on and not shown",
+    "arguments": {
+      "command": "make",
+      "background": true
+    },
+    "summary": "Run `make`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a nested value",
+    "arguments": {
+      "to": {
+        "name": "\u00e9",
+        "on": true
+      }
+    },
+    "summary": "Call send({\"to\":{\"name\":\"\u00e9\",\"on\":true}})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send"
+  },
+  {
+    "name": "what is written stands on the card only",
+    "arguments": {
+      "path": "src/app.py",
+      "content": "print(1)"
+    },
+    "summary": "Write src/app.py",
+    "approve": false,
+    "deny": true,
+    "text": "Write src/app.py"
+  },
+  {
+    "name": "a file that is emptied",
+    "arguments": {
+      "path": "src/app.py",
+      "content": ""
+    },
+    "summary": "Write src/app.py",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a text that is in the path",
+    "arguments": {
+      "path": "src/app.py",
+      "content": "src/app.py"
+    },
+    "summary": "Write src/app.py",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a word of the engine's",
+    "arguments": {
+      "path": "src/app.py",
+      "content": "Write"
+    },
+    "summary": "Write src/app.py",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a change",
+    "arguments": {
+      "path": "src/app.py"
+    },
+    "summary": "Write src/app.py",
+    "diff": "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +0,0 @@\n-all of it\n",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a file that is read",
+    "arguments": {
+      "path": "a.md"
+    },
+    "summary": "Read a.md",
+    "approve": true,
+    "deny": true,
+    "text": "Read a.md"
+  },
+  {
+    "name": "an empty text that is shown",
+    "arguments": {
+      "to": "x",
+      "text": ""
+    },
+    "summary": "Call note({\"text\":\"\",\"to\":\"x\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Use note\nto: x\ntext: \"\""
+  },
+  {
+    "name": "a doubled text",
+    "arguments": {
+      "from": "x",
+      "to": "x"
+    },
+    "summary": "Call move({\"from\":\"x\",\"to\":\"x\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Use move\nfrom: x\nto: x"
+  },
+  {
+    "name": "outside the closed-off space",
+    "arguments": {
+      "command": "npm test"
+    },
+    "summary": "Run `npm test`",
+    "sandbox": {
+      "level": "none",
+      "backend": "none",
+      "outside": true,
+      "gaps": [],
+      "line": "Runs on your computer, outside the closed-off space"
+    },
+    "approve": true,
+    "deny": true,
+    "text": "npm test. Runs on your computer, outside the closed-off space"
+  },
+  {
+    "name": "in the closed-off space",
+    "arguments": {
+      "command": "npm test"
+    },
+    "summary": "Run `npm test`",
+    "sandbox": {
+      "level": "full",
+      "backend": "bubblewrap",
+      "outside": false,
+      "gaps": [],
+      "line": "Runs in the closed-off space"
+    },
+    "approve": true,
+    "deny": true,
+    "text": "npm test"
+  },
+  {
+    "name": "outside, and together too long",
+    "arguments": {
+      "command": "npm run build -- --mode production --out dist/site --quiet"
+    },
+    "summary": "Run `npm run build -- --mode production --out dist/site --quiet`",
+    "sandbox": {
+      "level": "none",
+      "backend": "none",
+      "outside": true,
+      "gaps": [],
+      "line": "Runs on your computer, outside the closed-off space"
+    },
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a dangerous one",
+    "arguments": {
+      "command": "rm -rf build"
+    },
+    "summary": "Run `rm -rf build`",
+    "decision_class": "C",
+    "approve": false,
+    "deny": false,
+    "text": "rm -rf build"
+  },
+  {
+    "name": "a call that has no arguments",
+    "arguments": {},
+    "summary": "Call browser_screenshot({})",
+    "approve": true,
+    "deny": true,
+    "text": "Look at a page in the browser"
+  },
+  {
+    "name": "a click, whose place is a number",
+    "arguments": {
+      "x": 12,
+      "y": 40
+    },
+    "summary": "Call browser_click({\"x\":12,\"y\":40})",
+    "approve": false,
+    "deny": true,
+    "text": "Click in the browser"
+  },
+  {
+    "name": "a service's tool",
+    "arguments": {
+      "owner": "ann",
+      "title": "It hangs"
+    },
+    "summary": "Call github__create_issue({\"owner\":\"ann\",\"title\":\"It hangs\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Use create issue of github\nowner: ann\ntitle: It hangs"
+  },
+  {
+    "name": "a message, all of it",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"Hello\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Use send message of Slack\nchannel: general\ntext: Hello"
+  },
+  {
+    "name": "the whole address",
+    "arguments": {
+      "url": "https://shop.example.com/cart?id=7"
+    },
+    "summary": "Call browser_navigate({\"url\":\"https://shop.example.com/cart?id=7\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Open shop.example.com in the browser\naddress: https://shop.example.com/cart?id=7"
+  },
+  {
+    "name": "an address that is too long",
+    "arguments": {
+      "url": "https://shop.example.com/cart/of/ann/with/many/things/in/it?id=7"
+    },
+    "summary": "Call browser_navigate({\"url\":\"https://shop.example.com/cart/of/ann/with/many/things/in/it?id=7\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Open shop.example.com in the browser"
+  },
+  {
+    "name": "an address with a key in it",
+    "arguments": {
+      "url": "https://shop.example.com/?key=hunter2"
+    },
+    "summary": "Call browser_navigate({\"url\":\"https://shop.example.com/?key=hunter2\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Open shop.example.com in the browser"
+  },
+  {
+    "name": "a number and a switch",
+    "arguments": {
+      "issue_number": 12,
+      "notify": false,
+      "lock": true
+    },
+    "summary": "Call github__close_issue({\"issue_number\":12,\"lock\":true,\"notify\":false})",
+    "approve": true,
+    "deny": true,
+    "text": "Use close issue of github\nissue number: 12\nnotify: false\nlock: true"
+  },
+  {
+    "name": "a part of a page, which only the agent knows",
+    "arguments": {
+      "ref": "e14"
+    },
+    "summary": "Call browser_click({\"ref\":\"e14\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Click in the browser"
+  },
+  {
+    "name": "a part of a page in words",
+    "arguments": {
+      "target": "the green button"
+    },
+    "summary": "Call browser_pick({\"target\":\"the green button\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Click in the browser\ntarget: the green button"
+  },
+  {
+    "name": "a place on the screen",
+    "arguments": {
+      "x": 10,
+      "y": 20
+    },
+    "summary": "Call desktop_move({\"x\":10,\"y\":20})",
+    "approve": false,
+    "deny": true,
+    "text": "Move the mouse on your computer"
+  },
+  {
+    "name": "an id, which says nothing to a person",
+    "arguments": {
+      "eventId": "7"
+    },
+    "summary": "Call google-calendar__delete_event({\"eventId\":\"7\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use delete event of google-calendar"
+  },
+  {
+    "name": "a nested value beside a short one",
+    "arguments": {
+      "channel": "general",
+      "blocks": [
+        {
+          "text": "Hello"
+        }
+      ]
+    },
+    "summary": "Call Slack__send_message({\"blocks\":[{\"text\":\"Hello\"}],\"channel\":\"general\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "nothing, which may take something away",
+    "arguments": {
+      "issue_number": 12,
+      "assignee": null
+    },
+    "summary": "Call github__assign({\"assignee\":null,\"issue_number\":12})",
+    "approve": false,
+    "deny": true,
+    "text": "Use assign of github"
+  },
+  {
+    "name": "a text of two lines",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello\ntext: Bye"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"Hello\\ntext: Bye\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "a character that turns a text around",
+    "arguments": {
+      "channel": "general",
+      "text": "ab\u202edc"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"ab\u202edc\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "a space at the end, which nobody sees",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello "
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"Hello \"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "100 characters with all lines",
+    "arguments": {
+      "channel": "general",
+      "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Use send message of Slack\nchannel: general\ntext: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+  },
+  {
+    "name": "one character more in the lines",
+    "arguments": {
+      "channel": "general",
+      "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "more lines than a banner shows",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello",
+      "icon": "wave",
+      "mood": "good"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"icon\":\"wave\",\"mood\":\"good\",\"text\":\"Hello\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "a secret that was taken out",
+    "arguments": {
+      "channel": "general",
+      "text": "[REDACTED]"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"[REDACTED]\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "a password by its name",
+    "arguments": {
+      "user": "ann",
+      "password": "correcthorse"
+    },
+    "summary": "Call shop__sign_in({\"password\":\"correcthorse\",\"user\":\"ann\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use sign in of shop"
+  },
+  {
+    "name": "a password in a text",
+    "arguments": {
+      "channel": "general",
+      "text": "API_KEY=hunter2"
+    },
+    "summary": "Call Slack__send_message({\"channel\":\"general\",\"text\":\"API_KEY=hunter2\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use send message of Slack"
+  },
+  {
+    "name": "typed text, which may be a password",
+    "arguments": {
+      "text": "hunter2"
+    },
+    "summary": "Call desktop_type({\"text\":\"hunter2\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Type on your computer"
+  },
+  {
+    "name": "a tool that has no words of its own",
+    "arguments": {
+      "mode": "fast"
+    },
+    "summary": "Call browser_new_one({\"mode\":\"fast\"})",
+    "approve": false,
+    "deny": true,
+    "text": "Use the browser"
+  },
+  {
+    "name": "a site where they are signed in",
+    "arguments": {
+      "target": "Buy now"
+    },
+    "summary": "Call browser_pick({\"target\":\"Buy now\"})",
+    "reason": "The model wants to act on example.com, where you are signed in.",
+    "approve": false,
+    "deny": true,
+    "text": "Click in the browser"
+  },
+  {
+    "name": "all of a dangerous one, without buttons",
+    "arguments": {
+      "channel": "general"
+    },
+    "summary": "Call Slack__delete_channel({\"channel\":\"general\"})",
+    "decision_class": "C",
+    "approve": false,
+    "deny": false,
+    "text": "Use delete channel of Slack\nchannel: general"
+  },
+  {
+    "name": "a password behind a flag",
+    "arguments": {
+      "command": "deploy --password correcthorse"
+    },
+    "summary": "Run `deploy --password correcthorse`",
+    "approve": false,
+    "deny": true,
+    "text": "deploy --password [REDACTED]"
+  },
+  {
+    "name": "a key in a variable",
+    "arguments": {
+      "command": "API_KEY=hunter2 npm start"
+    },
+    "summary": "Run `API_KEY=hunter2 npm start`",
+    "approve": false,
+    "deny": true,
+    "text": "API_KEY=[REDACTED] npm start"
+  },
+  {
+    "name": "a variable that is no secret",
+    "arguments": {
+      "command": "NODE_ENV=production npm start"
+    },
+    "summary": "Run `NODE_ENV=production npm start`",
+    "approve": true,
+    "deny": true,
+    "text": "NODE_ENV=production npm start"
+  },
+  {
+    "name": "a helper's message",
+    "arguments": {
+      "channel": "general",
+      "text": "Hello"
+    },
+    "summary": "Worker 1: Call Slack__send_message({\"channel\":\"general\",\"text\":\"Hello\"})",
+    "approve": true,
+    "deny": true,
+    "text": "Worker 1: Use send message of Slack\nchannel: general\ntext: Hello"
+  },
+  {
+    "name": "a name with a line break",
+    "arguments": {
+      "to\nall": 3
+    },
+    "summary": "Call Slack__set_topic({\"to\\nall\": 3})",
+    "approve": false,
+    "deny": true,
+    "text": "Use set topic of Slack"
+  },
+  {
+    "name": "a name with a hidden character",
+    "arguments": {
+      "to\u200b": 3
+    },
+    "summary": "Call Slack__set_topic({\"to\u200b\": 3})",
+    "approve": false,
+    "deny": true,
+    "text": "Use set topic of Slack"
+  },
+  {
+    "name": "a signed-in site with always_allow_label",
+    "arguments": {
+      "url": "https://github.com/settings"
+    },
+    "summary": "Call browser_navigate({\"url\":\"https://github.com/settings\"})",
+    "always_allow_label": "Always allow on github.com",
+    "approve": false,
+    "deny": true,
+    "text": "Open github.com in the browser"
+  }
+]

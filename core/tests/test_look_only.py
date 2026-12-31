@@ -44,6 +44,13 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command l
         ("grep -c '->' $(ls a.py 2>/dev/null)", True),
         ("wc -l <names.txt", True),
         ("nvidia-smi --query-gpu=name --format=csv", True),
+        # TD-5551: `$( … )` in double quotes begins quotes of its own.
+        ('echo "last: $(git log -1 --format="%h > %s")"', True),
+        ('echo "$(grep -rn "<div>" ui | wc -l) divs"', True),
+        ('echo "$(grep -c "a > \\"b\\"" "$(ls "x > y")") hits"', True),
+        ('echo "$(date)" > notes.txt', False),
+        ('echo "$(date "+%F > %T")">notes.txt', False),
+        ('echo "$(date "+%F" > notes.txt)"', False),
         # The same programs, or their pipes and words, that do more.
         ("", False),
         # A redirect to a file, with a space or without one.

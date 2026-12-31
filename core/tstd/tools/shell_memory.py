@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ..host_memory import MIB
+from ..host_shell import host_shell
 from ..proc_lifecycle import finish_subprocess
 from ..session import Session
 
@@ -322,7 +323,7 @@ async def plan_cap(session: Session, env: dict[str, str]) -> ShellMemoryCap | No
 def host_command(cap: ShellMemoryCap | None, command: str) -> str:
     """*command* as the host shell runs it under *cap*.
 
-    Both wrappers ``exec`` into ``/bin/sh -c <command>``, so the spawned
+    Both wrappers ``exec`` into the host's shell (``bash -c <command>``), so the spawned
     pid stays the process-group leader the timeout and cancel kills reach,
     and the command sees the same shell it always did.
     """
@@ -336,10 +337,11 @@ def host_command(cap: ShellMemoryCap | None, command: str) -> str:
             oom_policy=cap.tools.oom_policy,
             description=_SHELL_DESCRIPTION,
         )
-        argv = [cap.tools.systemd_run, *args, "/bin/sh", "-c", command]
+        argv = [cap.tools.systemd_run, *args, host_shell(), "-c", command]
         return "exec " + shlex.join(argv)
     if cap.method == "rlimit":
-        return f"ulimit -v {cap.limit_kib} || exit 126; exec /bin/sh -c {shlex.quote(command)}"
+        inner = shlex.join([host_shell(), "-c", command])
+        return f"ulimit -v {cap.limit_kib} || exit 126; exec {inner}"
     return command
 
 

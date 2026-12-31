@@ -9,15 +9,17 @@
 // The bound pane's evidentiary turnState overlays that for the attached
 // row so the dot moves with the composer, not the next list refresh.
 
-import type { SessionAttention, SessionEnding, SessionState, SessionSummary } from "./protocol";
+import type { CardState, SessionAttention, SessionEnding, SessionState, SessionSummary } from "./protocol";
 import { SERVER_WAIT } from "./server-wait";
 import { isTerminal } from "./session-binding";
+import { cardTitle } from "./turn-ending";
 
 /** Display cap for rail / recents names. Storage stays at 60 (TD-3001). */
 export const ROW_TITLE_MAX_LEN = 20;
 
 export type RowActivity =
-	| "working" | "waiting_server" | "waiting" | "paused" | "failed" | "cut_off" | "needs_you" | "finished";
+	| "working" | "waiting_server" | "waiting" | "paused" | "failed" | "cut_off"
+	| "needs_you" | "not_finished" | "waits" | "finished";
 
 export type ActivityTone = "info" | "warning" | "danger" | "success" | "muted";
 
@@ -33,6 +35,8 @@ export interface ActivityRow {
 	attention?: SessionAttention | null;
 	/** How its last turn ended when that was not well, daemon truth (TD-5522). */
 	ended?: SessionEnding | null;
+	/** The title of its last ending's card (TD-5607). Absent from an older engine. */
+	card?: CardState | null;
 }
 
 /** Overlay from the pane that follows one session (TD-1714 evidence). */
@@ -42,6 +46,8 @@ export interface BoundTurn {
 	awaitingFirstToken: boolean;
 	/** The turn waits for its model server and goes on by itself. */
 	waitingForServer?: boolean;
+	/** Its turn is over, and a command it waits for wakes the agent (TD-5602). */
+	goesOn?: boolean;
 	/** The changes are being read once more after the turn (TD-5522). */
 	reviewing?: boolean;
 }
@@ -53,14 +59,16 @@ export const ACTIVITY_LABELS: Record<RowActivity, string> = {
 	paused: "Paused",
 	failed: "Failed",
 	cut_off: "Cut off",
-	needs_you: "Needs you",
-	finished: "Done",
+	needs_you: cardTitle("needs_you"),
+	not_finished: cardTitle("not_finished"),
+	waits: cardTitle("waiting"),
+	finished: cardTitle("done"),
 };
 
 const ENDED_LABELS: Record<SessionEnding, string> = {
 	failed: "Failed",
 	cut_off: "Cut off",
-	needs_you: "Needs you",
+	needs_you: cardTitle("needs_you"),
 	stopped: "Stopped",
 };
 
@@ -68,15 +76,16 @@ const ENDED_LABELS: Record<SessionEnding, string> = {
  *  the row is quiet from then on; how its last turn ended stays true. */
 export function rowWord(row: ActivityRow, bound?: BoundTurn): string {
 	const activity = rowActivity(row, bound);
-	const ended = activity === "finished" && row.ended ? ENDED_LABELS[row.ended] : undefined;
-	return ended ?? ACTIVITY_LABELS[activity];
+	if (activity !== "finished") return ACTIVITY_LABELS[activity];
+	if (row.card && (!row.ended || row.ended === "needs_you")) return cardTitle(row.card);
+	return (row.ended ? ENDED_LABELS[row.ended] : undefined) ?? ACTIVITY_LABELS[activity];
 }
 
 /** Dot tone for turn activity — working is accent, not "the session exists". */
 export function activityTone(activity: RowActivity): ActivityTone {
 	if (activity === "working" || activity === "waiting_server") return "info";
 	if (activity === "waiting" || activity === "paused" || activity === "needs_you") return "warning";
-	if (activity === "failed" || activity === "cut_off") return "danger";
+	if (activity === "failed" || activity === "cut_off" || activity === "not_finished") return "danger";
 	return "muted";
 }
 
@@ -89,9 +98,11 @@ export function rowActivity(row: ActivityRow, bound?: BoundTurn): RowActivity {
 }
 
 /** How the last turn ended, when the engine still marks it (TD-5523): until
- *  the chat is opened or runs again. */
-function lastTurn(row: Pick<ActivityRow, "attention">): RowActivity {
+ *  the chat is opened or runs again. The card says which way it needs a look. */
+function lastTurn(row: Pick<ActivityRow, "attention" | "card">): RowActivity {
 	const told = row.attention;
+	if (told === "needs_you" && row.card === "not_finished") return "not_finished";
+	if (told === "needs_you" && row.card === "waiting") return "waits";
 	return told === "failed" || told === "cut_off" || told === "needs_you" ? told : "finished";
 }
 
@@ -108,7 +119,7 @@ function activityFromBound(bound: BoundTurn, row: ActivityRow): RowActivity {
 		if (state === "awaiting_approval") return "waiting";
 		if (state === "paused") return "paused";
 		if (state === "failed") return "failed";
-		return lastTurn(row);
+		return bound.goesOn === true ? "waits" : lastTurn(row);
 	}
 	if (bound.turnState === "interrupted") return "cut_off"; // as the open chat says
 	if (isTerminal(bound.turnState)) return "finished";
@@ -119,7 +130,11 @@ function activityFromRow(row: ActivityRow): RowActivity {
 	if (row.state === "awaiting_approval") return "waiting";
 	if (row.state === "paused") return "paused";
 	if (row.state === "failed") return "failed";
-	if (row.busy && !isTerminal(row.state)) return row.waitingForServer ? "waiting_server" : "working";
+	if (row.busy && !isTerminal(row.state)) {
+		// At work with its last card still there: a command that it waits for wakes it (TD-5602).
+		if (row.card === "waiting" && !row.attention) return "waits";
+		return row.waitingForServer ? "waiting_server" : "working";
+	}
 	return lastTurn(row);
 }
 

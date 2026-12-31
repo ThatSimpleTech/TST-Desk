@@ -27,20 +27,24 @@ and delegate children are not checked.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Literal
 
 from .autonomy.dod import (
+    JUDGED_CHARS,
     DodItemResult,
     DodPoll,
+    command_met,
     dispatch_check_command,
     dod_worker_prompt,
+    judged_part,
     last_assistant_text,
     parse_dod_verdict,
     poll_definition_of_done,
-    shell_exit_zero,
 )
+from .clip_text import keep_end, keep_start
 from .hooks import MAX_STOP_BLOCKS
 from .logging import get_logger
 from .protocol import StopCheck, StopCheckItem, StopCheckOutcome
@@ -49,6 +53,7 @@ from .protocol import ToolResult as ToolResultEvent
 from .provider import ChatMessage, content_as_text
 from .session_goal import set_goal
 from .tools.dispatch import build_decision_request
+from .turn_owner import owns_request, turn_owner
 from .turn_retry import DONE_CHECK_ID
 
 if TYPE_CHECKING:
@@ -79,7 +84,7 @@ def clip_detail(text: str, limit: int = DETAIL_CHARS) -> str:
         return text
     marker = "\n…\n"
     tail = limit - _DETAIL_HEAD - len(marker)
-    return text[:_DETAIL_HEAD] + marker + text[-tail:]
+    return keep_start(text, _DETAIL_HEAD, "") + marker + keep_end(text, tail)
 
 
 def _turn_request(conversation: Sequence[ChatMessage]) -> str:
@@ -166,9 +171,13 @@ class TurnStopCheck:
         self.ran_command = False
 
     def items(self) -> list[tuple[str, Source]]:
-        """The workspace's checks, then the session's goal."""
+        """The workspace's checks, then the session's goal.
+
+        Unattended runs keep their signed charter's DoD poll (``advance_autonomy``) and helpers
+        report their own outcome directly to their parent.
+        """
         session = self.session
-        if session.autonomy or session.delegate_depth >= 1:
+        if not owns_request(session) or turn_owner(session) != "chat":
             return []
         # TD-5123: a planning turn is read-only research that ends in a plan
         # to review, not a claim the work is done. Checking it would send
@@ -333,7 +342,8 @@ class TurnStopCheck:
         # start. That says nothing about the work.
         if result.status != "success":
             return None, result.output
-        return shell_exit_zero(result.output), result.output
+        met = command_met(command, result.output, session.workspace_path)
+        return met, result.output
 
     async def _event_class(
         self, dispatcher: ToolDispatcher, arguments: dict[str, object]
@@ -359,7 +369,8 @@ class TurnStopCheck:
         )
 
     def _report(self) -> str:
-        """What the turn told the person, its latest part first: the worker reads a beginning.
+        """What the turn told the person, its latest part first, and that one with its end: the
+        worker reads no more than :data:`JUDGED_CHARS`.
 
         The sentence before a call is no part of it, nor is the goal line. Once an item in
         words has failed, it is what the agent wrote since, or else what failed.
@@ -368,21 +379,29 @@ class TurnStopCheck:
 
         report = TurnReport()
         for event in self.session.event_log.all_events:
+            if str(getattr(event, "tool_call_id", "")).startswith(DONE_CHECK_ID):
+                continue  # the app's own call: what was said before it was no word beside work
             report.take(event)
             if not isinstance(event, StopCheck) or event.outcome != "retry":
                 continue
             if any(i.via == "worker" and i.decided and not i.passed for i in event.items):
                 report.begin_again()
-        return "\n\n".join(reversed(report.parts()))
+        *older, latest = report.parts() or [""]
+        return keep_start("\n\n".join([judged_part(latest), *reversed(older)]), JUDGED_CHARS, "")
 
     async def _ask_worker(self, item: str) -> tuple[bool | None, str]:
         if self.ask_worker is None:
             return None, "No worker model is set up to judge this."
+        from .kept_rules import judged_rules  # their imports lead back here
+        from .seen_checks import seen_checks
+
         conversation = self.session.conversation
         prompt = dod_worker_prompt(
             item,
-            _turn_request(conversation)[:_OBJECTIVE_CHARS],
+            keep_start(_turn_request(conversation), _OBJECTIVE_CHARS, "")
+            + judged_rules(self.session.rules),
             self._report() or last_assistant_text(conversation),
+            await asyncio.to_thread(seen_checks, self.session),
         )
         try:
             reply = await self.ask_worker(prompt)

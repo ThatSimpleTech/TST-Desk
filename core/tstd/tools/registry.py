@@ -14,11 +14,13 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from ..config import SearchConfig
 
+from ..host_shell import SH, host_shell
 from ..provider import FunctionDefinition, ToolDefinition
 from .write import MAX_EDITS
 
@@ -80,6 +82,10 @@ class Tool:
             arguments (``browser_navigate`` to a ``file:`` address,
             TD-5471). Classified and guarded as a file tool's read of that
             path, whatever ``mutates`` says; ``None`` when it reads none.
+        paths_in: The arguments with every relative path that ``read_path``
+            goes by joined to the workspace, as ``path_fields`` are
+            (``browser_check``, whose ``open`` may also be an address,
+            TD-5591).
     """
 
     name: str
@@ -105,6 +111,7 @@ class Tool:
     # TD-5123: the user marked this MCP tool read-only in config.
     read_only: bool = False
     read_path: Callable[[Mapping[str, Any]], str | None] | None = None
+    paths_in: Callable[[Mapping[str, Any], Path], dict[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         """Validate basic invariants."""
@@ -180,6 +187,31 @@ class UnknownToolError:
 
 
 # ── Tool registry ──────────────────────────────────────────────────────
+
+
+#: What neither changes anything nor sends anything anywhere, besides the calls that run
+#: side by side. The question, the plan and the proposals are put to the person anew.
+_AGAIN = frozenset(
+    {
+        *("ask_user", "exit_plan_mode", "propose_steering_edit", "schedule_propose"),
+        *("fs_read", "task_list", "tool_search", "show_artifact", "consult"),
+        *("browser_wait", "shell_job_output", "shell_job_stop", "wait_for", "delegate_stop"),
+    }
+)
+#: Of those that run side by side, the ones that do more than read.
+_ONCE = frozenset({"delegate", "send_file"})
+
+
+def runs_again(tool: Tool) -> bool:
+    """Whether a call that a restart cut off can simply run once more (TD-5587).
+
+    A tool that is not known here cannot: the agent is told that its call was cut.
+    """
+    if tool.provenance is not None:
+        return tool.read_only
+    if tool.mutates or tool.actuates or tool.name in _ONCE:
+        return False
+    return tool.parallel_safe or tool.name in _AGAIN
 
 
 class ToolRegistry:
@@ -289,11 +321,11 @@ class ToolRegistry:
 
 def _how_commands_run() -> str:
     """What a model gets wrong about the shell unless it is told (TD-5503)."""
-    shell = (
-        "cmd /c (/bin/sh in an unattended run's container)"
-        if sys.platform == "win32"
-        else "/bin/sh, not bash: for [[ ]], source, arrays or pipefail use bash -c '...'"
-    )
+    shell = "cmd /c" if sys.platform == "win32" else host_shell()
+    if shell == SH:
+        shell += ", not bash: [[ ]], source, arrays and pipefail do not work"
+    else:
+        shell += " (/bin/sh in an unattended run's container)"
     return (
         "Each call starts a fresh shell in the session's workspace directory, so cd and "
         "exported variables do not carry over. "
@@ -308,11 +340,12 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
     These are the filesystem and shell tools that the agent loop needs
     to function.  Extensions (MCP, etc.) are registered separately.
     """
-    # Local import: the web module pulls in httpx, and the registry is
-    # imported by code that never searches (TD-4808).
-    from .web_search import search_hosts
 
     def _search_hosts() -> tuple[str, ...]:
+        # Local import: the web module pulls in httpx, and a registry is made
+        # for every chat that is shown (TD-4808, TD-5572).
+        from .web_search import search_hosts
+
         # Closed over at registry build so a daemon session does not
         # classify against the no-arg library cache (TD-4843).
         return search_hosts(search)
@@ -694,18 +727,27 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                     },
                     "timeout_secs": {
                         "type": "integer",
-                        "description": "Maximum time in seconds before the command is killed",
+                        "description": "Seconds until it goes on as a background job",
                         "default": 120,
                     },
                     "background": {
                         "type": "boolean",
                         "description": "Run as a background job (dev server, watch, tail); "
-                        "returns a job id for shell_job_output and shell_job_stop",
+                        "returns a job id",
                     },
                     "on_timeout": {
                         "type": "string",
                         "enum": ["kill", "background"],
-                        "description": "At the timeout: kill (default) or keep it as a job",
+                        "description": "kill: end it then instead",
+                    },
+                    "outside": {
+                        "type": "boolean",
+                        "description": "Run it on the computer, not in the closed-off space",
+                    },
+                    "ask_ahead": {
+                        "type": "boolean",
+                        "description": "Doesn't run it: asks the user now for the yes that a later "
+                        "step will need. Only where calls wait for the end of the turn",
                     },
                 },
                 "required": ["command"],
@@ -754,6 +796,7 @@ def create_registry(
     from .steering_edit import register_steering_edit_tool
     from .task_list import register_task_list_tool
     from .tool_search import register_tool_search_tool
+    from .wait_for import register_wait_for_tool
     from .workflow import register_workflow_tool
 
     registry = ToolRegistry()
@@ -780,6 +823,7 @@ def create_registry(
     register_tool_search_tool(registry)
     register_session_search_tool(registry)
     register_shell_job_tools(registry)
+    register_wait_for_tool(registry)
     if lsp_enabled:
         from .lsp import register_lsp_tools
 

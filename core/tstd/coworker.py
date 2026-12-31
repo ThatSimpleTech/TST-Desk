@@ -19,6 +19,7 @@ from typing import Any
 import yaml
 
 from .data_version import read_only
+from .store_recovery import keep_damaged
 
 
 def coworker_path(data_dir: str | Path) -> Path:
@@ -33,11 +34,13 @@ def load_coworker(data_dir: str | Path) -> bool:
         return True
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        keep_damaged(path, "setting", exc)
         return True
     if data is None:
         return True
     if not isinstance(data, dict):
+        keep_damaged(path, "setting")
         return True
     if "enabled" not in data:
         return True

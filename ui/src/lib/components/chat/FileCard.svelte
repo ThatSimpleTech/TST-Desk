@@ -27,6 +27,7 @@
 		type SentFileRef,
 	} from "../../sent-files";
 	import Icon from "../Icon.svelte";
+	import { states } from "../../looks/parts";
 
 	let { file, compact = false }: { file: SentFileRef; compact?: boolean } = $props();
 
@@ -105,37 +106,40 @@
 
 <div
 	class="file-card"
+	data-part="file-card card"
 	class:compact
 	class:touch={platform === "android"}
+	data-state={states({ compact, touch: platform === "android" })}
 	role="group"
 	aria-label={cardLabel(file)}
 	data-phase={view.phase}
 >
-	<span class="kind" aria-hidden="true"><Icon name={KIND_ICONS[kind]} size={compact ? 18 : 22} /></span>
-	<div class="body">
-		<span class="name" title={file.name}
-			><span class="head">{parts.head}</span>{#if parts.tail !== ""}<span class="tail">{parts.tail}</span
+	<span class="kind" data-part="file-card-kind" aria-hidden="true"><Icon name={KIND_ICONS[kind]} size={compact ? 18 : 22} /></span>
+	<div class="body" data-part="file-card-body">
+		<span class="name" data-part="file-card-name" title={file.name}
+			><span class="head" data-part="file-card-head">{parts.head}</span>{#if parts.tail !== ""}<span class="tail" data-part="file-card-tail">{parts.tail}</span
 				>{/if}</span
 		>
-		<span class="status" aria-live="polite">{status}</span>
+		<span class="status" data-part="file-card-status" aria-live="polite">{status}</span>
 		{#if apk !== null}
-			<span class="apk">{apkInfoLine(apk)}</span>
+			<span class="apk" data-part="file-card-apk">{apkInfoLine(apk)}</span>
 			{#each warnings as warning (warning)}
-				<span class="warn">{warning}</span>
+				<span class="warn" data-part="file-card-warn">{warning}</span>
 			{/each}
 			{#each notes as note (note)}
-				<span class="note">{note}</span>
+				<span class="note" data-part="file-card-note">{note}</span>
 			{/each}
 		{/if}
 		{#if compact && file.caption !== null}
-			<span class="caption one-line">{file.caption}</span>
+			<span class="caption one-line" data-part="file-card-caption hint">{file.caption}</span>
 		{/if}
 	</div>
 	{#if actions.primary !== null || actions.menu.length > 0}
-		<div class="actions" bind:this={menuRoot}>
+		<div class="actions" data-part="file-card-actions actions" bind:this={menuRoot}>
 			{#if actions.primary !== null}
 				<button
 					class="primary"
+					data-part="file-card-primary button button-primary"
 					type="button"
 					disabled={busy}
 					onclick={() => void run(actions.primary as FileAction)}
@@ -150,6 +154,7 @@
 			{#if actions.menu.length > 0}
 				<button
 					class="more"
+					data-part="file-card-more icon-button"
 					type="button"
 					aria-label={`More for ${file.name}`}
 					aria-haspopup="menu"
@@ -159,9 +164,9 @@
 					<Icon name="ellipsis" size={16} />
 				</button>
 				{#if menuOpen}
-					<div class="menu" role="menu">
+					<div class="menu" data-part="file-card-menu menu" role="menu">
 						{#each actions.menu as action (action)}
-							<button class="item" type="button" role="menuitem" onclick={() => void run(action)}>
+							<button class="item" data-part="file-card-item menu-item" type="button" role="menuitem" onclick={() => void run(action)}>
 								{actionLabel(action)}
 							</button>
 						{/each}
@@ -171,7 +176,7 @@
 		</div>
 	{/if}
 	{#if showBar}
-		<span class="bar" aria-hidden="true"><span class="fill" style:width={`${percent}%`}></span></span>
+		<span class="bar" data-part="file-card-bar meter" aria-hidden="true"><span class="fill" data-part="file-card-fill meter-fill" style:width={`${percent}%`}></span></span>
 	{/if}
 </div>
 
@@ -313,7 +318,7 @@
 	.primary:focus-visible,
 	.more:focus-visible,
 	.item:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
@@ -363,7 +368,7 @@
 	.fill {
 		display: block;
 		height: 100%;
-		background: var(--color-accent);
+		background: var(--color-meter);
 		transition: width var(--transition-fast);
 	}
 

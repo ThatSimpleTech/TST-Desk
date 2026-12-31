@@ -13,12 +13,15 @@
 
 import { isBridged } from "./bridged-id";
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { claimInline } from "./inline-errors";
 import { reduceFormAnswers } from "./form-refusals.svelte.js";
 import { reduceKeyTests, resetKeyTests } from "./key-tests.svelte.js";
 import { reducePairing } from "./pair-device.svelte.js";
 import { reduceDataBackup } from "./data-backup.svelte.js";
 import { reduceBrowserLogins } from "./browser-logins.svelte.js";
 import { reduceSupportBundle } from "./support-bundle.svelte.js";
+import { reduceSpaceServers } from "./space-server.js";
+import { reduceUndoSpace } from "./undo-space.svelte.js";
 import type {
 	AlertChannel,
 	DaemonEventUnion,
@@ -68,6 +71,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	"config",
 	"about",
 ] as const;
+/** The pages that begin a group in the menu: what it connects to, what thinks,
+ *  what is allowed, what is plugged in, the rest. The first group, the window,
+ *  is the top of the menu. */
+export const SETTINGS_GROUP_STARTS: readonly SettingsSection[] = ["devices", "engine", "audit", "mcp", "config"];
 
 export type CuMode = "background" | "full_control";
 
@@ -127,6 +134,8 @@ export const settings = $state({
 	savingTier: null as string | null,
 	/** Key section, from setup_state. */
 	hasApiKey: false,
+	/** The key store is locked: whether it holds a key cannot be known. */
+	keyStoreLocked: false,
 	keyRequired: true,
 	/** Named keys (TD-1717). Presence only — never the secret. */
 	credentials: [] as { id: string; name: string; stored: boolean; base_url?: string | null }[],
@@ -157,10 +166,20 @@ export const settings = $state({
 	rulesSessionId: null as string | null,
 	/** Machine-wide skip-all (TD-804). From setup_state, not inferred. */
 	skipAllApprovals: false,
+	/** The engine lets one chat work freely (TD-5586). An older one says nothing. */
+	chatPermissions: false,
 	/** Machine-wide global memory (TD-2603). From setup_state. */
 	loadGlobalMemory: false,
 	/** Machine-wide coworker (TD-2905). Default on; from setup_state. */
 	coworkerEnabled: true,
+	/** The computer stays awake on battery too while an agent works (TD-5598).
+	 *  Null until the engine says; one that never keeps it awake never does. */
+	awakeOnBattery: null as boolean | null,
+	/** Commands run in a closed-off space (TD-5592); null until the engine says, and from one
+	 *  without it. The websites they reach, and why it can't be turned on here ("" when it can). */
+	closedSpace: null as boolean | null,
+	closedSpaceWebsites: [] as string[],
+	closedSpaceMissing: "",
 	/** Screen-pane glow (TD-3402). Default on; from setup_state. */
 	cuGlow: true,
 	/** Screen-pane agent cursor (TD-3402). Default on; from setup_state. */
@@ -294,6 +313,7 @@ export function resetSettings(): void {
 	settings.tierSlugs = {};
 	settings.savingTier = null;
 	settings.hasApiKey = false;
+	settings.keyStoreLocked = false;
 	settings.keyRequired = true;
 	settings.credentials = [];
 	settings.tierCredentials = {};
@@ -308,8 +328,13 @@ export function resetSettings(): void {
 	settings.rules = [];
 	settings.rulesSessionId = null;
 	settings.skipAllApprovals = false;
+	settings.chatPermissions = false;
 	settings.loadGlobalMemory = false;
 	settings.coworkerEnabled = true;
+	settings.awakeOnBattery = null;
+	settings.closedSpace = null;
+	settings.closedSpaceWebsites = [];
+	settings.closedSpaceMissing = "";
 	settings.cuGlow = true;
 	settings.cuAgentCursor = true;
 	settings.cuShowOnRealDisplay = true;
@@ -469,11 +494,18 @@ function applyGoogle(google: {
 	settings.googleClientSecretStored = google?.client_secret_stored ?? false;
 }
 
+/** What this section says in its own place is on the screen. */
+export function sectionInView(section: SettingsSection): boolean {
+	return settings.open && settings.section === section;
+}
+
 function reduce(event: DaemonEventUnion): void {
 	reducePairing(event);
-	reduceDataBackup(event);
-	reduceBrowserLogins(event);
-	reduceSupportBundle(event);
+	const about = [reduceDataBackup(event), reduceSupportBundle(event), reduceUndoSpace(event)].includes(true);
+	const browser = reduceBrowserLogins(event);
+	// The section says it in its own words. Closed meanwhile, it says nothing.
+	if ((about && sectionInView("about")) || (browser && sectionInView("browser"))) claimInline(event);
+	reduceSpaceServers(event);
 	reduceKeyTests(event);
 	if (event.type === "error") {
 		settings.refreshingCards = false;
@@ -507,6 +539,7 @@ function reduce(event: DaemonEventUnion): void {
 		// rather than inventing slugs it was never given.
 		settings.tierSlugs = event.tier_slugs ?? {};
 		settings.hasApiKey = event.has_api_key;
+		settings.keyStoreLocked = event.key_store_locked ?? false;
 		settings.keyRequired = event.key_required;
 		settings.credentials = event.credentials ?? [];
 		settings.tierCredentials = event.tier_credentials ?? {};
@@ -531,8 +564,13 @@ function reduce(event: DaemonEventUnion): void {
 			} else sendToDaemon({ type: "get_preset_roles", name: settings.editPreset });
 		}
 		settings.skipAllApprovals = event.skip_all_approvals ?? false;
+		settings.chatPermissions = event.chat_permissions ?? false;
 		settings.loadGlobalMemory = event.load_global_memory ?? false;
 		settings.coworkerEnabled = event.coworker_enabled ?? true;
+		settings.awakeOnBattery = event.awake_on_battery ?? null;
+		settings.closedSpace = event.closed_space ?? null;
+		settings.closedSpaceWebsites = event.closed_space_websites ?? [];
+		settings.closedSpaceMissing = event.closed_space_missing ?? "";
 		settings.cuGlow = event.cu_glow ?? true;
 		settings.cuAgentCursor = event.cu_agent_cursor ?? true;
 		settings.cuShowOnRealDisplay = event.cu_show_on_real_display ?? true;
@@ -926,6 +964,21 @@ export function setLoadGlobalMemory(enabled: boolean): void {
 /** Turn coworker mode on or off (TD-2905). Acked with setup_state. */
 export function setCoworker(enabled: boolean): void {
 	sendToDaemon({ type: "set_coworker", enabled });
+}
+
+/** Keep the computer awake on battery too while an agent works (TD-5598). Acked with setup_state. */
+export function setAwakeOnBattery(enabled: boolean): void {
+	sendToDaemon({ type: "set_awake_on_battery", enabled });
+}
+
+/** Run commands in a closed-off space, or no longer (TD-5592). Acked with setup_state. */
+export function setClosedSpace(enabled: boolean): boolean {
+	return sendToDaemon({ type: "set_closed_space", enabled });
+}
+
+/** Save the websites that commands reach from there (TD-5592). Acked with setup_state. */
+export function saveClosedSpaceWebsites(websites: string[]): boolean {
+	return sendToDaemon({ type: "set_closed_space", websites });
 }
 
 /** Turn hold-to-talk dictation on or off (TD-4701). Acked with setup_state. */

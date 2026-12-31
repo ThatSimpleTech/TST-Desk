@@ -30,6 +30,7 @@ from .models import (
     refused_job,
 )
 from .pin import require_known_preset
+from .schedule import parse_next_run
 from .workspace import require_folder, resolve_workspace_name
 
 #: What an edit reports when it removes the last schedule. A spent one-shot
@@ -65,6 +66,10 @@ def apply_job_edit(
     new_workspace = _workspace_for_edit(existing, workspace, known_workspaces)
     new_cadence = _merge_cleared(cadence, existing.cadence)
     new_timezone = existing.timezone if timezone is None else timezone
+    if _already_used(next_run, existing.used_slot):
+        # TD-5543: Pause sends back the time the row showed. Once that run
+        # is over the time is spent, and storing it ran the job again.
+        next_run = None
     new_next = _merge_cleared(next_run, existing.next_run)
     new_preset = _merge_cleared(preset, existing.preset)
     new_engine = _merge_cleared(engine, existing.engine)
@@ -136,6 +141,8 @@ def apply_job_edit(
             max_run=cast(int | None, new_max_run),
             attempt=attempt,
             resume_at=resume_at,
+            used_slot=existing.used_slot,
+            run_open=existing.run_open,
             then=new_then,
             skip_calendar=new_calendar,
             skip_match=new_match,
@@ -144,10 +151,12 @@ def apply_job_edit(
             origin=existing.origin,
             origin_session_id=existing.origin_session_id,
             allow_skip_all=existing.allow_skip_all,
+            permissions=existing.permissions,
             # The receipt belongs to the run, not to this edit.
             last_run=existing.last_run,
             last_status=existing.last_status,
             last_outcome=existing.last_outcome,
+            last_card=existing.last_card,
             last_summary=existing.last_summary,
             last_session_id=existing.last_session_id,
             last_delivery=existing.last_delivery,
@@ -157,6 +166,7 @@ def apply_job_edit(
             # job to settle into, and the next tick would start another.
             parked_session_id=existing.parked_session_id,
             parked_started_at=existing.parked_started_at,
+            running=existing.running,
         )
     except ValidationError as exc:
         raise refused_job(exc) from exc
@@ -178,6 +188,32 @@ def apply_job_edit(
     if preset is not None and preset.strip():
         require_known_preset(job.preset, known_presets)
     return job
+
+
+def back_to_asking(before: Job, after: Job) -> Job:
+    """*after*, asking again when the edit gave the job *before* other work.
+
+    For an edit by somebody who may not let a job work freely (TD-5586): the person
+    who chose that did so for the text and the folder the job had then. A job's goal
+    is its text. The same holds for the tick that lets an agent's job follow the switch
+    for all chats. A job of the person's own has none, and follows it as their chats do.
+    """
+    if (before.instruction, before.workspace) == (after.instruction, after.workspace):
+        return after
+    permissions = "ask" if before.permissions == "free" else after.permissions
+    follows = after.allow_skip_all and after.origin != "agent"
+    return after.model_copy(update={"permissions": permissions, "allow_skip_all": follows})
+
+
+def lost_leave(before: Job | None, after: Job) -> str:
+    """What the computer is told when an edit took a leave off a job, or ""."""
+    if before is None:
+        return ""
+    if before.permissions == "free" and after.permissions != "free":
+        return ", which no longer works freely"
+    if before.origin == "agent" and before.allow_skip_all and not after.allow_skip_all:
+        return ", which no longer follows the switch for all chats"
+    return ""
 
 
 def _had_schedule(job: Job) -> bool:
@@ -217,6 +253,16 @@ def _next_run_changed(sent: str | None, current: str | None) -> bool:
         return normalized != normalize_next_run(current)
     except JobValidationError:
         return True
+
+
+def _already_used(sent: str | None, used: str | None) -> bool:
+    """True when *sent* is not later than the slot the last run was for."""
+    if sent is None or not sent.strip() or used is None:
+        return False
+    try:
+        return parse_next_run(normalize_next_run(sent)) <= parse_next_run(used)
+    except JobValidationError:
+        return False
 
 
 def _merge_delay(sent: str | int | None, current: int | None) -> str | int | None:

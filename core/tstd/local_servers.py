@@ -19,9 +19,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 
-import httpx
-
 from .config import LocalServerConfig, is_loopback_url
+from .late import httpx
 from .model_setup import list_endpoint_models
 from .net import direct_transport
 from .protocol import LocalServer, LocalServers

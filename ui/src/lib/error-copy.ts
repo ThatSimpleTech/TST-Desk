@@ -17,12 +17,17 @@
 //     the next message compacts. context_overflow is a banner — the loop
 //     already retried once and this tier's window still does not fit.
 
+import type { StoreRecovered } from "./protocol";
+
 export type NoticeSeverity = "toast" | "banner";
 
 export interface NoticeSpec {
 	severity: NoticeSeverity;
 	title: string;
 	body: string;
+	/** The engine's code for a failure that has no words of its own here, for
+	 *  support: small, at the end (TD-5611). */
+	code?: string;
 }
 
 // ── Checkpoint / memory degradation notices (TD-705, TD-2104) ────────────
@@ -30,6 +35,7 @@ export interface NoticeSpec {
 /** Title per notice code. The body is the daemon's own message. */
 const CHECKPOINT_NOTICE_TITLES: Record<string, string> = {
 	no_git: "Checkpoints are off",
+	undo_copying: "Keeping a copy first",
 	dirty_baseline: "Checkpoints skip your own changes",
 	rebase_in_progress: "Checkpoints paused",
 	git_error: "Checkpoint failed",
@@ -55,6 +61,16 @@ export function checkpointNoticeCopy(code: string, message: string): NoticeSpec 
 		severity: "toast",
 		title: CHECKPOINT_NOTICE_TITLES[code] ?? "Checkpoint notice",
 		body: message,
+	};
+}
+
+/** The one line at the agent's first page in the person's own browser (TD-5591). It stays until
+ *  it is dismissed: it is said once on this computer, and nobody may be watching. */
+export function agentBrowserNotice(name: string): NoticeSpec {
+	return {
+		severity: "banner",
+		title: "The agent uses a browser of yours",
+		body: `It opens pages in ${name || "your browser"}, out of sight and with an empty profile, and acts there without asking. computer_use.browser_asks in config.yaml makes it ask.`,
 	};
 }
 
@@ -267,6 +283,13 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 		title: "Provider went quiet",
 		body: "The provider stopped responding (stream_idle_timeout). Resend to retry, or raise stream_idle_timeout in Settings → Configuration.",
 	},
+	// TD-5581: judged at the send by the model its server had then; the turn's
+	// card says why. Resending needs the picture again.
+	attachment_no_vision: {
+		severity: "toast",
+		title: "This model can't see pictures",
+		body: "The picture was not sent. Switch to a model that takes images and attach it again.",
+	},
 	// TD-5233: a reasoning model spent the tier's whole max_output_tokens
 	// thinking and wrote no answer, even after the daemon's one retry with a
 	// larger limit. Resending hits the same limit, so a banner. The context
@@ -383,6 +406,8 @@ const FAILURE_CARDS: Record<string, FailureCardSpec> = {
 		fixes: RETRY_FIXES,
 	},
 	forbidden: { title: "The provider refused access", body: "", fixes: ["model", "retry"] },
+	// The picture is out of the message, so nothing here can send it again.
+	attachment_no_vision: { title: "This model can't see pictures", body: "", fixes: [] },
 	template_error: { title: "This model can't read this conversation", body: "", fixes: ["model"] },
 	context_overflow: { title: "This turn is too long for the model", body: "", fixes: ["model"] },
 	context_length_exceeded: { title: "The conversation is too long for the model", body: "", fixes: RETRY_FIXES },
@@ -449,9 +474,19 @@ export function namedTurnFailureCopy(errorCode: string): NoticeSpec | null {
 
 /** Copy for a failed turn's typed error code, or null to stay silent.
  *  `cancelled` ends a session. `stopped` ends only the turn (TD-5003). */
-export function turnFailureCopy(errorCode: string | null): NoticeSpec | null {
+export function turnFailureCopy(
+	errorCode: string | null,
+	engine: "native" | "grok" | null = null,
+): NoticeSpec | null {
 	if (errorCode === null || errorCode === "cancelled" || errorCode === "stopped") return null;
 	if (errorCode === "loop_crashed") return null;
+	if (errorCode === "interrupted_by_restart" && engine === "grok") {
+		return {
+			severity: "toast",
+			title: "Turn cut off by a restart",
+			body: "TST Desk restarted mid-reply. Grok can't go on by itself — click Continue to pick up where it left off.",
+		};
+	}
 	const known = namedTurnFailureCopy(errorCode);
 	if (known) return known;
 	// Unknown codes still never surface as tracebacks, just as a named code.
@@ -493,7 +528,7 @@ export function sessionStateCopy(state: string, reason: string | null): NoticeSp
 			return {
 				severity: "banner",
 				title: "Turn paused",
-				body: `${why} Resume to give it another stretch, write what it should do next, or cancel the session.`,
+				body: "The chat is waiting for you. Resume to give it another stretch, write what it should do next, or cancel the session.",
 			};
 		}
 		return { severity: "banner", title: "Session paused", body: why };
@@ -572,6 +607,15 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 			severity: "toast",
 			title: "Message not sent",
 			body: `${message} The text is back in the composer; add any attachments again.`,
+		};
+	}
+	if (code === "no_pending_approval" || code === "no_pending_question" || code === "no_pending_plan") {
+		// TD-5611: two windows, or the phone beside one, and the other was
+		// quicker. The daemon's message names its own ids.
+		return {
+			severity: "toast",
+			title: "Already answered",
+			body: "Another window or your phone was quicker, or the agent stopped waiting for it.",
 		};
 	}
 	if (code === "queued_not_found") {
@@ -658,7 +702,7 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 		// call. The message says whether the call ran once or was refused.
 		return { severity: "toast", title: "Rule not saved", body: message };
 	}
-	return { severity: "toast", title: `Daemon error: ${code}`, body: message };
+	return { severity: "toast", title: "That didn't work", body: message, code };
 }
 
 /** A store file the daemon could not read at start (ERR2B-04). A banner:
@@ -683,6 +727,15 @@ export function configBrokenNotice(runningOn: "last_good" | "defaults"): NoticeS
     severity: "banner",
     title: "config.yaml could not be loaded",
     body: `TST Desk is running on ${on}. Settings, Configuration says what is wrong${restore}.`,
+  };
+}
+
+/** TD-5542: config.yaml was gone at start, and is there again. */
+export function configPutBackNotice(): NoticeSpec {
+  return {
+    severity: "banner",
+    title: "config.yaml was missing",
+    body: "TST Desk put the last copy that worked back, so your settings are as they were. To begin with the shipped settings instead, quit the app and delete both config.yaml and config.yaml.last-good.",
   };
 }
 
@@ -713,8 +766,36 @@ export function failClosedNotice(effect: string): NoticeSpec {
   };
 }
 
+/** What a store file held, as the title says it. */
+const STORES: Record<Exclude<StoreRecovered["store"], "audit" | "setting">, string> = {
+  sessions: "Your chat list file",
+  jobs: "Your scheduled jobs file",
+  // TD-5569: small files, which start anew.
+  stars: "The list of starred chats",
+  pins: "The list of pinned folders",
+  trust: "The list of trusted folders",
+  project_pins: "The list of a project's pinned files",
+  queue: "A chat's waiting messages",
+  chat_files: "The list of a chat's files",
+  grok: "A chat's link to its Grok conversation",
+  templates: "Your job templates file",
+  phone_key: "The key for phones",
+  // TD-5574
+  phones: "The list of paired phones",
+  computers: "The list of paired computers",
+  conversation: "What the agent knew of a chat",
+  earlier: "The older messages of a chat",
+};
+
+/** TD-5574: what became of it, where that is neither rows read back nor nothing. */
+const WHAT_NOW: Partial<Record<StoreRecovered["store"], string>> = {
+  conversation: "It was made again from the record of the chat, and the chat goes on.",
+  phones: "They have to be paired again.",
+  computers: "They have to be paired again.",
+};
+
 export function storeRecoveredNotice(event: {
-  store: "sessions" | "jobs" | "audit";
+  store: StoreRecovered["store"];
   kept_as: string;
   from_backup: number;
   rebuilt: number;
@@ -736,14 +817,21 @@ export function storeRecoveredNotice(event: {
       body: `It was kept as ${event.kept_as} in the data folder and a new audit log was started. Your chats, settings and schedules are not affected.`,
     };
   }
-  const what = event.store === "sessions" ? "chat list" : "scheduled jobs";
+  const what = event.store === "setting" ? event.kept_as.split(".damaged-")[0] : STORES[event.store];
   const back: string[] = [];
   if (event.from_backup > 0) back.push(`${event.from_backup} from the last good copy`);
   if (event.rebuilt > 0) back.push(`${event.rebuilt} rebuilt from their folders`);
-  const recovered = back.length > 0 ? `Recovered ${back.join(" and ")}.` : "Nothing could be recovered from it.";
+  const recovered =
+    WHAT_NOW[event.store] ??
+    (back.length > 0 ? `Recovered ${back.join(" and ")}.` : "Nothing could be recovered from it.");
+  if (!event.kept_as) {
+    // TD-5568: the file was gone, so there is nothing that was kept.
+    return { severity: "banner", title: `${what} was missing`, body: recovered };
+  }
   return {
     severity: "banner",
-    title: `Your ${what} file could not be read`,
-    body: `${recovered} The unreadable file was kept as ${event.kept_as} in the data folder and will not be written over.`,
+    title: `${what} could not be read`,
+    // A project's file is named by its whole path; it is not in the data folder.
+    body: `${recovered} The unreadable file was kept as ${event.kept_as}${event.store === "project_pins" ? "" : " in the data folder"} and will not be written over.`,
   };
 }

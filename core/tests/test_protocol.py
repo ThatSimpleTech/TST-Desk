@@ -67,7 +67,6 @@ from tstd.protocol import (
     PolicyRules,
     PolicyRuleSummary,
     ReadArtifactChunk,
-    Ready,
     ReconnectMachine,
     RemoveMachine,
     RenameSession,
@@ -99,6 +98,7 @@ from tstd.protocol import (
     VerifyResult,
     build_error,
     build_hello_ack,
+    handshake_type,
     parse_client_message,
     parse_daemon_event,
     parse_hello,
@@ -643,12 +643,6 @@ class TestClientMessages:
 
 
 class TestDaemonEvents:
-    def test_ready(self) -> None:
-        evt = Ready(version="0.1.0", protocol_version=PROTOCOL_VERSION)
-        back = _roundtrip(evt)
-        assert isinstance(back, Ready)
-        assert back.version == "0.1.0"
-
     def test_session_state(self) -> None:
         evt = SessionState(session_id="sess-1", state="running", seq=2)
         back = _roundtrip(evt)
@@ -1118,12 +1112,20 @@ class TestDiscriminatedUnion:
         assert isinstance(approve, Approve)
 
     def test_daemon_event_dispatch(self) -> None:
-        ready = parse_daemon_event(
-            '{"type": "ready", "version": "0.1.0", "protocol_version": 1, "seq": 1}',
+        state = parse_daemon_event(
+            '{"type": "session_state", "session_id": "s", "state": "running", "seq": 1}',
         )
-        assert isinstance(ready, Ready)
+        assert isinstance(state, SessionState)
         error = parse_daemon_event('{"type": "error", "code": "test", "message": "x", "seq": 2}')
         assert isinstance(error, Error)
+
+    def test_a_message_nested_too_deeply_is_refused_like_other_bad_json(self) -> None:
+        """TD-5574: it was a RecursionError, which cut the connection without a word."""
+        for raw in ("[" * 100_000, '{"type": "list_sessions", "x": ' + "[" * 100_000):
+            with pytest.raises(HandshakeError) as exc:
+                parse_client_message(raw)
+            assert exc.value.code == "bad_request"
+            assert handshake_type(raw) is None
 
     def test_unknown_client_message_type(self) -> None:
         with pytest.raises(UnknownMessageTypeError) as exc:

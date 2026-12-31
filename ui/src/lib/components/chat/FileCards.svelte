@@ -31,23 +31,23 @@
 
 {#if block.status !== "error"}
 	{#if files.length > 0}
-		<div class="file-cards">
+		<div class="file-cards" data-part="file-cards">
 			{#each files as file (file.artifactId)}
 				<FileCard {file} />
 			{/each}
 			{#if caption !== null}
-				<p class="caption">{caption}</p>
+				<p class="caption" data-part="file-cards-caption hint">{caption}</p>
 			{/if}
 		</div>
 	{:else if sending !== null}
-		<div class="file-cards">
-			<div class="skeleton" role="status">
-				<span class="kind" aria-hidden="true"></span>
-				<span class="line">{sending}</span>
+		<div class="file-cards" data-part="file-cards">
+			<div class="skeleton" data-part="file-cards-skeleton" role="status">
+				<span class="kind" data-part="file-cards-kind" aria-hidden="true"></span>
+				<span class="line" data-part="file-cards-line">{sending}</span>
 			</div>
 		</div>
 	{:else if cut}
-		<p class="not-sent">Not sent: the turn was cut off.</p>
+		<p class="not-sent" data-part="file-cards-not-sent">Not sent: the turn was cut off.</p>
 	{/if}
 {/if}
 
@@ -94,7 +94,7 @@
 		height: 40px;
 		border-radius: var(--radius-sm);
 		background: var(--color-sunken);
-		animation: pulse 1.6s ease-in-out infinite;
+		animation: pulse 1.6s step-end infinite;
 	}
 
 	.line {
@@ -104,10 +104,17 @@
 		white-space: nowrap;
 	}
 
+	/* Held steps, not a curve: see dot-pulse in app.css. */
 	@keyframes pulse {
-		50% {
-			opacity: 0.5;
-		}
+		0%, 100% { opacity: 1; }
+		6.25%, 93.75% { opacity: 0.984; }
+		12.5%, 87.5% { opacity: 0.935; }
+		18.75%, 81.25% { opacity: 0.854; }
+		25%, 75% { opacity: 0.75; }
+		31.25%, 68.75% { opacity: 0.646; }
+		37.5%, 62.5% { opacity: 0.565; }
+		43.75%, 56.25% { opacity: 0.516; }
+		50% { opacity: 0.5; }
 	}
 
 	@media (prefers-reduced-motion: reduce) {

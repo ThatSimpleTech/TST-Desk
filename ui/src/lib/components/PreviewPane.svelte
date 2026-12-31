@@ -34,32 +34,42 @@
 	}
 </script>
 
-<div class="preview">
+<div class="preview" data-part="preview">
 	{#if grok.preview === null}
 		<EmptyState title="No preview yet" />
 	{:else}
-		<header class="head">
-			<span class="kind">{grok.preview.kind}</span>
-			<span class="title" title={grok.preview.path ?? grok.preview.url ?? ''}>
+		<header class="head" data-part="preview-head">
+			<span class="kind" data-part="preview-kind">{grok.preview.kind}</span>
+			<span class="title" data-part="preview-title title" title={grok.preview.path ?? grok.preview.url ?? ''}>
 				{grok.preview.title || grok.preview.kind}
 			</span>
 			{#if grok.preview.path}
-				<button class="open" type="button" onclick={openFile}>Open</button>
+				<button class="open" data-part="preview-open button" type="button" onclick={openFile}>Open</button>
 			{/if}
-			<button class="open" type="button" onclick={() => showRightPane('activity')}>Hide</button>
+			<button class="open" data-part="preview-open button" type="button" onclick={() => showRightPane('activity')}>Hide</button>
 		</header>
-		<div class="body">
+		<div class="body" data-part="preview-body">
 			{#if grok.preview.kind === 'image' && src}
 				<img src={src} alt={grok.preview.title || 'Generated image'} />
 			{:else if grok.preview.kind === 'video' && src}
 				<!-- A clip the agent just wrote to disk has no caption track to offer. -->
 				<!-- svelte-ignore a11y_media_has_caption -->
 				<video src={src} controls></video>
-			{:else if (grok.preview.kind === 'html' || grok.preview.kind === 'pdf' || grok.preview.kind === 'url') && src}
+			{:else if (grok.preview.kind === 'pdf' || grok.preview.url) && src}
+				<!-- A server on this computer needs its origin to work at all, and so
+				     does the reader WebKit shows a PDF with: without it, it stays empty. -->
 				<iframe
 					title={grok.preview.title || 'Preview'}
 					src={src}
 					sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+				></iframe>
+			{:else if grok.preview.kind === 'html' && src}
+				<!-- A page the agent wrote, as the Artifacts pane shows it: with the
+				     origin files are served from, its script could read other files. -->
+				<iframe
+					title={grok.preview.title || 'Preview'}
+					src={src}
+					sandbox="allow-scripts allow-forms allow-popups"
 				></iframe>
 			{:else}
 				<EmptyState align="start">
@@ -89,7 +99,7 @@
 		font-size: var(--text-sm);
 	}
 	.kind {
-		text-transform: uppercase;
+		text-transform: var(--label-case);
 		letter-spacing: 0.04em;
 		color: var(--color-ink-muted);
 		font-size: 0.75rem;

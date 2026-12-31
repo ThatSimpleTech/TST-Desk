@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Literal
 
+from ..protocol import CheckpointNotice as CheckpointNoticeEvent
 from ..protocol import DaemonEvent, DecisionLogged, WorkerRunStarted
 from ..protocol import ToolCall as ToolCallEvent
 from ..protocol import ToolResult as ToolResultEvent
@@ -86,14 +87,17 @@ async def announce_run(parent: Session, tag: WorkerTag) -> None:
 
 
 async def _decision_class(
-    dispatcher: ToolDispatcher, name: str, arguments: dict[str, Any]
+    dispatcher: ToolDispatcher, name: str, arguments: dict[str, Any], session: Session
 ) -> Literal["A", "B", "C"] | None:
     """The class the event carries, worked out as the parent loop does for its own calls."""
     tool = dispatcher.registry.get(name)
     if tool is None or dispatcher.classifier is None:
         return None
     joined = canonicalize_path_fields(tool, arguments, dispatcher.path_guard)
-    found = await dispatcher.classifier.classify(build_decision_request(tool, joined))
+    request = build_decision_request(tool, joined)
+    if name == "shell":  # whether it runs in the chat's closed-off space (TD-5592)
+        request = await dispatcher.with_browser_site(request, session)
+    found = await dispatcher.classifier.classify(request)
     return None if found.decision_class is None else found.decision_class.value
 
 
@@ -183,7 +187,9 @@ class CallRelay:
                 name=name,
                 # CU-08: the log and the screen get the length of typed text.
                 arguments=mask_typed_text(name, arguments),
-                decision_class=await _decision_class(self._dispatcher, name, arguments),
+                decision_class=await _decision_class(
+                    self._dispatcher, name, arguments, self._parent
+                ),
                 worker_id=self._tag.worker_id,
                 parent_call_id=self._tag.parent_call_id,
                 seq=1,
@@ -194,18 +200,26 @@ class CallRelay:
 
     async def report(self, r: ToolResult) -> None:
         """A child call's ``tool_result`` on the parent's log, as the loop writes its own."""
-        if r.tool_call_id not in self._open:
-            return  # answered already: one result per call
-        await self._emit(
-            r.tool_call_id,
-            status=r.status,
-            output=r.output,
-            truncated=r.truncated,
-            error_code=r.error_code,
-            diff=r.diff,
-            allowed_by=list(r.allowed_by),
-            hooks=list(r.hooks),
-        )
+        if r.tool_call_id in self._open:  # else answered already: one result per call
+            await self._emit(
+                r.tool_call_id,
+                status=r.status,
+                output=r.output,
+                truncated=r.truncated,
+                error_code=r.error_code,
+                diff=r.diff,
+                allowed_by=list(r.allowed_by),
+                hooks=list(r.hooks),
+                check_code=r.check_code,
+            )
+        # A worker writes with the chat's own checkpointer, which says such a
+        # thing once: untold here, the chat never hears it (TD-5573).
+        for notice in (r.checkpoint_notice, r.memory_notice):
+            if notice is not None:
+                event = CheckpointNoticeEvent(
+                    session_id=self._parent.id, code=notice.code, message=notice.message, seq=1
+                )
+                await deliver_whole(self._parent.event_log, event, lambda: None)
 
     async def settle(self, error: BaseException) -> None:
         """Answer each call the batch left open when *error* ended it.

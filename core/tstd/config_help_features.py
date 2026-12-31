@@ -152,8 +152,11 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "ComputerUseConfig.skip_unchanged_frames": "When the screen has not changed since the "
     "model's last screenshot, send a short note instead of the same image again. The model can "
     "still ask for the image. Off, every screenshot has one.",
-    "ComputerUseConfig.browser": "Which browser the model drives: panel is TST Desk's own, in "
-    "the side panel; playwright is headless Chromium, if installed; mock is for tests.",
+    "ComputerUseConfig.browser": "Which browser the model drives: panel is TST Desk's own in "
+    "the side panel on macOS, and the Chrome of this computer on Linux and Windows; playwright "
+    "is headless Chromium, if installed; mock is for tests.",
+    "ComputerUseConfig.browser_program": "Full path of the Chrome, Edge, Chromium or Brave the "
+    "agent uses. Empty finds one in the usual places. Restart to apply.",
     "ComputerUseConfig.browser_asks": "Ask before each browser action (open, click, type, "
     "scroll). Off, they run without asking.",
     "ComputerUseConfig.grounding": "Local vision model for click targeting.",
@@ -186,8 +189,8 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     ),
     "JudgmentsConfig.verification": "Check that a desktop or browser action had its intended "
     "effect.",
-    "JudgmentsConfig.semantic_breaker": "Stop an unattended run that keeps acting without "
-    "progress.",
+    "JudgmentsConfig.semantic_breaker": "Tell an unattended run that keeps acting to no "
+    "end to try another way. It goes on.",
     "JudgmentsConfig.candidate_selection": "Add browser_pick: click a page element picked by "
     "description.",
     "JudgmentsConfig.confidence_threshold": "Below this confidence a judgment counts as "
@@ -202,9 +205,11 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "RemoteConfig.port": "Listener port while remote attach is on: 0, or 1024 to 65535. 0 "
     "reuses the last port. Applies at the next start.",
     "NotifyConfig.slack": "Slack incoming webhook.",
-    "NotifyConfig.ntfy": "ntfy topic.",
+    "NotifyConfig.ntfy": "ntfy topic. Sent without Google, so an alert can come up to 15 "
+    "minutes later in the ntfy app from Google's store.",
     "NotifyConfig.discord": "Discord incoming webhook.",
-    "NotifyConfig.telegram": "Telegram bot message.",
+    "NotifyConfig.telegram": "Telegram bot message, with Approve, Deny and Open. On Android, "
+    "Telegram's own alerts come through Google. TST Desk's phone app doesn't use it.",
     "NotifyConfig.email": "Email for scheduled job reports.",
     "SlackNotifyConfig.enabled": _ON_OFF_CHANNEL,
     "SlackNotifyConfig.host": _HOST_CHANNEL,
@@ -281,6 +286,9 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "ReadAloudConfig.model_url": "Folder the Kokoro voice model is downloaded from. Empty turns "
     "the download off.",
     "ReadAloudConfig.packages_url": "Folder the libraries that run it are downloaded from.",
+    "PowerConfig.stay_awake": "mains: the computer stays awake while an agent works, or a server "
+    "it left running, and it is plugged in. always: on battery too. A closed lid and Sleep in "
+    "the menu still count.",
     "McpConfig.servers": "Your MCP servers, by id.",
     "McpConfig.tool_search": "When MCP tool schemas stay out of requests until tool_search "
     "loads them.",

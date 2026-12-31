@@ -1,11 +1,15 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	// Steering proposal card (TD-5140): the agent's proposed edit to a
 	// steering file as a diff. Accept, or Edit then Save, is the only thing
 	// that writes it, and the daemon does the write; Reject writes nothing.
+	import { cardAnswer } from '../card-answers';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, dismiss, reject, saveEdit } from '../steering-proposal-store.svelte.js';
 	import { actionTitle, type PendingSteeringProposal } from '../steering-proposal';
+	import { isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
+	import CardSign from './CardSign.svelte';
+	import ProposalLine from './ProposalLine.svelte';
 
 	interface Props {
 		proposal: PendingSteeringProposal;
@@ -13,10 +17,23 @@
 
 	let { proposal }: Props = $props();
 
+	// Several cards share one place: this one may be a line for now. A
+	// component stays with its proposal, the bar keys them by it.
+	untrack(() =>
+		takePlace({ kind: 'proposal', id: proposal.proposalId, card: () => card, touched: () => draft !== null }, proposal.replaces),
+	);
+	const folded = $derived(isFolded(proposal.proposalId));
+	let card: HTMLElement | undefined = $state();
 
 	// The draft belongs to the proposal it was opened on: a fresh diff after
 	// a stale Accept is a different proposal and starts from its own text.
-	let editing = $state<{ id: string; text: string } | null>(null);
+	// It is kept: the card goes with its chat, and Accept would stand in the place
+	// of Save (TD-5611).
+	const kept = untrack(() =>
+		cardAnswer(proposal.sessionId, `steering:${proposal.proposalId}`, proposal.file, { id: '', text: '' }),
+	);
+	let editing = $state<{ id: string; text: string } | null>(kept.was);
+	$effect(() => kept.keep(editing));
 	// A card the daemon no longer holds shows the diff, never the editor.
 	const draft = $derived(
 		proposal.open && editing !== null && editing.id === proposal.proposalId ? editing : null
@@ -40,48 +57,59 @@
 	}
 </script>
 
-<article class="card" tabindex="-1" aria-label="Steering edit proposal">
-	<p class="announce" role="status">{#if announced}The agent proposes an edit to an instructions file{/if}</p>
-	<header class="card-head">
-		<span class="card-title">The agent proposes a steering edit</span>
-		{#if proposal.autonomy}
-			<span class="badge">From an unattended run</span>
-		{/if}
-	</header>
-
-	<p class="file-head">
-		<span class="file-action file-action--{proposal.file.action}">{actionTitle(proposal.file)}</span>
-	</p>
-
-	{#if draft === null}
-		<pre class="code diff" aria-label={`Diff for ${proposal.file.path}`}>{#each diffLines(proposal.file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}">{line}</span>{'\n'}{/each}</pre>
+<article class="card" data-part="steering-card card card-box" data-state={folded ? 'folded' : undefined} tabindex="-1" aria-label="Steering edit proposal" bind:this={card}>
+	<p class="announce" data-part="steering-announce" role="status">{#if announced}The agent proposes an edit to an instructions file{/if}</p>
+	{#if folded}
+		<ProposalLine
+			title="The agent proposes a steering edit"
+			about={actionTitle(proposal.file)}
+			icon="pencil"
+			onopen={() => unfold(proposal.proposalId, card)}
+		/>
 	{:else}
-		<label class="editor-label" for="steering-edit-{proposal.proposalId}">Edit {proposal.file.path}</label>
-		<textarea
-			id="steering-edit-{proposal.proposalId}"
-			class="editor"
-			aria-label={`Edit ${proposal.file.path}`}
-			value={draft.text}
-			oninput={(e) => (editing = { id: proposal.proposalId, text: e.currentTarget.value })}
-		></textarea>
-	{/if}
+		<header class="card-head" data-part="steering-card-head card-head">
+			<CardSign name="ask" icon="pencil" />
+			<span class="card-title" data-part="steering-card-title card-title title">The agent proposes a steering edit</span>
+			{#if proposal.autonomy}
+				<span class="badge" data-part="steering-badge badge">From an unattended run</span>
+			{/if}
+		</header>
 
-	{#if proposal.notice}
-		<p class="notice" role="status">{proposal.notice}</p>
-	{/if}
+		<p class="file-head" data-part="steering-file-head">
+			<span class="file-action file-action--{proposal.file.action}" data-part="steering-file-action badge" data-state={proposal.file.action}>{actionTitle(proposal.file)}</span>
+		</p>
 
-	<footer class="card-actions">
-		{#if !proposal.open}
-			<button class="btn btn--quiet" type="button" onclick={() => dismiss(proposal)}>Dismiss</button>
-		{:else if draft === null}
-			<button class="btn btn--accept" type="button" onclick={() => accept(proposal)}>Accept</button>
-			<button class="btn btn--quiet" type="button" onclick={startEdit}>Edit</button>
-			<button class="btn btn--reject" type="button" onclick={() => reject(proposal)}>Reject</button>
+		{#if draft === null}
+			<pre class="code diff" data-part="steering-code code" aria-label={`Diff for ${proposal.file.path}`}>{#each diffLines(proposal.file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="steering-diff-line" data-state={classifyDiffLine(line)}>{line}</span>{'\n'}{/each}</pre>
 		{:else}
-			<button class="btn btn--accept" type="button" onclick={save}>Save</button>
-			<button class="btn btn--quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
+			<label class="editor-label" data-part="steering-editor-label title field-label" for="steering-edit-{proposal.proposalId}">Edit {proposal.file.path}</label>
+			<textarea
+				id="steering-edit-{proposal.proposalId}"
+				class="editor"
+				data-part="steering-editor field"
+				aria-label={`Edit ${proposal.file.path}`}
+				value={draft.text}
+				oninput={(e) => (editing = { id: proposal.proposalId, text: e.currentTarget.value })}
+			></textarea>
 		{/if}
-	</footer>
+
+		{#if proposal.notice}
+			<p class="notice" data-part="steering-notice notice" role="status">{proposal.notice}</p>
+		{/if}
+
+		<footer class="card-actions" data-part="steering-card-actions card-actions actions">
+			{#if !proposal.open}
+				<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={() => dismiss(proposal)}>Dismiss</button>
+			{:else if draft === null}
+				<button class="btn btn--accept" data-part="steering-accept button button-primary" type="button" onclick={() => accept(proposal)}>Accept</button>
+				<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={startEdit}>Edit</button>
+				<button class="btn btn--reject" data-part="steering-reject button" type="button" onclick={() => reject(proposal)}>Reject</button>
+			{:else}
+				<button class="btn btn--accept" data-part="steering-accept button button-primary" type="button" onclick={save}>Save</button>
+				<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
+			{/if}
+		</footer>
+	{/if}
 </article>
 
 <style>
@@ -98,7 +126,7 @@
 	}
 
 	.card:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 2px;
 	}
 
@@ -120,7 +148,7 @@
 		font-weight: var(--weight-semibold);
 		padding: var(--space-1) var(--space-2);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		color: var(--color-ink-secondary);
 		flex-shrink: 0;
 	}
@@ -148,11 +176,18 @@
 		font-family: var(--font-mono);
 		font-size: var(--text-xs);
 		line-height: var(--leading-normal);
-		white-space: pre;
-		overflow-x: auto;
+		white-space: pre-wrap;
+		word-break: break-word;
 	}
 
-	.diff-line { display: inline; }
+	/* A long line goes on under itself, set in, as on a request for a yes. */
+	.diff-line {
+		display: inline-block;
+		width: 100%;
+		box-sizing: border-box;
+		padding-left: 2ch;
+		text-indent: -2ch;
+	}
 	.diff-line--add { color: var(--color-ok); }
 	.diff-line--del { color: var(--color-err); }
 	.diff-line--hunk { color: var(--color-accent); }
@@ -179,7 +214,7 @@
 	}
 
 	.editor:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
@@ -191,6 +226,7 @@
 
 	.card-actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-2);
 	}
@@ -205,12 +241,12 @@
 	}
 
 	.btn--accept {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--accept:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.btn--quiet {

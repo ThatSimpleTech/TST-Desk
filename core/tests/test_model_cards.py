@@ -24,6 +24,7 @@ from tstd.config import (
     CredentialConfig,
     ModelConfig,
     Preset,
+    PromptCachingRule,
     TierConfig,
     load_config,
 )
@@ -141,6 +142,43 @@ async def _read_key(_credential: str) -> str:
 async def _refresh(config: ModelConfig, hosts: Hosts, tier: str | None = None) -> list[Any]:
     async with hosts.client() as client:
         return await refresh_cards(config, targets(config, "p", tier), _read_key, client=client)
+
+
+# ── The list is asked for as the chat is ──────────────────────────────────
+
+
+class Insists(Hosts):
+    """Lists its models only for a request with the header its own API wants."""
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append((str(request.url), request.headers.get("anthropic-version")))
+        if request.headers.get("anthropic-version") is None:
+            return httpx.Response(400, json={"error": {"message": "anthropic-version: required"}})
+        return httpx.Response(200, json=self.bodies["*"])
+
+
+@pytest.mark.parametrize("named_by", ["the entry", "the host's rule"])
+async def test_a_host_with_its_own_api_is_asked_with_its_header(named_by: str) -> None:
+    """TD-5546: it refused the list, and the entry kept the price it had."""
+    base = "https://claude.example/v1"
+    extra = {"api": "messages"} if named_by == "the entry" else {}
+    config = _config(_tier("claude-new", base, None, **extra))
+    if not extra:
+        config.prompt_caching = [
+            PromptCachingRule(host="claude.example", models=["claude-*"], api="messages")
+        ]
+    row = {"id": "claude-new", "pricing": {"prompt": "0.000004", "completion": "0.00002"}}
+    hosts = Insists({"*": {"data": [row]}})
+    results = await _refresh(config, hosts)
+    assert [r.status for r in results] == ["ok"] * len(results)
+    assert results[0].values["input_price"] == 4.0
+    assert {version for _, version in hosts.requests} == {"2023-06-01"}
+
+
+async def test_other_hosts_are_asked_as_before() -> None:
+    hosts = Insists({"*": {"data": [{"id": "m"}]}})
+    await _refresh(_config(_tier("m", "https://other.example/v1", None)), hosts)
+    assert {version for _, version in hosts.requests} == {None}
 
 
 # ── Parsing and mapping ───────────────────────────────────────────────────

@@ -16,22 +16,21 @@
 	} from '../workspaces.svelte.js';
 	import { onMount } from 'svelte';
 	import { machineNameFor } from '../machines.svelte.js';
+	import { isTauri } from '../open-file';
+	import { pickFolder } from '../pick-folder';
 	import Icon from './Icon.svelte';
 
 	interface Props {
-		/** Directory picker, injectable for tests. Defaults to the Tauri dialog plugin. */
+		/** Directory picker, injectable for tests. Defaults to the computer's own dialog. */
 		pickDirectory?: () => Promise<string | null>;
 	}
 	let { pickDirectory }: Props = $props();
 
-	async function defaultPickDirectory(): Promise<string | null> {
-		const { open } = await import('@tauri-apps/plugin-dialog');
-		const chosen = await open({ directory: true, multiple: false });
-		return typeof chosen === 'string' ? chosen : null;
-	}
+	// A phone has no dialog for the computer's folders (TD-5575).
+	const canPick = $derived(pickDirectory !== undefined || isTauri());
 
 	async function pick(): Promise<void> {
-		const path = await (pickDirectory ?? defaultPickDirectory)();
+		const path = await (pickDirectory ?? pickFolder)();
 		if (path !== null) openRecent(path);
 	}
 
@@ -57,9 +56,10 @@
 
 <!-- The name opens the recents menu (TD-1103 quick switch + per-entry remove);
      the folder entry in the menu is the picker. -->
-<div class="ws-wrap">
+<div class="ws-wrap" data-part="workspace-picker">
 	<button
 		class="workspace"
+		data-part="workspace-button row-button"
 		type="button"
 		aria-haspopup="menu"
 		aria-expanded={workspaces.menuOpen}
@@ -67,35 +67,38 @@
 		disabled={remoteName !== null}
 		title={buttonTitle}
 	>
-		<span class="folder"><Icon name="folder" size={12} /></span>
+		<span class="folder" data-part="workspace-folder"><Icon name="folder" size={12} /></span>
 		<span>{displayName ?? 'Open workspace…'}</span>
-		<span class="chevron" aria-hidden="true"><Icon name="chevron-down" size={10} /></span>
+		<span class="chevron" data-part="workspace-chevron" aria-hidden="true"><Icon name="chevron-down" size={10} /></span>
 	</button>
 
 	{#if workspaces.menuOpen && remoteName === null}
 		<button
 			class="ws-backdrop"
+			data-part="workspace-backdrop"
 			type="button"
 			tabindex="-1"
 			aria-hidden="true"
 			onclick={closeWorkspaceMenu}
 			onkeydown={onBackdropKeydown}
 		></button>
-		<div class="ws-menu" role="menu" aria-label="Recent workspaces">
+		<div class="ws-menu" data-part="workspace-menu menu" role="menu" aria-label="Recent workspaces">
 			{#each visibleRecents() as recent (recent.path)}
-				<div class="ws-row" role="none">
+				<div class="ws-row" data-part="workspace-row" role="none">
 					<button
 						class="ws-switch"
+						data-part="workspace-switch menu-item"
 						type="button"
 						role="menuitem"
 						title={recent.path}
 						onclick={() => openRecent(recent.path)}
 					>
-						<span class="ws-name">{workspaceName(recent.path)}</span>
-						<span class="ws-path">{recent.path}</span>
+						<span class="ws-name" data-part="workspace-name">{workspaceName(recent.path)}</span>
+						<span class="ws-path" data-part="workspace-path">{recent.path}</span>
 					</button>
 					<button
 						class="ws-remove"
+						data-part="workspace-remove menu-item"
 						type="button"
 						role="menuitem"
 						aria-label="Remove {workspaceName(recent.path)} from recents"
@@ -105,11 +108,15 @@
 				</div>
 			{/each}
 			{#if visibleRecents().length > 0}
-				<div class="ws-sep" aria-hidden="true"></div>
+				<div class="ws-sep" data-part="workspace-sep" aria-hidden="true"></div>
 			{/if}
-			<button class="ws-open" type="button" role="menuitem" onclick={pick}>
-				<Icon name="folder" size={12} /> Open folder…
-			</button>
+			{#if canPick}
+				<button class="ws-open" data-part="workspace-open menu-item" type="button" role="menuitem" onclick={pick}>
+					<Icon name="folder" size={12} /> Open folder…
+				</button>
+			{:else}
+				<p class="ws-elsewhere" data-part="workspace-elsewhere hint">Other folders are opened on the computer.</p>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -170,7 +177,7 @@
 		left: 0;
 		z-index: 20;
 		min-width: 16rem;
-		max-width: 26rem;
+		max-width: min(26rem, calc(100vw - 2rem));
 		background: var(--color-lifted);
 		border: 1px solid var(--color-hairline);
 		border-radius: var(--radius-md);
@@ -250,6 +257,13 @@
 		color: var(--color-ink);
 		cursor: pointer;
 		text-align: left;
+	}
+
+	.ws-elsewhere {
+		margin: 0;
+		padding: var(--space-1) var(--space-2);
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
 	}
 
 	.ws-open:hover {

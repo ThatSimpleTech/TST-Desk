@@ -347,6 +347,33 @@ def test_malformed_entries_are_skipped_with_one_warning(
     assert (tmp_path / REMOTE_DEVICES_FILE).exists()
 
 
+def test_the_first_alert_connection_is_known_after_a_restart_too(tmp_path: Path) -> None:
+    """TD-5599: a phone that comes back is not taken for one that just switched alerts on."""
+    reg = _registry(tmp_path)
+    phone, _ = reg.add("Phone")
+    other, _ = reg.add("Other")
+    assert reg.begins_alerts(phone.id)
+    assert not reg.begins_alerts(phone.id)
+    again = _registry(tmp_path)
+    assert not again.begins_alerts(phone.id)
+    assert again.begins_alerts(other.id)
+    assert not again.begins_alerts("dev_ffffffffffff")
+
+
+def test_a_full_disk_costs_an_alert_connection_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reg = _registry(tmp_path)
+    phone, _ = reg.add("Phone")
+
+    def full() -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(reg, "save", full)
+    assert reg.begins_alerts(phone.id)
+    assert not reg.begins_alerts(phone.id)
+
+
 def test_last_seen_is_written_at_most_once_a_minute(tmp_path: Path) -> None:
     clock = FakeClock()
     reg = _registry(tmp_path, clock)

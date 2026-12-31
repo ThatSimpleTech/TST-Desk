@@ -226,16 +226,17 @@ def _assert_streamed(server: ModelServer) -> None:
 async def test_an_answer_slower_than_the_read_timeout_needs_one_request(
     start: Start, run: Callable[[Session], Any]
 ) -> None:
-    async with ModelServer(lambda _n: Reply(LONG)) as server:
+    async with ModelServer(lambda n: Reply(LONG) if n == 1 else Reply(("Goal: met",))) as server:
         chat = start(server)
         began = time.monotonic()
         report = await run(chat)
         assert time.monotonic() - began > 2 * READ, "the answer outlasted the read timeout"
 
     # Before TD-5515: three requests, each cut at the read timeout, and
-    # "Worker stopped: Request timed out".
+    # "Worker stopped: Request timed out". A research workflow task gets one
+    # comparison after its answer (TD-5604), never a retry of the slow reply.
     assert "".join(LONG).strip() in report
-    assert len(server.bodies) == 1
+    assert len(server.bodies) == (2 if run is _workflow else 1)
     _assert_streamed(server)
 
 
@@ -270,13 +271,16 @@ async def test_an_answer_that_ends_with_only_done_is_kept(
     start: Start, run: Callable[[Session], Any]
 ) -> None:
     """Some servers send no ``finish_reason``; ``[DONE]`` says the answer is whole."""
-    async with ModelServer(lambda _n: Reply(("All ", "done."), ends="only done")) as server:
+    async with ModelServer(
+        lambda n: Reply(("All ", "done."), ends="only done") if n == 1 else Reply(("Goal: met",))
+    ) as server:
         chat = start(server)
         report = await run(chat)
 
+    expected = 2 if run is _workflow else 1
     assert "All done." in report
-    assert len(server.bodies) == 1
-    assert len(chat.cost_tracker.calls) == 1
+    assert len(server.bodies) == expected
+    assert len(chat.cost_tracker.calls) == expected
 
 
 async def test_a_piece_with_its_unused_fields_set_to_null_is_read(start: Start) -> None:

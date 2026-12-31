@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import folder_trust
+from ..instruction_text import read_instructions
 
 # Regex for import directives: a line starting with optional whitespace,
 # ``@``, then a non-whitespace path, then optional trailing whitespace.
@@ -289,7 +290,7 @@ def process_imports(
             continue
 
         try:
-            imported_content = resolved_path.read_text(encoding="utf-8")
+            imported_content = read_instructions(resolved_path)
         except (OSError, UnicodeDecodeError):
             import_list.append(
                 ImportDirective(

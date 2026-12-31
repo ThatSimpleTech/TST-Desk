@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from tests.undo_chat import attach_undo
 from tstd.desktop.mock import MockDesktopDriver
 from tstd.grok_acp import GrokEngineError
 from tstd.grok_loop import (
@@ -324,6 +325,53 @@ async def test_grok_loop_permission_parks_approval() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_late_yes_is_none_for_a_later_call_with_the_same_id() -> None:
+    """Grok numbers its calls anew; the phone's yes to the first arrives late (TD-5593)."""
+    session = Session("/tmp")
+    fake, chosen = FakeAcp(), []
+    options = [
+        {"optionId": "yes", "kind": "allow_once"},
+        {"optionId": "no", "kind": "reject_once"},
+    ]
+
+    async def two_calls(*_: Any, **__: Any) -> dict[str, Any]:
+        assert fake._update is not None and fake._permission is not None
+        for command in ("ls", "rm -r photos"):
+            call = {"toolCallId": "tc-1", "title": command, "rawInput": {"command": command}}
+            await fake._update({"update": {"sessionUpdate": "tool_call", **call}})
+            chosen.append(await fake._permission({"toolCall": call, "options": options}))
+            ended = {"sessionUpdate": "tool_call_update", "toolCallId": "tc-1"}
+            await fake._update({"update": {**ended, "status": "completed", "rawOutput": "ok"}})
+        return {"stopReason": "end_turn"}
+
+    fake.prompt = two_calls  # type: ignore[method-assign]
+    await session.set_state("running")
+    task = asyncio.create_task(grok_loop(session, client=fake, binary=""))  # type: ignore[arg-type]
+    await session.add_user_message("go")
+
+    async def card(after: str = "") -> str:
+        for _ in range(500):
+            if waiting := [call for call in session._pending_approvals if call != after]:
+                return waiting[0]
+            await asyncio.sleep(0.02)
+        raise AssertionError("no card")
+
+    first = await card()
+    assert session.resolve_approval(first, True)
+    second = await card(after=first)
+    assert not session.resolve_approval(first, True), "the late one"
+    assert session.resolve_approval(second, False)
+    await _wait_for_turn_complete(session)
+    await session.cancel()
+    await asyncio.wait_for(task, timeout=2)
+    assert [c["outcome"]["optionId"] for c in chosen] == ["yes", "no"]
+    log = session.event_log.all_events
+    assert [e.tool_call_id for e in log if isinstance(e, ToolCall)] == [first, second]
+    ends = dict.fromkeys(e.tool_call_id for e in log if isinstance(e, ToolResult))
+    assert list(ends) == [first, second]
+
+
+@pytest.mark.asyncio
 async def test_grok_loop_emits_preview_and_mode(tmp_path: Path) -> None:
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"\x89PNG\r\n\x1a\n")
@@ -385,6 +433,51 @@ async def test_grok_loop_emits_preview_and_mode(tmp_path: Path) -> None:
     assert modes[0].mode == "plan"  # type: ignore[attr-defined]
     costs = [e for e in session.event_log.events_from(1) if e.type == "cost_update"]
     assert costs[0].turn_cost == 0.02  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_what_grok_changed_is_the_chats(tmp_path: Path) -> None:
+    """Grok writes with tools of its own, so its whole turn is one change (TD-5585)."""
+    top = tmp_path / "work"
+    top.mkdir()
+    (top / "old.txt").write_text("old\n")
+    session = Session(str(top))
+    undo = attach_undo(session, tmp_path / "data")
+    await session.set_state("running")
+    fake = FakeAcp()
+
+    async def works(session_id: str, text: str, images: Any = None) -> dict[str, Any]:
+        if (top / "old.txt").exists():
+            (top / "old.txt").unlink()
+            (top / "new.txt").write_text("by Grok\n")
+        elif fake._update is not None:
+            await fake._update(
+                {
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Goal: met"},
+                    }
+                }
+            )
+        return {"stopReason": "end_turn"}
+
+    fake.prompt = works  # type: ignore[method-assign]
+    task = asyncio.create_task(grok_loop(session, client=fake, binary=""))  # type: ignore[arg-type]
+    await session.add_user_message("tidy up")
+    await _wait_for_turn_complete(session)
+    await undo.settle()
+    (turn,) = [e for e in session.event_log.events_from(1) if isinstance(e, UserTurn)]
+    before = await undo.anchor(turn.seq)
+    assert before is not None
+    now = await asyncio.to_thread(before.store.point, session.id, undo.seq, "look", "")
+    assert now is not None
+    changes = await asyncio.to_thread(before.store.changed, before.point, now)
+    assert {c.path: (c.how, c.by) for c in changes} == {
+        "old.txt": ("removed", "this"),
+        "new.txt": ("added", "this"),
+    }
+    await session.cancel()
+    await asyncio.wait_for(task, timeout=2)
 
 
 @pytest.mark.asyncio

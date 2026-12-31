@@ -58,7 +58,7 @@ def test_jsonl_leads_with_the_chain_check_of_an_intact_log(tmp_path: Path) -> No
     head, rows = lines[0], lines[1:]
     assert set(head) == {"chain"}
     assert head["chain"]["status"] == "ok" and head["chain"]["first_bad"] is None
-    assert head["chain"]["rows_checked"] > 0 and "intact" in head["chain"]["detail"]
+    assert head["chain"]["rows_checked"] > 0 and "No audit row" in head["chain"]["detail"]
     assert count == len(rows) == 7
     assert all(list(r) == list(ROW_COLUMNS) for r in rows)
     assert rows[0]["ts"].endswith("+00:00")

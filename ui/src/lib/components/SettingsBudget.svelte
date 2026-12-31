@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Workspace spend budget. The built-in $25 pause is not shown on the
-	// title bar. Saving a number here writes caps.spend_usd and is what
+	// Workspace spend budget. Without one a chat has no limit, and the title
+	// bar shows none. Saving a number here writes caps.spend_usd and is what
 	// the title bar prints as "of $…".
 	import { sendToDaemon } from "../connection-status.svelte.js";
 	import { session } from "../session-status.svelte.js";
@@ -8,6 +8,7 @@
 	import { refusedAttrs } from "../field-error";
 	import { awaitAnswer, clearRefusal, forgetForms, refusalOf } from "../form-refusals.svelte.js";
 	import FieldError from "./FieldError.svelte";
+	import SheetGroup from "./SheetGroup.svelte";
 
 	const uid = $props.id();
 	const refused = $derived(refusalOf("budget"));
@@ -63,13 +64,15 @@
 </script>
 
 {#if session.sessionId === null}
-	<p class="hint">Open a workspace to set its budget.</p>
+	<p class="hint" data-part="settings-hint hint">Open a workspace to set its budget.</p>
 {:else}
-	<p class="hint">Optional session spend limit. Leave blank for unlimited.</p>
-	<label class="field">
-		<span class="field-name">Spend</span>
+	<SheetGroup title="This chat">
+	<p class="hint" data-part="settings-hint hint">Optional session spend limit. Leave blank for unlimited.</p>
+	<label class="field" data-part="settings-field form-field">
+		<span class="field-name" data-part="settings-field-name field-label">Spend</span>
 		<input
 			class="input"
+			data-part="settings-input field"
 			type="text"
 			inputmode="decimal"
 			placeholder="Unlimited"
@@ -81,12 +84,13 @@
 		/>
 	</label>
 	<FieldError id="{uid}-refused" {words} />
-	<div class="actions">
-		<button class="save" type="button" onclick={commit}>Save</button>
+	<div class="actions" data-part="settings-actions actions">
+		<button class="save" data-part="settings-save button button-primary" type="button" onclick={commit}>Save</button>
 		{#if session.spendConfigured || (session.boundary !== null && session.boundary.spend_usd !== null)}
-			<button class="clear" type="button" onclick={() => save(null)}>Clear</button>
+			<button class="clear" data-part="settings-clear button" type="button" onclick={() => save(null)}>Clear</button>
 		{/if}
 	</div>
+	</SheetGroup>
 {/if}
 
 <style>
@@ -134,8 +138,8 @@
 	}
 
 	.save {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
 		border: none;
 	}
 

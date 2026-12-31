@@ -9,15 +9,19 @@
 
 import type { ChatMessage, ToolBlock } from "./chat-message";
 import type { ChatState } from "./chat-store";
+import { agentWaitFor, agentWaitTitle } from "./agent-wait";
+import type { CardState } from "./protocol";
 import { SERVER_WAIT } from "./server-wait";
 import { stepWords } from "./tool-step";
-import { endingTitle } from "./turn-ending";
+import { cardTitle } from "./turn-ending";
 
 export type WorkState =
 	| "working"
 	| "checking"
 	| "waiting"
 	| "waiting_server"
+	| "waiting_agent"
+	| "waits"
 	| "done"
 	| "failed"
 	| "stopped"
@@ -30,6 +34,8 @@ export const WORK_LABELS: Record<WorkState, string> = {
 	checking: "Checking",
 	waiting: "Waiting for you",
 	waiting_server: SERVER_WAIT,
+	waiting_agent: "Waiting",
+	waits: cardTitle("waiting"),
 	done: "Done",
 	failed: "Failed",
 	stopped: "Stopped",
@@ -41,6 +47,8 @@ const TONES: Record<WorkState, WorkTone> = {
 	checking: "info",
 	waiting: "warning",
 	waiting_server: "info",
+	waiting_agent: "info",
+	waits: "muted",
 	done: "success",
 	failed: "danger",
 	stopped: "muted",
@@ -70,14 +78,27 @@ export type WorkInput = Pick<
 	| "turnState"
 	| "awaitingFirstToken"
 	| "serverWait"
+	| "agentWait"
 	| "reviewRunning"
 	| "review"
 	| "undelivered"
 	| "lastTurnDuration"
 	| "lastTurnError"
-	| "lastTurnOutcome"
+	| "lastTurnCard"
 	| "messages"
 >;
+
+/** What waits for the person's answer (waiting-cards.svelte.ts). */
+export interface Asked {
+	count: number;
+	/** The first of them: with one alone, the card on the screen. */
+	card: { kind: "call"; name: string; arguments: Record<string, unknown> } | { kind: "question" } | { kind: "plan" };
+}
+
+/** Several cards wait: one line can't name them all. */
+export function askedCount(asked: Asked): string {
+	return `${asked.count} things need your OK`;
+}
 
 function lastReply(messages: readonly ChatMessage[]): ChatMessage | undefined {
 	const last = messages[messages.length - 1];
@@ -89,12 +110,6 @@ export function runningCall(messages: readonly ChatMessage[]): ToolBlock | undef
 	return lastReply(messages)?.tools?.findLast((tool) => tool.status === undefined);
 }
 
-/** "round 1 of up to 5" */
-export function roundWords(review: ReviewRound): string {
-	const of = review.limit > 0 ? ` of up to ${review.limit}` : "";
-	return `round ${review.round}${of}`;
-}
-
 function liveStep(input: WorkInput): string {
 	const call = runningCall(input.messages);
 	if (call !== undefined) return stepWords(call.name, call.arguments);
@@ -104,13 +119,24 @@ function liveStep(input: WorkInput): string {
 	return "Thinking";
 }
 
-function waitStep(input: WorkInput): string {
+/** The call that asks, as far as the chat's own list says: with several that
+ *  have no result yet it doesn't. */
+function onlyCall(messages: readonly ChatMessage[]): Asked | null {
+	const open = lastReply(messages)?.tools?.filter((tool) => tool.status === undefined) ?? [];
+	if (open.length !== 1) return null;
+	const [{ name, arguments: args }] = open;
+	const kind = name === "ask_user" ? "question" : name === "exit_plan_mode" ? "plan" : null;
+	return { count: 1, card: kind === null ? { kind: "call", name, arguments: args } : { kind } };
+}
+
+function waitStep(input: WorkInput, asked: Asked | null): string {
 	if (input.turnState === "paused") return "Paused";
-	const call = runningCall(input.messages);
-	if (call === undefined) return "";
-	if (call.name === "ask_user") return "A question for you";
-	if (call.name === "exit_plan_mode") return "A plan to read";
-	return `Your OK for: ${stepWords(call.name, call.arguments)}`;
+	const now = asked ?? onlyCall(input.messages);
+	if (now === null) return "";
+	if (now.count > 1) return askedCount(now);
+	if (now.card.kind === "question") return "A question for you";
+	if (now.card.kind === "plan") return "A plan to read";
+	return `Your OK for: ${stepWords(now.card.name, now.card.arguments)}`;
 }
 
 function status(state: WorkState, step: string, live: boolean, line?: string): WorkStatus {
@@ -119,32 +145,53 @@ function status(state: WorkState, step: string, live: boolean, line?: string): W
 	return { state, label, tone: TONES[state], step, line: words, live };
 }
 
+/** How each card reads here (TD-5607): its title, drawn as the state it is
+ *  most like. "Waiting" asks nothing of the person, so it has its own. */
+const OF_CARD: Record<CardState, WorkState> = {
+	needs_you: "waiting",
+	not_finished: "failed",
+	waiting: "waits",
+	unchecked: "done",
+	done: "done",
+};
+
+function atEnd(card: CardState): WorkStatus {
+	const label = cardTitle(card);
+	return { ...status(OF_CARD[card] ?? "done", "", false), label, line: label };
+}
+
 /** The status, or null when there is nothing true to say: no turn has run,
- *  or the engine does not have the message yet (TD-5508 says that). */
-export function workStatus(input: WorkInput): WorkStatus | null {
+ *  or the engine does not have the message yet (TD-5508 says that). *asked*:
+ *  what the cards on the screen ask. */
+export function workStatus(input: WorkInput, asked: Asked | null = null): WorkStatus | null {
 	const { turnState, review } = input;
 	if (turnState === "awaiting_approval" || turnState === "paused") {
-		return status("waiting", waitStep(input), true);
+		return status("waiting", waitStep(input, asked), true);
 	}
 	if (turnState === "running" || input.awaitingFirstToken) {
 		if (input.serverWait !== null) return status("waiting_server", "", true);
+		if (input.agentWait !== null) {
+			const now = Date.now();
+			return status("waiting_agent", agentWaitFor(input.agentWait, now), true, agentWaitTitle(input.agentWait, now));
+		}
 		if (input.undelivered) return null;
 		const step = liveStep(input);
 		if (review === null) return status("working", step, true);
-		const round = roundWords(review);
-		return status("checking", round, true, `Checking the work, ${round} · ${step}`);
+		return status("checking", step, true, `Checking the work · ${step}`);
 	}
 	if (input.reviewRunning) return status("checking", "Reading the changes once more", true);
 	if (turnState === "failed") return status("failed", "", false);
 	if (turnState === "interrupted") return status("cut_off", "", false);
+	const card = input.lastTurnCard?.state ?? null;
 	if (input.lastTurnError === "stopped" || turnState === "cancelled") {
-		return status("stopped", "", false);
+		// "Good enough, stop here" (TD-5601) ends the job, and its card says how.
+		return card === null || turnState === "cancelled" ? status("stopped", "", false) : atEnd(card);
 	}
 	if (input.lastTurnError === "interrupted_by_restart") return status("cut_off", "", false);
-	// A job that needs the person says so also when its last check failed.
-	const how = input.lastTurnOutcome;
-	if (how === "needs_you") return status("waiting", "", false);
+	const done = card === null || card === "done" || card === "unchecked";
+	// A job that leaves something says so also when its last check failed.
+	if (card !== null && !done) return atEnd(card);
 	if (input.lastTurnError !== null) return status("failed", "", false);
 	if (input.lastTurnDuration === null) return null;
-	return status("done", "", false, how === null ? undefined : endingTitle({ outcome: how }));
+	return card === null ? status("done", "", false) : atEnd(card);
 }

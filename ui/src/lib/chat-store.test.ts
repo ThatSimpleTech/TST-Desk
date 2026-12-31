@@ -981,6 +981,7 @@ describe("empty queue chrome", () => {
 
   it("renders nothing — not empty chrome — when nothing is queued", () => {
     expect(showQueue([])).toBe(false);
+    expect(showQueue([], [])).toBe(false);
 
     // The stronger half of the criterion: there is no markup for a zero-length
     // queue to render *as*. Every element in the template sits inside the one
@@ -988,7 +989,7 @@ describe("empty queue chrome", () => {
     // queue emits no container, no border and no reserved height above the
     // composer. An assertion that the container is merely empty would pass a
     // stray wrapper; this one cannot.
-    expect(template.startsWith("{#if showQueue(queued)}")).toBe(true);
+    expect(template.startsWith("{#if showQueue(queued, following)}")).toBe(true);
     expect(template.endsWith("{/if}")).toBe(true);
     // Blocks nested inside the guard (TD-5112's waiting row) are fine; the
     // guard itself must not close before the end of the template.
@@ -1003,6 +1004,8 @@ describe("empty queue chrome", () => {
 
   it("shows the strip as soon as one message is queued", () => {
     expect(showQueue([{ id: "q1", text: "later", attachments: [] }])).toBe(true);
+    // Also for one that a restart brought back and that begins by itself (TD-5587).
+    expect(showQueue([], [{ id: "q1" }])).toBe(true);
   });
 
   it("gives every queued row a send-now and a remove control", () => {

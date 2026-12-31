@@ -129,6 +129,15 @@ describe("a job that ended needing the person (TD-5521)", () => {
     expect(document.querySelector(".badge--attention")).toBeNull();
   });
 
+  it.each([
+    ["not_finished", "Not finished"],
+    ["waiting", "Waiting"],
+  ] as const)("says it as its card does: %s (TD-5607)", async (card, title) => {
+    await show([summary("job", 0, { attention: "needs_you", ended: "needs_you", card }), ...CROWD.slice(3)]);
+    expect(titles(document.querySelector(TOP))).toEqual(["job"]);
+    expect(words()).toEqual([title]);
+  });
+
   it("says in the hint what the list says, not that the chat is open", async () => {
     await show([summary("job", 0, { attention: "needs_you" }), summary("quiet", 1)]);
     const hints = [...document.querySelectorAll(".list [title]")].map((el) => el.getAttribute("title") ?? "");

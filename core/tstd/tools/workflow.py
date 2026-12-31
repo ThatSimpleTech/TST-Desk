@@ -28,6 +28,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Literal, get_args
 
+from ..clip_text import keep_start, one_line
 from ..config import ModelConfig, TierName
 from ..logging import get_logger
 from ..protocol import WorkerStep
@@ -248,7 +249,7 @@ def _plan(number: int, raw: object) -> _Plan:
         task=task,
         kind=kind,
         agent=agent,
-        label=shown or " ".join(task.split())[:_LABEL_CHARS],
+        label=shown or one_line(task, _LABEL_CHARS, ""),
     )
 
 
@@ -336,13 +337,15 @@ def parse_verdict(reply: str) -> tuple[Verdict, str]:
     stated = read_verdict(reply, _BY_WORD, worst_first=("wrong", "doubtful", "confirmed"))
     if stated is None:
         first = next((line.strip() for line in reply.splitlines() if line.strip()), "")
-        said = f" It said: {first[:200]}" if first else ""
+        said = f" It said: {keep_start(first, 200, '')}" if first else ""
         return "not checked", f"The checker gave no verdict.{said}"
     rest, _, after = reply[stated.end :].partition("\n")
     rest = rest.strip(' .:-—*`"}')
     reasons = [rest] if rest else []
     reasons += [r.strip() for r in after.splitlines() if r.strip()]
-    return stated.verdict, "\n".join(r[:_REASON_CHARS] for r in reasons[:_REASON_LINES])
+    return stated.verdict, "\n".join(
+        keep_start(r, _REASON_CHARS, "") for r in reasons[:_REASON_LINES]
+    )
 
 
 def _checker_tier(config: ModelConfig) -> TierName:
@@ -354,7 +357,7 @@ def _reason(message: str) -> str:
     """A refusal or error as a short reason: no ``Refused:`` prefix, one line."""
     text = message.strip().removeprefix("Refused: ").removeprefix("Error: ")
     first = text.splitlines()[0] if text else "unknown error"
-    return first.rstrip(".")[:200]
+    return keep_start(first.rstrip("."), 200, "")
 
 
 def _report(plans: list[_Plan], outcomes: list[_Outcome], check: bool) -> str:

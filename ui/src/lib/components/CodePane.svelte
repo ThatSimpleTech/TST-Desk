@@ -56,22 +56,24 @@
 </script>
 
 {#snippet eventList(group: string, events: CodeFeedEntry[], limit: number | null)}
-	<ul class="events">
+	<ul class="events" data-part="code-page-events list">
 		{#each limit === null ? events : events.slice(0, limit) as event, index (lineKey(group, event, index))}
 			{@const key = lineKey(group, event, index)}
-			<li class="event">
-				<span class="event-time">{stampWords(event.ts, now) ?? ''}</span>
-				<span class="chip chip-kind" data-kind={event.kind ?? 'note'}
+			<li class="event" data-part="code-page-event row">
+				<span class="event-time" data-part="code-page-event-time">{stampWords(event.ts, now) ?? ''}</span>
+				<span class="chip chip-kind" data-part="code-page-chip chip" data-kind={event.kind ?? 'note'}
 					>{KIND_WORDS[event.kind ?? 'note']}</span
 				>
 				<button
 					type="button"
 					class="event-text"
+					data-part="code-page-event-text row-button"
 					class:event-open={expanded[key]}
+					data-state={expanded[key] ? 'open' : undefined}
 					aria-expanded={expanded[key] === true}
 					onclick={() => (expanded = { ...expanded, [key]: !expanded[key] })}
 				>
-					{#if event.source}<span class="event-source">{event.source}</span>{/if}
+					{#if event.source}<span class="event-source" data-part="code-page-event-source">{event.source}</span>{/if}
 					{event.text}
 				</button>
 			</li>
@@ -79,10 +81,10 @@
 	</ul>
 {/snippet}
 
-<div class="pane">
-	<section class="col" aria-label="Code">
-		<h1 class="title">Code</h1>
-		<p class="lede">Where each project stands, updated live by the tools that run it.</p>
+<div class="pane" data-part="code-page">
+	<section class="col" data-part="code-page-column" aria-label="Code">
+		<h1 class="title" data-part="code-page-title title">Code</h1>
+		<p class="lede" data-part="code-page-lede hint">Where each project stands, updated live by the tools that run it.</p>
 
 		{#if empty !== null}
 			<EmptyState align="start" title={empty.title} body={empty.body} />
@@ -90,44 +92,44 @@
 
 		{#each groups as group (group.key)}
 			{@const feed = group.feed}
-			<div class="group">
+			<div class="group" data-part="code-page-group">
 				{#if showHeadings}
-					<h2 class="group-name">
+					<h2 class="group-name" data-part="code-page-group-name title">
 						{group.name ?? 'This computer'}
 						{#if group.name !== null && machineStatus(group.key) !== null}
-							<span class="group-status">{machineStatus(group.key)}</span>
+							<span class="group-status" data-part="code-page-group-status">{machineStatus(group.key)}</span>
 						{/if}
 					</h2>
 				{/if}
 				{#if feed.unsupported}
-					<p class="notice" role="status">
+					<p class="notice" data-part="code-page-notice notice" role="status">
 						{group.name ?? 'This computer'} has an older TST Desk without Code. Update it to see
 						its projects here.
 					</p>
 				{/if}
 
-				<ul class="cards">
+				<ul class="cards" data-part="code-page-cards list">
 					{#each orderedCards(feed.cards ?? []) as card (card.id)}
 						{@const events = eventsFor(feed, card.id)}
 						{@const allKey = `${group.key}|${card.id}`}
-						<li class="card" class:card-needs={needsYou(card)}>
-							<div class="card-head">
-								<h3 class="card-title">{card.title}</h3>
+						<li class="card" data-part="code-page-card card" class:card-needs={needsYou(card)} data-state={needsYou(card) ? 'needs-you' : undefined}>
+							<div class="card-head" data-part="code-page-card-head">
+								<h3 class="card-title" data-part="code-page-card-title title">{card.title}</h3>
 								{#if card.state}
-									<span class="chip" data-tone={stateTone(card.state)}>{STATE_WORDS[card.state]}</span>
+									<span class="chip" data-part="code-page-chip chip" data-tone={stateTone(card.state)} data-state={stateTone(card.state)}>{STATE_WORDS[card.state]}</span>
 								{/if}
 							</div>
-							<p class="meta">
+							<p class="meta" data-part="code-page-meta">
 								{#if card.owner}<span>Run by {card.owner}</span>{/if}
 								{#if updatedWords(card, now) !== null}<span>{updatedWords(card, now)}</span>{/if}
 							</p>
 							{#if needsYou(card)}
-								<div class="needs" role="note">
-									<span class="label">Needs you</span>
-									<p class="value">{card.needs_you}</p>
+								<div class="needs" data-part="code-page-needs" role="note">
+									<span class="label" data-part="code-page-label">Needs you</span>
+									<p class="value" data-part="code-page-value">{card.needs_you}</p>
 								</div>
 							{/if}
-							<dl class="fields">
+							<dl class="fields" data-part="code-page-fields pairs">
 								{#if card.where}<dt>Where it stands</dt><dd>{card.where}</dd>{/if}
 								{#if card.now}<dt>Running now</dt><dd>{card.now}</dd>{/if}
 								{#if card.next}<dt>Next</dt><dd>{card.next}</dd>{/if}
@@ -138,6 +140,7 @@
 									<button
 										type="button"
 										class="more"
+										data-part="code-page-more link-button"
 										onclick={() => (showAll = { ...showAll, [allKey]: !showAll[allKey] })}
 									>
 										{showAll[allKey] ? 'Show fewer' : `Show all ${events.length}`}
@@ -149,15 +152,15 @@
 				</ul>
 
 				{#if orphanEvents(feed).length > 0}
-					<div class="card">
-						<h3 class="card-title">Other</h3>
+					<div class="card" data-part="code-page-card card">
+						<h3 class="card-title" data-part="code-page-card-title title">Other</h3>
 						{@render eventList(group.key, orphanEvents(feed), null)}
 					</div>
 				{/if}
 
 				{#if (feed.problems ?? []).length > 0}
-					<div class="problems" role="status">
-						<span class="label">Couldn't read</span>
+					<div class="problems" data-part="code-page-problems" role="status">
+						<span class="label" data-part="code-page-label">Couldn't read</span>
 						<ul>
 							<!-- One file can have several problems (bad, long and cut lines). -->
 							{#each feed.problems ?? [] as problem, index (index)}
@@ -190,7 +193,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-3xl);
-		font-weight: var(--weight-normal);
+		font-weight: var(--weight-title);
 		letter-spacing: var(--tracking-display);
 		line-height: var(--leading-tight);
 		color: var(--color-ink);
@@ -275,7 +278,7 @@
 		font-size: var(--text-xs);
 		line-height: var(--leading-relaxed);
 		padding: 0 var(--space-2);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		border: var(--border-width) solid var(--color-hairline);
 		color: var(--color-ink-secondary);
 		white-space: nowrap;
@@ -403,7 +406,7 @@
 		background: transparent;
 		padding: 0;
 		font-size: var(--text-xs);
-		color: var(--color-accent);
+		color: var(--color-link);
 		cursor: pointer;
 	}
 

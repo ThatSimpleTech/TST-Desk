@@ -24,11 +24,11 @@ import json
 import random
 import time
 from collections.abc import Awaitable, Callable, Coroutine
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import websockets.exceptions
-from websockets.asyncio.client import ClientConnection
 
+from .in_time import in_time
 from .keychain import KeychainError, KeychainLockedError
 from .logging import get_logger
 from .machine_pairing import (
@@ -39,6 +39,9 @@ from .machine_pairing import (
     dial,
     hello_frame,
 )
+
+if TYPE_CHECKING:
+    from websockets.asyncio.client import ClientConnection
 
 log = get_logger("tstd.bridge_link")
 
@@ -362,7 +365,7 @@ class UpstreamLink:
     async def _recv(self, ws: ClientConnection, within: float) -> dict[str, Any]:
         """The next JSON object frame. Application pings count as activity only."""
         while True:
-            raw = await asyncio.wait_for(ws.recv(), within)
+            raw = await in_time(ws.recv(), within)
             if not isinstance(raw, str):
                 continue
             frame = json.loads(raw)

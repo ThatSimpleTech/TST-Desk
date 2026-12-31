@@ -6,7 +6,6 @@ reads what the model was sent and what the window was told.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -352,9 +351,11 @@ async def test_a_finished_list_starts_a_review_and_a_clean_round_ends(tmp_path: 
     assert _kinds(session) == ["review_started", "review_clean"]
     review = _notes(session)[0]
     assert review.startswith(f"{NOTE_PREFIX} Review round 1:")
-    assert "Run each item's check on the work as it is now" in review
+    assert "Check each item on the work as it is now" in review
     assert "Add a todo item for each problem you find" in review
-    assert "how each item was checked, and anything not done" in review
+    # The report stands: the round tells only what is new (TD-5607).
+    assert "Tell the user only what is different since your last reply" in review
+    assert "how each item was checked" not in review
     assert done.error_code is None
     # The review round is named on the pin, too.
     assert "review round 1" in _tail(_brain(mock)[2])
@@ -535,42 +536,31 @@ async def test_a_round_that_runs_no_check_is_asked_to(tmp_path: Path) -> None:
     assert _kinds(session) == ["review_started", "review_clean"]
 
 
-async def test_two_idle_stops_with_open_items_pause_the_turn(tmp_path: Path) -> None:
+async def test_two_idle_stops_with_open_items_end_the_turn(tmp_path: Path) -> None:
+    """It says which items are open, and waits for nobody (TD-5580)."""
     session, _ = await _run(
         tmp_path,
         [
             _list(("Header", "pending")),
             _say("I'll start soon."),
             _say("Still thinking."),
-            # After Resume, it is sent back and finishes.
+            # After "continue", it finishes.
             _list(("Header", "done")),
             _call("fs_list", path="."),
             _say("Done and checked."),
         ],
     )
-    for _ in range(150):
-        if any(
-            isinstance(e, SessionStateEvent) and e.state == "paused"
-            for e in session.event_log.all_events
-        ):
-            break
-        await asyncio.sleep(0.02)
-    paused = [
-        e
-        for e in session.event_log.all_events
-        if isinstance(e, SessionStateEvent) and e.state == "paused"
-    ]
-    assert paused, "the turn never paused"
-    assert paused[0].reason is not None
-    assert "stopped twice with 1 todo item still open" in paused[0].reason
-    # Both ways on, and the way out.
-    assert all(way in paused[0].reason for way in ("Write a message", "Resume", "Stop"))
-    assert _kinds(session) == ["sent_back", "paused"]
+    ended = await wait_for_turn(session, 1)
+    assert _kinds(session) == ["sent_back"]
+    assert (ended.failed, ended.outcome) == (False, "needs_you")
+    assert [(need.kind, need.text) for need in ended.needs] == [("open", "Header")]
+    states = [e.state for e in session.event_log.all_events if isinstance(e, SessionStateEvent)]
+    assert "paused" not in states
 
-    await session.resume()
-    await wait_for_turn(session, 1)
+    await session.add_user_message("continue")
+    await wait_for_turn(session, 2)
     # The review ran nothing, so it is not checked (TD-5520).
-    assert _kinds(session)[2:] == ["sent_back", "review_started", "review_unchecked"]
+    assert _kinds(session)[1:] == ["review_started", "review_unchecked"]
 
 
 async def test_a_blocked_item_closes_the_list(tmp_path: Path) -> None:
@@ -632,16 +622,25 @@ async def test_plan_mode_is_left_alone(tmp_path: Path) -> None:
     assert _kinds(session) == []
 
 
-def test_delegate_children_and_unattended_runs_are_left_alone() -> None:
-    child = Session("/tmp/ws")
-    child.delegate_depth = 1
-    child.task_list = [TaskListItem(content="x", status="pending")]
-    assert not TurnTodoLoop(child).active()
-    assert request_messages(child, [ChatMessage(role="user", content="go")])[0].content == "go"
+def test_workflow_checkers_are_left_alone_and_unattended_runs_are_active() -> None:
+    # TD-5604: workflow checkers are left alone, research helpers get no list,
+    # while writing helpers and unattended charter runs own their lists.
+    checker = Session("/tmp/ws")
+    checker.delegate_depth = 1
+    checker.helper_kind = "check"
+    checker.task_list = [TaskListItem(content="x", status="pending")]
+    assert not TurnTodoLoop(checker).active()
+    assert request_messages(checker, [ChatMessage(role="user", content="go")])[0].content == "go"
+
+    reader = Session("/tmp/ws")
+    reader.delegate_depth = 1
+    reader.helper_kind = "reads"
+    reader.task_list = [TaskListItem(content="x", status="pending")]
+    assert request_messages(reader, [ChatMessage(role="user", content="go")])[0].content == "go"
 
     run = Session("/tmp/ws")
     run.autonomy = True  # type: ignore[assignment]
-    assert not TurnTodoLoop(run).active()
+    assert TurnTodoLoop(run).active()
 
 
 # ── What counts as a change ──────────────────────────────────────────────
@@ -712,11 +711,12 @@ def test_the_tool_offers_blocked_check_and_note() -> None:
     item = TASK_LIST_TOOL.parameters["properties"]["tasks"]["items"]
     statuses = ["pending", "in_progress", "done", "blocked", "dropped"]
     assert item["properties"]["status"]["enum"] == statuses
-    assert set(item["properties"]) == {"content", "status", "check", "note"}
-    assert item["required"] == ["content", "status"]
+    asked = {"n", "content", "status", "check", "note", "ask", "waits_for"}  # TD-5607
+    assert set(item["properties"]) == asked
+    assert "required" not in item  # a change names only what is new in it (TD-5589)
     description = TASK_LIST_TOOL.description
-    assert "first every concrete thing the user's message names" in description
-    assert "Give each item a check" in description
+    assert "every concrete thing the user names as its own item" in description
+    assert "check is the real check that shows the item works" in description
     # The full guide rides once, on the ask, not on every request.
     for kind in ("Code, library or service", "App (desktop", "Website, UI, visual or 3D"):
         for ask in (LIST_ASK, PUNCH_LIST_ASK):
@@ -824,9 +824,16 @@ def test_the_tool_is_worded_for_each_mode() -> None:
         assert worded[0] is plain
         assert worded[1].function is not None
         assert worded[1].function.description == TASK_LIST_DESCRIPTIONS[mode]
-    assert "You cannot end the turn" in TASK_LIST_DESCRIPTIONS["enforce"]
+        # The arguments ask for the same as the description: a whole list each time, or
+        # only what changed (TD-5589).
+        item = worded[1].function.parameters["properties"]["tasks"]["items"]
+        whole = "Send the whole list every time" in TASK_LIST_DESCRIPTIONS[mode]
+        assert whole == (mode in ("off", "remind"))
+        assert ("n" not in item["properties"]) == whole
+        assert item.get("required") == (["content", "status"] if whole else None)
+    assert "The turn cannot end" in TASK_LIST_DESCRIPTIONS["enforce"]
     for mode in ("off", "remind", "end_check"):
-        assert "You cannot end the turn" not in TASK_LIST_DESCRIPTIONS[mode]
+        assert "The turn cannot end" not in TASK_LIST_DESCRIPTIONS[mode]
     assert "review round" not in TASK_LIST_DESCRIPTIONS["off"]
     assert worded_for(None, "off") is None
 
@@ -893,10 +900,11 @@ async def test_punch_list_review_checks_each_item_by_kind(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize("note", [PUNCH_REVIEW, PUNCH_END_CHECK])
 def test_what_people_look_at_is_judged_as_a_whole_first(note: str) -> None:
-    """TD-5555: checking part after part never asked whether the whole could look better."""
+    """TD-5555: checking part after part never asked whether the whole could look better. Since
+    TD-5600 this holds for every kind of work, each with a line of its own."""
     whole, request, parts = (
         note.index(words)
-        for words in ("judge the whole of it", "Re-read the user's request", "close-ups of each")
+        for words in ("Judge the whole of it", "Re-read the user's request", "close-ups of each")
     )
     assert whole < request < parts
     assert "the view a person opens on" in note
@@ -907,7 +915,7 @@ def test_what_people_look_at_is_judged_as_a_whole_first(note: str) -> None:
     # A round that changed files leads to another, so the parts must not wait for the next one.
     assert "Then do steps 2 to 4 in this same round" in note
     # Not for work with nothing to see, and no redesign after a small change.
-    assert "1. If the result is visual (" in note
+    assert "- Visual (" in note
     assert "a small change to something that exists, make no such changes" in note
 
 
@@ -1028,9 +1036,15 @@ _RERUN = _call("shell", command=_AGAIN)
         ([_quick(0, cwd="gone")], "0", PUNCH_CHECKS_UNENDED.format(state=CHECK_NOT_RUN)),
         # Stopped at its time limit.
         (
-            [_call("shell", command=_SLOW, timeout_secs=1)],
+            [_call("shell", command=_SLOW, timeout_secs=1, on_timeout="kill")],
             "0",
             PUNCH_CHECKS_UNENDED.format(state=CHECK_NOT_RUN),
+        ),
+        # It goes on after its time (TD-5602), and nobody looked.
+        (
+            [_call("shell", command=_SLOW, timeout_secs=1)],
+            "0",
+            PUNCH_CHECKS_UNENDED.format(state=CHECK_STILL_RUNS),
         ),
         # Started in the background, and nobody looked.
         (
@@ -1047,7 +1061,14 @@ _RERUN = _call("shell", command=_AGAIN)
         # The last word on the work is that it fails.
         ([_RERUN, _RERUN], "0 5 0", _failed(_AGAIN, 5)),
     ],
-    ids=["no-such-folder", "timed-out", "still-running", "failed-in-background", "failed-last"],
+    ids=[
+        "no-such-folder",
+        "timed-out",
+        "outlived",
+        "still-running",
+        "failed-in-background",
+        "failed-last",
+    ],
 )
 async def test_punch_list_a_round_needs_a_check_that_passed(
     tmp_path: Path, checks: list[Script], codes: str, note: str
@@ -1134,7 +1155,7 @@ async def test_the_tool_is_worded_for_the_review(tmp_path: Path) -> None:
         assert punch.function is not None
         assert punch.function.description == PUNCH_LIST_DESCRIPTIONS[mode]
         assert PUNCH_LIST_DESCRIPTIONS[mode] != TASK_LIST_DESCRIPTIONS[mode]
-        assert "every concrete thing the user's message names" in PUNCH_LIST_DESCRIPTIONS[mode]
+        assert "every concrete thing the user names" in PUNCH_LIST_DESCRIPTIONS[mode]
         assert "measured gaps and contacts for 3D" in PUNCH_LIST_DESCRIPTIONS[mode]
     # The modes with no list to check read the same under either review.
     for mode in ("off", "remind"):

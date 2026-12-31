@@ -7,12 +7,16 @@
 	// generated.
 	import { LiveMarkdown } from "../../markdown-live";
 	import { openExternal } from '../../external-link';
+	import { session } from "../../session-status.svelte.js";
+	import { reachable } from "../../space-server";
 	import { hydrateMermaid } from "../../markdown-mermaid";
 	// The hljs theme (TD-1609) and the message styles are adopted by the
 	// shadow root (message-root.ts), not the document.
 	import { attachMessageRoot } from "../../message-root";
+	import { markShortCells } from "../../message-tables";
 	import { tick } from "svelte";
 	import LinkMenu from "./LinkMenu.svelte";
+	import { look } from "../../looks/store.svelte.js";
 	import { closeLinkMenu, linkMenu, openLinkMenu } from "../../link-menu.svelte";
 
 	let { text, live = false }: { text: string; live?: boolean } = $props();
@@ -37,6 +41,13 @@
 		else drawing?.finish(text);
 	});
 
+	// Only Modern's rules use the marks, and only a finished message gets them:
+	// a redraw compares the markup and would find them in it.
+	$effect(() => {
+		void text;
+		if (!live && root !== undefined && look.current === "modern") markShortCells(root);
+	});
+
 	$effect(() => () => drawing?.stop());
 
 	$effect(() => {
@@ -57,7 +68,7 @@
 	});
 
 	async function openLink(url: string): Promise<void> {
-		await openExternal(url);
+		await openExternal(await reachable(session.sessionId, url));
 	}
 
 	// A right-click on a link gets the app's own menu, not the engine's
@@ -109,8 +120,9 @@
 </script>
 
 <!-- The message renders in this host's shadow root (CHAT-01). Clicks on its
-     generated links and copy buttons are handled inside that root. -->
-<div class="markdown-host" bind:this={host}></div>
+     generated links and copy buttons are handled inside that root. The look is
+     repeated on the host, where looks/message.css can see it (TD-5567). -->
+<div class="markdown-host" data-part="message-body" data-look={look.current} bind:this={host}></div>
 {#if linkMenu.owner === me}
 	<LinkMenu
 		url={linkMenu.url}

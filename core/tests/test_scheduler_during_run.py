@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import sys
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,13 +17,15 @@ from tests.test_loop import make_config
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
 from tstd.protocol import SaveJob
+from tstd.scheduler.edit import apply_job_edit
 from tstd.scheduler.history import append_run, history_path, list_runs
-from tstd.scheduler.models import Job
+from tstd.scheduler.models import DeliverTo, Job
 from tstd.scheduler.park import follow_parked
 from tstd.scheduler.runner import InFlight, RecordingDeliver, TurnResult, run_due_jobs
 from tstd.scheduler.store import (
     delete_job,
     get_job,
+    jobs_path,
     list_jobs,
     restorable_jobs,
     restore_job,
@@ -451,3 +455,166 @@ async def test_undo_of_a_delete_over_the_wire(tmp_path: Path, workspace: Path) -
     again = await _handle(daemon, {"type": "restore_job", "job_id": "inbox"})
     assert (again["type"], again["code"]) == ("error", "job_not_found")
     await daemon._shutdown()
+
+
+# ── The slot is written down before the run (TD-5579) ─────────────────
+
+
+async def _never(_workspace: Path, _message: str) -> TurnResult:
+    raise AssertionError("the job ran again")
+
+
+def _folders(root: Path) -> list[Path]:
+    return [root, *(item for item in root.rglob("*") if item.is_dir())]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not os.geteuid(), reason="needs folder modes")
+async def test_a_job_whose_row_cannot_be_saved_does_not_run_again_and_again(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """A folder that takes no files stands in for a full disk: it ran on every tick."""
+    save_job(tmp_path, _job(workspace, deliver_to="slack"))
+    deliver, guard, runs = RecordingDeliver(), InFlight(), 0
+
+    async def turn(_workspace: Path, _message: str) -> TurnResult:
+        nonlocal runs
+        runs += 1
+        return TurnResult("digest ready", session_id="sess-1")
+
+    for folder in _folders(tmp_path):
+        folder.chmod(0o555)
+    try:
+        for _ in range(3):
+            await run_due_jobs(tmp_path, _NOW, run_turn=turn, deliver=deliver, in_flight=guard)
+    finally:
+        for folder in _folders(tmp_path):
+            folder.chmod(0o755)
+    assert runs == 0
+    [(channel, line)] = deliver.records
+    assert channel == "slack" and "cannot save" in line and "Permission denied" in line
+
+    # There is room again: the slot was not used up.
+    await run_due_jobs(tmp_path, _NOW, run_turn=turn, deliver=deliver, in_flight=guard)
+    assert runs == 1
+    [stored] = list_jobs(tmp_path)
+    assert (stored.next_run, stored.last_summary) == (_NEXT_SLOT, "digest ready")
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not os.geteuid(), reason="needs folder modes")
+@pytest.mark.parametrize(
+    ("grace", "attempt", "end"),
+    [
+        (None, 0, "It runs once there is room"),
+        ("2 hours", 0, "unless it is then more than 2 hours late: then this run is skipped"),
+        (5400, 0, "unless it is then more than 90 minutes late: then this run is skipped"),
+        ("1 day", 0, "unless it is then more than 1 day late: then this run is skipped"),
+        # The later try of a run is never skipped for being late.
+        ("2 hours", 1, "It runs once there is room"),
+    ],
+)
+async def test_the_message_of_a_full_disk_says_when_the_job_is_skipped_instead(
+    tmp_path: Path, workspace: Path, grace: str | int | None, attempt: int, end: str
+) -> None:
+    """TD-5605: "It runs once there is room" was not so for a job with "If late" set."""
+    save_job(tmp_path, _job(workspace, deliver_to="slack", grace=grace, attempt=attempt))
+    deliver = RecordingDeliver()
+    for folder in _folders(tmp_path):
+        folder.chmod(0o555)
+    try:
+        await run_due_jobs(tmp_path, _NOW, run_turn=_never, deliver=deliver)
+    finally:
+        for folder in _folders(tmp_path):
+            folder.chmod(0o755)
+    [(_, line)] = deliver.records
+    assert line.endswith(end)
+
+
+@pytest.mark.parametrize("cadence", ["every 1 hour", None], ids=["recurring", "one-off"])
+async def test_a_run_that_never_ended_is_not_started_again_and_the_card_says_so(
+    tmp_path: Path, workspace: Path, cadence: str | None
+) -> None:
+    save_job(tmp_path, _job(workspace, cadence=cadence))
+    during: list[str] = []
+    await _tick(tmp_path, lambda: during.append(jobs_path(tmp_path).read_text()))
+    # What a kill in the middle of the run leaves behind.
+    jobs_path(tmp_path).write_text(during[0])
+    history_path(tmp_path, "inbox").unlink()
+
+    deliver = RecordingDeliver()
+    for _ in range(2):
+        await run_due_jobs(tmp_path, _NOW, run_turn=_never, deliver=deliver)
+    [stored] = list_jobs(tmp_path)
+    assert stored.next_run == (_NEXT_SLOT if cadence else None)
+    assert stored.last_status == "failed"
+    assert stored.last_summary is not None and "cut off" in stored.last_summary
+    [run] = list_runs(tmp_path, "inbox")
+    assert (run.status, run.scheduled_for) == ("failed", _SLOT)
+    [(_channel, line)] = deliver.records
+    assert "cut off" in line
+
+
+async def test_a_run_the_engine_quit_on_is_still_due(tmp_path: Path, workspace: Path) -> None:
+    """Quitting the app during a run: the job runs at the next start, as before."""
+    save_job(tmp_path, _job(workspace))
+    began = asyncio.Event()
+
+    async def turn(_workspace: Path, _message: str) -> TurnResult:
+        began.set()
+        await asyncio.Event().wait()
+        raise AssertionError("never set")
+
+    tick = asyncio.create_task(
+        run_due_jobs(tmp_path, _NOW, run_turn=turn, deliver=RecordingDeliver())
+    )
+    await began.wait()
+    tick.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await tick
+    await _tick(tmp_path, lambda: None)
+    assert list_jobs(tmp_path)[0].last_summary == "digest ready"
+
+
+async def test_a_pause_sent_while_the_result_goes_out_does_not_run_it_twice(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """TD-5543: a phone of an older version sends back the time its row showed."""
+    save_job(tmp_path, _job(workspace))
+    runs = 0
+
+    async def turn(_workspace: Path, _message: str) -> TurnResult:
+        nonlocal runs
+        runs += 1
+        return TurnResult("digest ready", session_id="sess-1")
+
+    def save(*, next_run: str | None, paused: bool) -> Job:
+        current = get_job(tmp_path, "inbox")
+        assert current is not None
+        edited = apply_job_edit(
+            current,
+            workspace=None,
+            instruction=None,
+            cadence=None,
+            next_run=next_run,
+            deliver_to=None,
+            paused=paused,
+            timezone=None,
+            known_workspaces=[],
+            preset=None,
+            engine=None,
+            known_presets={},
+            grace=None,
+            retries=None,
+            retry_delay=None,
+        )
+        return save_job(tmp_path, edited)
+
+    class PausedMeanwhile(RecordingDeliver):
+        async def __call__(self, channel: DeliverTo, summary: str) -> None:
+            assert save(next_run=_SLOT, paused=True).next_run == _NEXT_SLOT
+
+    await run_due_jobs(tmp_path, _NOW, run_turn=turn, deliver=PausedMeanwhile())
+    save(next_run=_SLOT, paused=False)
+    await run_due_jobs(tmp_path, _NOW, run_turn=turn, deliver=RecordingDeliver())
+    assert runs == 1
+    # A later time is a new one.
+    assert save(next_run=_MOVED, paused=False).next_run == _MOVED

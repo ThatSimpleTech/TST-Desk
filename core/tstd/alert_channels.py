@@ -114,11 +114,12 @@ def schedule_email_alert(
     only from unattended work: the person is sitting at any other chat, and
     a mailbox set up for job reports would fill with their own clicks. A
     finished job already mails its report, so an ended turn never does, with
-    three exceptions. Nothing else says that a *charter* run's loop crashed. A
+    four exceptions. Nothing else says that a *charter* run's loop crashed. A
     chat whose review rounds are used up (its *log* says so) ends as "Needs
     you" where it paused before, and that pause was mailed (TD-5521). And so
     does one that needs the person after a round that changed no file, with
-    its check failed or never run (*quiet_round_open*).
+    its check failed or never run, and one that stopped twice with steps open and did
+    nothing in between, which was a pause too (*quiet_round_open*).
     """
     if not config.notify.email.enabled:
         return None
@@ -127,7 +128,9 @@ def schedule_email_alert(
         return asyncio.create_task(send_email_alert(config, crashed), name="email-alert")
     needs_you = isinstance(event, TurnComplete) and event.outcome == "needs_you"
     if not unattended and needs_you and (quiet_round_open or rounds_used_up(event, log)):
-        ended = message_for(event) or "Needs you"
+        ended = message_for(event)
+        if ended is None:
+            return None
         return asyncio.create_task(send_email_alert(config, ended), name="email-alert")
     if not unattended and not isinstance(event, SessionStateEvent):
         return None

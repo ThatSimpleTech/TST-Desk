@@ -89,7 +89,7 @@ def test_sandbox_closes_when_a_newer_version_wrote_it(tmp_path: Path) -> None:
     assert config.sandbox.default == "require" and config.sandbox.on_partial == "refuse"
     assert config.sandbox.auto_allow is False and config.sandbox.network == "deny"
     (effect,) = config.fail_closed
-    assert "sandbox is required" in effect and "sandbox.future_switch" in effect
+    assert "closed-off space is required" in effect and "sandbox.future_switch" in effect
 
 
 def test_remote_closes_when_a_newer_version_wrote_it(tmp_path: Path) -> None:

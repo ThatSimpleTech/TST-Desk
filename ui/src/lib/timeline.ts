@@ -19,8 +19,8 @@
 // the chat conversation, not an activity record. The AC enumerates exactly the
 // activity kinds shown here.
 
-import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
-import { HELD_BACK } from "./chat-message";
+import type { ApprovalResult, ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
+import { ASK_HELD, CUT, HELD_BACK, MASKED_NOTE, NOT_BEGUN, NOT_RUN } from "./chat-message";
 import { formatTokens } from "./context-gauge";
 import { wasForApp } from "./app-ask";
 
@@ -90,6 +90,8 @@ function truncate(s: string, max = 140): string {
 /** One line for a tool's reported progress: "3 of 10 · rendering", "40%", "12". */
 export function formatProgress(event: { progress: number; total?: number | null; message?: string | null }): string {
   const { progress, total, message } = event;
+  // Nothing is counted: the undo waits for its first copy (TD-5585).
+  if (progress === 0 && total == null && message) return truncate(message, 80);
   let amount: string;
   if (typeof total === "number" && total > 0) {
     amount = total === 100 || total === 1 ? `${Math.round((progress / total) * 100)}%` : `${progress} of ${total}`;
@@ -292,6 +294,7 @@ function retractTitle(reason: string): string {
   if (reason === "reply_guarded") return "Reply guard cut the reply";
   if (reason === "output_cap_thinking") return "Thinking used the output limit";
   if (reason === "output_cap_tool_call") return "Tool call ran past the output limit";
+  if (reason === "restart") return "Reply cut off by a restart";
   if (SPENT[reason]) return "Account ran out of credit";
   return "Provider went quiet";
 }
@@ -335,19 +338,26 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         title:
           event.error_code === "approval_denied"
             ? "Denied"
-            : event.waits_for === "goal"
-              ? "Waiting for the goal first"
-              : event.error_code === HELD_BACK
-                ? "Not run yet"
-                : event.status === "success"
-                  ? "Result"
-                  : "Error",
+            : event.error_code === ASK_HELD
+              ? "Asked at the end"
+              : event.waits_for === "goal"
+                ? "Waiting for the goal first"
+                : event.error_code === HELD_BACK
+                  ? "Not run yet"
+                  : event.error_code === NOT_RUN || event.error_code === NOT_BEGUN
+                    ? "Not run"
+                    : event.error_code === CUT
+                      ? "Cut off by a restart"
+                      : event.status === "success"
+                        ? "Result"
+                        : "Error",
         preview: truncate(event.output),
         details: {
           status: event.status,
           error_code: event.error_code ?? null,
           output: event.output,
           truncated: event.truncated,
+          ...(event.masked ? { hidden: MASKED_NOTE } : {}),
           // fs_write/fs_edit results carry a diff for syntax highlighting (AC #3)
           diff: event.diff ?? null,
           // A delegate's worker steps (TD-5117); absent for every other tool.
@@ -377,7 +387,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           arguments: event.arguments,
           decision_class: event.decision_class,
           reason: event.reason,
-          // Flipped to "approved"/"denied" when the resolving tool_result lands.
+          // Flipped to "approved"/"denied" by its answer, or by the call's result.
           status: "pending",
         },
         // A child's card (TD-5268) goes with its run, as its calls do.
@@ -482,16 +492,21 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         id: `restore:${event.seq}`,
         kind: "restore",
         seq: event.seq,
-        title: "Files restored",
+        title: event.undoes == null ? "Files restored" : "Restore undone",
         preview:
-          `${changed} file(s) back to before an earlier message` +
-          (left > 0 ? ` · ${left} changed by hand left alone` : ""),
+          `${changed} file(s) back to before ${event.undoes == null ? "an earlier message" : "the restore"}` +
+          (left > 0 ? ` · ${left} changed by ${event.undo_point == null ? "hand" : "others"} left alone` : ""),
         details: {
           turn_id: event.turn_id,
           restored: event.restored,
           removed: event.removed,
           left_alone: event.left_alone,
           lfs_pointers: event.lfs_pointers,
+          ...(event.undo_point == null ? {} : { undo_point: event.undo_point }),
+          ...(event.undoes == null ? {} : { undoes: event.undoes }),
+          ...((event.git_state ?? []).length > 0 ? { git_state: event.git_state } : {}),
+          ...((event.not_done ?? []).length > 0 ? { not_done: event.not_done } : {}),
+          ...(event.root ? { root: event.root } : {}),
         },
       };
     }
@@ -532,6 +547,15 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         title: retractTitle(event.reason),
         preview: retractPreview(event.reason),
         details: { reason: event.reason, response_id: event.response_id },
+      };
+    case "turn_resumed":
+      return {
+        id: `resumed:${event.seq}`,
+        kind: "retry",
+        seq: event.seq,
+        title: "TST Desk restarted",
+        preview: "The agent goes on.",
+        details: { turn_id: event.turn_id },
       };
     case "error":
       return {
@@ -603,6 +627,16 @@ function eventSessionId(event: DaemonEventUnion): string | null {
 
 /** The states after which a turn's calls wait no more (the audit writer's). */
 const TURN_ENDS: ReadonlySet<SessionState["state"]> = new Set(["complete", "failed", "cancelled", "interrupted"]);
+
+/** What an approval's entry says for each answer. */
+const ANSWERED: Record<ApprovalResult, "approved" | "denied" | "cancelled"> = {
+  approved: "approved",
+  always_allowed: "approved",
+  skip_all: "approved",
+  denied: "denied",
+  timed_out: "denied",
+  stopped: "cancelled",
+};
 
 /** Accumulates a session's events into an ordered list of timeline entries. */
 export class Timeline {
@@ -709,6 +743,23 @@ export class Timeline {
       }
       return;
     }
+    if (event.type === "turn_resumed") {
+      // TD-5587: the stop settled the header; the turn runs on.
+      const turn = this._findTurn();
+      if (turn !== null) turn.details.status = "running";
+    }
+    if (event.type === "approval_request") {
+      const before = this._askedBefore(event.tool_call_id);
+      if (before !== null) {
+        before.details.status = "pending";
+        return;
+      }
+    }
+    if (event.type === "approval_answered") {
+      const approval = this._findApproval(event.tool_call_id);
+      if (approval !== null) approval.details.status = ANSWERED[event.outcome];
+      return;
+    }
     if (event.type === "turn_complete") {
       this._closeTurn(event);
       return;
@@ -754,6 +805,7 @@ export class Timeline {
             : event.error_code === "approval_stopped"
               ? "cancelled"
               : "approved";
+        this._approvalAt.delete(event.tool_call_id);
       }
     }
   }
@@ -839,6 +891,15 @@ export class Timeline {
   }
 
   /** Most recent approval entry for the given tool_call_id, if any. */
+  /** The entry of a card that is open again after a restart (TD-5587): one for
+   *  one question, also when it was answered and the call had not begun. */
+  private _askedBefore(toolCallId: string): TimelineEntry | null {
+    const approval = this._findApproval(toolCallId);
+    // A later turn can use the id for a call of its own.
+    const turn = this._findTurn();
+    return approval !== null && turn !== null && (approval.seq ?? 0) > (turn.seq ?? 0) ? approval : null;
+  }
+
   private _findApproval(toolCallId: string): TimelineEntry | null {
     const at = this._approvalAt.get(toolCallId);
     return at === undefined ? null : this._entries[at];

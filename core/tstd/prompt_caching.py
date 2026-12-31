@@ -12,19 +12,35 @@ Which hosts, models and API that is stands in ``config.yaml`` under
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import TypeVar
 from urllib.parse import urlsplit
 
-from .config import ModelConfig, PromptCachingRule, TierConfig, resolve_base_url
+from .config import (
+    KeepPromptWarmRule,
+    ModelConfig,
+    PromptCachingRule,
+    TierConfig,
+    resolve_base_url,
+)
 from .model_vision import name_matches
+from .wires import ModelApi
+
+_Rule = TypeVar("_Rule", PromptCachingRule, KeepPromptWarmRule)
+
+
+def first_fitting(rules: Iterable[_Rule], base_url: str, slug: str) -> _Rule | None:
+    """The first of *rules* for *slug* at *base_url*."""
+    host = urlsplit(base_url).hostname
+    for rule in rules:
+        if rule.host.strip().casefold() == host and name_matches(slug, rule.models):
+            return rule
+    return None
 
 
 def find_rule(config: ModelConfig, base_url: str, slug: str) -> PromptCachingRule | None:
     """The first ``prompt_caching`` rule for *slug* at *base_url*."""
-    host = urlsplit(base_url).hostname
-    for rule in config.prompt_caching:
-        if rule.host.strip().casefold() == host and name_matches(slug, rule.models):
-            return rule
-    return None
+    return first_fitting(config.prompt_caching, base_url, slug)
 
 
 def rule_for(config: ModelConfig, tier: TierConfig) -> PromptCachingRule | None:
@@ -51,6 +67,15 @@ def as_asked(config: ModelConfig, tier: TierConfig) -> TierConfig:
     if rule is None or rule.api is None or rule.api == tier.api:
         return tier
     return tier.model_copy(update={"api": rule.api})
+
+
+def list_api(config: ModelConfig, base_url: str, tier: TierConfig | None = None) -> ModelApi:
+    """The API whose headers *base_url*'s model list is asked for with (TD-5581)."""
+    if tier is not None and tier.api is not None:
+        return tier.api
+    host = urlsplit(base_url).hostname
+    apis = (r.api for r in config.prompt_caching if r.host.strip().casefold() == host)
+    return next((api for api in apis if api is not None), "chat")
 
 
 def cache_prices(rule: PromptCachingRule | None, input_price: float) -> dict[str, float]:

@@ -35,6 +35,7 @@ import yaml
 
 from .data_version import read_only
 from .logging import get_logger
+from .store_recovery import keep_damaged
 
 # The closed set. A capability is added here together with its verbs in
 # ``peer_policy.PHONE_OPT_IN`` and its own disclosure in Settings, Phones and devices.
@@ -148,6 +149,29 @@ def _file_version(data: Mapping[str, Any]) -> int | None:
     return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
+def keep_if_damaged(path: Path, holds: str) -> None:
+    """Set *path* aside when it cannot be read: at the start and before a save (TD-5606).
+
+    It reads as nothing given, so the next save would have ended what stood in
+    it. *holds* is the mapping it should have. A newer version's file is not
+    damaged. Not at each reading: a file changed by hand may be read half written.
+    """
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        keep_damaged(path, "setting", e)
+        return
+    if data is None:
+        return
+    version = _file_version(data) if isinstance(data, dict) else None
+    if version is None or (
+        version == _FILE_VERSION and not isinstance(data.get(holds) or {}, dict)
+    ):
+        keep_damaged(path, "setting")
+
+
 def _refuse_newer(path: Path, data: Mapping[str, Any], what: str) -> None:
     """UPGRADE-02: a newer version's file is left as it is, not rewritten as ours."""
     found = _file_version(data)
@@ -199,6 +223,7 @@ def save_grants(data_dir: str | Path, grants: Grants) -> None:
     path = permissions_path(data_dir)
     on_disk = _read_mapping(path)
     _refuse_newer(path, on_disk, "phone permissions")
+    keep_if_damaged(path, "grants")
     body: dict[str, Any] = {}
     old = on_disk.get("grants") if _file_version(on_disk) == _FILE_VERSION else None
     if isinstance(old, dict):
@@ -290,6 +315,7 @@ def load_origins(data_dir: str | Path) -> Origins:
 
 def save_origins(data_dir: str | Path, origins: Origins) -> None:
     _refuse_newer(origins_path(data_dir), _read_mapping(origins_path(data_dir)), "MCP origins")
+    keep_if_damaged(origins_path(data_dir), "servers")
     servers = {
         server_id: {"device_id": o.device_id, "device_name": o.device_name, "at": o.at}
         for server_id, o in sorted(origins.items())

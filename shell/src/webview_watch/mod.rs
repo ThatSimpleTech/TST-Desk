@@ -24,8 +24,6 @@ use tauri::{AppHandle, Manager, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::daemon::coworker::MAIN_WINDOW_LABEL;
-#[cfg(target_os = "linux")]
-use decide::Failure;
 use decide::{dialog_text, Action, Start, Tick, Watch, Window};
 use decide::{COMPOSITING_VAR, EGL_VENDOR_VAR};
 
@@ -166,10 +164,19 @@ fn web_process_died(app: &AppHandle, how: &'static str) {
     if crate::is_quitting() {
         return;
     }
-    let action = watch(app).failed(Failure::ProcessDied(how));
-    match action {
-        Some(action) => act(app, action),
-        None => log::warn!("the web process {how}"),
+    let state = window_state(app);
+    let action = watch(app).web_process_ended(state, how);
+    log::warn!("the web process {how}");
+    if let Some(action) = action {
+        act(app, action);
+    }
+}
+
+/// Call before the main window is shown: its page may be gone.
+pub(crate) fn before_it_is_shown(app: &AppHandle) {
+    let action = watch(app).about_to_be_shown();
+    if let Some(action) = action {
+        act(app, action);
     }
 }
 
@@ -210,7 +217,11 @@ fn paint_wait(value: Option<&str>) -> Duration {
 }
 
 /// Start waiting for the ready signal. Call once the daemon is managed.
-pub(crate) fn start(app: &AppHandle) {
+/// *background*: the app was started without a window.
+pub(crate) fn start(app: &AppHandle, background: bool) {
+    if background {
+        watch(app).begins_out_of_sight();
+    }
     if let Some(reason) = relaunch_reason() {
         log::warn!(
             "relaunched with {COMPOSITING_VAR}=1 because the web view did not draw ({reason})"
@@ -260,6 +271,14 @@ fn window_state(app: &AppHandle) -> Window {
 
 /// Runs on the main thread.
 fn act(app: &AppHandle, action: Action) {
+    if action == Action::Reload {
+        log::info!("loading the page of the window anew");
+        let window = app.get_webview_window(MAIN_WINDOW_LABEL);
+        if let Some(Err(e)) = window.map(|w| w.reload()) {
+            log::warn!("the page could not be loaded anew: {e}");
+        }
+        return;
+    }
     ACTING.store(true, Ordering::SeqCst);
     for window in app.webview_windows().values() {
         let _ = window.hide();
@@ -267,6 +286,7 @@ fn act(app: &AppHandle, action: Action) {
     match action {
         Action::Relaunch { reason } => relaunch(app, reason),
         Action::GiveUp { reason } => give_up(app, reason),
+        Action::Reload => {}
     }
 }
 
@@ -327,7 +347,9 @@ fn replace_process(app: &AppHandle, reason: String) {
                 #[cfg(target_os = "linux")]
                 stderr_relay::restore();
                 std::process::Command::new(exe)
-                    .args(std::env::args_os().skip(1))
+                    // Only a window that somebody opened is judged, so
+                    // the next one is shown as well.
+                    .args(crate::background::without(std::env::args_os().skip(1)))
                     .env(COMPOSITING_VAR, "1")
                     .env(RELAUNCH_VAR, &reason)
                     .exec()

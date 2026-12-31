@@ -74,6 +74,7 @@
 	bind:this={box}
 	{id}
 	class="cfg-input"
+	data-part="config-input field"
 	spellcheck="false"
 	{disabled}
 	value={shown}
@@ -97,5 +98,5 @@
 	}}
 ></textarea>
 {#if error}
-	<p id="{id}-error" class="cfg-error" role="alert">{error}</p>
+	<p id="{id}-error" class="cfg-error" data-part="config-error error" role="alert">{error}</p>
 {/if}

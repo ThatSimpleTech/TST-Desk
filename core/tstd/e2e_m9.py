@@ -58,11 +58,12 @@ caps:
   wall_clock_hours: 8.0
   max_iterations: 20
 stop_conditions:
-  - no measurable progress for 2
+  - identical tool-call loop for 2 rounds
 ---
 
 Two-step DoD: the write turns the first item green; the second stays
-red so the run iterates, then the no-progress breaker trips.
+red so the run iterates, then reads the same file over and over until the
+loop breaker trips.
 """
 
 
@@ -175,11 +176,14 @@ def _prepare_workspace(workspace: Path, data_dir: Path) -> str:
 
 def _provider() -> MockProvider:
     write = json.dumps({"path": _STEP1, "content": "ok\n"})
+    read = json.dumps({"path": _STEP1})
     return MockProvider(
         sequences={
             _BRAIN: [
                 Script(kind="tool_call", tool_name="fs_write", tool_arguments=write),
                 Script(kind="stream", content="Wrote the first DoD step."),
+                Script(kind="tool_call", tool_name="fs_read", tool_arguments=read),
+                Script(kind="tool_call", tool_name="fs_read", tool_arguments=read),
                 Script(kind="stream", content="Still working on the second step."),
             ]
         },

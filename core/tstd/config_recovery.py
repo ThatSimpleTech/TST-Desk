@@ -23,11 +23,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .config import ConfigError, ModelConfig, default_config_yaml, runs_on
+from .config import ConfigError, ModelConfig, config_text, default_config_yaml, runs_on
 from .config_bind import call_config_loader
 from .data_version import read_only
 from .logging import get_logger
-from .store_recovery import set_aside
+from .store_recovery import keep_damaged, set_aside
 
 log = get_logger("tstd.config_recovery")
 
@@ -83,12 +83,27 @@ def remember_good(config_path: Path) -> None:
         _warn("could not keep a last-good config copy", exc)
 
 
+def _close_to_others(config_path: Path) -> None:
+    """Owner-only, as every save leaves it (TD-5606). An earlier version made the
+    file 0644, and one that was never changed in Settings stayed so."""
+    if os.name == "nt" or read_only() is not None:  # UPGRADE-02: a newer version's folder
+        return
+    try:
+        if config_path.stat().st_mode & 0o077:
+            config_path.chmod(0o600)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        _warn("config.yaml could not be made owner-only", exc)
+
+
 def load_with_recovery(
     loader: Callable[..., ModelConfig], config_path: Path
 ) -> tuple[ModelConfig, ConfigTrouble | None]:
     """The config to run on, and the trouble that made it a fallback, if any."""
     from .config_write import check_config_text
 
+    _close_to_others(config_path)
     try:
         config = call_config_loader(loader, config_path)
     except ConfigError as exc:
@@ -102,7 +117,7 @@ def load_with_recovery(
         try:
             text = good.read_text(encoding="utf-8")
             config = check_config_text(text, config_path)
-        except (OSError, ConfigError) as exc:
+        except (OSError, UnicodeDecodeError, ConfigError) as exc:
             _warn("the last-good copy does not load either", exc)
         else:
             runs_on(config_path)
@@ -120,7 +135,7 @@ def restore_last_good(config_path: Path) -> str | None:
     good = last_good_path(config_path)
     if not good.is_file():
         return None
-    text = good.read_text(encoding="utf-8")
+    text = config_text(good)
     check_config_text(text, config_path, "The last working copy does not load either")
     kept = set_aside(config_path) if config_path.exists() else None
     fd, tmp = tempfile.mkstemp(dir=config_path.parent, prefix=config_path.name, suffix=".tmp")
@@ -133,3 +148,30 @@ def restore_last_good(config_path: Path) -> str | None:
             os.unlink(tmp)
         raise
     return kept.name if kept is not None else ""
+
+
+#: The files this process found gone and made anew from their last good copy.
+_put_back: set[Path] = set()
+
+
+def was_put_back(config_path: Path) -> bool:
+    """True when this process put the last working copy in the place of a missing file."""
+    return config_path in _put_back
+
+
+def put_good_back(config_path: Path) -> bool:
+    """Make a missing config.yaml anew from its last working copy (TD-5542); False without one.
+
+    The shipped defaults went there, and as the next good load over the copy:
+    the person's settings were gone twice. A copy that does not load is kept
+    aside, so that nothing is written over it either.
+    """
+    try:
+        if restore_last_good(config_path) is None:
+            return False
+    except (ConfigError, OSError) as exc:
+        keep_damaged(last_good_path(config_path), "setting", exc)
+        return False
+    _put_back.add(config_path)
+    log.warning("config.yaml was missing; its last working copy was put back")
+    return True

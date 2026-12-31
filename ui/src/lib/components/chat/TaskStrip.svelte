@@ -4,15 +4,25 @@
 	// there; on a wide window the Plan pane has it as well. Until opened: how
 	// far along, and the item in progress, under what is happening now while a
 	// turn runs (TD-5522). It stays through the review of a finished list and
-	// goes when the turn ends; the Plan pane still has the finished list.
+	// goes when the job has ended, whatever is left on it (TD-5607): the reply
+	// says what that is, and the Plan pane still has the list.
+	//
+	// Modern on a phone says two things, a line each (TD-5567): what happens now
+	// with the short count at its end, and the task. The long count, with what is
+	// blocked and dropped, is on the screen once the strip is open, or where no
+	// task is left to name; a screen reader has it always.
 	import type { TaskListItem } from '../../protocol';
 	import type { WorkStatus } from '../../work-status';
-	import { currentTask, progressLabel, showTaskStrip } from '../../task-list';
+	import { look } from '../../looks/store.svelte.js';
+	import { currentTask, progressCount, progressLabel, showTaskStrip } from '../../task-list';
 	import Icon from '../Icon.svelte';
 	import TaskListView from '../TaskListView.svelte';
 
-	let { items, status = null }: { items: readonly TaskListItem[]; status?: WorkStatus | null } =
-		$props();
+	let {
+		items,
+		status = null,
+		ended = false
+	}: { items: readonly TaskListItem[]; status?: WorkStatus | null; ended?: boolean } = $props();
 
 	let open = $state(false);
 	let current = $derived(currentTask(items));
@@ -21,33 +31,37 @@
 	let summaryId = $derived(`task-strip-${uid}`);
 </script>
 
-{#if showTaskStrip(items, live)}
-	<section class="strip" aria-label="Task progress">
+{#if showTaskStrip(items, live, ended)}
+	<section class="strip" data-part="tasks" aria-label="Task progress">
 		<button
 			class="head"
+			data-part="tasks-head row-button"
 			type="button"
 			aria-label="Task list"
 			aria-describedby={summaryId}
 			aria-expanded={open}
 			onclick={() => (open = !open)}
 		>
-			<span class="summary" id={summaryId}>
+			<span class="summary" data-part="tasks-summary" id={summaryId}>
 				{#if live && status !== null}
-					<span class="now" data-state={status.state} title={status.line}>{status.line}</span>
+					<span class="now" data-part="tasks-now" data-state={status.state} title={status.line}>{status.line}</span>
 				{/if}
-				<span class="list">
-					<span class="progress">Tasks · {progressLabel(items)}</span>
+				{#if look.current === 'modern' && !open && current !== null}
+					<span class="count" data-part="tasks-count" aria-hidden="true">{progressCount(items)}</span>
+				{/if}
+				<span class="list" data-part="tasks-list">
+					<span class="progress" data-part="tasks-progress">Tasks · {progressLabel(items)}</span>
 					{#if current !== null && !open}
-						<span class="current">{current.content}</span>
+						<span class="current" data-part="tasks-current">{current.content}</span>
 					{/if}
 				</span>
 			</span>
-			<span class="caret" class:caret-open={open} aria-hidden="true">
+			<span class="caret" data-part="tasks-caret" class:caret-open={open} data-state={open ? 'open' : undefined} aria-hidden="true">
 				<Icon name="chevron-down" size={14} />
 			</span>
 		</button>
 		{#if open}
-			<div class="body">
+			<div class="body" data-part="tasks-body">
 				<TaskListView {items} />
 			</div>
 		{/if}
@@ -79,7 +93,7 @@
 	}
 
 	.head:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
@@ -111,6 +125,11 @@
 	.progress {
 		flex: none;
 		color: var(--color-ink-muted);
+	}
+
+	/* Only where a look has no room for the long one (looks/modern-chat.css). */
+	.count {
+		display: none;
 	}
 
 	.current {

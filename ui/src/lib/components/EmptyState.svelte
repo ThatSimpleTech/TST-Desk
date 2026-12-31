@@ -11,6 +11,7 @@
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import type { IconName } from '../icons';
+	import { states } from '../looks/parts';
 
 	let {
 		icon,
@@ -29,18 +30,18 @@
 	} = $props();
 </script>
 
-<div class="empty" class:empty--compact={compact} class:empty--start={align === 'start'}>
+<div class="empty" data-part="empty" class:empty--compact={compact} class:empty--start={align === 'start'} data-state={states({ compact, start: align === 'start' })}>
 	{#if icon}
-		<span class="glyph" aria-hidden="true"><Icon name={icon} size={compact ? 14 : 20} /></span>
+		<span class="glyph" data-part="empty-glyph" aria-hidden="true"><Icon name={icon} size={compact ? 14 : 20} /></span>
 	{/if}
 	{#if title}
-		<p class="title">{title}</p>
+		<p class="title" data-part="empty-title title">{title}</p>
 	{/if}
 	{#if body}
-		<p class="body">{body}</p>
+		<p class="body" data-part="empty-body">{body}</p>
 	{/if}
 	{#if children}
-		<div class="extra">{@render children()}</div>
+		<div class="extra" data-part="empty-extra">{@render children()}</div>
 	{/if}
 </div>
 

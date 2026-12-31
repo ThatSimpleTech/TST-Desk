@@ -19,8 +19,7 @@ from __future__ import annotations
 import ipaddress
 from typing import Any
 
-import httpx
-
+from .late import httpx
 from .logging import get_logger
 
 log = get_logger("tstd.http")

@@ -25,6 +25,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 }));
 
 import QuestionBar from "./components/QuestionBar.svelte";
+import { forgetChatAnswers } from "./card-answers";
 import fixtures from "./protocol-fixtures.json";
 import type { Error as DaemonError, QuestionAnswered, QuestionRequest, ToolResult, TurnComplete } from "./protocol";
 import { bindQuestions, pending } from "./question-store.svelte.js";
@@ -43,6 +44,8 @@ let target: HTMLElement;
 let component: ReturnType<typeof mount> | null = null;
 
 beforeEach(() => {
+  // What the last test set on a card with the same id (TD-5611).
+  forgetChatAnswers("s1");
   connection.sent.length = 0;
   connection.up = true;
   bindQuestions(null);
@@ -153,6 +156,8 @@ describe("QuestionCard", () => {
     expect(connection.sent).toEqual([
       { type: "answer_question", session_id: "s1", tool_call_id: "tc-q", answers: [], declined: true },
     ]);
+    // Modern and Retro open the next question when this one is through.
+    emit({ type: "question_answered", session_id: "s1", tool_call_id: "tc-q", outcome: "declined", answers: [], seq: 9 });
     emit({ ...ONE });
     const card = target.querySelector<HTMLElement>('[data-question-card="tc-one"]')!;
     card.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

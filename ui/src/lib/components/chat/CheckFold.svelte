@@ -12,7 +12,7 @@
 	const expanded = $derived(toggled ?? checkOpenByDefault(check));
 </script>
 
-<div class="check" class:failing={check.outcome !== 'passed'} role="group" aria-label="Done-check">
+<div class="check" data-part="chat-check" class:failing={check.outcome !== 'passed'} data-state={check.outcome !== 'passed' ? 'failing' : undefined} role="group" aria-label="Done-check">
 	<Disclosure {expanded} label={checkLabel(check)} ontoggle={() => (toggled = !expanded)}>
 		{checkBody(check)}
 	</Disclosure>

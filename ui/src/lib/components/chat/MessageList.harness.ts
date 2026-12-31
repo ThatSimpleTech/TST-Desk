@@ -3,6 +3,7 @@
 // so what the list does while its rows are measured only shows here.
 
 import { mount, unmount } from "svelte";
+import { fromStore, writable } from "svelte/store";
 import "../../../app.css";
 import MessageList from "./MessageList.svelte";
 import type { ChatMessage } from "../../chat-store";
@@ -77,10 +78,41 @@ async function openUnseen(turns: number, short = false): Promise<Omit<ListReadin
 	}
 }
 
+/** The reader is at the top of a long chat, and so many older messages come in
+ *  front (TD-5597). How far below the top of the pane the message that was the
+ *  first one stands afterwards, in px; null when it is not drawn. */
+async function loadOlder(count: number): Promise<number | null> {
+	if (app !== null) void unmount(app);
+	const shown = conversation(20, false);
+	const rows = writable<ChatMessage[]>([
+		{ id: "cut", role: "notice", notice: "truncated", text: "", complete: true, at: null },
+		...shown,
+	]);
+	const list = fromStore(rows);
+	app = mount(MessageList, {
+		target: pane,
+		props: {
+			get messages() {
+				return list.current;
+			},
+		},
+	});
+	const frames = async (n: number): Promise<void> => {
+		for (let frame = 0; frame < n; frame++) await new Promise(requestAnimationFrame);
+	};
+	await frames(60);
+	scroller().scrollTop = 0;
+	await frames(20);
+	rows.set([...conversation(count / 2, false).map((row) => ({ ...row, id: `older-${row.id}` })), ...shown]);
+	await frames(60);
+	const row = pane.querySelector(`.sizer > .row[aria-posinset="${count + 1}"]`);
+	return row === null ? null : Math.round(row.getBoundingClientRect().top - scroller().getBoundingClientRect().top);
+}
+
 declare global {
 	interface Window {
-		__listHarness?: { open: typeof open; openUnseen: typeof openUnseen };
+		__listHarness?: { open: typeof open; openUnseen: typeof openUnseen; loadOlder: typeof loadOlder };
 	}
 }
 
-window.__listHarness = { open, openUnseen };
+window.__listHarness = { open, openUnseen, loadOlder };

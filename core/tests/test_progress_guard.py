@@ -17,7 +17,7 @@ import json
 import sys
 from pathlib import Path
 
-from tests.test_cap_enforcement import make_echo_session, wait_for_state
+from tests.test_cap_enforcement import make_echo_session
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import make_shell_dispatcher
 from tstd.mock import MockProvider, Script
@@ -65,12 +65,12 @@ async def test_a_long_output_saved_again_is_still_the_same_result(tmp_path: Path
     assert first == second
 
 
-def _gates(guard: ProgressGuard, batches: int, *, unattended: bool = False) -> list[str]:
+def _gates(guard: ProgressGuard, batches: int) -> list[str]:
     """Note the same ``ls`` *batches* times; the gate after each."""
     gates: list[str] = []
     for _ in range(batches):
         guard.note_tools(_ls())
-        gates.append(guard.before_model_call(unattended=unattended))
+        gates.append(guard.before_model_call())
     return gates
 
 
@@ -80,13 +80,11 @@ class TestGuardRules:
         for i in range(LONG_RUN * 5):
             guard.note_tools(_reads(1, key=f"k{i}"))
             assert guard.before_model_call() == "proceed"
-            assert guard.before_model_call(unattended=True) == "proceed"
 
     def test_the_same_batch_four_times_warns_and_goes_on(self) -> None:
         guard = ProgressGuard()
         gates = _gates(guard, IDENTICAL_ROUNDS)
         assert gates == ["proceed"] * (IDENTICAL_ROUNDS - 1) + ["warn"]
-        assert guard.pause_reason == ""
         assert guard.warning.startswith("[TST Desk] You have made the same call to shell 4 times")
         assert "same arguments, and got the same result each time" in guard.warning
         assert "next open todo item" in guard.warning
@@ -106,7 +104,7 @@ class TestGuardRules:
         assert _gates(guard, IDENTICAL_ROUNDS)[-1] == "warn"
         guard.note_tools(_ls(output="b.txt"))
         assert guard.before_model_call() == "proceed"
-        # A fresh repeat is warned first, not paused.
+        # A fresh repeat counts from one again.
         assert _gates(guard, IDENTICAL_ROUNDS)[-1] == "warn"
 
     def test_a_poll_of_something_running_is_never_counted(self) -> None:
@@ -144,22 +142,14 @@ class TestGuardRules:
             guard.note_tools([ended])
         assert guard.before_model_call() == "warn"
 
-    def test_an_attended_turn_pauses_only_after_more_repeats(self) -> None:
+    def test_a_turn_is_warned_again_and_never_paused(self) -> None:
+        """TD-5593: with a person to resume it, it paused at the eighth."""
         guard = ProgressGuard()
-        gates = _gates(guard, IDENTICAL_ROUNDS + REPEATS_AFTER_WARNING)
-        assert gates.count("warn") == 1
-        assert gates[-1] == "pause"
-        assert gates[:-1].count("pause") == 0
-        assert guard.pause_reason == "progress guard: the same tool call repeated 8 times"
-
-    def test_an_unattended_turn_is_warned_again_and_never_paused(self) -> None:
-        guard = ProgressGuard()
-        gates = _gates(guard, 40, unattended=True)
-        assert "pause" not in gates
+        gates = _gates(guard, 40)
+        assert set(gates) == {"proceed", "warn"}
         assert gates.count("warn") == 40 // REPEATS_AFTER_WARNING
         assert [i + 1 for i, g in enumerate(gates) if g == "warn"][:3] == [4, 8, 12]
         assert "40 times" in guard.warning
-        assert guard.pause_reason == ""
 
     def test_a_different_command_breaks_the_streak(self) -> None:
         guard = ProgressGuard()
@@ -173,7 +163,7 @@ class TestGuardRules:
         guard = ProgressGuard()
         assert _gates(guard, IDENTICAL_ROUNDS)[-1] == "warn"
         guard.note_tools([tool_note("shell", {"command": "pwd"}, status="success")])
-        # A fresh repeat is warned first, not paused.
+        # A fresh repeat counts from one again.
         assert _gates(guard, IDENTICAL_ROUNDS)[-1] == "warn"
 
     def test_a_write_clears_the_streak(self) -> None:
@@ -206,16 +196,6 @@ class TestGuardRules:
             guard.note_tools(batch)
         assert guard.before_model_call() == "warn"
         assert "same calls (shell, fs_read) 4 times" in guard.warning
-
-    def test_resume_clears_the_streak(self) -> None:
-        guard = ProgressGuard()
-        assert _gates(guard, IDENTICAL_ROUNDS + REPEATS_AFTER_WARNING)[-1] == "pause"
-        guard.on_resume()
-        assert guard.before_model_call() == "proceed"
-        assert guard.identical_streak == 0
-        assert guard.pause_reason == ""
-        # After Resume the model is warned again before any pause.
-        assert _gates(guard, IDENTICAL_ROUNDS)[-1] == "warn"
 
 
 #: The answer to the app's question at the end of three or more calls without a list.
@@ -331,7 +311,7 @@ class TestLoop:
         turn = await wait_for_turn(session, 1, 8.0)
         assert isinstance(turn, TurnComplete)
         assert turn.failed is False
-        assert _deltas(session) == "All done.Goal: met"
+        assert _deltas(session) == "All done."  # the answer to the app isn't shown (TD-5607)
         assert all("Progress check" not in _request_text(call) for call in _brain_calls(mock))
         assert _pause_reason(session) == ""
         assert not [e for e in session.event_log.all_events if isinstance(e, ApprovalRequest)]
@@ -387,34 +367,18 @@ class TestLoop:
         assert "4 times in a row with the same arguments, and got the same result" in note
         await runner.cancel()
 
-    async def test_resume_continues_the_same_turn(self, tmp_path: Path) -> None:
-        # A pause after the warning can still be resumed cleanly by the user.
-        session, _mock, runner = await _run(
-            tmp_path,
-            _same(
-                IDENTICAL_ROUNDS + REPEATS_AFTER_WARNING,
-                Script(kind="stream", content="Done after resume"),
-            ),
-        )
-        await wait_for_state(session, "paused", 8.0)
-        await session.resume()
-        turn = await wait_for_turn(session, 1, 8.0)
-        assert isinstance(turn, TurnComplete)
-        assert "Done after resume" in _deltas(session)
-        assert session.state == "running"
-        await runner.cancel()
-
-    async def test_repeating_after_the_warning_pauses_an_attended_turn(
-        self, tmp_path: Path
-    ) -> None:
-        repeats = IDENTICAL_ROUNDS + REPEATS_AFTER_WARNING
+    async def test_repeating_after_the_warning_pauses_no_turn(self, tmp_path: Path) -> None:
+        """TD-5593: with a person at the window it stood still at the eighth, until they
+        pressed Resume. Nothing of it is in the chat either."""
+        repeats = 3 * IDENTICAL_ROUNDS
         session, mock, runner = await _run(
-            tmp_path, _same(repeats, Script(kind="stream", content="nope"))
+            tmp_path, _same(repeats, Script(kind="stream", content="Moved on."))
         )
-        await wait_for_state(session, "paused", 8.0)
-        assert _pause_reason(session) == "progress guard: the same tool call repeated 8 times"
-        assert len(_brain_calls(mock)) == repeats
-        assert _warnings(mock) == [IDENTICAL_ROUNDS + 1]
+        turn = await wait_for_turn(session, 1, 8.0)
+        assert isinstance(turn, TurnComplete) and not turn.failed
+        assert _pause_reason(session) == ""
+        assert _warnings(mock) == [5, 9, 13]
+        assert "in a row" not in _deltas(session)
         await runner.cancel()
 
     async def test_waiting_on_a_quiet_job_is_never_paused(self, tmp_path: Path) -> None:
@@ -453,10 +417,13 @@ class TestLoop:
             session, TierRouter(lead_turns=200), mock, make_config(), None, dispatcher
         )
         await session.add_user_message("wait for the build")
-        async with asyncio.timeout(8.0):
-            while len(_brain_calls(mock)) <= 3 * polls:
-                assert _pause_reason(session) == ""
-                await asyncio.sleep(0.01)
+        # The limit is for the next call. All 121 together take as long as the
+        # computer's load lets them (TD-5606).
+        while (calls := len(_brain_calls(mock))) <= 3 * polls:
+            async with asyncio.timeout(8.0):
+                while len(_brain_calls(mock)) == calls:
+                    assert _pause_reason(session) == ""
+                    await asyncio.sleep(0.01)
         text = _request_text(_brain_calls(mock)[-1])
         assert text.count("job-1: running") >= polls
         assert "You have made the same call" not in text
@@ -519,7 +486,7 @@ class TestLoop:
     async def test_autonomy_is_left_alone(self, tmp_path: Path) -> None:
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(LONG_RUN, Script(kind="stream", content="Done")),
+            _echoes(LONG_RUN, Script(kind="stream", content="Done"), GOAL_MET),
             autonomy=True,
         )
         turn = await wait_for_turn(session, 1, 8.0)
@@ -527,14 +494,14 @@ class TestLoop:
         assert _deltas(session) == "Done"
         assert session.state != "paused"
         brain = _brain_calls(mock)
-        assert len(brain) == LONG_RUN + 1
+        assert len(brain) == LONG_RUN + 2
         assert all("Progress check" not in _request_text(call) for call in brain)
         await runner.cancel()
 
     async def test_a_delegate_child_does_not_pause(self, tmp_path: Path) -> None:
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(LONG_RUN, Script(kind="stream", content="Done")),
+            _echoes(LONG_RUN, Script(kind="stream", content="Done"), GOAL_MET),
             delegate=True,
         )
         turn = await wait_for_turn(session, 1, 8.0)

@@ -1,7 +1,8 @@
 """Unattended autonomy scheduler (TD-4101).
 
 Covers: iterate without a further user message; Class A/B never prompt;
-Class B still ledgers; Class C stops and notifies; cap faults notify and
+Class B still ledgers; a refused Class C call is told and the run goes on
+(TD-5593); cap faults notify and
 complete (they do not pause); the SessionRunner progresses with no
 viewer attached; start_autonomy launches that session.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,15 +25,16 @@ from tests.test_cap_enforcement import (
 from tests.test_dispatch import make_classifier, make_config, start_loop, wait_for_turn
 from tests.test_loop import start_loop as start_text_loop
 from tests.test_two_daemons import _Steps
-from tstd.autonomy import Boundary
+from tstd.autonomy import Boundary, DecisionRequest
 from tstd.autonomy.charter import Charter
 from tstd.autonomy.classifier import DecisionClassifier
 from tstd.autonomy.ledger import DecisionLedger
 from tstd.autonomy.runner import (
-    CLASS_C_STOP,
     CONTINUE_PREFIX,
     DOD_MET,
+    WAITS_FOR_YOU,
     advance_autonomy,
+    continue_prompt,
     first_prompt,
     should_notify,
     stop_reason,
@@ -40,6 +43,7 @@ from tstd.autonomy.supervisor import maybe_check_drift
 from tstd.autonomy.worker import AmbiguousClassifier
 from tstd.boundary_config import BoundaryConfig, CapsSection
 from tstd.daemon import Daemon
+from tstd.loop import session_boundary
 from tstd.mock import MockProvider, Script
 from tstd.policy import PolicyConfig
 from tstd.protocol import (
@@ -108,16 +112,29 @@ class TestScheduler:
         assert "Ship the CSV importer" in text
         assert "Do not wait for a user" in text
 
+    def test_continue_prompt_counts_what_the_limit_counts(self) -> None:
+        """EN-73: it set the turns against a limit of model calls."""
+        charter = make_charter(max_iterations=40)
+        assert "Finished 3 turns, 17 of 40 model calls used." in continue_prompt(charter, 3, 17)
+        assert "Finished 1 turn. " in continue_prompt(charter, 1)
+
+    async def test_the_next_step_counts_the_model_calls(self, tmp_path: Path) -> None:
+        session = Session(str(tmp_path))
+        _wire_autonomy(session, make_charter(max_iterations=40))
+        session.delegate_runtime = SimpleNamespace(iterations=12, child_calls=5)
+        assert await advance_autonomy(session)
+        assert "17 of 40 model calls" in session._user_message_queue.get_nowait().provider
+
     def test_iteration_cap_is_a_stop(self) -> None:
         charter = make_charter(max_iterations=2)
-        assert stop_reason(charter=charter, finished_turns=1, class_c=False) is None
-        reason = stop_reason(charter=charter, finished_turns=2, class_c=False)
+        assert stop_reason(charter=charter, finished_turns=1) is None
+        reason = stop_reason(charter=charter, finished_turns=2)
         assert reason is not None
         assert reason.startswith("iteration cap")
         assert should_notify(reason)
 
-    def test_class_c_notifies_and_clean_complete_does_not(self) -> None:
-        assert should_notify(CLASS_C_STOP)
+    def test_a_wait_for_the_person_notifies_and_clean_complete_does_not(self) -> None:
+        assert should_notify(WAITS_FOR_YOU)
         assert should_notify(DOD_MET)
         assert not should_notify("definition of done")
 
@@ -272,11 +289,11 @@ class TestUnattendedLoop:
         assert logged and logged[0].decision_class == "B"
         await runner.cancel()
 
-    async def test_class_c_stops_and_notifies(self, tmp_path: Path) -> None:
+    async def test_class_c_is_refused_and_the_run_goes_on(self, tmp_path: Path) -> None:
         ws = tmp_path
         (ws / "AGENTS.md").write_text("# hi\n", encoding="utf-8")
         session = Session(str(ws))
-        charter = make_charter(max_iterations=8)
+        charter = make_charter(max_iterations=2)
         notified = _wire_autonomy(session, charter)
         bound = Boundary(workspace_root=ws)
 
@@ -292,7 +309,7 @@ class TestUnattendedLoop:
         dispatcher.path_guard = PathGuard(bound)
         dispatcher.policy = PolicyConfig()
         dispatcher.autonomy_fn = lambda: session.autonomy
-        dispatcher.on_class_c = session.mark_class_c
+        dispatcher.on_refused = session.note_refusal
         register_builtin_handlers(dispatcher)
         mock = MockProvider(
             sequences={
@@ -310,12 +327,100 @@ class TestUnattendedLoop:
         )
         await session.add_user_message(first_prompt(charter))
         await wait_for_state(session, "complete")
-        assert session.autonomy_class_c
-        assert session.autonomy_stop_reason == CLASS_C_STOP
-        assert any(CLASS_C_STOP in n for n in notified)
-        assert any("Branch:" in n for n in notified)
+        refused = "Write AGENTS.md: "
+        assert [r.startswith(refused) for r in session.autonomy_refusals] == [True]
+        assert session.autonomy_stop_reason is not None
+        assert session.autonomy_stop_reason.startswith("iteration cap")
+        assert len(notified) == 1 and refused in notified[0]
+        assert "Branch:" in notified[0]
         assert (ws / "AGENTS.md").read_text(encoding="utf-8") == "# hi\n"
         assert not runner.is_running
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("github_merge", {"owner": "o", "repo": "r", "number": 7}),
+            ("github_list_repos", {}),
+            ("browser_navigate", {"url": "https://example.com"}),
+            ("browser_read", {}),
+            ("browser_check", {"open": "http://localhost:3000/"}),
+        ],
+    )
+    async def test_network_off_refuses_what_needs_the_network(
+        self, tmp_path: Path, tool: str, arguments: dict[str, object]
+    ) -> None:
+        """TD-5579: the switch covers GitHub and the browser, and the run goes on."""
+        session = Session(str(tmp_path))
+        _wire_autonomy(session, make_charter())
+        ran: list[str] = []
+
+        async def _handler(**_arguments: object) -> str:
+            ran.append(tool)
+            return "done"
+
+        async def _worker(_prompt: str) -> str:
+            return "B"
+
+        async def _dispatch() -> ToolResult:
+            bound = session_boundary(session)
+            dispatcher = ToolDispatcher(create_registry())
+            dispatcher.classifier = AmbiguousClassifier(
+                static=DecisionClassifier(bound), call_worker=_worker
+            )
+            dispatcher.path_guard = PathGuard(bound)
+            dispatcher.policy = PolicyConfig()
+            dispatcher.autonomy_fn = lambda: session.autonomy
+            dispatcher.on_refused = session.note_refusal
+            dispatcher.register_handler(tool, _handler)
+            return await dispatcher.dispatch("t1", tool, arguments, session)
+
+        result = await _dispatch()
+        assert result.status == "error" and result.error_code == "policy_denied"
+        assert "network off" in result.output and "browser" in result.output
+        assert ran == [] and session.autonomy_refusals == []
+
+        session.boundary_config.boundary.network = ["example.com"]
+        assert (await _dispatch()).status == "success"
+        assert ran == [tool]
+
+    def test_network_off_leaves_the_desktop_and_a_chat_alone(self) -> None:
+        for name, container in (("desktop_click", True), ("browser_read", False)):
+            boundary = Boundary(workspace_root=Path("/work/proj"), container=container)
+            decision = DecisionClassifier(boundary).classify(
+                DecisionRequest(tool_name=name, arguments={})
+            )
+            assert decision.rule is None or decision.rule.id != "network-off", name
+
+    async def test_network_off_still_looks_at_a_page_of_the_project(self, tmp_path: Path) -> None:
+        """TD-5592: the browser for it reaches nothing (tests/test_page_without_net.py)."""
+        session = Session(str(tmp_path))
+        _wire_autonomy(session, make_charter())
+        (tmp_path / "index.html").write_text("<title>Mine</title>")
+        ran: list[object] = []
+
+        async def _handler(**arguments: object) -> str:
+            ran.append(arguments.get("open"))
+            return "done"
+
+        async def _worker(_prompt: str) -> str:
+            return "B"
+
+        bound = session_boundary(session)
+        dispatcher = ToolDispatcher(create_registry())
+        dispatcher.classifier = AmbiguousClassifier(
+            static=DecisionClassifier(bound), call_worker=_worker
+        )
+        dispatcher.path_guard = PathGuard(bound)
+        dispatcher.policy = PolicyConfig()
+        dispatcher.autonomy_fn = lambda: session.autonomy
+        dispatcher.register_handler("browser_check", _handler)
+        for opened in ({"open": "index.html"}, {"open": str(tmp_path)}, {}):
+            result = await dispatcher.dispatch("t1", "browser_check", opened, session)
+            assert result.status == "success", result.output
+        result = await dispatcher.dispatch(
+            "t1", "browser_check", {"open": "/etc/hostname"}, session
+        )
+        assert result.status == "error" and len(ran) == 3
 
     async def test_spend_cap_notifies_and_does_not_pause(self, tmp_path: Path) -> None:
         charter = make_charter(spend_usd=0.01, max_iterations=40)

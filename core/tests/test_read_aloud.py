@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import connect
 
+from tests.platform_helpers import listening
 from tstd import config as config_module
 from tstd import read_aloud, read_aloud_engine
 from tstd.config import ReadAloudConfig, load_config
@@ -485,10 +486,7 @@ async def test_over_the_wire(tmp_path: Path) -> None:
         daemon.read_aloud = voice
         run = asyncio.create_task(daemon.run())
         try:
-            for _ in range(250):
-                if daemon.ws_server.port:
-                    break
-                await asyncio.sleep(0.02)
+            await listening(daemon)
             async with connect(f"ws://127.0.0.1:{daemon.ws_server.port}") as ws:
                 token = daemon.ws_server.token
                 hello = {"type": "hello", "token": token, "version": PROTOCOL_VERSION}

@@ -1,8 +1,8 @@
 """SIGTERM after a finished turn exits inside the shutdown budget (TD-4844).
 
-The provider read inside quit-distill used to sit until that budget
-fired. These tests spawn a daemon, finish one turn, drop the client,
-and signal it. Readiness is a log line, not a sleep.
+The memory summary asked for at a quit used to sit in a provider read until
+that budget fired; now a quit asks for none (TD-5581). These tests spawn a
+daemon, finish one turn, drop the client, and signal it. Readiness is a log line, not a sleep.
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ def _read_log(data_dir: Path) -> str:
 
 
 def _is_distill(messages: list[object]) -> bool:
-    """True for quit-distill's request. It streams like a turn (TD-5146)."""
+    """True for a memory summary's request. It streams like a turn (TD-5146)."""
     if not messages:
         return False
     first = messages[0]
@@ -75,7 +75,7 @@ def _is_distill(messages: list[object]) -> bool:
 
 
 class _HangDistill(MockProvider):
-    """Stream a turn, then sit in the stream quit-distill opens."""
+    """Stream a turn, then sit in the stream a memory summary opens."""
 
     def __init__(self) -> None:
         super().__init__(default=Script(kind="stream", content="hi"))
@@ -174,8 +174,8 @@ def _signal_and_join(proc: subprocess.Popen[bytes]) -> int:
 def test_finished_session_stops_inside_the_budget(tmp_path: Path, mode: str) -> None:
     """One completed turn, the client gone, SIGTERM. Exit 0 inside the budget.
 
-    ``mock`` answers distill. ``hang`` sits in that call the way a provider
-    read does, which used to trip the 5s budget.
+    ``mock`` answers a memory summary. ``hang`` sits in that call the way a
+    provider read does, which used to trip the 5s budget.
     """
     data_dir = tmp_path / "scratch"
     workspace = tmp_path / "ws"
@@ -195,10 +195,6 @@ def test_finished_session_stops_inside_the_budget(tmp_path: Path, mode: str) -> 
         assert "signal received" in text
         assert "shutdown complete" in text
         assert "shutdown exceeded" not in text
-        if mode == "hang":
-            assert "distill skipped; provider call still in flight" in text
-        else:
-            assert "distill skipped; provider call still in flight" not in text
     finally:
         _stop(proc)
 
@@ -220,9 +216,10 @@ def _write_loopback_config(data_dir: Path, base_url: str) -> None:
     sys.platform == "win32",
     reason="Windows keeps the websocket shutdown path; SIGTERM is not installed",
 )
-def test_stuck_provider_read_does_not_burn_the_shutdown_budget(tmp_path: Path) -> None:
-    """The production client, against a server that accepts distill and never answers."""
+def test_a_quit_sends_the_model_nothing(tmp_path: Path) -> None:
+    """The production client, against a server that would never answer a memory summary."""
     hold = threading.Event()
+    asked: list[object] = []
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -253,7 +250,8 @@ def test_stuck_provider_read_does_not_burn_the_shutdown_budget(tmp_path: Path) -
                 self.end_headers()
                 self.wfile.write(data)
                 return
-            # Distill gets no body. Teardown sets this event so the handler
+            asked.append(payload)
+            # A summary gets no body. Teardown sets this event so the handler
             # can return and the server can close the accepted socket.
             # Waiting out a timeout would leave that socket for the collector.
             hold.wait()
@@ -277,8 +275,8 @@ def test_stuck_provider_read_does_not_burn_the_shutdown_budget(tmp_path: Path) -
         assert not port_file.exists()
         text = _read_log(data_dir)
         assert "shutdown complete" in text
-        assert "distill skipped; provider call still in flight" in text
         assert "shutdown exceeded" not in text
+        assert asked == []
     finally:
         # Wake the hung handler before joining it. shutdown() leaves the
         # listening socket open; server_close() closes it and waits until

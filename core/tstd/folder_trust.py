@@ -39,7 +39,9 @@ from typing import Literal
 import yaml
 
 from .data_version import read_only
+from .instruction_text import read_instructions
 from .logging import get_logger
+from .store_recovery import keep_damaged
 
 log = get_logger("tstd.folder_trust")
 
@@ -173,7 +175,7 @@ def _imported(root: Path, sources: list[Path]) -> list[Path]:
         nxt: list[Path] = []
         for source in frontier:
             try:
-                text = source.read_text(encoding="utf-8")
+                text = read_instructions(source)
             except (OSError, UnicodeDecodeError):
                 continue
             fenced = False
@@ -235,7 +237,7 @@ class FolderTrustStore:
             raw = yaml.safe_load(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
-        except (OSError, yaml.YAMLError) as exc:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             log.warning("folder_trust.yaml unreadable", extra={"extra_fields": {"error": str(exc)}})
             return {}
         folders = raw.get("folders") if isinstance(raw, dict) else None
@@ -245,9 +247,27 @@ class FolderTrustStore:
             else {}
         )
 
+    def keep_damaged(self) -> None:
+        """Set a file that cannot be read aside: at the daemon's start and before a save (TD-5569).
+
+        Not in ``_load``: a chat reads it without the lock, and by the time
+        it had seen the damage a save could have put a good file there.
+        """
+        try:
+            raw = yaml.safe_load(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            keep_damaged(self.path, "trust", exc)
+            return
+        folders = raw.get("folders") if isinstance(raw, dict) else None
+        if raw is not None and not isinstance(folders, dict):
+            keep_damaged(self.path, "trust")
+
     def _save(self, records: dict[str, dict[str, object]]) -> None:
         if read_only() is not None:  # UPGRADE-02: a newer version's folder
             return
+        self.keep_damaged()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".folder_trust.", suffix=".tmp")
         try:
@@ -315,7 +335,14 @@ class FolderTrustStore:
         if rel is None:
             return False
         decision, _, _ = self._full_record(folder)
-        return decision == "trusted"
+        return decision == "trusted" or self._accepted_note(folder, rel, path)
+
+    def _accepted_note(
+        self, folder: str, rel: str, path: str | Path, content: bytes | None = None
+    ) -> bool:
+        """A note as the person accepted it, in a folder they have not trusted (TD-5581)."""
+        known = self._own(folder).get(rel, []) if _NOTE.match(rel) else []
+        return bool(known) and _digest(path, content) in known
 
     def trusts_content(
         self, workspace: str | Path, path: str | Path, content: bytes | None = None
@@ -328,7 +355,7 @@ class FolderTrustStore:
         if rel is None:
             return False
         decision, _, _ = self._full_record(folder)
-        return decision == "trusted"
+        return decision == "trusted" or self._accepted_note(folder, rel, path, content)
 
     def note_written(
         self,
@@ -341,13 +368,16 @@ class FolderTrustStore:
         """TST Desk wrote *path*: record its new content as trusted, or nothing.
 
         Only a write the person made in TST Desk records trust (the Memory
-        pane, an accepted distill or steering proposal), and only in a folder
-        they have trusted. Then it is recorded whatever the file held before,
-        a template planted by an older version included (audit of 0.5.10).
+        pane, an accepted distill or steering proposal). In a folder they have
+        trusted it is recorded whatever the file held before, a template
+        planted by an older version included (audit of 0.5.10). In any other
+        folder only a memory note is: who accepts a note means it to be used,
+        and it was left out of the next chats until the folder was trusted
+        too (TD-5581). That file alone loads then, as long as it is unchanged.
         The agent's own writes (``fs_write``, ``fs_edit``) never record
         trust: a file it creates or changes waits for the card, so a
-        prompt injection cannot make itself persistent. A declined or
-        undecided folder stays untrusted whoever writes.
+        prompt injection cannot make itself persistent. The folder's own
+        decision stays as it was whoever writes.
         """
         if not by_user:
             return
@@ -359,7 +389,7 @@ class FolderTrustStore:
         with self._lock:
             records = self._load()
             decision, _, _ = self._full_record(folder)
-            if decision != "trusted":
+            if decision != "trusted" and not _NOTE.match(rel):
                 return
             own = self._own(folder)
             own[rel] = [*(h for h in own.get(rel, []) if h != current), current][-_HASHES_PER_FILE:]
@@ -400,8 +430,12 @@ class FolderTrustStore:
         return self.view(workspace)
 
     def _compute_view(self, folder: str, root: str) -> FolderView:
-        files = project_files(root)
         decision, _, _ = self._full_record(folder)
+        files = [
+            f
+            for f in project_files(root)
+            if decision == "trusted" or not self._accepted_note(folder, f.path, Path(root) / f.path)
+        ]
         all_kinds = frozenset(KINDS)
         if not files:
             return FolderView(
@@ -491,6 +525,7 @@ def note_written(
         _store.note_written(workspace, path, by_user=by_user, content=content)
 
 
+_NOTE = re.compile(r"^\.tst/memory/[^/]+\.md$")
 _GATED = (
     re.compile(r"^(.*/)?(AGENTS|CLAUDE)\.md$"),
     re.compile(r"^\.tst/(rules|memory|commands|agents)/[^/]+\.md$"),

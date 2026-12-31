@@ -74,7 +74,17 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
     parent_pid_impl(pid)
 }
 
-#[cfg(unix)]
+/// Read from the system: a `ps` for each process above another adds up to more
+/// than a second on a full computer.
+#[cfg(target_os = "linux")]
+fn parent_pid_impl(pid: u32) -> Option<u32> {
+    let status = std::fs::read(format!("/proc/{pid}/status")).ok()?;
+    let status = String::from_utf8_lossy(&status);
+    let parent = status.lines().find_map(|line| line.strip_prefix("PPid:"))?;
+    parent.trim().parse().ok()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 fn parent_pid_impl(pid: u32) -> Option<u32> {
     let output = std::process::Command::new("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
@@ -222,6 +232,55 @@ pub fn pid_may_be_alive(pid: u32) -> bool {
     {
         pid != 0
     }
+}
+
+/// The process that an engine which outlived its window is watched and stopped
+/// by (TD-5603). The port file names the engine itself. A packaged one has the
+/// bootloader before it, which started the group and quits last.
+pub(super) fn leader_of(engine: u32) -> u32 {
+    #[cfg(unix)]
+    {
+        let pid = libc::pid_t::try_from(engine).unwrap_or(0);
+        // SAFETY: getpgid only reads.
+        let leader = u32::try_from(unsafe { libc::getpgid(pid) }).unwrap_or(0);
+        if pid > 1 && leader > 1 && pid_is_alive(leader) {
+            return leader;
+        }
+    }
+    engine
+}
+
+/// What a process was started with, in one line. `None` when it can't be read.
+#[cfg(unix)]
+pub(super) fn command_line(pid: u32) -> Option<String> {
+    let output = std::process::Command::new("ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !line.is_empty()).then_some(line)
+}
+
+#[cfg(windows)]
+pub(super) fn command_line(pid: u32) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"),
+        ])
+        .creation_flags(NO_WINDOW)
+        .output()
+        .ok()?;
+    let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !line.is_empty()).then_some(line)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn command_line(_pid: u32) -> Option<String> {
+    None
 }
 
 /// Put the child in its own process group so a later group-kill reaps
@@ -469,6 +528,30 @@ mod tests {
 
         kill_spawned_group(neighbour.id());
         assert_eq!(reaped(&mut neighbour), Some(libc::SIGKILL));
+    }
+
+    /// A start asks for every process above the one in the port file, several
+    /// times a second. One `ps` for each made that more than a second long.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_parent_is_read_without_starting_a_program() {
+        const AGAIN: &str = "TST_TEST_NO_PROGRAMS";
+        if std::env::var_os(AGAIN).is_some() {
+            let me = std::process::id();
+            assert_eq!(parent_pid(me), Some(std::os::unix::process::parent_id()));
+            assert_eq!(parent_pid(1), Some(0));
+            assert_eq!(parent_pid(u32::MAX), None);
+            return;
+        }
+        let name = "daemon::daemon_pid::tests::a_parent_is_read_without_starting_a_program";
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(AGAIN, "1")
+            .env("PATH", "/no-programs-here")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && said.contains("1 passed"), "{said}");
     }
 
     #[test]

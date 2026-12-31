@@ -47,9 +47,12 @@ import fixtures from "./protocol-fixtures.json";
 import type { ChatMessage } from "./chat-store";
 import type { FilesRestored, FilesRestorePreview } from "./protocol";
 import { closeRestore, startRewind } from "./rewind-store.svelte.js";
+import { sessions } from "./sessions.svelte.js";
 
 const PREVIEW = fixtures.files_restore_preview as FilesRestorePreview;
 const RESTORED = fixtures.files_restored as FilesRestored;
+const PROJECT = fixtures.files_restore_preview_project as FilesRestorePreview;
+const UNDOABLE = fixtures.files_restored_undo as FilesRestored;
 
 const ROW: ChatMessage = {
   id: "m1",
@@ -120,7 +123,7 @@ describe("Restore files to here", () => {
     expect(sentOf("preview_restore_files")).toEqual([
       { type: "preview_restore_files", session_id: "sess-1", turn_id: "turn-1" },
     ]);
-    expect(target.textContent).toContain("Looking at what the agent changed");
+    expect(target.textContent).toContain("Looking at what changed since");
 
     emit(PREVIEW);
     const text = target.textContent ?? "";
@@ -137,7 +140,7 @@ describe("Restore files to here", () => {
     emit(PREVIEW);
     const box = target.querySelector<HTMLInputElement>(".file--hand input[type=checkbox]");
     expect(box?.checked).toBe(false);
-    expect(target.textContent).toContain("changed by hand");
+    expect(target.textContent).toContain("Changed by hand");
 
     click("Restore 3 files");
     expect(sentOf("restore_files")).toEqual([
@@ -293,6 +296,96 @@ describe("Restore files to here", () => {
       in_reply_to: "preview_restore_files",
     });
     expect(target.textContent).toContain("not a git repository");
+  });
+});
+
+describe("what changed is known whoever did it (TD-5585)", () => {
+  function text(): string {
+    return (target.textContent ?? "").replace(/\s+/g, " ");
+  }
+
+  function boxOf(path: string): HTMLInputElement | null {
+    const row = [...target.querySelectorAll("li, label")].find((r) => r.textContent?.includes(path));
+    return row?.querySelector<HTMLInputElement>("input[type=checkbox]") ?? null;
+  }
+
+  it("shows whose change each file is, with no tick set", () => {
+    sessions.rows = [{ sessionId: "sess-2", title: "Fix the tests" } as (typeof sessions.rows)[number]];
+    click("Restore files to here");
+    expect(text()).not.toContain("Anything a command changed");
+    emit(PROJECT);
+    expect(text()).toContain("Changed while this chat worked");
+    expect(text()).toContain("By “Fix the tests”.");
+    expect(text()).toContain("Folders that a tool makes again stay as they are: node_modules.");
+    expect(text()).toContain("Other folders and anything online stay as they are.");
+    expect(text()).not.toContain("only the agent's own file edits are known");
+    expect([...target.querySelectorAll<HTMLInputElement>("input[type=checkbox]")].map((b) => b.checked)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(boxOf("src/app.py")).toBeNull();
+    expect(boxOf("film.mp4")).toBeNull();
+
+    boxOf("shared.txt")!.click();
+    boxOf("Also put back the project's git state")!.click();
+    flushSync();
+    click("Restore 4 files");
+    expect(sentOf("restore_files")[0]).toMatchObject({ include_hand_edited: ["shared.txt"], git_state: [""] });
+  });
+
+  it("says when only the agent's own file edits are known", () => {
+    click("Restore files to here");
+    emit(PREVIEW);
+    expect(text()).toContain("only the agent's own file edits are known");
+    expect(text()).toContain("Anything a command changed stays as it is");
+  });
+
+  it("takes a finished restore back, from the dialog", () => {
+    click("Restore files to here");
+    emit(PROJECT);
+    click("Restore 3 files");
+    emit(UNDOABLE);
+    click("Undo");
+    expect(sentOf("preview_restore_files").at(-1)).toMatchObject({ turn_id: "turn-1", undoes: 9 });
+    expect(target.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Undo this restore");
+    emit({ ...PROJECT, undoes: 9 });
+    expect(boxOf("Also put back the project's git state")?.checked).toBe(true);
+    click("Restore 3 files");
+    expect(sentOf("restore_files").at(-1)).toMatchObject({ undoes: 9, git_state: [""] });
+  });
+
+  it("has no Undo for a restore that the engine can't take back", () => {
+    click("Restore files to here");
+    emit(PREVIEW);
+    click("Restore 3 files");
+    emit(RESTORED);
+    const labels = [...target.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent?.trim());
+    expect(labels).toEqual(["Done"]);
+  });
+
+  it("shows folders where there are many files, a tick for all of one", () => {
+    const made = Array.from({ length: 450 }, (_, i) => ({
+      path: `out/${i}.txt`,
+      change: "delete" as const,
+      hand_edited: true,
+      by: "other_chat" as const,
+    }));
+    click("Restore files to here");
+    emit({ ...PROJECT, files: [...PROJECT.files, ...made], git_state: [] });
+    expect(text()).toContain("out/ 450 files");
+    expect(text()).not.toContain("out/7.txt");
+    const all = target.querySelector<HTMLInputElement>('input[aria-label="All of out"]')!;
+    all.click();
+    flushSync();
+    button("Restore 453 files");
+    click("out/ 450 files");
+    expect(text()).toContain("out/7.txt");
+    expect(text()).not.toContain("out/449.txt");
+    click("Show more");
+    click("Show more");
+    expect(text()).toContain("out/449.txt");
   });
 });
 

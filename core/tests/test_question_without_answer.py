@@ -21,9 +21,15 @@ from tests.test_goal_end import _until
 from tests.test_shell_tools import _python
 from tstd.goal_end import NO_ANSWER
 from tstd.mock import MockProvider, Script
-from tstd.protocol import AssistantDelta, AssistantRetract, CostUpdate, TurnComplete
+from tstd.protocol import (
+    AssistantDelta,
+    AssistantReasoning,
+    AssistantRetract,
+    CostUpdate,
+    TurnComplete,
+)
 from tstd.provider import ProviderError, StreamChunk, content_as_text
-from tstd.turn_outcome import ending_of
+from tstd.turn_card import card_line_of
 
 pytestmark = [
     pytest.mark.goal_gate,
@@ -85,6 +91,12 @@ async def _thanks(chat: Chat) -> None:
     assert not ended.failed and ended.outcome is None and ended.needs == []
 
 
+def _looked_over(ended: TurnComplete, why: str) -> bool:
+    """The card asks the person to look, and the ending keeps why nobody compared the work."""
+    card = "Done, not checked: Something may be missing, so please look it over."
+    return card_line_of(ended) == card and why in (ended.needs[-1].reason or "")
+
+
 @how
 async def test_the_comparison(chat: Chat, how: str) -> None:
     await _job(chat)
@@ -98,7 +110,7 @@ async def test_the_comparison(chat: Chat, how: str) -> None:
 
 @how
 async def test_the_question_about_older_work(chat: Chat, how: str) -> None:
-    await chat.pause("Build it.", listed((LETTER, "in_progress"), goal=GOAL), say("So."), say("."))
+    await chat.send("Build it.", listed((LETTER, "in_progress"), goal=GOAL), say("So."), say("."))
     ended = await _no_answer(chat, how, "What is a port?", say("A number."))
     assert ended.outcome is None and named(ended) == []
     assert left_before(ended) == [("open", LETTER)]
@@ -118,7 +130,7 @@ async def test_the_review_of_a_finished_list(chat: Chat, how: str) -> None:
     script = [steps[0], write(path="page.html"), CHECK, steps[1], say("Yes, checked. Built.")]
     ended = await _no_answer(chat, how, "Build page.html.", *script)
     assert ended.outcome == "unchecked" and named(ended) == NOT_REVIEWED
-    assert WHY[how] in (ending_of(ended) or "")
+    assert _looked_over(ended, WHY[how])
     assert _last(chat) == "Yes, checked. Built."
     await _thanks(chat)
 
@@ -175,10 +187,7 @@ async def test_an_empty_account_is_named(chat: Chat) -> None:
     said = "Balance too low."
     empty = Script(kind="error", content=said, status_code=402, error_code="insufficient_credits")
     ended = await chat.send("Build page.html.", *script, *[empty] * 9)
-    assert ending_of(ended) == (
-        "Done, not checked: not clear: The agent did not say whether the goal is met "
-        "(the account at the provider has no credit left: Balance too low)"
-    )
+    assert _looked_over(ended, "the account at the provider has no credit left: Balance too low")
 
 
 @how
@@ -191,7 +200,7 @@ async def test_the_other_reviews(tmp_path: Path, how: str, mode: str) -> None:
     script = [steps[0], write(path="page.html"), CHECK, steps[1], say("Yes, checked. Built.")]
     ended = await _no_answer(chat, how, "Build page.html.", *script)
     assert ended.outcome == "unchecked" and named(ended) == NOT_REVIEWED
-    assert WHY[how] in (ending_of(ended) or "")
+    assert _looked_over(ended, WHY[how])
     await chat.close()
 
 
@@ -270,7 +279,7 @@ class _BreaksOff(MockProvider):
 
 
 async def test_an_answer_that_broke_off_is_withdrawn(tmp_path: Path) -> None:
-    """The person saw the start of it; the reply before it stands."""
+    """It was for the app, so the person never saw the start of it; the reply before it stands."""
     chat = Chat(tmp_path)
     chat.mock = _BreaksOff(default=say("Goal: met"))
     await _job(chat)
@@ -281,17 +290,19 @@ async def test_an_answer_that_broke_off_is_withdrawn(tmp_path: Path) -> None:
     assert not ended.failed and ended.outcome == "unchecked"
     assert _last(chat) == "It is blue now."
     events = chat.session.event_log.all_events
-    shown = {e.response_id for e in events if isinstance(e, AssistantDelta) and "Let" in e.delta}
-    assert shown and shown <= {e.response_id for e in events if isinstance(e, AssistantRetract)}
+    assert not [e for e in events if isinstance(e, AssistantDelta) and "Let" in e.delta]
+    kept = {e.response_id for e in events if isinstance(e, AssistantReasoning) and "Let" in e.delta}
+    assert kept and kept <= {e.response_id for e in events if isinstance(e, AssistantRetract)}
     await chat.close()
 
 
-async def test_beside_a_step_of_its_own_the_turn_pauses(chat: Chat) -> None:
+async def test_beside_a_step_of_its_own_the_turn_names_it(chat: Chat) -> None:
     """As it does when the question about the promise is answered with another promise."""
     promise = [say("I'll write the page next."), say("Next I'll write the page.")]
     script = [listed((PAGE, "in_progress"), goal=GOAL), *promise]
-    await chat.pause("Build it.", *script, *[EMPTY] * 9)
-    assert chat.kinds()[-3:] == ["sent_back", "promise_asked", "paused"]
+    ended = await chat.send("Build it.", *script, *[EMPTY] * 9)
+    assert chat.kinds()[-2:] == ["sent_back", "promise_asked"]
+    assert (ended.outcome, named(ended)) == ("needs_you", [("open", PAGE)])
 
 
 async def test_a_spend_cap_reached_by_the_question(chat: Chat) -> None:

@@ -19,6 +19,14 @@ export const SUGGESTIONS = [
 	"Explain this codebase",
 ] as const;
 
+/** The message box after a suggestion was clicked: behind the words that are
+ *  there (TD-5554), or in the place of another suggestion left as it was. */
+export function withSuggestion(text: string, suggestion: string): string {
+	const own = text.trim();
+	if (own === "" || SUGGESTIONS.some((other) => other === own)) return suggestion;
+	return `${text.trimEnd()}\n\n${suggestion}`;
+}
+
 export type GreetingEngine = "native" | "grok";
 
 /** Empty-chat subtitle: workspace, the engine that will answer, and the

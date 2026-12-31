@@ -39,6 +39,7 @@ const IDLE_UPDATE = {
 	can_apply: false,
 	can_open_installer: false,
 	announce: false,
+	waiting: false,
 };
 
 /** Pretend this page is the desktop shell and point it at the walk daemon. */
@@ -89,6 +90,27 @@ export async function installShell(page: Page, info: Runtime): Promise<string[]>
 	await page.goto("/");
 	page.on("pageerror", (err) => invokes.push(`pageerror:${err.message}`));
 	return invokes;
+}
+
+/**
+ * Hold back what the daemon says of which models can run. The menu of models asks when it opens,
+ * and a row shows its model's problem in place of the description as soon as the answer is there,
+ * some 15 ms later. Everything else goes through. Call this before the page is loaded, and the
+ * function it returns when the answers may come.
+ */
+export async function holdReadiness(page: Page, info: Runtime): Promise<() => void> {
+	let held: (() => void)[] | null = [];
+	await page.routeWebSocket(new RegExp(`^ws://127\\.0\\.0\\.1:${info.port}\\b`), (line) => {
+		line.connectToServer().onMessage((message) => {
+			const { type } = JSON.parse(message.toString()) as { type: string };
+			if (held !== null && type === "preset_readiness") held.push(() => line.send(message));
+			else line.send(message);
+		});
+	});
+	return () => {
+		for (const pass of held ?? []) pass();
+		held = null;
+	};
 }
 
 export async function openPalette(page: Page): Promise<void> {

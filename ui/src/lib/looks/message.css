@@ -1,0 +1,117 @@
+/* What a look changes inside a chat message (TD-5567).
+ *
+ * A message renders in its own shadow root (CHAT-01), where modern.css and
+ * retro.css do not reach. Most of it follows the --md-* tokens, which do.
+ * A rule that needs more goes here, always from the host, so Classic stays
+ * as it is:
+ *
+ *   :host([data-look="retro"]) .code-block pre { … }
+ *
+ * The markup inside is markdown-body.css's: .markdown with p, ul, h1 to h4,
+ * a, code, .code-block pre, .copy-btn, blockquote, table, th, td, hr, img.
+ */
+
+/* ══ Modern ═════════════════════════════════════════════════════════════ */
+
+/* The air over the first line belongs to what the message stands in. */
+:host([data-look="modern"]) .markdown > :first-child {
+	margin-top: 0;
+}
+
+:host([data-look="modern"]) .markdown > :last-child {
+	margin-bottom: 0;
+}
+
+/* A list in a list goes on, it does not begin again. */
+:host([data-look="modern"]) .markdown :is(ul, ol) :is(ul, ol) {
+	margin: 2px 0 4px;
+}
+
+:host([data-look="modern"]) .markdown li + li {
+	margin-top: 2px;
+}
+
+:host([data-look="modern"]) .markdown li > p {
+	margin: 0 0 var(--space-2);
+}
+
+/* A table is read across. A date, a number or a name in it keeps to one line
+   (message-tables.ts marks those), only a cell of sentences wraps, between
+   words. A table wider than the chat moves sideways in its own box. */
+:host([data-look="modern"]) .markdown table {
+	scrollbar-width: thin;
+}
+
+:host([data-look="modern"]) .markdown :is(th, td) {
+	min-width: 9rem;
+	overflow-wrap: normal;
+	word-break: normal;
+}
+
+:host([data-look="modern"]) .markdown :is(th, td)[data-short] {
+	min-width: 0;
+	white-space: nowrap;
+}
+
+/* ══ Retro ══════════════════════════════════════════════════════════════ */
+
+/* Retro sets headings in its pixel face, which is sharp at 16px and not
+   beside it. A line tells the two big ones from the small ones. */
+:host([data-look="retro"]) .markdown :is(h1, h2, h3, h4) {
+	font-size: 16px;
+	font-size-adjust: from-font;
+	line-height: 24px;
+}
+
+:host([data-look="retro"]) .markdown :is(h1, h2) {
+	padding-bottom: 2px;
+	border-bottom: 1px solid var(--color-hairline);
+}
+
+/* The first heading of a text stands at its top. */
+:host([data-look="retro"]) .markdown > :is(h1, h2, h3, h4):first-child {
+	margin-top: 0;
+}
+
+/* The well of a block of code is its border, as with every box that scrolls:
+   what is scrolled goes under the edge, not over it. */
+:host([data-look="retro"]) .markdown .code-block pre {
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+	box-shadow: none;
+}
+
+/* A word in a table stays whole: the table scrolls in its own box when it is
+   wider than the sheet. */
+:host([data-look="retro"]) .markdown :is(th, td) {
+	word-break: normal;
+	overflow-wrap: normal;
+}
+
+/* A bar in a message is the bar of the window: retro.css has the same rules. */
+:host([data-look="retro"]) .markdown ::-webkit-scrollbar {
+	width: 16px;
+	height: 16px;
+}
+
+:host([data-look="retro"]) .markdown ::-webkit-scrollbar-track,
+:host([data-look="retro"]) .markdown ::-webkit-scrollbar-corner {
+	background: var(--retro-weave);
+}
+
+:host([data-look="retro"]) .markdown ::-webkit-scrollbar-thumb {
+	background: var(--retro-grip);
+	box-shadow: var(--retro-raised);
+}
+
+@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
+	:host([data-look="retro"]) .markdown ::-webkit-scrollbar {
+		width: 6px;
+		height: 6px;
+	}
+
+	:host([data-look="retro"]) .markdown ::-webkit-scrollbar-thumb {
+		background: var(--retro-edge);
+		box-shadow: none;
+	}
+}

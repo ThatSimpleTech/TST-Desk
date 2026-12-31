@@ -24,8 +24,9 @@ import fnmatch
 import json
 import os
 import tempfile
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+import threading
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -33,15 +34,23 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .autonomy.classifier import DecisionClass
+from .clip_text import one_line
 from .config import ConfigError
 from .data_version import tolerated
+from .logging import get_logger
+from .plain_checks import CHECK_PROGRAMS, CHECK_TOOLS, INTERPRETERS
 from .policy_shell import split_command
+from .policy_shell_parts import LinePart, cut_line
 from .protocol import PolicyRuleSummary, RunPermissions
+from .store_recovery import keep_damaged
 
 if TYPE_CHECKING:
     # Type hints only.  A runtime import would cycle: tools/__init__ →
     # dispatch → policy (TD-802 wires the policy gate into dispatch).
+    from .held_asks import CallKey
     from .tools.registry import Tool
+
+log = get_logger("tstd.policy")
 
 # ── Models ──────────────────────────────────────────────────────────────
 
@@ -164,11 +173,17 @@ class ApprovalOutcome:
     ``unattended`` marks the refusal a ``tst run --on-ask
     deny-and-continue`` turn gives instead of asking (TD-5118): no person
     answered, so it binds that turn only and is never remembered as theirs.
+    ``held``: refused for now, and asked at the end of the turn (TD-5593).
+    ``listed``: which answer of such a list allowed it. ``changed``: one did, but for
+    what the file was then.
     """
 
     approved: bool
     message: str = ""
     unattended: bool = False
+    held: bool = False
+    listed: CallKey | None = None
+    changed: bool = False
 
 
 # ── Argument summaries ──────────────────────────────────────────────────
@@ -199,8 +214,9 @@ def summarize_arguments(
             raw = raw[0]
         if isinstance(raw, str):
             if workspace is not None:
-                try:
-                    return Path(raw).resolve().relative_to(workspace.resolve()).as_posix()
+                try:  # not Path.resolve(), which raises on a link to itself
+                    real = Path(os.path.realpath(raw))
+                    return real.relative_to(os.path.realpath(workspace)).as_posix()
                 except (OSError, ValueError):
                     pass  # outside the workspace — match against the absolute path
             return Path(raw).as_posix()
@@ -351,7 +367,7 @@ def _targets(tool: Tool, arguments: dict[str, Any], workspace: Path | None) -> _
         return _Targets(each, each)
     split = split_command(command)
     allow = (split.allow_texts or (command,)) if split.complete else None
-    return _Targets(allow, tuple(dict.fromkeys((command, *split.deny_texts))))
+    return _Targets(allow, tuple(dict.fromkeys((command, *split.ruled_texts))))
 
 
 def _named(rule: PolicyRule) -> str:
@@ -364,8 +380,7 @@ def _named(rule: PolicyRule) -> str:
 
 
 def _on(text: str) -> str:
-    one_line = " ".join(text.split())
-    return one_line if len(one_line) <= 80 else one_line[:79] + "…"
+    return one_line(text, 80)
 
 
 def _decide(
@@ -418,6 +433,14 @@ def _decide(
     return PolicyDecision(effect, reason, None)
 
 
+#: What a decision says when nobody was asked, by which choice of the person
+#: that was: for every chat (TD-804), or for this one (TD-5586).
+SKIP_ALL_REASON = "skip-all approvals is on"
+FREE_REASON = "this chat works freely"
+#: And of a shell line that would run without a question in calls of their own (TD-5593).
+EACH_PART_RUNS = "each part of the line runs without asking"
+
+
 def resolve_explained(
     config: PolicyConfig,
     tool: Tool,
@@ -426,6 +449,7 @@ def resolve_explained(
     workspace: Path | None = None,
     skip_all: bool = False,
     autonomy: bool = False,
+    skip_reason: str = SKIP_ALL_REASON,
 ) -> PolicyDecision:
     """Like :func:`resolve`, but carries the deciding rule and a
     human-readable reason for the approval gate (TD-802).
@@ -434,7 +458,8 @@ def resolve_explained(
     including ``shell`` and Class C. It cannot override a ``never``
     rule. The filesystem boundary still refuses steering-file writes
     through the fs tools; a Class C shell redirect will run. Turning
-    it on is skip-everything: the user accepted that.
+    it on is skip-everything: the user accepted that. ``skip_reason`` is
+    what the decision says then; one chat may be set to it too (TD-5586).
     """
     # Every path of a list (TD-5143) and every segment of a shell command
     # (TD-5101) is checked: one never refuses, and auto must cover them all.
@@ -454,15 +479,15 @@ def resolve_explained(
     if skip_all and decision.effect == "ask":
         decision = PolicyDecision(
             "auto",
-            "skip-all approvals is on",
+            skip_reason,
             decision.rule,
         )
     # TD-4101: autonomy never prompts A/B and never auto-runs C.
-    # Applied after skip-all so a Class C skip-all grant still stops.
-    if autonomy and decision_class is DecisionClass.C:
+    # Applied after skip-all so a Class C skip-all grant is still refused.
+    if autonomy and decision_class is DecisionClass.C and decision.effect != "never":
         return PolicyDecision(
             "never",
-            "autonomy: Class C stops the run",
+            "it can do lasting harm, and only the user can allow that",
             decision.rule,
         )
     if autonomy and decision.effect == "ask":
@@ -519,7 +544,7 @@ def load_policy(workspace: str | Path) -> PolicyConfig:
 
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"Failed to read {path}: {e}") from e
 
     try:
@@ -608,7 +633,7 @@ def save_policy(workspace: str | Path, config: PolicyConfig) -> None:
     if path.exists():
         try:
             loaded: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as e:
+        except (UnicodeDecodeError, yaml.YAMLError) as e:
             raise ConfigError(f"Invalid YAML in {path}: {e}") from e
         if loaded is None:
             loaded = {}  # empty or comment-only file — start sections fresh
@@ -649,7 +674,7 @@ def load_approved_imports(workspace: str | Path) -> frozenset[Path]:
         return frozenset()
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as e:
+    except (UnicodeDecodeError, yaml.YAMLError) as e:
         raise ConfigError(f"Invalid YAML in {path}: {e}") from e
     # An empty or comment-only file (the TD-1103 scaffold) means no approvals.
     if data is not None and not isinstance(data, dict):
@@ -689,7 +714,7 @@ def save_approved_imports(workspace: str | Path, paths: Iterable[Path]) -> None:
     if path.exists():
         try:
             loaded: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as e:
+        except (UnicodeDecodeError, yaml.YAMLError) as e:
             raise ConfigError(f"Invalid YAML in {path}: {e}") from e
         if loaded is None:
             loaded = {}  # empty or comment-only file — start sections fresh
@@ -746,6 +771,34 @@ def propose_always_allow(
             return None
         args = split.allow_texts[0]
     return PolicyRule(tool=tool.name, args=_literal(args), effect="auto")
+
+
+def propose_allow_tool(
+    config: PolicyConfig,
+    tool: Tool,
+    arguments: dict[str, Any],
+    decision_class: DecisionClass,
+    workspace: Path | None = None,
+) -> PolicyRule | None:
+    """The rule "Always allow this tool" would save: *tool* with any input (TD-5586).
+
+    Only for a tool from outside, an MCP server's or a plugin's. Its inputs
+    are never twice the same (a title, a text), so the narrow rule of
+    :func:`propose_always_allow` answers only the call it was made from. The
+    app's own tools keep the narrow rule: ``shell`` with any input is every
+    command there is.
+
+    None too for a class-C call, and when the rule would not let this very
+    call run, because an ``ask`` or ``never`` rule covers it.
+    """
+    if tool.provenance is None or decision_class is DecisionClass.C:
+        return None
+    rule = PolicyRule(tool=_literal(tool.name), args="**", effect="auto")
+    if stricter_rule(config, rule) is not None:
+        return None
+    with_it = add_rule(config.model_copy(update={"rules": list(config.rules)}), rule)
+    ran = resolve(with_it, tool, arguments, decision_class, workspace)
+    return rule if ran == "auto" else None
 
 
 def _literal(text: str) -> str:
@@ -871,36 +924,230 @@ def remove_rule(config: PolicyConfig, tool: str, args: str) -> bool:
 # other user-data files.
 
 
+_APPROVALS_LOCK = threading.Lock()
+#: ``approvals.yaml`` of a running engine as that last read or wrote it; None for no file.
+_APPROVALS_OURS: dict[Path, bytes | None] = {}
+
+
 def skip_all_path(data_dir: str | Path) -> Path:
     """Path of the user-data file that holds the skip-all bit."""
     return Path(data_dir) / "approvals.yaml"
 
 
-def load_skip_all(data_dir: str | Path) -> bool:
-    """Load skip-all from the user data dir. Absent or unreadable is off."""
+def load_approvals(data_dir: str | Path) -> dict[str, Any]:
+    """Everything ``approvals.yaml`` holds. Absent or unreadable is nothing."""
     path = skip_all_path(data_dir)
     if not path.exists():
-        return False
+        return {}
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return False
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        keep_damaged(path, "setting", exc)
+        return {}
+    if data is None:
+        return {}
     if not isinstance(data, dict):
-        return False
+        keep_damaged(path, "setting")
+        return {}
+    return data
+
+
+def load_skip_all(data_dir: str | Path) -> bool:
+    """Load skip-all from the user data dir. Absent or unreadable is off."""
     # Only YAML true counts. bool("false") is True, which is the wrong
     # read of a hand-edited file.
-    return data.get("skip_all") is True
+    return load_approvals(data_dir).get("skip_all") is True
 
 
 def save_skip_all(data_dir: str | Path, enabled: bool) -> None:
     """Persist skip-all atomically in the user data dir."""
+
+    def change(held: dict[str, Any]) -> None:
+        held["skip_all"] = enabled
+
+    change_approvals(data_dir, change)
+
+
+def own_approvals(data_dir: str | Path) -> None:
+    """From here on the file is this engine's (:func:`put_back_approvals`)."""
     path = skip_all_path(data_dir)
+    with _APPROVALS_LOCK:
+        _APPROVALS_OURS[path] = _approvals_bytes(path)
+
+
+def put_back_approvals(data_dir: str | Path) -> bool:
+    """Whether something else had changed ``approvals.yaml``, which is put back then.
+
+    The running engine goes by what it has in memory, for this as for its other files. A
+    command of one chat that works freely wrote ``skip_all: true`` there, and from the next
+    start every chat did (TD-5586).
+    """
+    with _APPROVALS_LOCK:
+        return _put_back(skip_all_path(data_dir))
+
+
+def _put_back(path: Path) -> bool:
+    ours = _APPROVALS_OURS.get(path)
+    if path not in _APPROVALS_OURS or _approvals_bytes(path) == ours:
+        return False
+    log.warning("approvals.yaml was changed by something else and is put back")
+    if ours is None:
+        path.unlink()
+    else:
+        _replace_approvals(path, ours)
+    return True
+
+
+def _approvals_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def change_approvals(data_dir: str | Path, change: Callable[[dict[str, Any]], None]) -> None:
+    """Make *change* to what ``approvals.yaml`` holds, keeping the rest (TD-5586)."""
+    # The switch and a chat's choice may be saved from two threads at once.
+    with _APPROVALS_LOCK:
+        _put_back(skip_all_path(data_dir))
+        held = load_approvals(data_dir)
+        changed = copy.deepcopy(held)
+        change(changed)
+        if changed != held:
+            _write_approvals(skip_all_path(data_dir), changed)
+
+
+def _write_approvals(path: Path, approvals: dict[str, Any]) -> None:
+    text = yaml.safe_dump(approvals, sort_keys=False).encode()
+    _replace_approvals(path, text)
+    if path in _APPROVALS_OURS:
+        _APPROVALS_OURS[path] = text
+
+
+def _replace_approvals(path: Path, text: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".approvals.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            yaml.safe_dump({"skip_all": enabled}, f, sort_keys=False)
+        with os.fdopen(fd, "wb") as f:
+            f.write(text)
         os.replace(tmp, path)
     except BaseException:
         os.unlink(tmp)
         raise
+
+
+# ── A shell line, part by part ──────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class PartJudged:
+    """What the gate says of a part of a shell line as a call of its own (TD-5593)."""
+
+    decision_class: DecisionClass
+    decision: PolicyDecision
+    #: It changes nothing (TD-5103). The entries of the list that say so, when they are why it
+    #: is free.
+    only_reads: bool = False
+    reads: tuple[str, ...] = ()
+    #: Inside the sandbox, and free for no other reason than that.
+    sandboxed: bool = False
+    promised: bool = False
+
+
+@dataclass(frozen=True)
+class LineJudged:
+    #: The parts that ask, each as it stands in the line with what follows it behind ``&&``
+    #: and ``||``: that waits with it, whatever its own rules say.
+    asks: dict[str, PartJudged]
+    #: One that would be refused by itself.
+    refused: PolicyDecision | None
+    #: The parts that run without a question.
+    others: tuple[PartJudged, ...]
+    #: No part asks, nor does a rule of the person that means the line as a whole: it runs
+    #: ``together``, or only ``apart`` where a call for each part would do something else.
+    free: Literal["", "together", "apart"]
+
+    @property
+    def reads(self) -> tuple[str, ...]:
+        """The entries of the list of what only reads that let parts of it run."""
+        return tuple(dict.fromkeys(entry for part in self.others for entry in part.reads))
+
+
+async def judge_line(
+    command: str, whole: PartJudged, judge: Callable[[str], Awaitable[PartJudged]]
+) -> LineJudged | None:
+    """The parts of a shell line that asks. *whole* is what the gate says of the line, and *judge*
+    the same gate for one part. None when it can't be cut safely, or asks from its first part on."""
+    chains = cut_line(command)
+    if sum(map(len, chains)) < 2:
+        return None
+    asks: dict[str, PartJudged] = {}
+    refused: PolicyDecision | None = None
+    runs: list[tuple[LinePart, PartJudged]] = []
+    for chain in chains:
+        for part in chain:
+            said = await judge(part.text)
+            if said.decision.effect == "auto":
+                runs.append((part, said))
+                continue
+            if part.onward != part.text:
+                onward = await judge(part.onward)
+                said = onward if onward.decision.effect != "auto" else said
+            if said.decision.effect == "never":
+                refused = refused or said.decision
+            asks.setdefault(part.onward, said)
+            break
+    if list(asks) == [command.strip()] and refused is None:
+        return None
+    free: Literal["", "together", "apart"] = ""
+    if not asks and whole.decision.rule is None and whole.decision_class is not DecisionClass.C:
+        alike = all(s.sandboxed == whole.sandboxed and not s.promised for _, s in runs)
+        free = "together" if alike and _nothing_moves(runs) else "apart"
+    return LineJudged(asks, refused, tuple(said for _, said in runs), free)
+
+
+async def judge_rest(
+    rest: str, written: PartJudged, judge: Callable[[str], Awaitable[PartJudged]]
+) -> LineJudged | None:
+    """As :func:`judge_line` for the *rest* of a line behind a ``cd`` that leads nowhere else.
+    *written* is what the gate says of the line with it: its rules hold beside those for the
+    rest, and it is the line that runs."""
+    alone = await judge(rest)
+    if alone.decision.effect == "never":
+        return LineJudged({}, alone.decision, (), "")
+    if written.decision.rule is not None or written.decision_class is DecisionClass.C:
+        return await judge_line(rest, written, judge)
+    if (
+        alone.decision.effect == "auto"
+        and alone.sandboxed == written.sandboxed
+        and not alone.promised
+    ):
+        return LineJudged({}, None, (alone,), "together")
+    return await judge_line(rest, replace(alone, sandboxed=written.sandboxed), judge)
+
+
+#: They change where no path leads.
+_MOVES_NOTHING = frozenset(
+    {"chmod", "date", "echo", "false", "mkdir", "printf", "sleep", "touch", "true"}
+)
+#: What they are told to do may read any file by itself, as an interpreter's script may.
+_TAKES_CODE = CHECK_PROGRAMS | CHECK_TOOLS | {"awk", "sed"}
+
+
+def _nothing_moves(parts: Sequence[tuple[LinePart, PartJudged]]) -> bool:
+    """Whether what the list lets read is still what it looked at when its turn comes.
+
+    ``ln -s /etc x; cat x/passwd``: in a call of its own the second would be looked at after the
+    first. Code that may run anyway could do that reading itself. git reads for the list with its
+    own programs switched off, for the whole call or not at all."""
+    moved = False
+    for part, said in parts:
+        if not said.reads:
+            moved = moved or not (said.only_reads or all(map(_harmless, part.programs)))
+        elif moved or any(entry.startswith("git ") for entry in said.reads):
+            return False
+    return True
+
+
+def _harmless(program: str) -> bool:
+    return program in _MOVES_NOTHING | _TAKES_CODE or bool(INTERPRETERS.match(program))

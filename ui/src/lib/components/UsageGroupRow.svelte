@@ -15,33 +15,33 @@
 	let { bucket, group }: Props = $props();
 </script>
 
-<li class="group">
-	<div class="group-head">
-		<span class="group-key" title={group.key}>{formatBucketKey(bucket, group.key)}</span>
-		<span class="group-figures">
-			<span class="mono">{formatTokens(group.tokens)} tok</span>
-			<span class="mono cost">{formatUsd(group.cost)}</span>
+<li class="group" data-part="usage-group row">
+	<div class="group-head" data-part="usage-group-head">
+		<span class="group-key" data-part="usage-group-key" title={group.key}>{formatBucketKey(bucket, group.key)}</span>
+		<span class="group-figures" data-part="usage-group-figures">
+			<span class="mono" data-part="usage-mono">{formatTokens(group.tokens)} tok</span>
+			<span class="mono cost" data-part="usage-mono">{formatUsd(group.cost)}</span>
 		</span>
 	</div>
-	<ul class="tiers">
+	<ul class="tiers" data-part="usage-tiers list">
 		{#each group.rows as row (row.tier)}
-			<li class="tier">
-				<span class="tier-name">{row.tier}</span>
-				<span class="mono" title="prompt / cached / completion">
+			<li class="tier" data-part="usage-tier row">
+				<span class="tier-name" data-part="usage-tier-name">{row.tier}</span>
+				<span class="mono" data-part="usage-mono" title="prompt / cached / completion">
 					{formatTokens(row.prompt_tokens)} / {formatTokens(row.cached_prompt_tokens)} / {formatTokens(
 						row.completion_tokens,
 					)}
 				</span>
-				<span class="mono cost">{formatTokens(rowTokens(row))}</span>
-				<span class="mono cost">{formatUsd(row.cost)}</span>
+				<span class="mono cost" data-part="usage-mono">{formatTokens(rowTokens(row))}</span>
+				<span class="mono cost" data-part="usage-mono">{formatUsd(row.cost)}</span>
 			</li>
 		{/each}
 	</ul>
 	{#if group.classifierCost > 0}
 		<!-- TD-703 keeps classifier spend off main-loop cost; folding it in
 		     here would make this pane disagree with the title-bar meter. -->
-		<p class="classifier">
-			classifier <span class="mono">{formatUsd(group.classifierCost)}</span>
+		<p class="classifier" data-part="usage-classifier">
+			classifier <span class="mono" data-part="usage-mono">{formatUsd(group.classifierCost)}</span>
 		</p>
 	{/if}
 </li>

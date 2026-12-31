@@ -104,6 +104,17 @@ describe("rankEntries", () => {
 		expect(titles(ACTION_ENTRIES, "diagnostics")[0]).toBe("Run doctor");
 	});
 
+	it("finds the looks by their name and by the words people use for them", () => {
+		const looks = ["Modern look", "Classic look", "Retro look"];
+		expect(titles(ACTION_ENTRIES, "modern")[0]).toBe("Modern look");
+		expect(titles(ACTION_ENTRIES, "classic")[0]).toBe("Classic look");
+		expect(titles(ACTION_ENTRIES, "retro")[0]).toBe("Retro look");
+		expect(titles(ACTION_ENTRIES, "look").slice(0, 3).sort()).toEqual([...looks].sort());
+		for (const word of ["theme", "style", "skin", "appearance"]) {
+			expect(titles(ACTION_ENTRIES, word), word).toEqual(expect.arrayContaining(looks));
+		}
+	});
+
 	it("drops the entries that don't match at all", () => {
 		const two: PaletteEntry[] = [
 			{ ...ACTION_ENTRIES[0], id: "a", title: "Alpha", subtitle: "", keywords: "" },
@@ -157,6 +168,10 @@ describe("icons", () => {
 			"resume-computer-use",
 			"run-doctor",
 			"safe-restart",
+			// Modern, Classic, Retro (TD-5567).
+			"set-look",
+			"set-look",
+			"set-look",
 			"show-plan",
 			"show-preview",
 			"show-stack",

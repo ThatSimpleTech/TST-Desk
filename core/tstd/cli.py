@@ -38,10 +38,12 @@ from .cli_questions import prompt_questions
 from .config import DEFAULT_MAX_RUN_SECONDS
 from .credit import CREDIT_CODES, QUOTA_EXHAUSTED
 from .goal_end import FOR_THE_APP
+from .in_time import in_time
 from .logging import user_data_dir
 from .protocol import PROTOCOL_VERSION
 from .provider import RetryConfig, worst_case_retry_seconds
-from .turn_outcome import ending_line
+from .turn_card import card_line
+from .turn_report import CORRECTED
 from .ws import read_port_file
 
 if TYPE_CHECKING:
@@ -71,6 +73,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     from .cli_machines import add_machine_commands
     from .cli_pairing import add_pairing_commands
     from .cli_run import add_run_command, check_run_args
+    from .cli_stop import add_stop_command
     from .cli_support import add_support_command
 
     parser = argparse.ArgumentParser(
@@ -95,6 +98,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add_pairing_commands(sub, _add_data_dir)
     add_machine_commands(sub, _add_data_dir)
     add_drain_command(sub, _add_data_dir)
+    add_stop_command(sub, _add_data_dir)
     add_audit_commands(sub, _add_data_dir)
     add_support_command(sub, _add_data_dir)
     trust_p = sub.add_parser(
@@ -220,7 +224,7 @@ async def _recv_event(ws: Any, timeout_secs: float | None) -> dict[str, Any]:
             raw = await ws.recv()
         else:
             remaining = max(0.1, deadline - time.monotonic())
-            raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
+            raw = await in_time(ws.recv(), timeout=remaining)
         if isinstance(raw, bytes):
             raw = raw.decode()
         if not isinstance(raw, str):
@@ -266,6 +270,13 @@ def retract_notice(event: dict[str, Any]) -> str | None:
     if event.get("reason") in FOR_THE_APP:
         return None
     return SPENT_NOTICE if event.get("reason") in CREDIT_CODES else RETRACT_NOTICE
+
+
+def steering_written_notice(event: dict[str, Any]) -> str:
+    """The files the agent wrote that steer later chats, in one line (TD-5579)."""
+    names = ", ".join(str(file.get("path")) for file in event.get("files") or [])
+    more = f" and {event['more']} more" if event.get("more") else ""
+    return f"(this text will steer later chats in this project: {names}{more})"
 
 
 def fallback_notice(event: dict[str, Any]) -> str:
@@ -314,6 +325,8 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
         return fallback_notice(event)
     if typ == "stop_check":
         return stop_check_notice(event)
+    if typ == "steering_written":
+        return steering_written_notice(event)
     if typ == "plan_review":
         # TD-5123: a plan is reviewed (approved, edited or rejected) on the card.
         return PLAN_WAITING
@@ -322,10 +335,7 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
             detail = (event.get("failure") or {}).get("detail")
             code = f"turn failed: {event.get('error_code') or 'turn_failed'}"
             return f"{code}: {detail}" if detail else code
-        # TD-5521: how the job ended, and what it leaves for the person.
-        needs, before = event.get("needs") or [], event.get("before") or []
-        not_run = event.get("not_run")
-        return ending_line(event.get("outcome"), needs, before, not_run) or "turn complete"
+        return card_line(event) or "turn complete"
     return None
 
 
@@ -352,6 +362,11 @@ def config_trust_notice(event: dict[str, Any]) -> str | None:
         f"note: .tst/config.yaml loosens {count} setting{'s' if count != 1 else ''} and {why}; "
         "running on the packaged defaults. Review it in TST Desk."
     )
+
+
+def gap(shown: str, text: str) -> str:
+    """What stands between *shown* and *text*, the next reply of the turn (TD-5605)."""
+    return "" if not shown or shown[-1].isspace() or text[:1].isspace() else "\n\n"
 
 
 def _finish_assistant_line(printed: bool) -> None:
@@ -414,9 +429,18 @@ def _closed_on_a_fault(closed: ConnectionClosed) -> str | None:
     return f"{int(sent.code)} {sent.reason}".strip()
 
 
+#: Printed by ``tst attach`` where the chat's log no longer has what came next.
+MESSAGES_MISSING = "(some messages are missing here)"
+
+
 async def _stream_attached(ws: Any, session_id: str) -> int:
     """Replay + live. Stays on the socket until detach or the daemon drops."""
     printed = False
+    # The reply on the open line: its response and its last piece, whether another one
+    # begins, and whether the next response goes on from it.
+    response: Any = None
+    last, apart, continues = "", False, False
+    seen = 0  # the number of the last event; a frame outside the log has 1
     try:
         while True:
             event = await _recv_event(ws, None)
@@ -430,6 +454,17 @@ async def _stream_attached(ws: Any, session_id: str) -> int:
                 continue
             if event.get("session_id") != session_id:
                 continue
+            seq = event.get("seq")
+            if typ == "log_trimmed" or (isinstance(seq, int) and 0 < seen < seq - 1):
+                # TD-5574: a piece was missing in the text, and nothing said so.
+                _finish_assistant_line(printed)
+                printed = False
+                print(MESSAGES_MISSING)
+            if typ == "log_trimmed":
+                seen = 0  # what comes next is where the log begins now
+                continue
+            if isinstance(seq, int):
+                seen = max(seen, seq)
             if typ == "approval_request":
                 _finish_assistant_line(printed)
                 printed = False
@@ -444,13 +479,25 @@ async def _stream_attached(ws: Any, session_id: str) -> int:
                 if answer is not None:
                     await _send(ws, answer)
                 continue
+            if typ == "assistant_model":
+                continues = bool(event.get("continues"))
+                if event.get("corrects"):
+                    _finish_assistant_line(printed)
+                    printed = False
+                    print(CORRECTED)
             if typ == "assistant_delta":
-                sys.stdout.write(str(event.get("delta") or ""))
+                text = str(event.get("delta") or "")
+                apart = (apart or event.get("response_id") != response) and not continues
+                if text and apart and printed:
+                    text = gap(last, text) + text
+                response, last, apart = event.get("response_id"), text or last, apart and not text
+                sys.stdout.write(text)
                 sys.stdout.flush()
                 printed = True
                 continue
             line = _visible_event_line(event)
             if line is None:
+                apart = apart or typ == "tool_call"
                 continue
             _finish_assistant_line(printed)
             printed = False
@@ -548,6 +595,10 @@ def main(argv: list[str] | None = None) -> int:
             from .cli_drain import run_drain_command
 
             return run_drain_command(args, data_dir)
+        if args.command == "stop":
+            from .cli_stop import run_stop_command
+
+            return run_stop_command(args, data_dir)
         if args.command == "audit":
             from .cli_audit import run_audit_command
 

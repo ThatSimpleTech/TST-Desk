@@ -19,11 +19,12 @@ import asyncio
 import contextlib
 import re
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from .approval_record import TST_DESK, Approver
+from .clip_text import one_line
 from .protocol import WorkerJobInfo, WorkerResult, WorkerState, WorkerStep
 
 #: The error code of a foreground ``delegate`` cut off before it finished
@@ -33,7 +34,7 @@ STOPPED_CODE = "delegate_stopped"
 MAX_SETTLED = 16
 #: Snapshot events for progress (calls, spend, last step) are at most this often.
 _PROGRESS_SECS = 1.0
-_LIVE: frozenset[WorkerState] = frozenset({"queued", "running", "awaiting_approval"})
+LIVE_STATES: frozenset[WorkerState] = frozenset({"queued", "running", "awaiting_approval"})
 
 Emit = Callable[[list[WorkerJobInfo]], Awaitable[None]]
 EmitResult = Callable[[WorkerResult], Awaitable[None]]
@@ -51,8 +52,7 @@ def stopper() -> Approver:
 
 
 def _cut(text: str, limit: int) -> str:
-    flat = " ".join(text.split())
-    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+    return one_line(text, limit)
 
 
 @dataclass
@@ -88,7 +88,7 @@ class WorkerJob:
 
     @property
     def live(self) -> bool:
-        return self.state in _LIVE
+        return self.state in LIVE_STATES
 
     def info(self) -> WorkerJobInfo:
         last = self.steps[-1].text if self.steps else ""
@@ -111,7 +111,7 @@ class WorkerJob:
 
     def note(self) -> str:
         """What the parent model is told when this worker settles."""
-        head = f"[Worker {self.id} ({_cut(self.label, 60)})"
+        head = f"{note_head(self.id)}{_cut(self.label, 60)})"
         if self.state == "done":
             body = f"{head} finished. Summary:\n{self.summary}]"
         elif self.state == "interrupted":
@@ -121,6 +121,11 @@ class WorkerJob:
             why = self.stopped or self.state
             body = f"{head} {self.state}: {why}. What it had:\n{self.summary}]"
         return body
+
+
+def note_head(worker_id: str) -> str:
+    """How the note of worker *worker_id* begins."""
+    return f"[Worker {worker_id} ("
 
 
 #: How :meth:`WorkerJob.note` begins.
@@ -172,6 +177,11 @@ class WorkerJobs:
 
     def live(self) -> list[WorkerJob]:
         return [j for j in self._jobs.values() if j.live]
+
+    @property
+    def at_work(self) -> bool:
+        """Some worker runs, and does not wait for the person."""
+        return any(j.state == "running" for j in self._jobs.values())
 
     def running_count(self) -> int:
         return sum(1 for j in self._jobs.values() if j.state in ("running", "awaiting_approval"))
@@ -266,8 +276,12 @@ class WorkerJobs:
             # It never started, or its task ended without settling.
             await self.settle(job, "stopped", job.summary or f"Worker stopped: {why}.")
 
-    def restore(self, last: Sequence[WorkerJobInfo]) -> list[WorkerJob]:
+    def restore(
+        self, last: Sequence[WorkerJobInfo], untold: Mapping[str, str] | None = None
+    ) -> list[WorkerJob]:
         """After a restart: the last list, with every live worker interrupted.
+
+        *untold* has the summaries of the ones whose note the model never got.
 
         Returns the interrupted ones, for the caller to settle their
         worktrees and log. Nothing is re-run.
@@ -289,7 +303,8 @@ class WorkerJobs:
                 ended_at=info.ended_at,
                 branch=info.branch,
                 worktree_path=info.worktree_path,
-                delivered=True,
+                summary=(untold or {}).get(info.worker_id, ""),
+                delivered=info.worker_id not in (untold or {}),
             )
             if job.live:
                 job.state = "interrupted"

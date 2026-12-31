@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.shell_told import BOTH, told
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import _python, make_shell_dispatcher
 from tests.test_turn_outcome import _call, _exits, _list, _say, _write
@@ -23,6 +24,7 @@ from tstd.protocol import TodoLoop, TurnComplete, TurnNeed
 from tstd.router import TierRouter
 from tstd.session import Session
 
+__all__ = ["told"]
 PYTHON = _python("pass").split(" -c ", 1)[0]
 
 
@@ -246,8 +248,9 @@ async def test_a_look_through_a_pipe_leaves_the_pass_before_it(tmp_path: Path) -
     ids=["same", "replaced"],
 )
 @pytest.mark.parametrize("mode", ["off", "enforce"])
+@pytest.mark.parametrize("told", BOTH, indirect=True)
 async def test_a_check_that_passed_and_ran_again_through_a_pipe(
-    tmp_path: Path, change: str, outcome: str, mode: LoopEnforcement
+    tmp_path: Path, change: str, outcome: str, mode: LoopEnforcement, told: bool
 ) -> None:
     """Its own pass stands while nothing was edited since, by a command either."""
     unit = _suite(tmp_path, "test_page", 0)
@@ -256,11 +259,12 @@ async def test_a_check_that_passed_and_ran_again_through_a_pipe(
     piped = [_shell(change), _shell(f"{unit} 2>&1 | tail -5"), _say("All good.\n\nGoal: met")]
     begin = [_write(), _shell(unit)] if mode == "off" else start
     kinds, ended = await _run(tmp_path, [*begin, *piped * 3], mode=mode)
-    assert ended.outcome == outcome
+    assert ended.outcome == ("needs_you" if told and outcome == "unchecked" else outcome)
     assert ["test_page.py" in n.text for n in ended.needs] == [True] * (outcome == "unchecked")
     if mode == "enforce":
         # Replacing the file is an edit, so another round looks; the same line again is not.
-        rounds, says = (1, "review_clean") if outcome == "checked" else (2, "review_unchecked")
+        says = "review_failed" if told else "review_unchecked"
+        rounds, says = (1, "review_clean") if outcome == "checked" else (2, says)
         assert kinds == ["review_started"] * rounds + [says]
 
 

@@ -26,6 +26,7 @@
 	import { isManaged, managedNote } from '../managed';
 	import FieldError from './FieldError.svelte';
 	import ManagedNote from './ManagedNote.svelte';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -67,6 +68,12 @@
 	);
 	const googleSignedIn = $derived(
 		settings.googleAccount ? `Signed in as ${settings.googleAccount}` : 'Connected',
+	);
+
+	/** A sign-in button stands above Save, and signing in comes first. */
+	const signInFirst = $derived(
+		(method === 'microsoft' && settings.microsoftEnabled && settings.microsoftPhase !== 'connected') ||
+			(method === 'google' && settings.googleEnabled && settings.googlePhase !== 'connected'),
 	);
 
 	const refused = $derived(refusalOf('email'));
@@ -125,7 +132,7 @@
 	}
 </script>
 
-<p class="hint">
+<p class="hint" data-part="settings-hint hint">
 	Email reports from scheduled jobs, and an alert to your own mailbox when work pauses or needs
 	you. Credentials are stored in the OS keychain.
 	{#if method === 'smtp' && settings.emailPasswordStored}
@@ -135,11 +142,13 @@
 	{/if}
 </p>
 
-<div class="keep">
-	<p class="keep-title" id="{uid}-switch-1">Email enabled</p>
+<div class="keep" data-part="settings-block settings-tick">
+	<p class="keep-title" data-part="settings-title title" id="{uid}-switch-1">Email enabled</p>
 	<button
 		class="choice"
+		data-part="settings-switch switch"
 		class:choice--active={enabled}
+		data-state={enabled ? 'on' : 'off'}
 		type="button"
 		role="switch"
 		aria-labelledby="{uid}-switch-1"
@@ -148,19 +157,24 @@
 	>
 </div>
 
-<div class="keep">
-	<p class="keep-title">Method</p>
-	<div class="choices">
+<SheetGroup>
+<div class="keep" data-part="settings-block group-rows">
+	<p class="keep-title" data-part="settings-title title group-title">Method</p>
+	<div class="choices" data-part="settings-choices choices">
 		<button
 			class="choice"
+			data-part="settings-choice choice"
 			class:choice--active={method === 'smtp'}
+			data-state={method === 'smtp' ? 'active' : undefined}
 			type="button"
 			onclick={() => (method = 'smtp')}>SMTP</button
 		>
 		{#if settings.microsoftEnabled}
 			<button
 				class="choice"
+				data-part="settings-choice choice"
 				class:choice--active={method === 'microsoft'}
+				data-state={method === 'microsoft' ? 'active' : undefined}
 				type="button"
 				onclick={() => (method = 'microsoft')}>Microsoft</button
 			>
@@ -168,7 +182,9 @@
 		{#if settings.googleEnabled}
 			<button
 				class="choice"
+				data-part="settings-choice choice"
 				class:choice--active={method === 'google'}
+				data-state={method === 'google' ? 'active' : undefined}
 				type="button"
 				onclick={() => (method = 'google')}>Google</button
 			>
@@ -177,22 +193,23 @@
 </div>
 
 {#if !settings.microsoftEnabled || !settings.googleEnabled}
-	<details class="setup-fold">
-		<summary class="setup-summary">OAuth setup (Microsoft / Google)</summary>
+	<details class="setup-fold" data-part="settings-setup-fold fold">
+		<summary class="setup-summary" data-part="settings-setup-summary fold-summary">OAuth setup (Microsoft / Google)</summary>
 		{#if !settings.microsoftEnabled}
-			<p class="hint">{OFF}</p>
+			<p class="hint" data-part="settings-hint hint">{OFF}</p>
 		{/if}
 		{#if !settings.googleEnabled}
-			<p class="hint">{GOOGLE_OFF}</p>
+			<p class="hint" data-part="settings-hint hint">{GOOGLE_OFF}</p>
 		{/if}
 	</details>
 {/if}
 
 {#if method === 'smtp'}
-	<label class="field">
-		<span class="field-name">Host</span>
+	<label class="field" data-part="settings-field form-field">
+		<span class="field-name" data-part="settings-field-name field-label">Host</span>
 		<input
 			class="input"
+			data-part="settings-input field"
 			type="text"
 			{...refusedAttrs(`${uid}-host`, refused.fields.host)}
 			bind:value={host}
@@ -200,27 +217,29 @@
 		/>
 	</label>
 	<FieldError id="{uid}-host" words={refused.fields.host} />
-	<label class="field">
-		<span class="field-name">Port</span>
+	<label class="field" data-part="settings-field form-field">
+		<span class="field-name" data-part="settings-field-name field-label">Port</span>
 		<input
 			class="input"
+			data-part="settings-input field"
 			type="text"
 			{...refusedAttrs(`${uid}-port`, refused.fields.port)}
 			bind:value={port}
 		/>
 	</label>
 	<FieldError id="{uid}-port" words={refused.fields.port} />
-	<label class="field">
-		<span class="field-name">Security</span>
-		<select class="input" bind:value={security}>
+	<label class="field" data-part="settings-field form-field">
+		<span class="field-name" data-part="settings-field-name field-label">Security</span>
+		<select class="input" data-part="settings-input field" bind:value={security}>
 			<option value="starttls">STARTTLS</option>
 			<option value="tls">TLS</option>
 		</select>
 	</label>
-	<label class="field">
-		<span class="field-name">Username</span>
+	<label class="field" data-part="settings-field form-field">
+		<span class="field-name" data-part="settings-field-name field-label">Username</span>
 		<input
 			class="input"
+			data-part="settings-input field"
 			type="text"
 			{...refusedAttrs(`${uid}-username`, refused.fields.username)}
 			bind:value={username}
@@ -229,10 +248,11 @@
 	<FieldError id="{uid}-username" words={refused.fields.username} />
 {/if}
 
-<label class="field">
-	<span class="field-name">From</span>
+<label class="field" data-part="settings-field form-field">
+	<span class="field-name" data-part="settings-field-name field-label">From</span>
 	<input
 		class="input"
+		data-part="settings-input field"
 		type="text"
 		{...refusedAttrs(`${uid}-from`, refused.fields.from_address)}
 		bind:value={fromAddress}
@@ -242,10 +262,11 @@
 <FieldError id="{uid}-from" words={refused.fields.from_address} />
 
 {#if method === 'smtp'}
-	<label class="field">
-		<span class="field-name">Password</span>
+	<label class="field" data-part="settings-field form-field">
+		<span class="field-name" data-part="settings-field-name field-label">Password</span>
 		<input
 			class="input"
+			data-part="settings-input field"
 			type="password"
 			{...refusedAttrs(`${uid}-password`, refused.fields.password)}
 			bind:value={password}
@@ -256,24 +277,25 @@
 	<FieldError id="{uid}-password" words={refused.fields.password} />
 {:else if method === 'microsoft' && settings.microsoftEnabled}
 	{#if settings.microsoftMessage}
-		<p class="hint">{settings.microsoftMessage}</p>
+		<p class="hint" data-part="settings-hint hint">{settings.microsoftMessage}</p>
 	{/if}
 	{#if settings.microsoftPhase === 'connected'}
-		<p class="ok">{signedIn}</p>
+		<p class="ok" data-part="settings-ok success">{signedIn}</p>
 	{/if}
-	<div class="actions">
+	<div class="actions" data-part="settings-actions actions">
 		{#if settings.microsoftPhase !== 'connected'}
-			<button class="btn" type="button" onclick={connectMicrosoft}>Sign in with Microsoft</button>
+			<button class="btn" data-part="settings-button button button-primary" type="button" onclick={connectMicrosoft}>Sign in with Microsoft</button>
 		{/if}
 		{#if settings.microsoftConnected || settings.microsoftPhase === 'pending'}
-			<button class="btn btn--quiet" type="button" onclick={disconnectMicrosoft}>Disconnect</button>
+			<button class="btn btn--quiet" data-part="settings-button button button-quiet" type="button" onclick={disconnectMicrosoft}>Disconnect</button>
 		{/if}
 	</div>
 {:else if method === 'google' && settings.googleEnabled}
-	<label class="field">
-		<span class="field-name">Client secret</span>
+	<label class="field" data-part="settings-field form-field">
+		<span class="field-name" data-part="settings-field-name field-label">Client secret</span>
 		<input
 			class="input"
+			data-part="settings-input field"
 			type="password"
 			{...refusedAttrs(`${uid}-client-secret`, refused.fields.google_client_secret)}
 			bind:value={clientSecret}
@@ -283,39 +305,42 @@
 	</label>
 	<FieldError id="{uid}-client-secret" words={refused.fields.google_client_secret} />
 	{#if settings.googleMessage}
-		<p class="hint">{settings.googleMessage}</p>
+		<p class="hint" data-part="settings-hint hint">{settings.googleMessage}</p>
 	{/if}
 	{#if settings.googlePhase === 'connected'}
-		<p class="ok">{googleSignedIn}</p>
+		<p class="ok" data-part="settings-ok success">{googleSignedIn}</p>
 	{/if}
-	<div class="actions">
+	<div class="actions" data-part="settings-actions actions">
 		{#if settings.googlePhase !== 'connected'}
-			<button class="btn" type="button" onclick={connectGoogle}>Sign in with Google</button>
+			<button class="btn" data-part="settings-button button button-primary" type="button" onclick={connectGoogle}>Sign in with Google</button>
 		{/if}
 		{#if settings.googleConnected || settings.googlePhase === 'pending'}
-			<button class="btn btn--quiet" type="button" onclick={disconnectGoogle}>Disconnect</button>
+			<button class="btn btn--quiet" data-part="settings-button button button-quiet" type="button" onclick={disconnectGoogle}>Disconnect</button>
 		{/if}
 	</div>
 {/if}
 
 {#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 <FieldError id="{uid}-refused" words={refused.message || undefined} />
-<div class="actions">
-	<button class="btn" type="button" disabled={managed} onclick={save}>Save</button>
+<div class="actions" data-part="settings-actions actions" data-state={signInFirst ? 'second' : undefined}>
+	<button class="btn" data-part="settings-button button button-primary" type="button" disabled={managed} onclick={save}>Save</button>
 </div>
+</SheetGroup>
 
-<label class="field">
-	<span class="field-name">Test to</span>
-	<input class="input" type="email" bind:value={testTo} placeholder="owner@example.com" />
+<SheetGroup title="Test message">
+<label class="field" data-part="settings-field form-field">
+	<span class="field-name" data-part="settings-field-name field-label">Test to</span>
+	<input class="input" data-part="settings-input field" type="email" bind:value={testTo} placeholder="owner@example.com" />
 </label>
-<div class="actions">
-	<button class="btn" type="button" onclick={sendTest}>Send test email</button>
+<div class="actions" data-part="settings-actions actions" data-state="second">
+	<button class="btn" data-part="settings-button button button-primary" type="button" onclick={sendTest}>Send test email</button>
 </div>
 {#if settings.emailTestOk === true}
-	<p class="ok">{settings.emailTestMessage}</p>
+	<p class="ok" data-part="settings-ok success">{settings.emailTestMessage}</p>
 {:else if settings.emailTestOk === false}
-	<p class="error" role="alert">{settings.emailTestErrorClass}: {settings.emailTestMessage}</p>
+	<p class="error" data-part="settings-error error" role="alert">{settings.emailTestErrorClass}: {settings.emailTestMessage}</p>
 {/if}
+</SheetGroup>
 
 <style>
 	.hint {
@@ -372,15 +397,15 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
 
 	.choice--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.actions {
@@ -392,8 +417,8 @@
 
 	.btn {
 		font-size: var(--text-sm);
-		color: var(--color-on-accent);
-		background: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
 		border: 0;
 		border-radius: var(--radius-sm);
 		padding: var(--space-2) var(--space-3);

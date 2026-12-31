@@ -24,8 +24,29 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..held_folder import held
+from .covered import note_written
 from .edit_hint import TextIndex, lines_text
 from .line_endings import EndedText, plain
+
+
+def _write_in(root: Path | None, target: Path, content: str) -> None:
+    """Write *content* to *target*, in the project at *root* where it was allowed.
+
+    A command may have put a link in the way since then (TD-5592).
+    """
+    if root is None:
+        _atomic_write(target, content)
+        return
+    abs_target = Path(os.path.abspath(target))
+    real_root = root.resolve()
+    if not (
+        abs_target.is_relative_to(os.path.abspath(root)) or abs_target.is_relative_to(real_root)
+    ):
+        _atomic_write(target, content)
+        return
+    with held(target.parent, real_root, make=True) as folder:
+        _atomic_write(folder / target.name, content)
 
 
 def _atomic_write(target: Path, content: str) -> None:
@@ -124,7 +145,8 @@ def _fs_write(path: Path, content: str, append: bool, session: object | None) ->
         written = file.rewritten(content).raw()
     proposed = before + written if append else written
     _enforce_memory_cap(path, proposed, session)
-    _atomic_write(path, proposed)
+    _write_in(_workspace_root(session), path, proposed)
+    note_written(path, proposed.encode("utf-8"))
     verb = "appended to" if append else ("overwrote" if existed else "created")
     # The bytes on disk are not the ones the call sent, so say why.
     kept = f"; kept its {file.kind} line endings" if existed and written != content else ""
@@ -258,7 +280,8 @@ def _fs_edit(path: Path, edits: list[Edit], session: object | None) -> str:
     proposed, done = apply_edits(_raw_text(path), edits, str(path))
     _enforce_memory_cap(path, proposed, session)
     # One write for the whole call: a batch is one change to the file.
-    _atomic_write(path, proposed)
+    _write_in(_workspace_root(session), path, proposed)
+    note_written(path, proposed.encode("utf-8"))
     counts = [each for each in done if isinstance(each, int)]
     if len(done) == 1:
         return f"edited {path}: replaced {_occurrences(counts[0])}"

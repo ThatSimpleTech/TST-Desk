@@ -151,6 +151,23 @@ describe("eventToEntry", () => {
     expect(held(null).title).toBe("Not run yet"); // held for a question or a check
   });
 
+  it("a call that Stop came before is not run, and no error (TD-5574)", () => {
+    const entry = eventToEntry(
+      evt({
+        type: "tool_result",
+        session_id: "s1",
+        tool_call_id: "tc1",
+        status: "error",
+        output: "Not run: the person pressed Stop.",
+        truncated: false,
+        error_code: "turn_stopped",
+        seq: 6,
+      }),
+    )!;
+    expect(entry.title).toBe("Not run");
+    expect(entryTone(entry)).toBe("warning");
+  });
+
   it("maps a verify_result to a timeline row, not a chat bubble", () => {
     const entry = eventToEntry(
       evt({
@@ -439,6 +456,9 @@ describe("Timeline", () => {
     expect(formatProgress({ progress: 40, total: 100 })).toBe("40%");
     expect(formatProgress({ progress: 0.25, total: 1, message: "loading" })).toBe("25% · loading");
     expect(formatProgress({ progress: 12, total: null })).toBe("12");
+    // Nothing is counted yet: the undo makes its first copy (TD-5585).
+    expect(formatProgress({ progress: 0, message: "Keeping a copy first" })).toBe("Keeping a copy first");
+    expect(formatProgress({ progress: 0, total: 10, message: "x" })).toBe("0 of 10 · x");
   });
 
   it("drops an orphan shell_output chunk with no parent tool_call", () => {
@@ -477,6 +497,22 @@ describe("Timeline", () => {
       }),
     );
     expect(t.entries[0].details.status).toBe("denied");
+  });
+
+  it.each([
+    ["approved", "approved"],
+    ["always_allowed", "approved"],
+    ["skip_all", "approved"],
+    ["denied", "denied"],
+    ["stopped", "cancelled"],
+    ["timed_out", "denied"],
+  ])("an answer (%s) is on its entry at once, while the command runs", (outcome, status) => {
+    const t = bound();
+    const asked = { ...fixtures.approval_request, session_id: "s1" };
+    t.push(evt({ ...asked, tool_call_id: "tc1", seq: 1 } as DaemonEventUnion));
+    t.push(evt({ ...asked, tool_call_id: "tc2", seq: 2 } as DaemonEventUnion));
+    t.push(evt({ type: "approval_answered", session_id: "s1", tool_call_id: "tc1", outcome, seq: 3 } as DaemonEventUnion));
+    expect(t.entries.map((entry) => entry.details.status)).toEqual([status, "pending"]);
   });
 
   it("marks an approval entry approved on a successful result", () => {
@@ -794,5 +830,15 @@ describe("files restored (TD-5125)", () => {
     expect(KIND_LABELS.restore).toBe("Restore");
     expect(entryTone(row!)).toBe("info");
     expect(entryIcon(row!)).toBe("retry");
+  });
+
+  it("says when a restore was undone, and keeps what taking it back needs (TD-5585)", () => {
+    const restored = fixtures.files_restored_undo as DaemonEventUnion & { type: "files_restored" };
+    const row = eventToEntry(restored)!;
+    expect(row.preview).toBe("3 file(s) back to before an earlier message · 3 changed by others left alone");
+    expect(row.details).toMatchObject({ undo_point: 41, git_state: [""] });
+    const undone = eventToEntry({ ...restored, seq: 12, undoes: 9 })!;
+    expect(undone.title).toBe("Restore undone");
+    expect(undone.preview).toContain("back to before the restore");
   });
 });

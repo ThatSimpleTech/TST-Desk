@@ -5,12 +5,14 @@
 	const uid = $props.id();
 </script>
 
-<div class="group">
-	<div class="row">
-		<p class="title" id="{uid}-switch-1">Computer-use glow</p>
+<div class="group" data-part="settings-group group-rows">
+	<div class="row" data-part="settings-row settings-tick">
+		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Computer-use glow</p>
 		<button
 			class="choice"
+			data-part="settings-switch switch"
 			class:choice--active={settings.cuGlow}
+			data-state={settings.cuGlow ? 'on' : 'off'}
 			type="button"
 			role="switch"
 			aria-labelledby="{uid}-switch-1"
@@ -20,11 +22,13 @@
 			>{settings.cuGlow ? 'On' : 'Off'}</button
 		>
 	</div>
-	<div class="row">
-		<p class="title" id="{uid}-switch-2">Agent cursor</p>
+	<div class="row" data-part="settings-row settings-tick">
+		<p class="title" data-part="settings-title title" id="{uid}-switch-2">Agent cursor</p>
 		<button
 			class="choice"
+			data-part="settings-switch switch"
 			class:choice--active={settings.cuAgentCursor}
+			data-state={settings.cuAgentCursor ? 'on' : 'off'}
 			type="button"
 			role="switch"
 			aria-labelledby="{uid}-switch-2"
@@ -34,11 +38,13 @@
 			>{settings.cuAgentCursor ? 'On' : 'Off'}</button
 		>
 	</div>
-	<div class="row">
-		<p class="title" id="{uid}-switch-3">Show border on real display</p>
+	<div class="row" data-part="settings-row settings-tick">
+		<p class="title" data-part="settings-title title" id="{uid}-switch-3">Show border on real display</p>
 		<button
 			class="choice"
+			data-part="settings-switch switch"
 			class:choice--active={settings.cuShowOnRealDisplay}
+			data-state={settings.cuShowOnRealDisplay ? 'on' : 'off'}
 			type="button"
 			role="switch"
 			aria-labelledby="{uid}-switch-3"
@@ -48,7 +54,7 @@
 			>{settings.cuShowOnRealDisplay ? 'On' : 'Off'}</button
 		>
 	</div>
-	<p class="hint" id="{uid}-switch-3-help">
+	<p class="hint" data-part="settings-hint hint" id="{uid}-switch-3-help">
 		Visual overlays during computer-use turns. Real-display border applies on next restart.
 	</p>
 </div>
@@ -84,16 +90,16 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 		text-transform: capitalize;
 	}
 
 	.choice--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.hint {

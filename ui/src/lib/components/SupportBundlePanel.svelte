@@ -23,46 +23,46 @@
 	}
 </script>
 
-<section class="bundle" aria-label="Support bundle">
-	<p class="title">Support bundle</p>
-	<p class="hint">
+<section class="bundle" data-part="settings-bundle group-rows" aria-label="Support bundle">
+	<p class="title" data-part="settings-title title group-title">Support bundle</p>
+	<p class="hint" data-part="settings-hint hint">
 		Exports diagnostics, redacted settings, and recent logs (no chats, keys, or memory). Previewed
 		before saving.
 	</p>
 
 	{#if supportBundle.error}
-		<p class="error" role="alert">{supportBundle.error}</p>
+		<p class="error" data-part="settings-error error" role="alert">{supportBundle.error}</p>
 	{/if}
 
 	{#if plan}
-		<p class="hint">
+		<p class="hint" data-part="settings-hint hint">
 			It will hold these {plan.entries.length} files ({formatBytes(total)} before compression):
 		</p>
-		<ul class="entries" aria-label="What the support bundle holds">
+		<ul class="entries" data-part="settings-entries list" aria-label="What the support bundle holds">
 			{#each plan.entries as entry (entry.name)}
 				<li>
 					<code>{entry.name}</code>
-					<span class="size">{formatBytes(entry.size_bytes)}</span>
-					<span class="what">{entry.what}</span>
+					<span class="size" data-part="settings-size">{formatBytes(entry.size_bytes)}</span>
+					<span class="what" data-part="settings-what">{entry.what}</span>
 				</li>
 			{/each}
 		</ul>
-		<div class="actions">
-			<button class="btn btn--primary" type="button" disabled={supportBundle.saving} onclick={saveSupportBundle}
+		<div class="actions" data-part="settings-actions actions">
+			<button class="btn btn--primary" data-part="settings-button button button-primary" type="button" disabled={supportBundle.saving} onclick={saveSupportBundle}
 				>{supportBundle.saving ? 'Saving…' : 'Save this bundle'}</button
 			>
-			<button class="btn" type="button" disabled={supportBundle.saving} onclick={cancelSupportBundle}>Cancel</button>
+			<button class="btn" data-part="settings-button button" type="button" disabled={supportBundle.saving} onclick={cancelSupportBundle}>Cancel</button>
 		</div>
 	{:else}
-		<button class="btn" type="button" disabled={supportBundle.planning} onclick={planSupportBundle}
+		<button class="btn" data-part="settings-button button" type="button" disabled={supportBundle.planning} onclick={planSupportBundle}
 			>{supportBundle.planning ? 'Running Doctor…' : 'Save a support bundle…'}</button
 		>
 	{/if}
 
 	{#if saved}
-		<p class="done" role="status">
+		<p class="done" data-part="settings-done success" role="status">
 			Saved ({formatBytes(saved.size_bytes)}) to
-			<button class="path" type="button" title="Open it" onclick={() => saved && reveal(saved.path)}
+			<button class="path" data-part="settings-path button" type="button" title="Open it" onclick={() => saved && reveal(saved.path)}
 				>{saved.path}</button
 			>
 		</p>
@@ -117,15 +117,15 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 		margin-top: var(--space-2);
 	}
 	.btn--primary {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
 	}
 	.btn:disabled {
 		opacity: 0.5;

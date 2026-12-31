@@ -33,6 +33,7 @@ WRITES: list[str] = [
     "ls &> listing.txt",
     "make 2>&1 > build.txt",
     "echo x > {ws}/inside.txt",
+    "echo x > .tst/scratch/../rules/x.md",
     'echo x > "$OUT"',
     "ls\necho done > status.txt",
     "cd src && echo x > local.txt",
@@ -108,6 +109,10 @@ READ_ONLY: list[str] = [
     "ls 2>&1 >/dev/null",
     "pytest > /tmp/pytest.log",
     'echo x > "$TMPDIR/scratch.txt"',
+    # The chat's own scratch folder (TD-5579).
+    "echo x > .tst/scratch/chat/try.py",
+    "cd .tst/scratch/chat && sed -i 's/a/b/' try.py",
+    'echo x > ".tst/scratch/chat/$NAME.py"',
     "echo x > ~/notes.txt",
     "cd /tmp && echo x > scratch.txt",
     "echo x > ../outside.txt",
@@ -260,6 +265,7 @@ class TestShellResult:
             cap: object = None,
             sandboxed: bool = False,
             tool_call_id: str = "",
+            watch: object = None,
         ) -> Awaitable[asyncio.subprocess.Process]:
             return asyncio.create_subprocess_shell(
                 "exit 0",

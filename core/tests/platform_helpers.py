@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +76,16 @@ def scheduler_fixture_ws(name: str = "ws") -> Path:
     path = (_SCHED_FIXTURE_ROOT / name).resolve()
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+async def listening(daemon: Daemon, seconds: float = 20.0) -> int:
+    """The engine's port, once it has one, with patience for a busy computer. A test that
+    went on without one spoke to port 80 of the computer it runs on."""
+    deadline = time.monotonic() + seconds
+    while not daemon.ws_server.port:
+        assert time.monotonic() < deadline, "the engine never opened its port"
+        await asyncio.sleep(0.02)
+    return daemon.ws_server.port
 
 
 async def stop_daemon_gracefully(daemon: Daemon, task: asyncio.Task[Any]) -> None:

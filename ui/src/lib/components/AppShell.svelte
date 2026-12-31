@@ -32,6 +32,7 @@
 	import { restartSafely } from '../safe-start.svelte.js';
 	import QuestionBar from './QuestionBar.svelte';
 	import PlanReviewBar from './PlanReviewBar.svelte';
+	import HeldAsksBar from './HeldAsksBar.svelte';
 	import ScheduleProposalBar from './ScheduleProposalBar.svelte';
 	import SteeringProposalBar from './SteeringProposalBar.svelte';
 	import MemoryProposalBar from './MemoryProposalBar.svelte';
@@ -58,14 +59,20 @@
 	import { startScheduled, refreshJobs } from '../scheduled.svelte.js';
 	import { startCodeFeed, refreshCodeFeed } from '../code-feed.svelte.js';
 	import TitleBar from './TitleBar.svelte';
+	import FootLine from './FootLine.svelte';
+	import HeaderMore from './HeaderMore.svelte';
 	import NotificationBanner from '../NotificationBanner.svelte';
 	import UpdateBanner from '../UpdateBanner.svelte';
-	import { startUpdates } from '../update.svelte';
+	import AutostartQuestion from './AutostartQuestion.svelte';
+	import { startAutostart } from '../autostart.svelte';
+	import { startUpdates, update } from '../update.svelte';
+	import { bannerVisible } from '../update-status';
 	import ToastStack from '../ToastStack.svelte';
 	import WizardPane from './WizardPane.svelte';
 	import DoctorPane from './DoctorPane.svelte';
 	import DecisionsPane from './DecisionsPane.svelte';
 	import RestoreFilesDialog from './RestoreFilesDialog.svelte';
+	import TurnChangesDialog from './TurnChangesDialog.svelte';
 	import SettingsPane from './SettingsPane.svelte';
 	import CuPermissionsPane from './CuPermissionsPane.svelte';
 	import CommandPalette from './CommandPalette.svelte';
@@ -80,6 +87,7 @@
 	import { startDoctor, runDoctor, closeDoctor, doctor } from '../doctor.svelte.js';
 	import { startDecisions, openDecisions, closeDecisions, decisions } from '../decisions.svelte.js';
 	import { rewind, startRewind } from '../rewind-store.svelte.js';
+	import { changes, startJobResults } from '../job-result-store.svelte.js';
 	import { palette, openPalette, closePalette } from '../palette-store.svelte.js';
 	import { rightPane, setRightPaneOpen, showRightPane, toggleRightPane, type RightPaneTab } from '../right-pane.svelte.js';
 	import { startUsage, refreshUsage, usage } from '../usage.svelte.js';
@@ -95,6 +103,7 @@
 	import { startQuickEntryPermission } from '../quick-entry-permission';
 	import { startCoworkerIndicator } from '../coworker-indicator.svelte.js';
 	import { isTauri } from '../open-file';
+	import { pickFolder } from '../pick-folder';
 	import { localWorkspacePath, session } from '../session-status.svelte.js';
 	import { startCuKill, engageFromShortcut } from '../cu-kill.svelte.js';
 	import { startGrok } from '../grok.svelte.js';
@@ -103,8 +112,9 @@
 	import { startWorkers } from '../workers-store.svelte.js';
 	import { startGoals } from '../goal-store.svelte.js';
 	import { startBrowserPanel, tabIdFor } from '../browser-panel.svelte.js';
+	import { startAlertTaps } from '../alert-chat.svelte.js';
 	import { startVoice } from '../voice.svelte.js';
-	import { startReadAloud } from '../read-aloud.svelte.js';
+	import { readAloud, startReadAloud, stopReadAloud } from '../read-aloud.svelte.js';
 	import { modelSlot, resolveShortcut, sessionSlot, swallowEscapeRepeats } from '../shortcuts';
 	import { pickSlot } from '../model-pick';
 	import { sessionIdAtSlot, stepSessionId } from '../rail';
@@ -115,33 +125,51 @@
 	import { workspaces, closeWorkspaceMenu } from '../workspaces.svelte.js';
 	import ReadAloudStop from './ReadAloudStop.svelte';
 	import RemoteConnectForm from './RemoteConnectForm.svelte';
-	import { installBack, isBackPress } from '../back';
+	import { installBack, isBackPress, pageStep } from '../back';
 	import { narrowMediaQuery } from '../layout-mode';
+	import { states } from '../looks/parts';
+	import { look } from '../looks/store.svelte.js';
+	import { rowTitleFull } from '../rail-activity';
 
 	// TD-3701: one AppShell. Below 640px the CSS hides rail + inspector;
-	// showRail / rightPane.open reveal them again. The inspector starts
+	// projects.listOut / rightPane.open reveal them again. The inspector starts
 	// collapsed on desktop too so the chat pane stays uncluttered until opened.
 	let narrow = $state(false);
-	let showRail = $state(false);
+
+	// Retro (TD-5567): a window of that time has the name of what is open in its
+	// title bar. The other looks have no title bar to put it in. Drawn by the
+	// sheet from `data-name`: it repeats what the list says, so nobody has to
+	// hear it twice.
+	const openName = $derived.by(() => {
+		if (look.current !== 'retro') return null;
+		if (projects.surface !== 'home') return projects.surface[0].toUpperCase() + projects.surface.slice(1);
+		const row = sessions.rows.find((one) => one.sessionId === chat.sessionId);
+		return row === undefined ? null : rowTitleFull(row);
+	});
 
 	// TD-5171: on a phone one panel shows at a time, full width. The list
 	// opens expanded, and picking a session or a surface goes back to it.
 	function toggleRail(): void {
-		showRail = !showRail;
-		if (!showRail) return;
+		projects.listOut = !projects.listOut;
+		if (!projects.listOut) return;
 		setRightPaneOpen(false);
 		if (sessions.collapsed) toggleCollapsed();
 	}
 
+	/** The list was asked to go, or did what it was opened for. */
+	function closeRail(): void {
+		projects.listOut = false;
+	}
+
 	function toggleInspector(): void {
 		toggleRightPane();
-		if (narrow && rightPane.open) showRail = false;
+		if (narrow && rightPane.open) projects.listOut = false;
 	}
 
 	$effect(() => {
 		void session.sessionId;
 		void projects.surface;
-		showRail = false;
+		projects.listOut = false;
 	});
 
 	// Global shortcuts (TD-1609): Esc peels layers (menu → palette → modal →
@@ -171,6 +199,7 @@
 					settings.open ||
 					cuPermissions.open ||
 					rewind.phase !== 'closed' ||
+					changes.open ||
 					palette.open,
 				turnLive: showCancel(chat.turnState),
 				rowMenuOpen:
@@ -184,6 +213,8 @@
 					!isBackPress(event) &&
 					document.activeElement instanceof Element &&
 					document.activeElement.closest('.composer') !== null,
+				// The phone's Back comes as an Escape too, and goes back.
+				readingAloud: !isBackPress(event) && readAloud.messageId !== null,
 			},
 		);
 		if (action === null) return;
@@ -197,6 +228,7 @@
 		else if (action === 'close-row-menu') closeRowMenus();
 		else if (action === 'close-more') moreOpen = false;
 		else if (action === 'cancel-turn') cancelTurn();
+		else if (action === 'stop-reading') stopReadAloud();
 		else if (action === 'open-palette') openPalette();
 		else if (action === 'toggle-design') {
 			if (toggleDesign()) showRightPane('screen');
@@ -263,16 +295,13 @@
 		const offDoctor = startDoctor();
 		const offDecisions = startDecisions();
 		const offRewind = startRewind();
+		const offResults = startJobResults();
 		const offSettings = startSettings();
 		const offCuPerms = startCuPermissions();
 		const offUsage = startUsage();
 		// TD-4825: a "+" press with no sessions to anchor on opens the
 		// workspace picker instead of doing nothing.
-		setPickForNewSession(async () => {
-			const { open } = await import('@tauri-apps/plugin-dialog');
-			const chosen = await open({ directory: true, multiple: false });
-			return typeof chosen === 'string' ? chosen : null;
-		});
+		setPickForNewSession(pickFolder);
 		// TD-1204: subscribe for the window's life, not the tab's. The
 		// panel is only mounted on Stack; a reply with no subscriber is
 		// dropped and the pane stays on "No instruction stack yet."
@@ -304,6 +333,10 @@
 		void startUpdates().then((off) => {
 			offUpdates = off;
 		});
+		let offAutostart = () => {};
+		void startAutostart().then((off) => {
+			offAutostart = off;
+		});
 		const offEscapeRepeats = swallowEscapeRepeats();
 		let offFieldUndo = () => {};
 		void startFieldUndo().then((off) => {
@@ -320,16 +353,19 @@
 		// TD-5535: what Android's Back closes once no dialog or menu is open.
 		const offBack = installBack([
 			{ open: () => narrow && rightPane.open, close: () => setRightPaneOpen(false) },
-			{ open: () => narrow && showRail, close: () => (showRail = false) },
+			{ open: () => narrow && projects.listOut, close: () => (projects.listOut = false) },
+			pageStep,
 			{ open: () => projects.surface !== 'home', close: showHome },
 		]);
+		// TD-5599: a tapped alert on the phone opens its chat.
+		const offAlertTaps = startAlertTaps();
 		const mq = window.matchMedia(narrowMediaQuery());
 		let restoreRightPane = false;
 		const syncNarrow = () => {
 			const next = mq.matches;
 			if (next !== narrow) {
 				narrow = next;
-				showRail = false;
+				projects.listOut = false;
 				if (next) {
 					restoreRightPane = rightPane.open;
 					setRightPaneOpen(false);
@@ -347,6 +383,7 @@
 			offDoctor();
 			offDecisions();
 			offRewind();
+			offResults();
 			offSettings();
 			offCuPerms();
 			offUsage();
@@ -376,6 +413,7 @@
 			offCloseHint();
 			offQuickEntryPermission();
 			offBack();
+			offAlertTaps();
 			mq.removeEventListener('change', syncNarrow);
 		};
 	});
@@ -506,55 +544,77 @@
 
 <svelte:window onkeydown={onGlobalKeydown} onclick={onWindowClick} />
 
-<header class="shell-header">
-	<span class="shell-title">TST Desk</span>
+{#snippet sessionsButton()}
+	<button
+		class="shell-gear"
+		data-part="header-sessions header-button icon-button"
+		type="button"
+		title="Sessions"
+		aria-label="Show sessions"
+		aria-pressed={projects.listOut}
+		data-state={projects.listOut ? 'on' : undefined}
+		onclick={toggleRail}><Icon name="panel-left" size={16} /></button
+	>
+{/snippet}
+
+<header class="shell-header" data-part="header">
+	<span class="shell-title" data-part="header-title">TST Desk</span>
+	<!-- Modern (TD-5567) has it at the left edge, before the chat's name. -->
+	{#if narrow && look.current === 'modern'}{@render sessionsButton()}{/if}
+	{#if openName !== null}<span class="shell-open" data-part="header-open" data-name={openName}></span>{/if}
 	<!-- Connection state (TD-1003) sits beside the wordmark: nothing at all
 	     while connected, a labelled pill for anything else. -->
 	<ConnectionBanner />
 	<TitleBar />
 	<SafeStartNotice />
-	<span class="shell-spacer"></span>
+	<span class="shell-spacer" data-part="header-spacer"></span>
 	<!-- Command palette (TD-1707) — also ⌘K. The title is how the shortcut is
 	     discovered, the same way the gear announces ⌘, (TD-1609). -->
 	<button
 		class="shell-gear"
+		data-part="header-search header-button icon-button"
 		type="button"
 		title="Commands (⌘K)"
 		aria-label="Open command palette"
 		onclick={openPalette}><Icon name="search" size={16} /></button
 	>
-	<!-- Review the session's decisions (TD-1202) at any time. -->
-	<button
-		class="shell-gear"
-		type="button"
-		title="Decisions"
-		aria-label="Open decisions ledger"
-		onclick={openDecisions}><Icon name="scroll" size={16} /></button
-	>
-	<!-- Run the doctor (TD-1104) at any time. -->
-	<button
-		class="shell-gear"
-		type="button"
-		title="Doctor"
-		aria-label="Run doctor diagnostics"
-		onclick={runDoctor}><Icon name="stethoscope" size={16} /></button
-	>
-	{#if narrow}
+	{#if narrow && look.current === 'modern'}
+		<!-- One button for both, so the chat's name has the room (TD-5567). -->
+		<HeaderMore
+			entries={[
+				{ label: 'Decisions', icon: 'scroll', run: openDecisions },
+				{ label: 'Doctor', icon: 'stethoscope', run: runDoctor },
+			]}
+		/>
+	{:else}
+		<!-- Review the session's decisions (TD-1202) at any time. -->
 		<button
 			class="shell-gear"
+			data-part="header-decisions header-button icon-button"
 			type="button"
-			title="Sessions"
-			aria-label="Show sessions"
-			aria-pressed={showRail}
-			onclick={toggleRail}><Icon name="panel-left" size={16} /></button
+			title="Decisions"
+			aria-label="Open decisions ledger"
+			onclick={openDecisions}><Icon name="scroll" size={16} /></button
+		>
+		<!-- Run the doctor (TD-1104) at any time. -->
+		<button
+			class="shell-gear"
+			data-part="header-doctor header-button icon-button"
+			type="button"
+			title="Doctor"
+			aria-label="Run doctor diagnostics"
+			onclick={runDoctor}><Icon name="stethoscope" size={16} /></button
 		>
 	{/if}
+	{#if narrow && look.current !== 'modern'}{@render sessionsButton()}{/if}
 	<button
 		class="shell-gear"
+		data-part="header-side header-button icon-button"
 		type="button"
 		title={rightPane.open ? 'Hide activity pane' : 'Show activity pane'}
 		aria-label={rightPane.open ? 'Hide activity pane' : 'Show activity pane'}
 		aria-pressed={rightPane.open}
+		data-state={rightPane.open ? 'on' : undefined}
 		onclick={toggleInspector}><Icon name="panel-right" size={16} /></button
 	>
 	<!-- Settings is reached from the rail's account anchor (TD-1712) or ⌘,;
@@ -562,20 +622,27 @@
 </header>
 
 <NotificationBanner />
-<UpdateBanner />
+{#if bannerVisible(update.status, update.dismissed)}
+	<UpdateBanner />
+{:else}
+	<AutostartQuestion />
+{/if}
 
 <div
 	class="shell-body"
-	class:shell-show-rail={showRail}
+	data-part="shell-body"
+	class:shell-show-rail={projects.listOut}
 	class:shell-show-inspector={narrow && rightPane.open}
 	class:shell-hide-inspector={!narrow && !rightPane.open}
+	data-state={states({ 'rail-over': projects.listOut, 'side-over': narrow && rightPane.open, 'side-hidden': !narrow && !rightPane.open })}
 >
 	<!-- Session rail (TD-1701): collapsible session list at the left edge. -->
-	<SessionRail />
+	<SessionRail onclose={narrow ? closeRail : undefined} />
 	<SplitPane>
 		{#snippet left()}
 			<section
 				class="pane-chat"
+				data-part="main"
 				aria-label={projects.surface === 'projects'
 					? 'Projects'
 					: projects.surface === 'artifacts'
@@ -590,25 +657,27 @@
 				     store subscription is not torn down (TD-2801). -->
 				<div
 					class="pane-layer"
+					data-part="main-layer"
 					class:pane-hidden={projects.surface !== 'home'}
+					data-state={projects.surface !== 'home' ? 'hidden' : undefined}
 					aria-hidden={projects.surface !== 'home'}
 				>
 					<ChatPane />
 				</div>
 				{#if projects.surface === 'projects'}
-					<div class="pane-layer"><ProjectPane /></div>
+					<div class="pane-layer" data-part="main-layer"><ProjectPane /></div>
 				{:else if projects.surface === 'artifacts'}
-					<div class="pane-layer"><ArtifactPane /></div>
+					<div class="pane-layer" data-part="main-layer"><ArtifactPane /></div>
 				{:else if projects.surface === 'scheduled'}
-					<div class="pane-layer"><ScheduledPane /></div>
+					<div class="pane-layer" data-part="main-layer"><ScheduledPane /></div>
 				{:else if projects.surface === 'code'}
-					<div class="pane-layer"><CodePane /></div>
+					<div class="pane-layer" data-part="main-layer"><CodePane /></div>
 				{/if}
 			</section>
 		{/snippet}
 		{#snippet right()}
-			<section class="pane-activity" aria-label="Activity, files, work, browser, stack, usage, and screen pane">
-				<div class="pane-tabs" role="tablist" aria-label="Right pane views">
+			<section class="pane-activity" data-part="side" aria-label="Activity, files, work, browser, stack, usage, and screen pane">
+				<div class="pane-tabs" data-part="side-tabs tabs" role="tablist" aria-label="Right pane views">
 					<!-- Activity (TD-1005), Files (TD-1705: the same event stream,
 					     folded by path), Work (TD-3203). -->
 					{#each PRIMARY_TABS as [id, label] (id)}
@@ -618,36 +687,42 @@
 							type="button"
 							aria-selected={rightPane.tab === id}
 							class="tab"
+							data-part="side-tab tab"
 							class:tab-active={rightPane.tab === id}
+							data-state={rightPane.tab === id ? 'active' : undefined}
 							onclick={() => pickTab(id)}
 						>
 							{label}
 							{#if badge !== null}
-								<span class="tab-count">{badge}</span>
+								<span class="tab-count" data-part="side-tab-count badge">{badge}</span>
 							{/if}
 						</button>
 					{/each}
 					<!-- Stack (TD-1201), Usage (TD-1706: the audit store's rollups
 					     and exports), Screen, Preview and Plan wait under More. -->
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
-					<div class="more" bind:this={moreRoot} onkeydown={onMoreKeydown}>
+					<div class="more" data-part="side-more" bind:this={moreRoot} onkeydown={onMoreKeydown}>
 						<button
 							class="tab tab-more"
+							data-part="side-tab-more tab"
 							class:tab-active={activeMore !== null}
+							data-state={activeMore !== null ? 'active' : undefined}
 							type="button"
 							aria-haspopup="menu"
 							aria-expanded={moreOpen}
 							onclick={() => (moreOpen = !moreOpen)}
 						>
 							{activeMore === null ? 'More' : activeMore[1]}
-							<span class="tab-caret" aria-hidden="true"><Icon name="chevron-down" size={12} /></span>
+							<span class="tab-caret" data-part="side-tab-caret" aria-hidden="true"><Icon name="chevron-down" size={12} /></span>
 						</button>
 						{#if moreOpen}
-							<div class="more-menu" role="menu" aria-label="More views">
+							<div class="more-menu" data-part="side-menu menu" role="menu" aria-label="More views">
 								{#each moreTabs as [id, label] (id)}
 									<button
 										class="more-item"
+										data-part="side-menu-item menu-item"
 										class:more-item-active={rightPane.tab === id}
+										data-state={rightPane.tab === id ? 'active' : undefined}
 										role="menuitemradio"
 										aria-checked={rightPane.tab === id}
 										type="button"
@@ -665,9 +740,9 @@
 					<svelte:boundary>
 						<ActivityTimeline />
 						{#snippet failed(_error, reset)}
-							<p class="pane-failed">
+							<p class="pane-failed" data-part="side-failed">
 								Activity couldn't show this chat's events.
-								<button type="button" onclick={reset}>Try again</button>
+								<button data-part="button" type="button" onclick={reset}>Try again</button>
 							</p>
 						{/snippet}
 					</svelte:boundary>
@@ -699,17 +774,23 @@
 <ApprovalWaitingNotice />
 <QuestionBar />
 <PlanReviewBar />
+<HeldAsksBar />
 <SteeringProposalBar />
 <ScheduleProposalBar />
 <WorkspaceTrustCard />
 {#if projects.surface === 'home'}
 	<MemoryProposalBar />
 {/if}
+{#if look.current === 'modern'}
+	<!-- The folder and the facts, last as on the screen (TD-5567). -->
+	<FootLine />
+{/if}
 <ToastStack />
 <WizardPane />
 <DoctorPane />
 <DecisionsPane />
 <RestoreFilesDialog />
+<TurnChangesDialog />
 <SettingsPane />
 <CuPermissionsPane />
 <CommandPalette />
@@ -727,10 +808,10 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-4);
-		height: var(--space-12);
-		padding: 0 var(--space-6);
-		border-bottom: var(--border-width) solid var(--color-hairline);
-		background: var(--color-lifted);
+		height: var(--header-height);
+		padding: 0 var(--header-pad);
+		border-bottom: var(--header-line);
+		background: var(--header-bg);
 		flex-shrink: 0;
 	}
 
@@ -738,9 +819,14 @@
 		white-space: nowrap;
 		font-family: var(--font-display);
 		font-size: var(--text-base);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
+	}
+
+	/* Only in the Retro look, which says where it shows (looks/retro.css). */
+	.shell-open {
+		display: none;
 	}
 
 	/* Push the header's tool buttons to the right edge. */
@@ -769,13 +855,28 @@
 	}
 
 	.shell-gear[aria-pressed='true'] {
-		color: var(--color-accent);
+		color: var(--color-active-ink);
 	}
 
 	.shell-body {
 		flex: 1;
 		min-height: 0;
 		display: flex;
+	}
+
+	/* In Classic every card that waits is open, and together they ask for more
+	   than the window has: the message box with Stop keeps its place. */
+	:global(:root[data-look='classic']) .shell-body:has(~ :global([data-part~='bar'])) {
+		min-height: calc(128 / 24 * 1lh);
+	}
+
+	/* The list beside it scrolls as a whole then, and does not lie on the cards. */
+	:global(:root[data-look='classic']) .shell-body:has(~ :global([data-part~='bar'])) > :global([data-part~='rail']) {
+		overflow: hidden auto;
+	}
+
+	:global(:root[data-look='classic']) .shell-body:has(~ :global([data-part~='bar'])) :global([data-part~='rail-list']) {
+		min-height: 6rem;
 	}
 
 	/* The split pane shares the flex line with the rail (TD-1701): grow into
@@ -809,8 +910,10 @@
 		flex-direction: column;
 	}
 
+	/* Where the pane is too narrow for one row of them there are two. */
 	.pane-tabs {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: flex-end;
 		gap: var(--space-1);
 		padding: var(--space-2) var(--space-4) 0;
@@ -824,7 +927,7 @@
 		gap: var(--space-1);
 		padding: var(--space-1) var(--space-3);
 		border: none;
-		border-bottom: 2px solid transparent;
+		border-bottom: var(--tab-mark) solid transparent;
 		background: none;
 		color: var(--color-ink-muted);
 		font-size: var(--text-sm);
@@ -844,7 +947,7 @@
 	.tab-active {
 		color: var(--color-ink);
 		font-weight: var(--weight-semibold);
-		border-bottom-color: var(--color-accent);
+		border-bottom-color: var(--color-active-mark);
 	}
 
 	.tab-caret {
@@ -866,7 +969,7 @@
 		color: var(--color-ink-secondary);
 		background: var(--color-lifted);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		font-variant-numeric: tabular-nums;
 	}
 
@@ -908,7 +1011,7 @@
 	}
 
 	.more-item-active {
-		color: var(--color-accent);
+		color: var(--color-active-ink);
 		font-weight: var(--weight-semibold);
 	}
 
@@ -944,7 +1047,7 @@
 		.shell-header {
 			flex-wrap: wrap;
 			height: auto;
-			min-height: var(--space-12);
+			min-height: var(--header-height);
 			padding: var(--space-2) var(--space-4);
 			row-gap: var(--space-2);
 		}
@@ -966,6 +1069,13 @@
 
 		.shell-body:not(.shell-show-inspector) :global(.splitpane .right),
 		.shell-body:not(.shell-show-inspector) :global(.splitpane .divider) {
+			display: none;
+		}
+
+		/* The list of chats has the window to itself: the cards of the chat behind
+		   it come back with that chat. A request for a yes leaves one line, which
+		   leads to it (ApprovalBar.svelte, TD-5611). */
+		.shell-body.shell-show-rail ~ :global(:is([data-part~='bar'], [data-part~='bar-folded']):not([data-part~='approval-strip'])) {
 			display: none;
 		}
 

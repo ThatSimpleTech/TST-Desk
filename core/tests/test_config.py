@@ -6,14 +6,17 @@ and the "no slugs in source code" assertion.
 
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
-from typing import IO, ClassVar
+from typing import IO, Any, ClassVar
 
 import pytest
 import yaml
 from pydantic import ValidationError
 
 from tests.catalog_helpers import catalog_config_yaml
+from tests.platform_helpers import skip_posix_file_modes
 from tstd.config import (
     DEFAULT_LOG_MAX_EVENTS,
     PRESETS,
@@ -136,6 +139,25 @@ class TestLoading:
         assert result == config_path
         assert config_path.exists()
         assert "moonshotai/kimi-k3" in config_path.read_text()
+
+    @skip_posix_file_modes
+    def test_ensure_user_config_is_closed_to_others_from_the_start(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """TD-5569: others could read it until the first change in Settings."""
+        config_path, copy, modes = tmp_path / "config.yaml", shutil.copyfileobj, []
+
+        def looked_at(src: Any, dst: Any) -> None:
+            modes.append(config_path.stat().st_mode & 0o777)
+            copy(src, dst)
+
+        monkeypatch.setattr("tstd.config.shutil.copyfileobj", looked_at)
+        before = os.umask(0o022)
+        try:
+            ensure_user_config(config_path)
+        finally:
+            os.umask(before)
+        assert [*modes, config_path.stat().st_mode & 0o777] == [0o600, 0o600]
 
     def test_ensure_user_config_does_not_overwrite(self, tmp_path: Path) -> None:
         config_path = tmp_path / "config.yaml"

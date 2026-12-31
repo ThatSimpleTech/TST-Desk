@@ -112,11 +112,13 @@
 </script>
 
 {#if segmented}
-	<div {id} class="cfg-segments" role="radiogroup" aria-labelledby={labelId}>
+	<div {id} class="cfg-segments" data-part="config-segments choices" role="radiogroup" aria-labelledby={labelId}>
 		{#each options as choice, i (i)}
 			<button
 				class="cfg-button"
+				data-part="config-choice choice"
 				class:cfg-button--on={choice === current}
+				data-state={choice === current ? 'active' : undefined}
 				type="button"
 				role="radio"
 				aria-checked={choice === current}
@@ -130,6 +132,7 @@
 		bind:this={select}
 		{id}
 		class="cfg-input"
+		data-part="config-input field"
 		{disabled}
 		value={String(options.indexOf(current))}
 		{onchange}

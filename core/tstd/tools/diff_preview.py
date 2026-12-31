@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..clip_text import keep_start
 from .diff import render_diff, snapshot_text
 
 #: The longest preview sent on a card; the full change is in the result.
@@ -30,7 +31,7 @@ def _target(raw: object, workspace: Path) -> Path | None:
 def _label(target: Path, workspace: Path) -> str:
     try:
         return str(target.resolve().relative_to(workspace.resolve()))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: a link to itself
         return str(target)
 
 
@@ -58,5 +59,8 @@ def preview_write_diff(tool_name: str, arguments: dict[str, Any], workspace: Pat
     if diff is None:
         return None
     if len(diff) > PREVIEW_MAX_CHARS:
-        diff = diff[:PREVIEW_MAX_CHARS] + "\n… (the rest of the change is not shown here)"
+        diff = (
+            keep_start(diff, PREVIEW_MAX_CHARS, "")
+            + "\n… (the rest of the change is not shown here)"
+        )
     return diff

@@ -44,6 +44,10 @@ export interface ResponseMark {
    *  (TD-5470), and its duration then: the response's thinking grew it. */
   thinkTail: number | null;
   thinkMs: number | undefined;
+  /** `standsFrom` then: the response may take the place of the report above it (TD-5607). */
+  standsFrom: number | undefined;
+  /** The last piece of the response was for the app: the next such piece goes on from it. */
+  forApp?: boolean;
 }
 
 /** Note where the response `responseId` begins, at its first delta. */
@@ -62,6 +66,7 @@ export function markResponse(row: ChatMessage, responseId: string | null | undef
     tail: last !== undefined && last.kind === "text" ? last.text.length : null,
     thinkTail: last !== undefined && last.kind === "reasoning" ? last.thinking.text.length : null,
     thinkMs: last !== undefined && last.kind === "reasoning" ? last.thinking.ms : undefined,
+    standsFrom: row.standsFrom,
   };
 }
 
@@ -103,6 +108,7 @@ function cutBack(row: ChatMessage, mark: ResponseMark): void {
   }
   setOrDelete(row, "reasoningStartedAt", mark.reasoningStartedAt);
   setOrDelete(row, "reasoningMs", mark.reasoningMs);
+  setOrDelete(row, "standsFrom", mark.standsFrom);
   const parts = row.parts;
   if (parts !== undefined) {
     parts.splice(mark.parts);
@@ -121,7 +127,7 @@ function cutBack(row: ChatMessage, mark: ResponseMark): void {
 
 function setOrDelete(
   row: ChatMessage,
-  key: "reasoningStartedAt" | "reasoningMs",
+  key: "reasoningStartedAt" | "reasoningMs" | "standsFrom",
   value: number | undefined,
 ): void {
   if (value === undefined) delete row[key];

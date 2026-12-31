@@ -145,8 +145,12 @@ def _until_on_disk(data_dir: Path, calls: int) -> None:
             time.sleep(0.01)
 
 
-async def test_a_kill_in_mid_turn_loses_no_finished_calls_cost(tmp_path: Path) -> None:
-    """SIGKILL during the fourth call: after a restart the spend is the first three's."""
+@pytest.mark.parametrize("goes_on", [True, False])
+async def test_a_kill_in_mid_turn_loses_no_finished_calls_cost(
+    tmp_path: Path, goes_on: bool
+) -> None:
+    """SIGKILL during the fourth call: after a restart the spend is the first three's, and
+    the turn goes on from there. Without its place it is closed with that spend (TD-5587)."""
     data_dir, workspace = tmp_path / "data", tmp_path / "ws"
     data_dir.mkdir()
     workspace.mkdir()
@@ -167,30 +171,41 @@ async def test_a_kill_in_mid_turn_loses_no_finished_calls_cost(tmp_path: Path) -
     spent = meter[-1]["session_cost"]
     assert spent > 0
 
+    if not goes_on:
+        (data_dir / "sessions" / sid / "turn.json").unlink()
     second = _engine("answers", data_dir)
     try:
         ws = await _join(data_dir, second)
         await _send(ws, type="attach", session_id=sid, from_seq=1)
         replay = await _read_to(ws, lambda e: e["type"] == "turn_complete")
-        assert replay[-1]["error_code"] == INTERRUPTED_BY_RESTART
-        assert replay[-1]["cost"] == pytest.approx(spent)
+        # The turn that goes on ends as one that was never cut: the app's own two
+        # questions at its end are calls, too.
+        calls = _FINISHED + (3 if goes_on else 1)
+        if goes_on:
+            assert replay[-1]["error_code"] is None
+            total = _of(replay, "cost_update")[-1]["session_cost"]
+            assert total > spent
+            assert replay[-1]["cost"] == pytest.approx(total)
+        else:
+            assert replay[-1]["error_code"] == INTERRUPTED_BY_RESTART
+            assert replay[-1]["cost"] == pytest.approx(spent)
 
-        await _send(ws, type="user_message", session_id=sid, content="go on")
-        ended = await _read_to(ws, lambda e: e["type"] == "turn_complete")
-        assert ended[-1]["error_code"] is None
-        total = _of(ended, "cost_update")[-1]["session_cost"]
-        assert total == pytest.approx(spent + ended[-1]["cost"])
+            await _send(ws, type="user_message", session_id=sid, content="go on")
+            ended = await _read_to(ws, lambda e: e["type"] == "turn_complete")
+            assert ended[-1]["error_code"] is None
+            total = _of(ended, "cost_update")[-1]["session_cost"]
+            assert total == pytest.approx(spent + ended[-1]["cost"])
         await ws.close()
         # Only the first engine dies at work. The writer is a moment behind the
         # events, so this one is stopped once its call is on disk.
-        await asyncio.to_thread(_until_on_disk, data_dir, _FINISHED + 1)
+        await asyncio.to_thread(_until_on_disk, data_dir, calls)
     finally:
         _kill(second)
 
     store = AuditStore(audit_db_path(data_dir))
     try:
         assert store.verify_chain().ok
-        assert store._conn.execute("SELECT COUNT(*) FROM model_calls").fetchone() == (4,)
+        assert store._conn.execute("SELECT COUNT(*) FROM model_calls").fetchone() == (calls,)
         assert session_spend(store, sid).total == pytest.approx(total)
         assert sum(row.cost for row in usage_rollup(store, "day")) == pytest.approx(total)
     finally:

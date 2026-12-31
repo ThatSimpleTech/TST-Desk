@@ -153,6 +153,16 @@ def _git_names(root: Path, *which: str) -> tuple[list[str] | None, bool]:
     return sorted({n for n in names if n}), bool(result.stderr)
 
 
+def names_from(root: Path, folder: str) -> str:
+    """What the names in *folder* start with as POSIX paths from *root*: ``a/b/``, or nothing.
+
+    Worked out once for a folder: building a path for every name took most of
+    the time of a walk (TD-5577).
+    """
+    rel = Path(folder).relative_to(root).as_posix()
+    return "" if rel == "." else f"{rel}/"
+
+
 def _walk_files(
     root: Path, ignored: list[str], shut: list[str], *, include_ignored: bool = False
 ) -> Iterator[str]:
@@ -162,15 +172,11 @@ def _walk_files(
         shut.append(f"{Path(error.filename).relative_to(root).as_posix()}/")
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=failed, followlinks=False):
-        base = Path(dirpath)
-        ignored += [
-            f"{(base / d).relative_to(root).as_posix()}/"
-            for d in dirnames
-            if d in skip and d != ".git"
-        ]
+        start = names_from(root, dirpath)
+        ignored += [f"{start}{d}/" for d in dirnames if d in skip and d != ".git"]
         dirnames[:] = sorted(d for d in dirnames if d not in skip)
         for name in sorted(filenames):
-            yield (base / name).relative_to(root).as_posix()
+            yield start + name
 
 
 def _shut_folders(root: Path) -> Iterator[str]:

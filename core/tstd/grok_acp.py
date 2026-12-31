@@ -21,7 +21,11 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from .clip_text import keep_start
+from .held_folder import open_own
+from .in_time import in_time
 from .logging import get_logger
+from .own_files import leave_out_of_commits
 from .proc_lifecycle import reap_subprocess
 
 log = get_logger("tstd.grok_acp")
@@ -98,7 +102,7 @@ def persist_prompt_images(
     can open. Returns ``(name, relative_path, mime, file_uri)``.
     """
     root = Path(workspace) / ".tst" / "attachments" / session_id
-    root.mkdir(parents=True, exist_ok=True)
+    leave_out_of_commits(workspace)
     saved: list[tuple[str, str, str, str]] = []
     for index, (name, raw, media) in enumerate(images):
         base = Path(name.replace("\\", "/")).name.strip() or f"image-{index}"
@@ -107,7 +111,8 @@ def persist_prompt_images(
         dest = root / base
         if dest.exists():
             dest = root / f"{dest.stem}-{index}{dest.suffix}"
-        dest.write_bytes(raw)
+        with open(open_own(dest, Path(workspace), os.O_WRONLY | os.O_TRUNC), "wb") as file:
+            file.write(raw)
         rel = dest.relative_to(workspace).as_posix()
         saved.append((base, rel, media, dest.resolve().as_uri()))
     return saved
@@ -298,7 +303,7 @@ class AcpClient:
             with contextlib.suppress(ProcessLookupError, OSError):
                 proc.terminate()
             try:
-                await asyncio.wait_for(proc.wait(), timeout=2)
+                await in_time(proc.wait(), timeout=2)
             except TimeoutError:
                 await reap_subprocess(proc, timeout=2)
         await self._finish_pipe_tasks()
@@ -346,7 +351,7 @@ class AcpClient:
                 except json.JSONDecodeError:
                     log.warning(
                         "ACP stdout was not JSON",
-                        extra={"extra_fields": {"line": text[:200]}},
+                        extra={"extra_fields": {"line": keep_start(text, 200, "")}},
                     )
                     continue
                 if not isinstance(message, dict):
@@ -368,7 +373,9 @@ class AcpClient:
                     break
                 text = line.decode("utf-8", errors="replace").rstrip()
                 if text:
-                    log.info("grok stderr", extra={"extra_fields": {"line": text[:500]}})
+                    log.info(
+                        "grok stderr", extra={"extra_fields": {"line": keep_start(text, 500, "")}}
+                    )
         except asyncio.CancelledError:
             return
 

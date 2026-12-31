@@ -18,6 +18,8 @@
 // here: the Files pane reads them, and their status, from the timeline.
 
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { rightPane } from "./right-pane.svelte.js";
+import { claimInline } from "./inline-errors";
 import { isBridged } from "./bridged-id";
 import { toWire, type DraftComment } from "./review-comments";
 
@@ -47,9 +49,10 @@ onDaemonEvent((event) => {
     if (kept.length !== review.waiting.length)
       review.waiting.splice(0, review.waiting.length, ...kept);
   } else if (event.type === "queued_messages") {
-    // The session holds its queue for the person to send or remove: the
-    // held-message card now owns these comments' message.
-    if (event.session_id === boundSessionId && event.messages.length > 0)
+    // What a restart left in the queue: the pane lists these comments' message
+    // there, held or about to begin (TD-5587), and Remove takes it out.
+    const left = event.messages.length + (event.following?.length ?? 0);
+    if (event.session_id === boundSessionId && left > 0)
       review.waiting.splice(0, review.waiting.length);
   } else if (event.type === "session_state") {
     // Ended with the comments still queued: no turn will take them.
@@ -73,6 +76,7 @@ onDaemonEvent((event) => {
     review.waiting.splice(0, review.waiting.length, ...kept);
     review.drafts.splice(0, 0, ...back);
     review.notice = event.message;
+    if (rightPane.open && rightPane.tab === "files") claimInline(event);
   }
 });
 

@@ -18,7 +18,8 @@ import pytest
 
 from tests.machine_helpers import loopback_serve, recv_until, window
 from tstd.daemon import Daemon
-from tstd.protocol import AssistantDelta, TurnComplete, TurnOutcome, UserTurn
+from tstd.protocol import AssistantDelta, SessionGoal, TurnComplete, TurnOutcome, UserTurn
+from tstd.session_persist import SessionPersist
 from tstd.session_store import SessionStore
 
 
@@ -145,6 +146,45 @@ async def test_a_turn_longer_than_the_tail_still_reads_as_cut_off(
         marks = await _marks(daemon)
         assert marks[cut] == "cut_off" and marks[fine] is None
         assert read == [], "listing reads no whole log"
+
+
+async def test_a_turn_that_pushed_its_own_start_out_of_the_log_is_cut_off(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5569: the log keeps its newest events, and a long turn writes more than that."""
+    data = tmp_path / "d"
+    async with _running(data, monkeypatch) as daemon:
+        daemon._session_persist = SessionPersist(data, log_max_events=20)
+        cut, fine, quiet = [await _chat(daemon, work) for _ in range(3)]
+        for sid in (cut, fine, quiet):
+            await _ask(daemon, sid)
+            session = daemon.session_registry.get(sid)
+            assert session is not None
+            for n in range(60):
+                await session.event_log.add(
+                    AssistantDelta(session_id=sid, delta=f"w{n} " + "x" * 9_000, seq=1)
+                )
+            if sid != cut:
+                await _end(daemon, sid)
+        # Then 60 events that are no turn's: a finished chat stays finished.
+        done = daemon.session_registry.get(quiet)
+        assert done is not None
+        for n in range(60):
+            await done.event_log.add(
+                SessionGoal(session_id=quiet, goal=f"g{n}", change="set", seq=1)
+            )
+    for sid in (cut, quiet):
+        kinds = {event.type for event in SessionPersist(data).load(sid).events}
+        assert not kinds & {"user_turn", "turn_complete"}, "the start is out of the log"
+
+    async with _running(data, monkeypatch) as daemon:
+        marks = await _marks(daemon)
+        assert (marks[cut], marks[fine], marks[quiet]) == ("cut_off", None, None)
+        features = ["machines", "replay_done"]
+        async with window(daemon, features) as ws:
+            await ws.send(json.dumps({"type": "attach", "session_id": cut, "from_seq": 1}))
+            ended = await recv_until(ws, lambda f: f["type"] in ("turn_complete", "replay_done"))
+            assert ended.get("error_code") == "interrupted_by_restart", ended
 
 
 async def test_opening_the_chat_clears_the_mark_for_good(

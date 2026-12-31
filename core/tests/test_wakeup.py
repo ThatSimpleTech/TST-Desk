@@ -15,11 +15,13 @@ from tests.test_autonomy_loop import _wire_autonomy, make_charter
 from tests.test_checkpoint import _git, make_repo
 from tests.test_dispatch import make_config
 from tests.test_loop import start_loop as start_text_loop
+from tstd.autonomy.breakers import FILE_THRASH, TESTS_RED, TOOL_LOOP
 from tstd.autonomy.dod import DodItemResult, DodPoll
 from tstd.autonomy.ledger import DecisionLedger, LedgerEntry
+from tstd.autonomy.revert import DRIFT_STOP
 from tstd.autonomy.runner import (
-    CLASS_C_STOP,
     DOD_MET,
+    WAITS_FOR_YOU,
     advance_autonomy,
     notify_autonomy_stop,
     should_notify,
@@ -43,7 +45,7 @@ def _summaries(session: Session) -> list[AutonomySummary]:
 
 class TestShouldNotify:
     def test_known_stops_and_breaker_prefix(self) -> None:
-        assert should_notify(CLASS_C_STOP)
+        assert should_notify(WAITS_FOR_YOU)
         assert should_notify(DOD_MET)
         assert should_notify("iteration cap exceeded: 2 >= 2")
         assert should_notify("spend cap exceeded")
@@ -95,7 +97,8 @@ class TestAdvanceEmits:
         assert await advance_autonomy(session) is False
         events = _summaries(session)
         assert events and events[0].reason == "breaker: validator drift"
-        assert "breaker: validator drift" in notified[0]
+        assert notified[0].startswith("Autonomy stopped: The run is waiting for you\n")
+        assert "breaker" not in notified[0]
 
 
 class TestInteractiveNeverEmits:
@@ -121,8 +124,8 @@ class TestInteractiveNeverEmits:
 class TestRedaction:
     async def test_key_shaped_refusal_is_not_raw(self, tmp_path: Path) -> None:
         session = Session(str(tmp_path))
-        notified = _wire_autonomy(session, make_charter())
-        session.mark_class_c(f"blocked because {SECRET}")
+        notified = _wire_autonomy(session, make_charter(max_iterations=1))
+        session.note_refusal(f"blocked because {SECRET}")
         assert await advance_autonomy(session) is False
         events = _summaries(session)
         assert events
@@ -205,6 +208,15 @@ class TestNotifyChannels:
             assert DOD_MET in body
             assert "Branch:" in body
             assert "Ledger:" in body
+
+    @pytest.mark.parametrize("reason", (TESTS_RED, FILE_THRASH, TOOL_LOOP, DRIFT_STOP))
+    def test_how_the_work_got_on_stays_out_of_the_text(self, reason: str) -> None:
+        summary = AutonomySummary(
+            session_id="s", reason=reason, branch="b", ledger_path=LEDGER_RELATIVE_PATH, seq=1
+        )
+        text = format_notify_text(summary)
+        assert text.startswith("Autonomy stopped: The run is waiting for you\n\nBranch: b")
+        assert "breaker" not in text
 
     def test_format_notify_text_includes_sections(self) -> None:
         text = format_notify_text(

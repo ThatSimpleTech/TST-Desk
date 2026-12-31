@@ -5,6 +5,8 @@
 // unfocused approval, unfocused turn complete, silence when focused,
 // and a single lazy permission ask.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import fixtures from "./protocol-fixtures.json";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { ClientMessageUnion, DaemonEventUnion, JobEntry } from "./protocol";
@@ -32,6 +34,10 @@ import {
 	type OsNotifyBridge,
 } from "./os-notify.svelte.js";
 import { machines } from "./machines.svelte.js";
+
+const BUTTON_CASES = JSON.parse(
+	readFileSync(resolve(process.cwd(), "../core/tests/fixtures/alert_buttons.json"), "utf-8"),
+) as { name: string; summary: string; approve: boolean; deny: boolean; text?: string }[];
 
 function approval(): DaemonEventUnion {
 	return {
@@ -92,6 +98,106 @@ describe("noticeFor", () => {
 		]);
 	});
 
+	const asks = (args: Record<string, unknown>, summary: string) =>
+		noticeFor({ ...approval(), arguments: args, summary } as DaemonEventUnion)?.actions?.map((action) => action.title);
+
+	it("offers Open, not Approve, when the banner does not show all of the call", () => {
+		const long = `git commit -m "${"word ".repeat(30)}" && git push --force`;
+		expect(asks({ command: long }, `Run \`${long}\``)).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "ls\nrm -rf ~" }, "Run `ls\nrm -rf ~`")).toEqual(["Open", "Deny"]);
+		// What is written stands on the card only.
+		expect(asks({ path: "src/app.py", content: "print(1)" }, "Write src/app.py")).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "make", cwd: "/srv/other" }, "Run `make`")).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "deploy --token [REDACTED]" }, "Run `deploy --token [REDACTED]`")).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "echo \u202Efr mr" }, "Run `echo \u202Efr mr`")).toEqual(["Open", "Deny"]);
+	});
+
+	it("offers Approve when all of it is there", () => {
+		expect(asks({ command: "npm test", timeout_s: 120, background: false, cwd: null }, "Run `npm test`")).toEqual(["Approve", "Deny"]);
+		expect(asks({ path: "a.md" }, "Read a.md")).toEqual(["Approve", "Deny"]);
+	});
+
+	it("offers Approve below a tool's arguments, and Open where they can't all stand there (TD-5612)", () => {
+		expect(asks({ id: 7, labels: ["a", "b"] }, 'Call tag({"id":7,"labels":["a","b"]})')).toEqual(["Open", "Deny"]);
+		expect(asks({ to: "x", text: "" }, 'Call note({"text":"","to":"x"})')).toEqual(["Approve", "Deny"]);
+		expect(asks({}, "Call browser_screenshot({})")).toEqual(["Approve", "Deny"]);
+	});
+
+	it("shows no password that only its name gives away, in no notice (TD-5612)", () => {
+		const secret = "deploy --password madeuphorse with API_KEY=madeuphorse";
+		const ask = { ...approval(), type: "question_request", questions: [{ question: secret, options: [] }] };
+		const plan = { ...approval(), type: "plan_review", plan: secret };
+		const ended = { ...turn(), card: { state: "needs_you", line: secret, more: 0 } };
+		const call = { ...approval(), arguments: { command: secret }, summary: `Run \`${secret}\`` };
+		const before = runStamps([jobRow({ id: "j" })]);
+		const ran = scheduledNotices(before, [jobRow({ id: "j", last_run: "2026-08-21T18:00:00+00:00", last_status: "ok", last_summary: secret })]);
+		for (const notice of [...[ask, plan, ended, call].map((event) => noticeFor(event as unknown as DaemonEventUnion)), ...ran]) {
+			expect(notice?.body).toContain("deploy --password [REDACTED] with API_KEY=[REDACTED]");
+		}
+	});
+
+	it("offers Open for a file that is emptied, and for a text that only happens to be in the path (TD-5605)", () => {
+		const write = (args: Record<string, unknown>, diff: string | null = null) =>
+			noticeFor({ ...approval(), tool_name: "fs_write", arguments: { path: "src/app.py", ...args }, diff, summary: "Write src/app.py" } as DaemonEventUnion)
+				?.actions?.map((action) => action.title);
+		expect(write({ content: "" })).toEqual(["Open", "Deny"]);
+		expect(write({ content: "a" })).toEqual(["Open", "Deny"]);
+		expect(write({ content: "src" })).toEqual(["Open", "Deny"]);
+		expect(write({ content: "src/app.py" })).toEqual(["Open", "Deny"]);
+		expect(write({ old_string: "app", new_string: "" })).toEqual(["Open", "Deny"]);
+		// A change has more to see than any line, whatever its arguments are.
+		expect(write({}, "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +0,0 @@\n-all of it\n")).toEqual(["Open", "Deny"]);
+		// Not even the engine's own word at the front counts.
+		expect(write({ content: "Write" })).toEqual(["Open", "Deny"]);
+	});
+
+	it("takes every text of a call that stands there, a doubled one too (TD-5605)", () => {
+		expect(asks({ command: "ls", cwd: "ls" }, "Run `ls`")).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "cp a a", cwd: "a" }, "Run `cp a a`")).toEqual(["Open", "Deny"]);
+	});
+
+	it("says that a command runs outside the closed-off space, as the card does (TD-5605)", () => {
+		const line = "Runs on your computer, outside the closed-off space";
+		const notice = (sandbox: object, command = "npm test") =>
+			noticeFor({ ...approval(), arguments: { command }, summary: `Run \`${command}\``, sandbox } as DaemonEventUnion);
+		const none = { level: "none", backend: "none", outside: true, gaps: [], line };
+		expect(notice(none)?.body).toBe(`Run \`npm test\`. ${line}`);
+		expect(notice(none)?.actions?.[0]?.title).toBe("Approve");
+		expect(notice({ ...none, level: "full", outside: false, line: "Runs in the closed-off space" })?.body).toBe("Run `npm test`");
+		// Together they have to fit, or the end of the words is not on the banner.
+		expect(notice(none, "npm run build -- --mode production --out dist/site --quiet")?.actions?.[0]?.title).toBe("Open");
+	});
+
+	// The phone's alert follows the same rule in the engine (core/tstd/alerts.py),
+	// and both are held to one file of cases (TD-5599).
+	it.each(BUTTON_CASES)("puts the phone alert's buttons on the banner: $name", (one) => {
+		const event = { ...approval(), diff: null, ...one } as unknown as DaemonEventUnion;
+		const buttons = noticeFor(event)?.actions?.map((action) => action.id) ?? [];
+		expect(buttons.includes("approve")).toBe(one.approve);
+		expect(buttons.includes("deny")).toBe(one.deny);
+		if (one.text !== undefined && one.summary.startsWith("Call ")) expect(noticeFor(event)?.body).toBe(one.text);
+	});
+
+	it("offers Open, not Approve, for a signed-in site even with a rule/hook reason or always_allow_label (W5A-2)", () => {
+		const siteEvent = (over: Record<string, unknown>) =>
+			noticeFor({
+				...approval(),
+				tool_name: "browser_navigate",
+				arguments: { url: "https://github.com/settings" },
+				summary: 'Call browser_navigate({"url":"https://github.com/settings"})',
+				...over,
+			} as DaemonEventUnion);
+		for (const over of [
+			{ reason: "policy rule `browser_navigate: **` → ask. The model wants to act on github.com, where you are signed in." },
+			{ reason: "A hook asked for approval: check. The model wants to act on github.com, where you are signed in." },
+			{ reason: "policy rule `browser_navigate: **` → ask", always_allow_label: "Always allow on github.com" },
+		]) {
+			const notice = siteEvent(over);
+			expect(notice?.actions?.map((a) => a.title)).toEqual(["Open", "Deny"]);
+			expect(notice?.body).toBe("Open github.com in the browser");
+		}
+	});
+
 	it("does not put Approve on a class-C card — those open the window", () => {
 		const n = noticeFor({ ...approval(), decision_class: "C" } as DaemonEventUnion);
 		expect(n?.actions).toBeUndefined();
@@ -112,32 +218,48 @@ describe("noticeFor", () => {
 		expect(noticeFor(turn(true))?.title).toBe("Turn failed");
 	});
 
-	it("says how a job ended, and what it leaves for the person (TD-5521)", () => {
-		const ended = (outcome: string, needs: unknown[] = []) =>
-			noticeFor({ ...turn(), outcome, needs } as unknown as DaemonEventUnion);
-		expect(ended("checked")).toMatchObject({ title: "Done and checked", body: "The agent finished the job" });
-		expect(ended("unchecked")?.title).toBe("Done, not checked");
-		const needs = [
-			{ kind: "blocked", text: "Deploy", reason: "No login" },
-			{ kind: "check", text: "npm test", reason: "2 failed\nexited with code 1" },
-		];
-		expect(ended("needs_you", needs)).toMatchObject({
-			title: "Needs you",
-			body: "Check still fails: npm test (exited with code 1); Blocked: Deploy (No login)",
+	const ended = (more: object) => noticeFor({ ...turn(), ...more } as unknown as DaemonEventUnion);
+	const NEEDS = [
+		{ kind: "blocked", text: "Deploy", reason: "No login" },
+		{ kind: "check", text: "npm test", reason: "2 failed\nexited with code 1" },
+	];
+
+	it("says how a job ended as its card does, and names no step and no check (TD-5607)", () => {
+		const card = (state: string, line: string | null, more = 0) =>
+			ended({ outcome: "needs_you", needs: NEEDS, before: NEEDS, card: { state, line, more } });
+		const ask = "Which day is the open day?";
+		expect(card("needs_you", ask)).toMatchObject({ title: "Needs you", body: ask });
+		expect(card("needs_you", ask, 2)?.body).toBe(`${ask} 2 more things.`);
+		const fails = "A test still fails, so it may not work.";
+		expect(card("not_finished", fails)).toMatchObject({ title: "Not finished", body: fails });
+		expect(card("waiting", "The bank's list comes on Friday.")?.title).toBe("Waiting");
+		expect(card("unchecked", "CHANGELOG.md was changed after the last test.")).toMatchObject({
+			title: "Done, not checked",
+			body: "CHANGELOG.md was changed after the last test.",
 		});
+		expect(card("done", null)).toMatchObject({ title: "Done", body: "The agent finished the job" });
+		expect(card("done", "One part was left out.")?.body).toBe("One part was left out.");
+	});
+
+	it("says nothing at an end that a command goes on from: the turn that it wakes does (TD-5602)", () => {
+		const card = { state: "waiting", line: "The build is running.", more: 0, wakes: true };
+		expect(ended({ outcome: "needs_you", needs: NEEDS, card })).toBeNull();
+		const alone = { title: "Waiting", body: "The build is running." };
+		expect(ended({ outcome: "needs_you", needs: NEEDS, card: { ...card, wakes: false } })).toMatchObject(alone);
+	});
+
+	it("has the title alone from an engine that makes no card", () => {
+		expect(ended({ outcome: "checked" })).toMatchObject({ title: "Done", body: "The agent finished the job" });
+		expect(ended({ outcome: "unchecked" })?.title).toBe("Done, not checked");
+		const left = { title: "Needs you", body: "The agent finished a turn" };
+		expect(ended({ outcome: "needs_you", needs: NEEDS })).toMatchObject(left);
 	});
 
 	it("says nothing of the steps from before the message", () => {
 		const before = [{ kind: "open", text: "Write the footer", reason: null }];
-		const dropped = { kind: "dropped", text: "Rename it", reason: "Nothing uses it" };
-		const ended = (outcome: string | null, needs: unknown[] = []) =>
-			noticeFor({ ...turn(), outcome, needs, before } as unknown as DaemonEventUnion);
-		expect(ended("checked")).toMatchObject({
-			title: "Done and checked",
-			body: "The agent finished the job",
-		});
-		expect(ended("checked", [dropped])?.body).toBe("Dropped: Rename it (Nothing uses it)");
-		expect(ended(null)).toMatchObject({ title: "Turn complete", body: "The agent finished a turn" });
+		const plain = { title: "Turn complete", body: "The agent finished a turn" };
+		expect(ended({ outcome: null, needs: [], before, card: null })).toMatchObject(plain);
+		expect(ended({ outcome: null, needs: [], before })).toMatchObject(plain);
 	});
 
 	it("says once per outage that a turn waits for its model server", () => {
@@ -171,27 +293,12 @@ describe("noticeFor", () => {
 		expect(noticeFor(short as DaemonEventUnion)).toBeNull();
 	});
 
-	it("names what an earlier job left, after this one's own ending (TD-5521)", () => {
-		const before = [{ kind: "unsettled", text: "npm test", reason: "exited with code 1" }];
-		const needs = [{ kind: "unsettled", text: "npm run lint", reason: null }];
-		const body = (more: object) => noticeFor({ ...turn(), ...more } as unknown as DaemonEventUnion)?.body;
-		const old = "From before: npm test has not passed (exited with code 1)";
-		expect(body({ outcome: "checked", needs: [], before })).toBe(old);
-		expect(body({ outcome: "unchecked", needs, before })).toBe(`Has not passed: npm run lint. ${old}`);
-	});
-
-	it("names the files that changed after the last check that passed (TD-5521)", () => {
-		const needs = [{ kind: "changed", text: "CHANGELOG.md" }];
-		const event = { ...turn(), outcome: "unchecked", needs } as unknown as DaemonEventUnion;
-		expect(noticeFor(event)).toMatchObject({
-			title: "Done, not checked",
-			body: "Files changed after the last check passed: CHANGELOG.md",
-		});
-	});
-
-	it("does not change for a turn that was no job and left a command unrun (TD-5524)", () => {
-		const notice = noticeFor({ ...turn(), not_run: "Not run: npm run deploy" } as unknown as DaemonEventUnion);
-		expect(notice).toMatchObject({ title: "Turn complete", body: "The agent finished a turn" });
+	it("holds the card and nothing else: what never ran is on the Plan pane", () => {
+		const not_run = "Not run: npm run deploy";
+		expect(ended({ not_run })).toMatchObject({ title: "Turn complete", body: "The agent finished a turn" });
+		expect(ended({ outcome: "checked", not_run })).toMatchObject({ title: "Done", body: "The agent finished the job" });
+		const card = { state: "unchecked", line: "No test shows yet that it is right.", more: 0 };
+		expect(ended({ outcome: "unchecked", card, not_run })?.body).toBe(card.line);
 	});
 
 	it("says why a turn failed in the window's words, not the raw code (TD-5233)", () => {
@@ -246,6 +353,23 @@ describe("noticeFor", () => {
 		expect(noticeFor({ ...approval(), session_id: remote } as DaemonEventUnion, nameOf)?.sessionId).toBe(remote);
 		// This computer's own sessions are unchanged.
 		expect(noticeFor(approval(), nameOf)?.title).toBe("Approval needed");
+	});
+});
+
+describe("a first version (TD-5601)", () => {
+	const round = (over: object) =>
+		({ type: "todo_loop", session_id: "s1", seq: 3, kind: "review_started", round: 1, ...over }) as DaemonEventUnion;
+
+	it("is one notice, with the file's name", () => {
+		expect(noticeFor(round({ result: ["site/index.html", "style.css"] }))).toEqual({
+			title: "A first version is ready",
+			body: "index.html. It is still being checked.",
+			kind: "turn",
+		});
+	});
+
+	it("is none in a later round, or from an engine that names no file", () => {
+		for (const over of [{ round: 2, result: [] }, {}, { kind: "sent_back" }]) expect(noticeFor(round(over))).toBeNull();
 	});
 });
 
@@ -401,24 +525,21 @@ describe("scheduledNotices", () => {
 		]);
 	});
 
-	it("names what failed first, since a banner cuts the end (TD-5521)", () => {
-		const step = (text: string) => ({ kind: "blocked", text, reason: "Nobody here has the login for that account" });
-		const needs = [
-			...["Publish the page", "Ask the bank", "Tell the team"].map(step),
-			{ kind: "unsettled", text: "npm run lint | tail -3", reason: "gave no result: its exit code was hidden" },
-			{ kind: "unsettled", text: "npm test", reason: "exited with code 1" },
-		];
-		const notice = noticeFor({ ...turn(), outcome: "needs_you", needs } as unknown as DaemonEventUnion);
-		expect(notice?.body).toMatch(/^Has not passed: npm test \(exited with code 1\); Blocked: Publish the page/);
+	it.each([
+		["needs_you", "Scheduled job needs you"],
+		["not_finished", "Scheduled job is not finished"],
+		["waiting", "Scheduled job is waiting"],
+		["done", "Scheduled job ran"],
+	] as const)("says how a finished job ended: %s (TD-5607)", (last_card, title) => {
+		const before = runStamps([jobRow({ id: "j1" })]);
+		const row: JobEntry = { ...RAN_ONCE, last_outcome: "needs_you", last_card, last_summary: "An address." };
+		expect(scheduledNotices(before, [row])).toEqual([{ title, body: "An address.", kind: "scheduled" }]);
 	});
 
-	it("says when a finished job needs the person, and what for (TD-5521)", () => {
+	it("says that a job of an older engine needs the person (TD-5521)", () => {
 		const before = runStamps([jobRow({ id: "j1" })]);
-		const left = "Needs you: blocked: Deploy (No login)";
-		const row: JobEntry = { ...RAN_ONCE, last_outcome: "needs_you", last_summary: left };
-		expect(scheduledNotices(before, [row])).toEqual([
-			{ title: "Scheduled job needs you", body: left, kind: "scheduled" },
-		]);
+		const row: JobEntry = { ...RAN_ONCE, last_outcome: "needs_you" };
+		expect(scheduledNotices(before, [row])[0].title).toBe("Scheduled job needs you");
 	});
 
 	it("says nothing when the same run is listed again", () => {

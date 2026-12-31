@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -16,7 +16,18 @@ from tstd.cli_turn import _TurnReader
 from tstd.config import ProviderRetryConfig
 from tstd.mock import MockProvider, Script
 from tstd.output_cap import cut_text_note
-from tstd.protocol import AssistantDelta, TaskList, TaskListItem, TaskStatus, TodoLoop, ToolCall
+from tstd.protocol import (
+    AssistantDelta,
+    DaemonEvent,
+    StopCheck,
+    StopCheckItem,
+    TaskList,
+    TaskListItem,
+    TaskStatus,
+    TodoLoop,
+    ToolCall,
+    UserTurn,
+)
 from tstd.router import TierRouter
 from tstd.scheduler.email_delivery import final_assistant_text
 from tstd.session import Session
@@ -373,6 +384,74 @@ def _ticked(status: TaskStatus) -> TaskList:
     return TaskList(session_id="s", seq=1, items=[TaskListItem(content="Report", status=status)])
 
 
+def test_a_message_holds_the_reply_and_no_word_of_the_done_check() -> None:
+    """The card tells how the job ended, and why stands in the Plan pane (TD-5607)."""
+
+    def check(outcome: Literal["retry", "passed"], *, passed: bool) -> StopCheck:
+        item = StopCheckItem(item="name the sources", source="goal", via="worker", passed=passed)
+        return StopCheck(
+            session_id="s", outcome=outcome, attempt=1, max_retries=3, items=[item], seq=1
+        )
+
+    events: list[DaemonEvent] = [
+        _ticked("in_progress"),
+        AssistantDelta(session_id="s", seq=1, delta=REPORT, response_id="r1"),
+        TodoLoop(session_id="s", seq=2, kind="review_started", round=1),
+        AssistantDelta(session_id="s", seq=3, delta=NOTHING, response_id="r2"),
+        check("retry", passed=False),
+        AssistantDelta(session_id="s", seq=4, delta="Sources: the two pages.", response_id="r3"),
+        check("passed", passed=True),
+    ]
+    assert final_assistant_text(events) == f"{REPORT}\n\nSources: the two pages."
+    # The next message begins anew.
+    events += [
+        UserTurn(session_id="s", seq=5, turn_id="t", content="and tomorrow?"),
+        AssistantDelta(session_id="s", seq=6, delta=REPORT, response_id="r4"),
+    ]
+    assert final_assistant_text(events) == REPORT
+
+
+@pytest.mark.parametrize(
+    ("since", "last", "said"),
+    [
+        # It mends the work and says the same report again, or says nothing new.
+        ([REPORT], "passed", REPORT),
+        (["Goal: met"], "passed", REPORT),
+        ([REPORT, NOTHING], "passed", f"{REPORT}\n\n{NOTHING}"),
+        # Nothing accepted it, or the check failed it to the end.
+        ([REPORT], "unchecked", REPORT),
+        ([REPORT], "failed", REPORT),
+    ],
+)
+def test_a_report_goes_out_as_it_is_whatever_the_done_check_said_of_it(
+    since: list[str], last: Literal["passed", "unchecked", "failed"], said: str
+) -> None:
+    def check(outcome: Literal["retry", "passed", "unchecked", "failed"]) -> StopCheck:
+        item = StopCheckItem(
+            item="name them",
+            source="goal",
+            via="worker",
+            passed=outcome == "passed",
+            decided=outcome != "unchecked",
+        )
+        return StopCheck(
+            session_id="s", outcome=outcome, attempt=1, max_retries=3, items=[item], seq=1
+        )
+
+    events: list[DaemonEvent] = [
+        AssistantDelta(session_id="s", seq=1, delta=REPORT, response_id="r1"),
+        TodoLoop(session_id="s", seq=2, kind="review_started", round=1, asks_goal=True),
+        AssistantDelta(session_id="s", seq=3, delta="Goal: met", response_id="r2"),
+        check("retry"),
+    ]
+    for text in since:
+        if text is NOTHING:  # the app asked once more
+            events.append(TodoLoop(session_id="s", seq=4, kind="compared", asks_goal=True))
+        events.append(AssistantDelta(session_id="s", seq=4, delta=text, response_id=text))
+    events.append(check(last))
+    assert final_assistant_text(events) == said
+
+
 def test_the_daemons_own_events_read_the_same() -> None:
     events = [
         _ticked("in_progress"),
@@ -512,6 +591,32 @@ async def test_the_json_reply_is_the_report(
         (
             [_say("I'll fix it."), _note("promise_asked"), *EDIT, _say(" Fixed.")],
             "I'll fix it. Fixed.\n",
+        ),
+        # TD-5605: replies stood against each other without a gap.
+        ([_say("Let me look."), *CHECK, _say(REPORT)], f"Let me look.\n\n{REPORT}\n"),
+        (
+            [_say("Wrote it."), _note("sent_back"), _say("Step 2 too.")],
+            "Wrote it.\n\nStep 2 too.\n",
+        ),
+        (
+            [
+                _say("I'll fix it."),
+                _note("promise_asked"),
+                _say("It is right."),
+                *EDIT,
+                _say("So."),
+            ],
+            "I'll fix it.\n\nIt is right.\n\nSo.\n",
+        ),
+        ([_say("One", "r1"), *CHECK, _say("Two", "r1")], "One\n\nTwo\n"),
+        # The second goes on from the first, which was cut at the output cap.
+        (
+            [
+                *[{"type": "assistant_model", "response_id": "r1"}, _say("Top thr", "r1")],
+                {"type": "assistant_model", "response_id": "r2", "continues": True},
+                _say("ee sellers.", "r2"),
+            ],
+            "Top three sellers.\n",
         ),
     ],
 )

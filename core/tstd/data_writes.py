@@ -38,14 +38,19 @@ def _retrieve(task: asyncio.Task[Any]) -> None:
         task.exception()
 
 
-async def tracked(work: Coroutine[Any, Any, _T]) -> _T:
-    """Await *work* as its own task, which a cancel of the caller does not stop."""
+def start_tracked(work: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
+    """Start *work* as a task of its own, which the stop waits for."""
     task = asyncio.ensure_future(work)
     writes = _in_flight.setdefault(asyncio.get_running_loop(), set())
     writes.add(task)
     task.add_done_callback(writes.discard)
     task.add_done_callback(_retrieve)
-    return await asyncio.shield(task)
+    return task
+
+
+async def tracked(work: Coroutine[Any, Any, _T]) -> _T:
+    """Await *work* as its own task, which a cancel of the caller does not stop."""
+    return await asyncio.shield(start_tracked(work))
 
 
 async def write_off_loop(func: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T:

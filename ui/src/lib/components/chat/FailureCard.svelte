@@ -17,6 +17,7 @@
 	} from "../../failure-fix.svelte.js";
 	import { machineNameFor, sessionMachineUp } from "../../machines.svelte.js";
 	import { settings } from "../../settings.svelte.js";
+	import CardSign from '../CardSign.svelte';
 
 	let { failure, open }: { failure: FailedTurn; open: boolean } = $props();
 
@@ -73,15 +74,17 @@
 	}
 </script>
 
-<section class="failure-card" class:past={!open} aria-label={spec.title}>
-	<p class="title">{spec.title}</p>
+<section class="failure-card" data-part={open ? 'failure-card card card-box' : 'failure-card card'} class:past={!open} data-state={!open ? 'past' : undefined} aria-label={spec.title}>
+	{#if open}<CardSign name="error" />{/if}
+	<p class="title" data-part="failure-title card-title title">{spec.title}</p>
 	{#if open}
-		<p class="body">{spec.body}</p>
+		<p class="body" data-part="failure-body">{spec.body}</p>
 		{#if typing && spec.fixes.includes("key")}
-			<form class="key" onsubmit={save}>
-				<label class="field">
-					<span>{keyName ? `New key for ${keyName}` : "New key"}</span>
+			<form class="key" data-part="failure-key" onsubmit={save}>
+				<label class="field" data-part="failure-field form-field">
+					<span data-part="field-label">{keyName ? `New key for ${keyName}` : "New key"}</span>
 					<input
+						data-part="field"
 						bind:this={field}
 						bind:value={key}
 						type="password"
@@ -90,18 +93,20 @@
 						disabled={saving}
 					/>
 				</label>
-				<button class="fix fix--first" type="submit" disabled={away || saving || key.trim() === ""}>
+				<button class="fix fix--first" data-part="failure-fix button button-primary" type="submit" disabled={away || saving || key.trim() === ""}>
 					{saving ? "Saving…" : "Save and send"}
 				</button>
 			</form>
 		{/if}
-		{#if fix.error !== "" && fix.sessionId === chat.sessionId}<p class="error" role="alert">{fix.error}</p>{/if}
-		<div class="fixes">
+		{#if fix.error !== "" && fix.sessionId === chat.sessionId}<p class="error" data-part="failure-error error" role="alert">{fix.error}</p>{/if}
+		<div class="fixes" data-part="failure-fixes card-actions actions">
 			{#each spec.fixes as what, i (what)}
 				{#if !(what === "key" && typing)}
 					<button
 						class="fix"
+						data-part="failure-fix button"
 						class:fix--first={i === 0}
+						data-state={i === 0 ? 'first' : undefined}
 						type="button"
 						disabled={away || saving}
 						onclick={() => press(what)}>{fixLabel(what, failure.code)}</button
@@ -110,10 +115,10 @@
 			{/each}
 		</div>
 	{/if}
-	<details bind:this={foot}>
-		<summary>Details</summary>
+	<details data-part="fold" bind:this={foot}>
+		<summary data-part="fold-summary">Details</summary>
 		<p>{failure.detail}</p>
-		{#if used.length > 0}<p class="used">{used.join(" · ")}</p>{/if}
+		{#if used.length > 0}<p class="used" data-part="failure-used">{used.join(" · ")}</p>{/if}
 		{#if failure.raw !== ""}<pre>{failure.raw}</pre>{/if}
 	</details>
 </section>
@@ -182,9 +187,9 @@
 	}
 
 	.fix--first {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
 	}
 
 	.fix:disabled {

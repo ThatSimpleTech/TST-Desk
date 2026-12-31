@@ -22,19 +22,20 @@
 </script>
 
 {#if held.length > 0}
-	<div class="held" role="list" aria-label="Held messages">
-		<p class="label">Kept through a restart, not sent yet</p>
+	<div class="held" data-part="held" role="list" aria-label="Held messages">
+		<p class="label" data-part="held-label">Kept through a restart, not sent yet</p>
 		{#each held as row (row.id)}
 			{@const note = droppedNote(row.imagesDropped)}
-			<div class="row" role="listitem">
-				<div class="body">
-					<p class="text">{row.text}</p>
+			<div class="row" data-part="held-row row" role="listitem">
+				<div class="body" data-part="held-body">
+					<p class="text" data-part="held-text">{row.text}</p>
 					{#if note !== null}
-						<p class="note">{note}</p>
+						<p class="note" data-part="held-note notice">{note}</p>
 					{/if}
 				</div>
 				<button
 					class="act"
+					data-part="held-act button"
 					type="button"
 					title="Send this message now"
 					aria-label="Send held message"
@@ -45,6 +46,7 @@
 				</button>
 				<button
 					class="act"
+					data-part="held-act button"
 					type="button"
 					title="Remove without sending"
 					aria-label="Remove held message"
@@ -115,7 +117,7 @@
 		color: var(--color-ink-muted);
 		background: transparent;
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-round);
 		cursor: pointer;
 		transition:
 			color var(--transition-fast),
@@ -133,7 +135,7 @@
 	}
 
 	.act:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 </style>

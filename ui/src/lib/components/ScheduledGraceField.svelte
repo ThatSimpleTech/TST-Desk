@@ -18,9 +18,10 @@
 	});
 </script>
 
-<label class="field">
-	<span>If late</span>
+<label class="field" data-part="scheduled-field form-field">
+	<span data-part="field-label">If late</span>
 	<select
+		data-part="field"
 		{...refusedJobField('grace')}
 		value={scheduled.draft.grace} onchange={(e) => setDraftField('grace', e.currentTarget.value)}>
 		{#each choices as choice (choice.value)}

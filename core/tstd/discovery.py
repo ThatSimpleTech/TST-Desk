@@ -34,8 +34,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import httpx
-
 from .config import (
     NO_MODEL_FIX,
     NO_MODEL_MESSAGE,
@@ -45,6 +43,7 @@ from .config import (
     apply_credential_host,
     is_loopback_url,
 )
+from .late import httpx
 from .logging import get_logger
 from .model_setup import parse_model_list
 from .model_vision import process_vision_store

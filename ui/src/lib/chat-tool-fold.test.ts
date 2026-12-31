@@ -35,7 +35,11 @@ import type { ChatMessage } from "./chat-store";
 import { chat, initChat, teardownChat } from "./chat-store.svelte.js";
 import MessageBubble from "./components/chat/MessageBubble.svelte";
 import type { DaemonEventUnion } from "./protocol";
+import { bindQuestions } from "./question-store.svelte.js";
+import type { LookId } from "./looks/looks";
+import { setLook } from "./looks/store.svelte.js";
 import { resetDisclosures } from "./reasoning-disclosure.svelte.js";
+import { eventToEntry } from "./timeline";
 
 const SID = "sess-fold";
 
@@ -173,5 +177,101 @@ describe.each(["fs_read", "send_file"])("the %s fold, from the store", (name) =>
     emit(cutByRestart);
     expect(shimmers()).toBe(false);
     expect(summary().getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+// The card says in words what the step holds as raw arguments, so in Modern and
+// Retro the step above it rests folded while the card asks (TD-5567).
+describe("a step whose card asks", () => {
+  const ask = {
+    type: "question_request",
+    seq: 21,
+    session_id: SID,
+    tool_call_id: "call_cut",
+    questions: [{ question: "Which one?", header: "", options: [{ label: "This", description: "" }], multi_select: false }],
+  } as unknown as DaemonEventUnion;
+  const open = (): string | null => summary().getAttribute("aria-expanded");
+
+  function begin(look: LookId): void {
+    setLook(look);
+    bindQuestions(null);
+    bindQuestions(SID);
+    emit(userTurn);
+    emit(call("ask_user"));
+    mountBubble("parts");
+  }
+
+  afterEach(() => {
+    bindQuestions(null);
+    setLook("classic");
+  });
+
+  it.each<LookId>(["modern", "retro"])("folds in %s, opens on a press, and stays as the person left it", (look) => {
+    begin(look);
+    expect(open()).toBe("true");
+    emit(ask);
+    expect(open()).toBe("false");
+    summary().click();
+    flushSync();
+    expect(open()).toBe("true");
+    summary().click();
+    flushSync();
+    expect(open()).toBe("false");
+  });
+
+  it("leaves another step open", () => {
+    begin("modern");
+    emit({ ...ask, tool_call_id: "call_other" } as DaemonEventUnion);
+    expect(open()).toBe("true");
+  });
+
+  it("stays open in Classic", () => {
+    begin("classic");
+    emit(ask);
+    expect(open()).toBe("true");
+  });
+});
+
+// TD-5581: the screen hides a key the model did read, and says so beside it.
+describe("a hidden key", () => {
+  const NOTE = "The model did read it.";
+  const result = (output: string, masked?: boolean) =>
+    ({
+      type: "tool_result",
+      seq: 21,
+      session_id: SID,
+      tool_call_id: "call_cut",
+      status: "success",
+      output,
+      truncated: false,
+      masked,
+    }) as DaemonEventUnion;
+
+  function bodyOf(event: DaemonEventUnion): string {
+    for (const e of [userTurn, call("fs_read"), event, cutByRestart]) emit(e);
+    mountBubble("parts");
+    summary().click();
+    flushSync();
+    return document.querySelector(".fold .body")?.textContent ?? "";
+  }
+
+  it("is told below the tool's answer", () => {
+    expect(bodyOf(result("KEY=[REDACTED]", true))).toContain(NOTE);
+  });
+
+  it("is not told where the model read the mask itself, or by an older engine", () => {
+    expect(bodyOf(result("KEY=[REDACTED]"))).not.toContain(NOTE);
+  });
+
+  it("is told below the person's own message once that shows the mask", () => {
+    emit({ ...userTurn, content: "use [REDACTED]", masked: true } as DaemonEventUnion);
+    app = mount(MessageBubble, { target: document.body, props: { message: chat.messages[0] } });
+    flushSync();
+    expect(document.querySelector('[data-part="message-note"]')?.textContent).toContain(NOTE);
+  });
+
+  it("is told in Activity", () => {
+    const entry = eventToEntry(result("KEY=[REDACTED]", true));
+    expect(entry?.details.hidden).toContain(NOTE);
   });
 });

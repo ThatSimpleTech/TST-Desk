@@ -17,8 +17,9 @@ import type { ReviewRound } from "./work-status";
 import { applyChatEvent, type BindHold } from "./chat-events";
 import { createBranchSnaps } from "./chat-fork";
 import { clearHeldPending, type HeldMessage } from "./chat-held";
+import { clearLoading } from "./chat-history";
 import { createMessageQueue, type QueuedMessage, type SendMode } from "./chat-queue";
-import { createDraftStore, noteSent, type DraftStore } from "./draft-store";
+import { appendWords, createDraftStore, noteSent, type DraftStore } from "./draft-store";
 import type { SentFiles } from "./sent-files-held";
 import { createFirstTokenWait } from "./first-token-wait";
 import { createAppAsk } from "./app-ask";
@@ -30,10 +31,11 @@ import type {
   ClientMessageUnion,
   DaemonEventUnion,
   ProviderWait,
+  TurnWaitsFor,
   SessionState,
   SessionSummary,
   SetPlan,
-  TurnOutcome,
+  TurnCard,
   UserMessage,
 } from "./protocol";
 
@@ -54,6 +56,9 @@ export interface ChatState {
   /** Messages a restart left held (TD-5155): the daemon's latest
    *  `queued_messages` list. They wait for Send or Remove; see chat-held.ts. */
   held: HeldMessage[];
+  /** What follows the turn that goes on after a restart, from the same list
+   *  (TD-5587): each begins by itself, and Remove takes it out before. */
+  following: HeldMessage[];
   /** Set between a user send and the first assistant_delta — the "Working…"
    *  shimmer's window (TD-1607). Only a local send arms it (TD-1714): the
    *  daemon's "running" means the session loop is alive, not that a turn is
@@ -76,6 +81,8 @@ export interface ChatState {
   tryingAgain: { attempt: number; of: number } | null;
   /** The turn waits for its model server and goes on by itself. */
   serverWait: ProviderWait | null;
+  /** What the agent waits for before it goes on, for the pane's card (TD-5602). */
+  agentWait: TurnWaitsFor | null;
   /** Seconds the last turn took, as measured by the daemon on turn_complete.
    *  The UI never times turns itself (AGENTS §6). Cleared on the next send. */
   lastTurnDuration: number | null;
@@ -84,9 +91,9 @@ export interface ChatState {
    *  sealed after a restart cut it off, and the pane offers Continue for it
    *  (TD-5019). */
   lastTurnError: string | null;
-  /** How that turn's job ended (TD-5521), or null for a turn that was no
-   *  job. Cleared with lastTurnError. */
-  lastTurnOutcome: TurnOutcome | null;
+  /** The card of that turn's end (TD-5607), or null for a turn that has none.
+   *  Cleared with lastTurnError. */
+  lastTurnCard: TurnCard | null;
   /** The daemon's replay_done for this chat has come since it was bound: what
    *  arrives now is live, not the log replayed (TD-5411). */
   caughtUp: boolean;
@@ -107,6 +114,8 @@ export interface ChatState {
   /** The review round the turn is in (TD-5522), from the todo loop's own
    *  events: set when a round starts, null once the review or the turn ends. */
   review: ReviewRound | null;
+  /** The reply with "A first version is ready" (TD-5601), until its turn ends. */
+  firstVersion: string | null;
   /** User turns before the replay's first one, when the log no longer
    *  reaches the chat's start (TD-5201): the daemon numbers turns from the
    *  session's start, and Edit and Retry fork by that number. Null when the
@@ -159,8 +168,14 @@ export interface ChatStore {
   /** Pick up a turn a restart cut off (TD-5019): an ordinary "Continue"
    *  message the user clicked, through the same path as any other send. */
   continueTurn(): boolean;
+  /** What a chat waited for is finished, as the person said on its card
+   *  (TD-5602): the engine reads it as "Continue", and the chat shows it. */
+  sayFinished(): boolean;
   /** The draft or the queue changed: save them once typing settles. */
   keepDraft(): void;
+  /** Words that came late, such as dictated ones, for the chat they were
+   *  spoken in, in view or not (TD-5552). */
+  addToDraft(sessionId: string, words: string): void;
   /** Replace a past user turn and fork from there (TD-1708). */
   forkFrom(userIndex: number, content: string): boolean;
   /** Switch to another sibling at a forked user turn (TD-1708). */
@@ -170,8 +185,12 @@ export interface ChatStore {
    *  refuses too and says why. */
   compactContext(guidance?: string, userIndex?: number): boolean;
   cancelTurn(): boolean;
+  /** Take the first version as it is (TD-5601): a Stop whose end shows the result. */
+  goodEnough(): boolean;
   /** Ask the model server again now rather than at the next try. */
   tryServerNow(): boolean;
+  /** End the wait the agent is in; the command it waits for runs on (TD-5602). */
+  goOnNow(): boolean;
   /** Attach the pane to a session chosen in the rail (TD-1701): detach the
    *  current one, clear the pane, attach — the replay rebuilds history
    *  through the same reducer as live events. No-op for the attached id. */
@@ -199,6 +218,9 @@ export interface ChatStore {
   sendHeldMessage(id: string): boolean;
   /** Ask the daemon to drop a held message unsent (TD-5155). */
   removeHeldMessage(id: string): boolean;
+  /** Ask for what this row leaves out (TD-5597): the messages before it, or
+   *  its whole text. `then` runs once it is there. */
+  loadPart(id: string, then?: () => void): boolean;
   dispose(): void;
 }
 
@@ -211,6 +233,7 @@ export function createChatState(): ChatState {
     messages: [],
     queued: [],
     held: [],
+    following: [],
     awaitingFirstToken: false,
     turnStalled: false,
     awaitingSince: null,
@@ -218,15 +241,17 @@ export function createChatState(): ChatState {
     retryReason: null,
     tryingAgain: null,
     serverWait: null,
+    agentWait: null,
     lastTurnDuration: null,
     lastTurnError: null,
-    lastTurnOutcome: null,
+    lastTurnCard: null,
     caughtUp: false,
     draft: "",
     refusedSend: null,
     undelivered: false,
     reviewRunning: false,
     review: null,
+    firstVersion: null,
     userTurnBase: 0,
   };
 }
@@ -301,6 +326,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   // in it says nothing of the queue; whether the turn is live after it does.
   let replaying = false;
   let freed = false;
+  /** What waits for a part of the chat that was asked for, by its key (TD-5597). */
+  const onLoaded = new Map<string, () => void>();
 
   /** Write the bound session's waiting draft save now, not after the debounce. */
   function flushDraft(): void {
@@ -332,7 +359,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     wait.begin();
     state.lastTurnDuration = null;
     state.lastTurnError = null;
-    state.lastTurnOutcome = null;
+    state.lastTurnCard = null;
     return true;
   }
 
@@ -343,7 +370,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   /** One verb on one held row. Marked pending until the daemon's next list,
    *  so a second click cannot ask twice. */
   function actOnHeld(type: "send_queued" | "remove_queued", id: string): boolean {
-    const row = state.held.find((r) => r.id === id);
+    const rows = type === "send_queued" ? state.held : [...state.held, ...state.following];
+    const row = rows.find((r) => r.id === id);
     if (state.sessionId === null || row === undefined || row.pending) return false;
     const sent = deps.send({ type, session_id: state.sessionId, queued_id: id });
     if (!sent) return false;
@@ -354,8 +382,19 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       wait.begin();
       state.lastTurnDuration = null;
       state.lastTurnError = null;
-      state.lastTurnOutcome = null;
+      state.lastTurnCard = null;
     }
+    return true;
+  }
+
+  function loadPart(id: string, then?: () => void): boolean {
+    const row = state.messages.find((m) => m.id === id);
+    if (state.sessionId === null || row?.part === undefined) return false;
+    if (row.loading !== true) {
+      if (!deps.send({ type: "load_history", session_id: state.sessionId, part: row.part })) return false;
+      row.loading = true;
+    }
+    if (then !== undefined) onLoaded.set(row.part, then);
     return true;
   }
 
@@ -372,9 +411,10 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     const over = state.turnState !== null && isTerminal(state.turnState);
     if (!live && (over || state.queued.length === 0)) return sendUserMessageToWire(content, "turn", attachments, plan);
     queue.add(content, attachments);
-    // A turn that waits for its model server may do so for hours, and what the
-    // person writes meanwhile is what ends the wait. Not sent, it stays queued.
-    if (state.serverWait !== null) for (const row of [...state.queued]) queue.sendNow(row.id);
+    // A turn that waits, for its model server or for what the agent waits for, may do
+    // so for hours, and what the person writes meanwhile is what ends the wait. Not
+    // sent, it stays queued.
+    if (state.serverWait !== null || state.agentWait !== null) queue.sendAll();
     else if (!live) queue.flushHead();
     return true;
   }
@@ -407,6 +447,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       sendingFiles.length = 0;
       state.refusedSend = null;
       state.caughtUp = false;
+      onLoaded.clear();
       lastSeq = -1;
       replaying = freed = false;
       const back = sessionId === null ? undefined : parked.get(sessionId);
@@ -426,6 +467,23 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
 
   // A plain function, not a method: the .svelte.ts wrapper exports the
   // store's methods detached, so `this` is undefined when Retry calls it.
+  /** Stop this turn only. `cancel` still ends the session, and nothing in the
+   *  composer sends it (TD-5003). */
+  function stopTurn(how: { good_enough?: boolean } = {}): boolean {
+    if (state.sessionId === null) return false;
+    const sent = deps.send({ type: "stop_turn", session_id: state.sessionId, ...how });
+    // The user said stop waiting: drop the local wait (and its watchdog)
+    // immediately — the daemon's turn_complete remains the truth for the
+    // turn itself and lands separately. A review's Stop goes too: its
+    // "Verify stopped." result follows (TD-5158).
+    if (sent) {
+      wait.end();
+      delivery.stopped();
+      state.reviewRunning = false;
+    }
+    return sent;
+  }
+
   function forkFrom(userIndex: number, content: string): boolean {
     if (state.sessionId === null) return false;
     const text = content.trim();
@@ -443,6 +501,32 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       forks.noteFork({ userIndex, text, saved });
     }
     return sent;
+  }
+
+  /** It goes on with the chat's last turn, so before what was typed behind it. */
+  function goOn(words: string): boolean {
+    return showCancel(state.turnState) ? sendUserMessage(words) : sendUserMessageToWire(words);
+  }
+
+  /** Retry (TD-1606 / TD-1708): fork the last user turn in place so ‹ ›
+   *  can reach the original. Refused while a turn is live. */
+  function retryLastUserMessage(): boolean {
+    if (showCancel(state.turnState)) return false;
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const message = state.messages[i];
+      // TD-1709: the row keeps chips, not bytes, so a retry cannot resend
+      // the files. Refusing is the honest answer — a silent resend without
+      // them would be a different message wearing the same label.
+      if (message.role !== "user") continue;
+      // The app began that turn, so there are no words of the person to send again (TD-5602).
+      if (message.fromApp === true) return sendUserMessageToWire("Continue");
+      if (message.attachments !== undefined) return false;
+      // Of a message that was cut, the whole goes out again (TD-5597).
+      if (message.part !== undefined) return loadPart(message.id, retryLastUserMessage);
+      if (message.userIndex === undefined) return sendUserMessageToWire(message.text);
+      return forkFrom(message.userIndex, message.text);
+    }
+    return false;
   }
 
   const eventCtx = {
@@ -473,6 +557,12 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     applyEvent(event: DaemonEventUnion): void {
       if (event.type === "user_turn") freed = false;
       applyChatEvent(eventCtx, event);
+      if (event.type === "history_part" && event.session_id === state.sessionId) {
+        onLoaded.get(event.part)?.();
+        onLoaded.delete(event.part);
+      } else if (event.type === "error" && event.in_reply_to === "load_history" && event.session_id === state.sessionId) {
+        onLoaded.clear();
+      }
       const seq = "seq" in event ? event.seq : undefined;
       if (typeof seq === "number" && "session_id" in event && event.session_id === state.sessionId) {
         lastSeq = Math.max(lastSeq, seq);
@@ -489,30 +579,25 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
 
     sendUserMessage,
 
-    /** Retry (TD-1606 / TD-1708): fork the last user turn in place so ‹ ›
-     *  can reach the original. Refused while a turn is live. */
-    retryLastUserMessage(): boolean {
-      if (showCancel(state.turnState)) return false;
-      for (let i = state.messages.length - 1; i >= 0; i--) {
-        const message = state.messages[i];
-        // TD-1709: the row keeps chips, not bytes, so a retry cannot resend
-        // the files. Refusing is the honest answer — a silent resend without
-        // them would be a different message wearing the same label.
-        if (message.role !== "user") continue;
-        if (message.attachments !== undefined) return false;
-        if (message.userIndex === undefined) return sendUserMessageToWire(message.text);
-        return forkFrom(message.userIndex, message.text);
-      }
-      return false;
-    },
+    retryLastUserMessage,
 
-    continueTurn(): boolean {
-      // It goes on with the turn that was cut off, so before what was typed behind it.
-      return showCancel(state.turnState) ? sendUserMessage("Continue") : sendUserMessageToWire("Continue");
-    },
+    continueTurn: () => goOn("Continue"),
+
+    sayFinished: () => goOn("It's finished. Continue."),
 
     keepDraft(): void {
       if (state.sessionId !== null) drafts.schedule(state.sessionId, state.draft, state.queued);
+    },
+
+    addToDraft(sessionId: string, words: string): void {
+      if (sessionId === state.sessionId) {
+        state.draft = appendWords(state.draft, words);
+        return;
+      }
+      // What a switch to it would bring back, saved again with the words.
+      const rows = parked.get(sessionId)?.rows;
+      drafts.schedule(sessionId, appendWords(drafts.restore(sessionId, rows === undefined), words), rows ?? []);
+      drafts.flush(sessionId);
     },
 
     forkFrom,
@@ -538,26 +623,17 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       });
     },
 
-    cancelTurn(): boolean {
-      if (state.sessionId === null) return false;
-      // Stop this turn only. `cancel` still ends the session, and nothing
-      // in the composer sends it (TD-5003).
-      const sent = deps.send({ type: "stop_turn", session_id: state.sessionId });
-      // The user said stop waiting: drop the local wait (and its watchdog)
-      // immediately — the daemon's turn_complete remains the truth for the
-      // turn itself and lands separately. A review's Stop goes too: its
-      // "Verify stopped." result follows (TD-5158).
-      if (sent) {
-        wait.end();
-        delivery.stopped();
-        state.reviewRunning = false;
-      }
-      return sent;
-    },
+    cancelTurn: () => stopTurn(),
+    goodEnough: () => stopTurn({ good_enough: true }),
 
     tryServerNow(): boolean {
       if (state.sessionId === null || state.serverWait === null) return false;
       return deps.send({ type: "retry_turn", session_id: state.sessionId });
+    },
+
+    goOnNow(): boolean {
+      if (state.sessionId === null || state.agentWait === null) return false;
+      return deps.send({ type: "end_wait", session_id: state.sessionId });
     },
 
     selectSession(sessionId: string, turnState: SessionState["state"] | null): void {
@@ -572,7 +648,9 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       if (isBridged(state.sessionId)) hold.sessionId = state.sessionId;
       // A Send or Remove may have died with the old socket (TD-5155): the
       // rows can be clicked again, and the daemon refuses one it settled.
-      clearHeldPending(state.held);
+      clearHeldPending(state);
+      clearLoading(state);
+      onLoaded.clear();
       delivery.reconnected();
     },
 
@@ -589,6 +667,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     sendHeldMessage: (id: string) => actOnHeld("send_queued", id),
     removeHeldMessage: (id: string) => actOnHeld("remove_queued", id),
 
+    loadPart,
+
     dispose(): void {
       flushDraft();
       if (state.sessionId !== null) deps.detach(state.sessionId);
@@ -599,13 +679,15 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       state.messages = [];
       state.userTurnBase = 0;
       state.held = [];
+      state.following = [];
       resetDisclosures();
       queue.clear();
       wait.end();
       state.review = null;
+      state.firstVersion = null;
       state.lastTurnDuration = null;
       state.lastTurnError = null;
-      state.lastTurnOutcome = null;
+      state.lastTurnCard = null;
       state.draft = "";
       sending.length = 0;
       earlyFiles.clear();

@@ -94,6 +94,58 @@ def _folder_trust_gate(
 
 
 @pytest.fixture(autouse=True)
+def _no_browser_of_this_computer(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only tests marked ``real_browser`` find the Chrome of this computer (TD-5591).
+
+    Every other test's model would be offered the browser tools on a
+    computer that has one, and not on another.
+    """
+    if request.node.get_closest_marker("real_browser") is None:
+        from tstd.browser.chrome_find import Found
+
+        monkeypatch.setattr(
+            "tstd.browser.chrome.find_browser", lambda _program="": Found(why="none in tests")
+        )
+
+
+@pytest.fixture(autouse=True)
+def _no_open_undo_stores() -> Iterator[None]:
+    """A store that a test's chat opened (TD-5585) lets go of its files with the test."""
+    yield
+    import tstd.undo_store as undo_store
+
+    for data_dir in {home for home, _ in undo_store._stores}:
+        undo_store.close_all(data_dir)
+
+
+@pytest.fixture(autouse=True)
+def _no_spaces_of_other_tests() -> Iterator[None]:
+    """git has walls outside where a test opened a closed-off space (TD-5592), in that test."""
+    yield
+    from tstd.sandbox import git_outside
+
+    git_outside._projects.clear()
+    git_outside._shared.clear()
+
+
+@pytest.fixture(autouse=True)
+def _known_secrets() -> Iterator[None]:
+    """A key that a test saved is known only in that test (TD-5571).
+
+    Nothing is ever unregistered in the app, so a made-up key such as
+    "a-test-value" made every later test hold back a lone "a" as its possible
+    beginning.
+    """
+    import tstd.logging as tstd_logging
+
+    known = tstd_logging._KNOWN_SECRETS
+    yield
+    tstd_logging._KNOWN_SECRETS = known
+
+
+@pytest.fixture(autouse=True)
 def _goal_gate(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The goal gate and step questions (TD-5466) run only in tests marked ``goal_gate``.
 
@@ -378,6 +430,26 @@ def _isolate_live_keychain(request: pytest.FixtureRequest, monkeypatch: pytest.M
         monkeypatch.setattr(seam, isolated)
 
 
+class _NoLock:
+    """Lets the computer sleep whenever it wants to."""
+
+    async def take(self, always: bool) -> None: ...
+
+    async def let_go(self) -> None: ...
+
+
+@pytest.fixture(autouse=True)
+def _this_computer_may_sleep(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No daemon of a test keeps this computer awake (TD-5598).
+
+    ``test_stay_awake`` owns the real lock and puts stand-ins into its programs' place.
+    """
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_stay_awake":
+        monkeypatch.setattr("tstd.stay_awake.system_lock", _NoLock)
+
+
 @pytest.fixture(autouse=True)
 def _ca_bundle_in_tmp(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
@@ -401,3 +473,22 @@ def _no_doctor_tls_probe(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
         return network_trust.TlsResult(host, True, False, f"{host}: ok (test)")
 
     monkeypatch.setattr(network_trust, "probe", offline)
+
+
+#: What a test skips with where the user's systemd can hold no memory cap.
+NO_SCOPES = "no systemd user scope with the memory controller here"
+
+
+def pytest_terminal_summary(terminalreporter: Any) -> None:
+    """Name the tests of the memory cap that did not run: "3 skipped" says it to nobody
+    (TD-5608)."""
+    skipped = terminalreporter.stats.get("skipped", [])
+    names = [report.nodeid for report in skipped if NO_SCOPES in str(report.longrepr)]
+    if names:
+        terminalreporter.section("NOT TESTED HERE", sep="!", red=True, bold=True)
+        terminalreporter.write_line(
+            f"The memory cap of a command was not tried ({len(names)} skipped): {NO_SCOPES}. "
+            "Its tests run in the session of a person who is signed in."
+        )
+        for name in names:
+            terminalreporter.write_line(f"  {name}")

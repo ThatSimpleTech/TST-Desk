@@ -12,6 +12,7 @@
 	import { pairedWords, relativeWords } from '../pairing';
 	import { canHoldFullTrust, fullTrustWords } from '../device-trust';
 	import DeviceTrustDialog from './DeviceTrustDialog.svelte';
+	import { question } from '../looks/into-view.svelte.js';
 	import type { RemoteDeviceSummary } from '../protocol';
 
 	let { canManage }: { canManage: boolean } = $props();
@@ -54,39 +55,42 @@
 </script>
 
 {#if settings.deviceTrustNewer}
-	<p class="empty" role="status">
+	<p class="empty" data-part="settings-empty" role="status">
 		Full trust was saved by a newer TST Desk, so no device holds it here and none can be given
 		it. Update TST Desk to use it.
 	</p>
 {/if}
 {#if settings.remoteDevices.length === 0}
-	<p class="empty">No phones paired yet.</p>
+	<p class="empty" data-part="settings-empty">No phones paired yet.</p>
 {:else}
-	<ul class="devices" aria-label="Paired phones">
+	<ul class="devices" data-part="settings-devices list" aria-label="Paired phones">
 		{#each settings.remoteDevices as device (device.id)}
-			<li class="device">
+			<li class="device" data-part="settings-device row">
 				<span
 					class="dot"
+					data-part="settings-dot dot"
 					class:dot--on={device.connected}
+					data-state={device.connected ? 'on' : undefined}
 					role="img"
 					aria-label={device.connected ? 'Connected' : 'Not connected'}
 				></span>
-				<span class="who">
-					<span class="name">{device.name}</span>
+				<span class="who" data-part="settings-who">
+					<span class="name" data-part="settings-name">{device.name}</span>
 					{#if device.kind === 'machine'}
 						<!-- TD-5015: another computer that paired with this one. -->
-						<span class="seen">A computer, not a phone</span>
+						<span class="seen" data-part="settings-seen">A computer, not a phone</span>
 					{/if}
-					<span class="seen">{seen(device)}</span>
-					<span class="seen">{pairedWords(device.paired_at, now)}</span>
+					<span class="seen" data-part="settings-seen">{seen(device)}</span>
+					<span class="seen" data-part="settings-seen">{pairedWords(device.paired_at, now)}</span>
 					{#if device.full_trust}
-						<span class="trust">{fullTrustWords(device)}</span>
+						<span class="trust" data-part="settings-trust">{fullTrustWords(device)}</span>
 					{/if}
 				</span>
 				{#if canManage && canHoldFullTrust(device) && confirming !== device.id}
 					{#if device.full_trust}
 						<button
 							class="choice"
+							data-part="settings-button button"
 							type="button"
 							aria-label={`Remove full trust from ${device.name}`}
 							onclick={() => setDeviceTrust(device.id, false)}>Remove full trust</button
@@ -94,6 +98,7 @@
 					{:else if !settings.deviceTrustNewer}
 						<button
 							class="choice"
+							data-part="settings-button button"
 							type="button"
 							aria-label={`Give ${device.name} full trust`}
 							onclick={() => (trusting = device)}>Full trust…</button
@@ -102,26 +107,27 @@
 				{/if}
 				{#if canManage}
 					{#if confirming === device.id}
-						<span class="confirm">
-							<span class="confirm-text">It will need to pair again.</span>
+						<span class="confirm" data-part="settings-confirm" {@attach question}>
+							<span class="confirm-text" data-part="settings-confirm-text">It will need to pair again.</span>
 							{#if added(device).length > 0}
-								<span class="confirm-text review">
+								<span class="confirm-text review" data-part="settings-confirm-text">
 									This phone added or changed MCP servers that stay after it is removed:
 									{added(device).join(', ')}.
 								</span>
-								<label class="confirm-text also">
-									<input type="checkbox" bind:checked={alsoRemove} />
+								<label class="confirm-text also" data-part="settings-confirm-text">
+									<input data-part="checkbox" type="checkbox" bind:checked={alsoRemove} />
 									Also remove these servers
 								</label>
 							{/if}
-							<button class="choice choice--danger" type="button" onclick={() => remove(device)}
+							<button class="choice choice--danger" data-part="settings-button button button-danger" type="button" onclick={() => remove(device)}
 								>Remove</button
 							>
-							<button class="choice" type="button" onclick={() => (confirming = null)}>Keep</button>
+							<button class="choice" data-part="settings-button button" data-autofocus type="button" onclick={() => (confirming = null)}>Keep</button>
 						</span>
 					{:else}
 						<button
 							class="choice"
+							data-part="settings-button button"
 							type="button"
 							aria-label={`Remove ${device.name}`}
 							onclick={() => ask(device)}>Remove</button
@@ -164,9 +170,9 @@
 
 	.dot {
 		flex: 0 0 auto;
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		background: var(--color-ink-muted);
 		opacity: 0.5;
 	}
@@ -231,7 +237,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}

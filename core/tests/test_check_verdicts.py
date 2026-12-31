@@ -17,6 +17,7 @@ from tstd.autonomy.supervisor import parse_drift_answer
 from tstd.autonomy.verify import parse_verdict as parse_review
 from tstd.goal_steps import read_answer
 from tstd.tools.workflow import parse_verdict as parse_workflow
+from tstd.verdict import names_failing_tests
 
 Result = Literal["passed", "failed", "not checked"]
 
@@ -205,6 +206,98 @@ def test_a_stated_pass_is_a_pass(name: str, written: str) -> None:
     marks = {"GOOD": good.upper(), "BAD": bad.upper(), "Bad": bad.capitalize()}
     reply = written.format(good=good, bad=bad, **marks)
     assert read(reply) == "passed", reply
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Verdict: pass, but 2 tests fail",
+        "Overall: pass\nTests: FAILED",
+        "verdict: pass\nThe tests are still failing on Windows.",
+        "verdict: pass\n2 of 12 tests fail.",
+        "Verdict: pass. There are 3 failing unit tests.",
+        "PASS\n10 passed, 2 failed in 3.1s",
+        "PASS\n**Tests:** \u274c failing",
+        # TD-5605
+        "Verdict: pass. There is a failing test.",
+        "Verdict: pass. 2 of 9 tests do not pass.",
+        "PASS. pytest reports 1 failure.",
+        "PASS. Tests were run and 2 failed.",
+        "PASS. I ran the tests: 2 failed.",
+        "PASS. If you run npm test, 2 tests fail.",
+        "PASS. npm test exits with code 1.",
+        "PASS. test_cart fails.",
+        "PASS\nFAILED tests/test_cart.py::test_total",
+        "PASS\n==== 2 failed, 9 passed in 3.10s ====",
+        "PASS. The tests are red.",
+        "PASS. The suite is still red.",
+        "PASS. Not all tests pass.",
+        "PASS. The tests in test_cart.py fail.",
+        "PASS. Two of the new tests fail.",
+        "PASS. The code is right, but the tests still fail.",
+        "PASS. The change is fine (2 tests still fail on Windows).",
+        "PASS. The header is right and the tests fail.",
+        "PASS. The tests fail, not because of this change.",
+        "PASS. 2 tests fail. All the others pass now.",
+        "PASS\n- Tests: 2 failed",
+        "PASS, 3 failing tests remain.",
+    ],
+)
+def test_a_pass_that_names_failing_tests_is_not_checked(reply: str) -> None:
+    """The two do not go together, so nobody knows which was meant (TD-5549)."""
+    assert _review(reply) == "not checked"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "verdict: pass\n0 of 12 tests fail",
+        "Verdict: pass\n0 tests failed",
+        "PASS: no failing tests",
+        "verdict: pass\nWithout the guard 2 tests fail.",
+        "verdict: pass\n2 tests failed before the change. All pass now.",
+        "verdict: pass\nTests: failed 0, passed 12",
+        "verdict: pass\nThe new tests don't fail when the net is down.",
+        "verdict: pass\nIt adds a test that fails without the fix.",
+        "PASS\n12 passed, 0 failed",
+        "verdict: pass\nA failed upload is tried again, and the tests cover it.",
+        # TD-5605: what the work does with tests that fail, and what failed before it.
+        "PASS. The change fixes the two failing tests.",
+        "Verdict: pass. All three failing tests now pass.",
+        "PASS - the 2 failing tests pass now.",
+        "Verdict: pass. The new test fails on the old code and passes with the change.",
+        "PASS. Both tests fail on the base branch and pass here.",
+        "PASS: handles test failures correctly.",
+        "PASS\nTest failures are reported to the user as asked.",
+        'PASS. The runner now prints "2 failed, 3 passed" in red as requested.',
+        "PASS. The summary line shows 2 failed, 3 passed for the sample.",
+        "PASS. Added tests: failure path, empty input.",
+        "PASS. Test: failing login shows the message.",
+        "PASS. The one failing test is in an unrelated file and failed on main too.",
+        "PASS. Tests fail to run in the sandbox because npm is missing, but the code is right.",
+        "PASS. The tests: failure and success cases are both covered.",
+        "PASS. Fixes the test failures in test_cart.py.",
+        "PASS. The page lists all failed tests in red.",
+        "PASS. A test failure is now shown in the panel.",
+        "PASS. The dashboard shows how many tests failed.",
+        "PASS. The 3 failed tests are retried as asked.",
+        "PASS. Tests failing logins and empty input.",
+        "PASS. Both failing tests are fixed.",
+        "PASS. The tests failed at first. All pass now.",
+        "PASS. When the net is down, 2 tests fail, which is what was asked.",
+        "PASS. The tests do not pass a token, which is right.",
+        "PASS\nTests failed: 0",
+    ],
+)
+def test_a_pass_that_says_no_test_fails_stays_a_pass(reply: str) -> None:
+    assert _review(reply) == "passed"
+
+
+@pytest.mark.parametrize("word", ["test_", "a, test_", "and ", "2 of ", "tests in ", "1,", "= "])
+def test_a_long_answer_is_read_at_once(word: str) -> None:
+    began = time.monotonic()
+    assert not names_failing_tests(word * 20_000)
+    assert time.monotonic() - began < 5
 
 
 _TABLE = "| Claim | Finding |\n|---|---|\n| 1. adds a total | in the diff |"

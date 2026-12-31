@@ -6,10 +6,21 @@
 
 import { endSafeStart, holdsAutoBind } from "./safe-start.svelte.js";
 import type { BranchSnaps } from "./chat-fork";
-import { applyHeldList, clearHeldPending } from "./chat-held";
-import { applyHistory, nextUserIndex, noteTrimmed, numberUnconfirmed, unconfirmed } from "./chat-history";
+import { applyHeldList, clearHeldPending, hasBegun } from "./chat-held";
+import {
+  applyHistory,
+  applyHistoryPart,
+  clearLoading,
+  nextUserIndex,
+  noteShortened,
+  noteTrimmed,
+  numberUnconfirmed,
+  recoveredCopy,
+  unconfirmed,
+} from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
 import { clearFailure, noteFailure } from "./chat-failure";
+import { CORRECTED } from "./chat-message";
 import type { Delivery } from "./chat-delivery";
 import type { ChatMessage, ChatPart, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
@@ -28,6 +39,7 @@ import { endingFromEvent } from "./turn-ending";
 import { chooseBoundSession, isTerminal } from "./session-binding";
 import { windowBindSessionId } from "./window-bind";
 import { runningCall } from "./work-status";
+import { addRestored, staysInChat } from "./undo-rows";
 
 /** The bridged session the pane holds while no list has named it yet, and
  *  the last list, so a hold released by a machine_list can be re-decided
@@ -45,8 +57,8 @@ export interface BindHold {
 /** Collaborators the reducer may touch. The store keeps the rest. */
 export interface ChatEventContext {
   state: ChatState;
-  wait: Pick<FirstTokenWait, "begin" | "end" | "again" | "forServer">;
-  queue: Pick<MessageQueue, "flushHead" | "settle" | "hasWaiting" | "release">;
+  wait: Pick<FirstTokenWait, "begin" | "end" | "again" | "forServer" | "forAgent">;
+  queue: Pick<MessageQueue, "flushHead" | "sendAll" | "settle" | "hasWaiting" | "release">;
   /** Messages the daemon has not confirmed (TD-5508, chat-delivery.ts). */
   delivery: Omit<Delivery, "send" | "bound" | "reconnected" | "stopped">;
   forks: BranchSnaps;
@@ -155,11 +167,39 @@ function appendThinking(row: ChatMessage, delta: string, nowMs: number): void {
   row.parts ??= [];
   const parts = row.parts;
   const last = parts[parts.length - 1];
-  if (last !== undefined && last.kind === "reasoning") {
+  if (last !== undefined && last.kind === "reasoning" && !last.thinking.forApp) {
     last.thinking.text += delta;
   } else {
     parts.push({ kind: "reasoning", thinking: { text: delta, startedAt: nowMs } });
   }
+}
+
+/** What the agent wrote for the app, which the engine took out of its text (TD-5607): it
+ *  stands with the thinking of the same response, before its text, in a paragraph of its own. */
+function appendForApp(row: ChatMessage, delta: string, nowMs: number): void {
+  const mark = row.responseMark;
+  const goesOn = mark?.forApp === true;
+  const join = (said: string): string => (said === "" || goesOn ? said : `${said}\n\n`) + delta;
+  row.reasoning = join(row.reasoning ?? "");
+  row.reasoningStartedAt ??= nowMs;
+  if (mark !== undefined) mark.forApp = true;
+  row.parts ??= [];
+  const parts = row.parts;
+  const begins = mark?.parts ?? parts.length;
+  const grown = mark !== undefined && mark.thinkTail !== null ? 1 : 0;
+  const own = parts.find((part, i) => i >= begins - grown && part.kind === "reasoning");
+  if (own?.kind === "reasoning") {
+    own.thinking.text = join(own.thinking.text);
+  } else {
+    parts.splice(begins, 0, { kind: "reasoning", thinking: { text: delta, ms: 0, forApp: true } });
+  }
+}
+
+/** Whether the last piece on *row* was for the app. What comes now is not. */
+function afterForApp(row: ChatMessage): boolean {
+  const was = row.responseMark?.forApp === true;
+  if (was && row.responseMark !== undefined) row.responseMark.forApp = false;
+  return was;
 }
 
 /** The step moved on (its text, a tool call, a note) or the row is sealed:
@@ -193,6 +233,23 @@ function appendText(row: ChatMessage, delta: string, nowMs: number = Date.now())
   } else {
     parts.push({ kind: "text", text: delta });
   }
+}
+
+/** The first words of another response of the model stand in a paragraph of
+ *  their own. Set against the words before them, two answers read as one, and a
+ *  second one after a table was taken for more of its cells, which are not drawn
+ *  (TD-5582). Not when it goes on from where the one before was cut. */
+function beginResponse(state: ChatState, row: ChatMessage, responseId: string | null | undefined): void {
+  const mark = row.responseMark;
+  if (!responseId || mark?.id !== responseId || mark.text !== row.text.length) return;
+  if (!state.authors[responseId]?.continues) newParagraph(row);
+}
+
+function newParagraph(row: ChatMessage): void {
+  if (row.text === "") return;
+  const last = row.parts?.[row.parts.length - 1];
+  if (last?.kind === "text") last.text += "\n\n";
+  row.text += "\n\n";
 }
 
 /** Append a tool call to the row's flat list and to its ordered parts. The
@@ -250,7 +307,10 @@ function holdEarlyFile(ctx: ChatEventContext, toolCallId: string, ref: SentFileR
 /** Show a reply's start that was held as a possible line for the app. */
 function showHeld(ctx: ChatEventContext, event: { ts?: number | null }): void {
   const held = ctx.appAsk.rest();
-  if (held !== "") appendText(currentAssistant(ctx, eventMs(event)), held, clockOf(event));
+  if (held === "") return;
+  const row = currentAssistant(ctx, eventMs(event));
+  newParagraph(row);
+  appendText(row, held, clockOf(event));
 }
 
 function sealInFlightAssistant(state: ChatState, nowMs: number = Date.now()): void {
@@ -350,6 +410,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       // A turn starts only once the loop is free: no review is running.
       state.reviewRunning = false;
+      hasBegun(state, event.turn_id);
       if (event.steer == null) {
         state.review = null;
         ctx.appAsk.clear();
@@ -384,7 +445,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A new turn, from this pane or another device: the cut one is no
       // longer the last, so its Continue goes (TD-5019).
       state.lastTurnError = null;
-      state.lastTurnOutcome = null;
+      state.lastTurnCard = null;
       // TD-5508: the row we sent with this id. What came while it was on its
       // way (the rest of an earlier turn) sits after it, so it moves to where
       // its turn begins.
@@ -447,6 +508,8 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         siblingIndex: 0,
         siblingCount: 1,
         turnId: event.turn_id,
+        ...(event.masked && shown.includes("[REDACTED]") && { masked: true }),
+        ...(event.from_app && { fromApp: true }),
       });
       numberUnconfirmed(state);
       return;
@@ -455,9 +518,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       const held = applyHeldList(state, ctx.sending, event);
       for (const sent of held) ctx.queue.settle(sent);
-      for (const row of event.messages) ctx.delivery.heldThere(row.queued_id);
+      for (const row of [...state.held, ...state.following]) ctx.delivery.heldThere(row.id);
       // It waits for the person's Send now, so no turn is coming (TD-5508).
-      if (held.length > 0 && !isLive(state)) wait.end();
+      if (held.length > 0 && state.following.length === 0 && !isLive(state)) wait.end();
       return;
     }
     case "user_message_accepted":
@@ -467,10 +530,29 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     case "log_trimmed":
       // TD-5201: the replay starts past the chat's start. Never the New
       // chat screen for a chat that had messages.
-      if (event.session_id === state.sessionId) noteTrimmed(state, ctx.allocateId);
+      if (event.session_id === state.sessionId) noteTrimmed(state, ctx.allocateId, event.requested_from_seq);
+      return;
+    case "chat_recovered":
+      if (event.session_id !== state.sessionId) return;
+      state.messages.push({
+        id: ctx.allocateId(),
+        role: "notice",
+        notice: "recovered",
+        text: recoveredCopy(event),
+        complete: true,
+        at: eventMs(event),
+      });
       return;
     case "conversation_history":
       if (event.session_id === state.sessionId) applyHistory(state, event, ctx.allocateId);
+      return;
+    case "history_part":
+      if (event.session_id === state.sessionId) applyHistoryPart(state, event, ctx.allocateId);
+      return;
+    case "context_compacted":
+      if (event.session_id !== state.sessionId) return;
+      sealInFlightAssistant(state, clockOf(event));
+      noteShortened(state, event, ctx.allocateId, eventMs(event));
       return;
     case "assistant_reasoning": {
       if (event.session_id !== state.sessionId) return;
@@ -481,12 +563,19 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // look hung and trip the 25s stall copy (TD-1901).
       state.turnState = "running";
       wait.end();
+      if (event.for_app) {
+        const row = currentAssistant(ctx, eventMs(event));
+        markResponse(row, event.response_id);
+        appendForApp(row, event.delta, clockOf(event));
+        return;
+      }
       const last = state.messages[state.messages.length - 1];
       if (last !== undefined && last.role === "assistant" && !last.complete) {
+        const delta = afterForApp(last) ? `\n\n${event.delta}` : event.delta;
         markResponse(last, event.response_id);
-        last.reasoning = (last.reasoning ?? "") + event.delta;
+        last.reasoning = (last.reasoning ?? "") + delta;
         last.reasoningStartedAt ??= clockOf(event);
-        appendThinking(last, event.delta, clockOf(event));
+        appendThinking(last, delta, clockOf(event));
       } else {
         state.messages.push({
           id: ctx.allocateId(),
@@ -509,8 +598,21 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       // JOURNEY1-10: who writes this response. A change of tier mid-chat is
       // the hand-over the person should see, in both routing modes.
-      const author = { tier: event.tier, model: event.model };
+      const author = {
+        tier: event.tier,
+        model: event.model,
+        ...(event.continues ? { continues: true } : {}),
+        ...(event.clean ? { clean: true } : {}),
+      };
       state.authors[event.response_id] = author;
+      if (event.corrects) {
+        // TD-5607: said once more, right before the text that takes the place of the report.
+        const row = currentAssistant(ctx, eventMs(event));
+        markResponse(row, event.response_id);
+        row.standsFrom = row.text.length;
+        pushPart(row, { kind: "moved", line: CORRECTED }, clockOf(event));
+        return;
+      }
       if (state.lastTier !== null && state.lastTier !== event.tier) {
         // A hand-over mid-turn: the reply so far is the other tier's and
         // is done, or it would stay open under the notice (TD-5393 review).
@@ -541,8 +643,10 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (last !== undefined && last.role === "assistant" && !last.complete) {
         // Append in place: the message object keeps its identity so the
         // keyed list never re-mounts the row while streaming.
+        afterForApp(last);
         markResponse(last, event.response_id);
         authorFrom(state, last, event.response_id);
+        beginResponse(state, last, event.response_id);
         appendText(last, shown, clockOf(event));
         // The first content token seals the thinking phase: stamp the
         // elapsed once, so the disclosure can stop counting (TD-1902).
@@ -601,13 +705,10 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         const row = currentAssistant(ctx, eventMs(event));
         pushPart(row, { kind: "ending", ending }, clockOf(event));
       }
-      if (event.not_run) {
-        const row = currentAssistant(ctx, eventMs(event));
-        pushPart(row, { kind: "not_run", text: event.not_run }, clockOf(event));
-      }
       sealInFlightAssistant(state, clockOf(event));
-      state.lastTurnOutcome = event.outcome ?? null;
+      state.lastTurnCard = ending?.card ?? null;
       state.review = null;
+      state.firstVersion = null;
       wait.end();
       // The turn is provably over; the session itself stays alive.
       state.turnState = null;
@@ -646,6 +747,21 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       wait.begin();
       return;
     }
+    case "turn_resumed": {
+      // TD-5587: TST Desk stopped in the middle of this turn and goes on with it. The
+      // reply it was writing is this turn's still, also when the stop closed the row.
+      if (event.session_id !== state.sessionId) return;
+      const reply = state.messages[state.messages.length - 1];
+      if (reply?.role === "assistant") reply.complete = false;
+      const row = currentAssistant(ctx, eventMs(event));
+      if (row.parts?.[row.parts.length - 1]?.kind !== "resumed") {
+        pushPart(row, { kind: "resumed" }, clockOf(event));
+      }
+      state.lastTurnError = null;
+      state.turnState = "running";
+      if (runningCall(state.messages) === undefined) wait.begin();
+      return;
+    }
     case "provider_retry": {
       if (event.session_id !== state.sessionId) return;
       if (event.waiting) {
@@ -656,6 +772,16 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         return;
       }
       wait.again(event.attempt, event.of);
+      return;
+    }
+    case "turn_wait": {
+      if (event.session_id !== state.sessionId) return;
+      // Null also when a turn that did not wait hears of a command that ended.
+      if (event.waiting) {
+        if (state.turnState !== "awaiting_approval") state.turnState = "running";
+        wait.forAgent(event.waiting);
+        if (ctx.drainsAt(event.seq)) ctx.queue.sendAll();
+      } else if (state.agentWait !== null) wait.forAgent(null);
       return;
     }
     case "session_state": {
@@ -671,14 +797,14 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         const turnLive =
           state.awaitingFirstToken ||
           state.serverWait !== null ||
+          state.agentWait !== null ||
           state.turnState === "awaiting_approval" ||
           (last !== undefined && last.role === "assistant" && !last.complete);
         state.turnState = turnLive ? "running" : null;
       } else if (state.serverWait !== null && event.reason === ENGINE_STOPPED) {
         // The turn goes on waiting when the engine is back, so the card stays
         // and what comes then is still this reply. One that cannot go on gets
-        // its turn_complete.
-        ctx.queue.release();
+        // its turn_complete. So does a Send now that waits: see below.
         return;
       } else {
         state.turnState = event.state;
@@ -689,8 +815,13 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       }
       if (isTerminal(event.state)) {
         sealInFlightAssistant(state, clockOf(event));
-        // A Send now still waiting (TD-5112) will never run now.
-        ctx.queue.release();
+        // A Send now still waiting (TD-5112) will never run now. One that the
+        // engine had when it stopped will: its next start lists it, or tells
+        // its turn, and an ordinary row here would be sent once more (TD-5587).
+        if (event.reason !== ENGINE_STOPPED) {
+          ctx.queue.release();
+          state.following = [];
+        }
       }
       return;
     }
@@ -732,8 +863,12 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // A held row's verb was refused (TD-5155): the row stays held, and
         // no composer text is involved. The toast says why.
         if (event.session_id != null && event.session_id !== state.sessionId) return;
-        clearHeldPending(state.held);
+        clearHeldPending(state);
         if (event.in_reply_to === "send_queued") wait.end();
+        return;
+      }
+      if (event.in_reply_to === "load_history") {
+        if (event.session_id === state.sessionId) clearLoading(state);
         return;
       }
       // A refused Try again (TD-5530) sent no message to give back; the
@@ -834,6 +969,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         block.output = event.output;
         block.errorCode = event.error_code ?? null;
         block.waitsFor = event.waits_for ?? null;
+        if (event.masked) block.masked = true;
         if (event.transcript !== undefined && event.transcript.length > 0) {
           block.transcript = event.transcript;
         }
@@ -874,6 +1010,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (isSilent(event.kind)) return;
       const row = currentAssistant(ctx, eventMs(event));
       pushPart(row, { kind: "todo", todo: todoFromEvent(event) }, clockOf(event));
+      if (event.result?.length) state.firstVersion = row.id;
       if (event.kind === "review_started") {
         state.review = { round: event.round, limit: event.round_limit ?? 0 };
       } else if (event.kind.startsWith("review_")) {
@@ -885,7 +1022,8 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // TD-5466: the agent's answer about a step or an item, on the reply.
       if (event.session_id !== state.sessionId) return;
       const row = currentAssistant(ctx, eventMs(event));
-      pushPart(row, { kind: "goal", goal: goalFromEvent(event) }, clockOf(event));
+      const clean = state.authors[row.responseMark?.id ?? ""]?.clean === true;
+      pushPart(row, { kind: "goal", goal: goalFromEvent(event), ...(clean && { clean }) }, clockOf(event));
       return;
     }
     case "model_fallback": {
@@ -898,6 +1036,26 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (!said) pushPart(row, { kind: "moved", line }, clockOf(event));
       return;
     }
+    case "steering_written": {
+      // TD-5579: a skill or memory file the agent wrote loads in later chats.
+      if (event.session_id !== state.sessionId) return;
+      const written = {
+        sessionId: event.session_id,
+        folder: event.workspace_path,
+        files: event.files.map((file) => file.path),
+        more: event.more ?? 0,
+      };
+      pushPart(currentAssistant(ctx, eventMs(event)), { kind: "steers", written }, clockOf(event));
+      return;
+    }
+    case "files_restored":
+      if (event.session_id === state.sessionId) addRestored(state.messages, event, ctx.allocateId(), eventMs(event));
+      return;
+    case "checkpoint_notice":
+      if (event.session_id === state.sessionId && staysInChat(event)) {
+        pushPart(currentAssistant(ctx, eventMs(event)), { kind: "moved", line: event.message }, clockOf(event));
+      }
+      return;
     case "verify_started":
       // The review holds the loop after turn_complete; Stop reaches it
       // (TD-5151), so the composer offers Stop until its result (TD-5158).

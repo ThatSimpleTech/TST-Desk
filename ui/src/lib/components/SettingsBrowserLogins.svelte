@@ -13,6 +13,7 @@
 		loadBrowserLogins,
 		removeBrowserLogin,
 	} from '../browser-logins.svelte.js';
+	import SheetGroup from './SheetGroup.svelte';
 
 	let { canManage }: { canManage: boolean } = $props();
 
@@ -29,57 +30,64 @@
 	}
 </script>
 
-<section class="logins" aria-label="Browser logins">
+<section class="logins" data-part="settings-logins group-rows" aria-label="Browser logins">
 	{#if !canManage}
-		<p class="hint">Manage browser logins from Settings on the computer.</p>
+		<p class="hint" data-part="settings-hint hint">Manage browser logins from Settings on the computer.</p>
 	{:else}
-		<p class="hint">
+		<p class="hint" data-part="settings-hint hint">
 			The model can sign in with these in TST Desk's browser without ever seeing a password.
 			Each one is kept in the system keychain.
 		</p>
-		<div class="row">
-			<p class="label">Import a password export</p>
-			<button class="action" type="button" disabled={browserLogins.importing} onclick={chooseExportFile}
+		<SheetGroup>
+		<div class="row" data-part="settings-row group-rows">
+			<p class="label" data-part="settings-title group-title">Import a password export</p>
+			<button class="action" data-part="settings-action button" type="button" disabled={browserLogins.importing} onclick={chooseExportFile}
 				>{browserLogins.importing ? 'Importing…' : 'Import…'}</button
 			>
 		</div>
-		<p class="hint">A CSV file exported from Chrome, Apple Passwords, Firefox, Bitwarden or 1Password.</p>
+		<p class="hint" data-part="settings-hint hint">A CSV file exported from Chrome, Apple Passwords, Firefox, Bitwarden or 1Password.</p>
 		{#if browserLogins.result !== null}
-			<p class="hint" role="status">
+			<p class="hint" data-part="settings-hint hint" role="status">
 				Imported {plural(browserLogins.result.imported, 'login')}{browserLogins.result.skipped > 0
 					? `, skipped ${plural(browserLogins.result.skipped, 'row')} with no address or password`
 					: ''}.
 			</p>
 		{/if}
 		{#if browserLogins.error !== null}
-			<p class="error" role="alert">{browserLogins.error}</p>
+			<p class="error" data-part="settings-error error" role="alert">{browserLogins.error}</p>
 		{/if}
 		{#if browserLogins.exportPath !== null}
-			<div class="offer" role="group" aria-label="Delete the export file">
-				<p class="offer-text">
-					Delete <span class="file" title={browserLogins.exportPath}>{fileName(browserLogins.exportPath)}</span>
+			<div class="offer" data-part="settings-offer" role="group" aria-label="Delete the export file">
+				<p class="offer-text" data-part="settings-offer-text">
+					Delete <span class="file" data-part="settings-file" title={browserLogins.exportPath}>{fileName(browserLogins.exportPath)}</span>
 					now? It holds your passwords in plain text.
 				</p>
-				<button class="action action--danger" type="button" onclick={deleteExportFile}>Delete the file</button>
-				<button class="action" type="button" onclick={keepExportFile}>Keep it</button>
+				<button class="action action--danger" data-part="settings-action button button-danger" type="button" onclick={deleteExportFile}>Delete the file</button>
+				<button class="action" data-part="settings-action button" type="button" onclick={keepExportFile}>Keep it</button>
 			</div>
 		{/if}
 		{#if browserLogins.deleted !== null}
-			<p class={browserLogins.deleted.ok ? 'hint' : 'error'} role="status">
+			<p
+				class={browserLogins.deleted.ok ? 'hint' : 'error'}
+				data-part={browserLogins.deleted.ok ? 'settings-hint hint' : 'settings-error error'}
+				role="status"
+			>
 				{browserLogins.deleted.ok
 					? 'The export file is deleted.'
 					: `The export file wasn't deleted: ${browserLogins.deleted.error ?? 'no reason given'}.`}
 			</p>
 		{/if}
+		</SheetGroup>
 
+		<SheetGroup title="Saved logins">
 		{#if browserLogins.loaded && browserLogins.logins.length === 0}
-			<p class="empty">No saved logins yet.</p>
+			<p class="empty" data-part="settings-empty">No saved logins yet.</p>
 		{:else if browserLogins.logins.length > 0}
-			<ul class="list" aria-label="Saved logins">
+			<ul class="list" data-part="settings-list list" aria-label="Saved logins">
 				{#each browserLogins.logins as login (`${login.site}\n${login.username}`)}
-					<li class="login">
-						<span class="site" title={login.url}>{login.site}</span>
-						<span class="user">{login.username}</span>
+					<li class="login" data-part="settings-login row">
+						<span class="site" data-part="settings-site" title={login.url}>{login.site}</span>
+						<span class="user" data-part="settings-user">{login.username}</span>
 						<ConfirmButton
 							label="Remove"
 							buttonClass="revoke"
@@ -91,6 +99,7 @@
 				{/each}
 			</ul>
 		{/if}
+		</SheetGroup>
 	{/if}
 </section>
 

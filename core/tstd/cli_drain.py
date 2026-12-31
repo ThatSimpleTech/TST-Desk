@@ -8,7 +8,7 @@ the open ones, and for ``--hold`` seconds after; the hold ends by itself.
 ``--release`` lifts it at once.
 
 Exit 0 when no turn is still running, 2 when one is, 1 when no daemon
-is running. A turn paused for the person (the progress guard or a cap)
+is running. A turn paused for the person (a cap)
 or parked on an approval never finishes by itself, so it is listed apart
 and does not hold a deploy up: the restart seals it, and Continue picks
 it up (TD-5018). ``--strict`` exits 2 for those too (TD-5155). Only
@@ -125,7 +125,9 @@ def _report(result: dict[str, Any], *, release: bool, strict: bool) -> None:
 async def _ask_daemon(info: dict[str, Any], frame: dict[str, Any]) -> dict[str, Any] | None:
     """The daemon's ``drain_result``, or None after printing its error."""
     try:
-        async with connect(f"ws://127.0.0.1:{info['port']}") as ws:
+        # No size limit, as `tst run` and `tst attach` have none: the engine may tell
+        # this connection something long before its answer (TD-5574).
+        async with connect(f"ws://127.0.0.1:{info['port']}", max_size=None) as ws:
             await _send(ws, hello_message(str(info["token"])))
             ack = await _recv_event(ws, 10.0)
             if ack.get("type") != "hello_ack":

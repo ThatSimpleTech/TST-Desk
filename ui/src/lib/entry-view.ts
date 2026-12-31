@@ -5,7 +5,7 @@
 // Pure and DOM-free so the component stays presentational and this logic
 // unit-tests under vitest's node environment.
 
-import { HELD_BACK } from './chat-message';
+import { ASK_HELD, CUT, HELD_BACK, NOT_BEGUN, NOT_RUN } from './chat-message';
 import { formatUsd } from './cost-format';
 import { formatDuration } from './duration';
 import type { IconName } from './icons';
@@ -76,8 +76,14 @@ export function entryTone(entry: TimelineEntry): EntryTone {
     case 'tool_result':
       // A denial is a user choice, not a failure — amber, not red (TD-1007).
       if (entry.details.error_code === 'approval_denied') return 'warning';
+      // It waits for the end, where the person is asked (TD-5593).
+      if (entry.details.error_code === ASK_HELD) return 'warning';
       // Held back by the work loop, not broken (TD-5536).
       if (entry.details.error_code === HELD_BACK) return 'warning';
+      // The person pressed Stop before it ran (TD-5574).
+      if (entry.details.error_code === NOT_RUN) return 'warning';
+      // TST Desk stopped before or while it ran (TD-5587).
+      if (entry.details.error_code === NOT_BEGUN || entry.details.error_code === CUT) return 'warning';
       return entry.details.status === 'error' ? 'danger' : 'success';
     case 'compaction':
     case 'approval':

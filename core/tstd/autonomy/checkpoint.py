@@ -362,7 +362,6 @@ class Checkpointer:
                 reason="rebase in progress",
             )
 
-        dirty_notice = await self._dirty_baseline_notice()
         parent = await self._resolve_parent()
         message = self._message(paths, tool_name, tool_call_id, decision_class, decision_rule)
         commit = await self._build_commit(paths, parent, message)
@@ -370,14 +369,16 @@ class Checkpointer:
             # Only git-ignored paths were written: left out by design.
             return CheckpointOutcome(
                 status="skipped",
-                notice=dirty_notice,
                 reason="every written path is ignored by .gitignore",
             )
+        # Only now, with a checkpoint made (TD-5573): it is said once, and a
+        # skipped or failed one would use it up without having touched a file
+        # it is about.
         return CheckpointOutcome(
             status="committed",
             commit=commit,
             branch=self._branch,
-            notice=dirty_notice,
+            notice=await self._dirty_baseline_notice(),
         )
 
     async def _probe(self) -> None:
@@ -395,7 +396,10 @@ class Checkpointer:
             self._disabled_reason = "Checkpoints disabled: this workspace is not a git repository."
 
     async def _dirty_baseline_notice(self) -> Notice | None:
-        """Report pre-existing uncommitted changes once, at first checkpoint."""
+        """Report pre-existing uncommitted changes once, at the first checkpoint made.
+
+        Never raises: the checkpoint stands, and the next one asks again.
+        """
         if DIRTY_BASELINE in self._notified:
             return None
         from ..tools.shell import sanitized_env
@@ -403,12 +407,22 @@ class Checkpointer:
         # git status hashes stat-dirty files through their filter (TD-5157).
         # It would also run status inside each submodule, under that
         # submodule's own config, which the pins do not cover: a submodule
-        # counts only when its commit moved, which reads no work tree.
+        # counts only when its commit moved, which reads no work tree. And
+        # it would write what it found into the person's index (TD-5585).
         try:
             pins = await filter_pins(self._workspace, sanitized_env())
+            rc, out, _ = await self._git(
+                "--no-optional-locks",
+                *(*pins, "status", "--porcelain", "--ignore-submodules=dirty"),
+            )
         except GitRawError:
             return None  # a driver that cannot be switched off: no status run
-        rc, out, _ = await self._git(*pins, "status", "--porcelain", "--ignore-submodules=dirty")
+        except (OSError, TimeoutError) as e:
+            log.warning(
+                "checkpoint could not ask for uncommitted changes",
+                extra={"extra_fields": {"session_id": self._session_id, "error": str(e)}},
+            )
+            return None
         if rc != 0 or not out.strip():
             return None
         return self._notice_once(
@@ -536,6 +550,11 @@ class Checkpointer:
             return None
         self._notified.add(code)
         return Notice(code=code, message=message)
+
+    def not_told(self, notice: Notice | None) -> None:
+        """Say *notice* again next time: nobody was told of it (TD-5573)."""
+        if notice is not None:
+            self._notified.discard(notice.code)
 
     @staticmethod
     def _identity_env() -> dict[str, str]:

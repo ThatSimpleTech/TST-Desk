@@ -6350,7 +6350,7 @@ files, vitest 1428, svelte-check 713 files 0 errors 0 warnings.
       become ok or failed with the final summary, and that outcome is
       delivered once. A denial is failed. Cancel, or a daemon restart,
       resolves the park as failed `approval never answered`. Nothing
-      parked remains
+      parked remains (since TD-5587 a restart keeps the park and its card)
 - [x] While a previous run is still parked, the next slot does not
       start a session. It is `missed` with `previous run still waiting
       for approval`, and the cadence still advances. Grace does not
@@ -15262,6 +15262,9 @@ showed nowhere outside Settings.
 - [x] A title-bar "Approvals are off" chip opens the policy settings; every
       window learns of the change (`test_skip_all_broadcast.py`).
 
+Changed on 2026-12-28 (TD-5567): the owner had the chip removed. Settings →
+Policy says that approvals are off, and one click there turns them on again.
+
 **Size:** 2 · **Status:** Done
 
 ### TD-5327 — A write's approval card shows the change it would make
@@ -17645,11 +17648,11 @@ git 2.50. An older git refuses it, so Merge back ends in "git merge-tree failed"
 stays, so nothing is lost. Tried with a stand-in git that refuses the option, not with a real older
 one. Not fixed with TD-5532 because it is older than that story, which is about what closing removes.
 
-- [ ] Merge back checks for conflicts on a git without `--quiet`, and says the same as on a newer one
+- [x] Merge back checks for conflicts on a git without `--quiet`, and says the same as on a newer one
 - [ ] What the oldest git is that the worktree features work with is written down, from a run with it
-- [ ] Test: a git that refuses the option merges back, and still names a conflict
+- [x] Test: a git that refuses the option merges back, and still names a conflict
 
-**Size:** 2 · **Status:** Ready
+**Size:** 2 · **Status:** In review (TD-5581)
 
 ### TD-5542 — The last working settings outlive a config.yaml that is deleted
 
@@ -17658,10 +17661,10 @@ again then, instead of pressing Restore, the shipped defaults are written and co
 word. TD-5536 covers a file that goes missing while the app runs. This needs a choice that story did not
 make: what a start does with a missing file and a good copy beside it.
 
-- [ ] A start that finds no `config.yaml` and a copy beside it keeps the copy, and says which of the two it runs on
-- [ ] Test: after such a start the copy still has the person's line
+- [x] A start that finds no `config.yaml` and a copy beside it keeps the copy, and says which of the two it runs on
+- [x] Test: after such a start the copy still has the person's line
 
-**Size:** 2 · **Depends on:** TD-5536 · **Status:** Ready
+**Size:** 2 · **Depends on:** TD-5536 · **Status:** In review (TD-5581)
 
 ### TD-5543 — A change to a job counts while another job runs, and while a result is sent
 
@@ -17671,25 +17674,25 @@ its new time is gone. And a Pause pressed while the result of a run is still bei
 the time that run had, so Resume runs the job a second time. TD-5533 is about a job changed while that
 same job runs; both of these were there before it.
 
-- [ ] Before a job of the list runs, its stored time and pause are read again; one that is no longer due does not run and keeps its time
-- [ ] Pause and Resume never put a time back that a run has used
-- [ ] Tests: two jobs of one moment, the second moved or paused during the first; Pause while the first result is sent
+- [x] Before a job of the list runs, its stored time and pause are read again; one that is no longer due does not run and keeps its time
+- [x] Pause and Resume never put a time back that a run has used
+- [x] Tests: two jobs of one moment, the second moved or paused during the first; Pause while the first result is sent
 
-**Size:** 3 · **Depends on:** TD-5533 · **Status:** Ready
+**Size:** 3 · **Depends on:** TD-5533 · **Status:** In review (with TD-5579)
 
 ### TD-5544 — Closing a worktree names the rarer things that go with it
 
 TD-5532 names files git ignores, commits on no branch and repositories inside the copy. These still
 close as "it had no changes", as most of them did before it:
 
-- [ ] Work inside a folder that is itself a Python virtualenv, below its first level: all of it counts as installed packages. A test tells the person's files from what `venv` and `pip` wrote
-- [ ] A commit inside a submodule that the setup command filled, checked out of again
-- [ ] An edit to a file marked `--skip-worktree` or `--assume-unchanged`
-- [ ] A commit on no branch, followed by `git checkout --orphan`
-- [ ] `git stash` in the copy: the work is safe in the project's stash list, and closing says so
-- [ ] A loose file directly in `.tst`, such as `.tst/plan.md`. The folder is the app's own, so what counts as the person's there is to be decided first
+- [x] Work inside a folder that is itself a Python virtualenv, below its first level: all of it counts as installed packages. A test tells the person's files from what `venv` and `pip` wrote
+- [x] A commit inside a submodule that the setup command filled, checked out of again
+- [x] An edit to a file marked `--skip-worktree` or `--assume-unchanged`
+- [x] A commit on no branch, followed by `git checkout --orphan`
+- [x] `git stash` in the copy: the work is safe in the project's stash list, and closing says so
+- [x] A loose file directly in `.tst`, such as `.tst/plan.md`. The folder is the app's own, so what counts as the person's there is to be decided first
 
-**Size:** 5 · **Depends on:** TD-5532 · **Status:** Ready
+**Size:** 5 · **Depends on:** TD-5532 · **Status:** In review (TD-5581)
 
 ### TD-5545 — A window older than its engine still says why a turn failed
 
@@ -17712,10 +17715,10 @@ list, about half a minute after the start and once a day. The request for that l
 `anthropic-version` header, unlike the chat (TD-5526). A server that insists on it refuses, and the
 entry keeps the price it had. Whether Anthropic's own server insists was not checked.
 
-- [ ] The list is asked for with the same headers as the chat of that entry
-- [ ] Test: a stand-in server that refuses a request without the header fills in the prices
+- [x] The list is asked for with the same headers as the chat of that entry
+- [x] Test: a stand-in server that refuses a request without the header fills in the prices
 
-**Size:** 1 · **Depends on:** TD-5526 · **Status:** Ready
+**Size:** 1 · **Depends on:** TD-5526 · **Status:** In review (TD-5581)
 
 ### TD-5547 — What is typed while a folder opens goes to the chat that opens
 
@@ -17724,11 +17727,11 @@ another request (`open_workspace`), answered elsewhere in the window, and there 
 the chat in view until the new one opens. The same goes for a slash command of the Grok engine picked
 in that moment.
 
-- [ ] Typing, or pressing Enter, while a folder opens is for the chat that opens
-- [ ] A command picked from the list in that moment runs in the new chat
-- [ ] When the folder cannot be opened, the words are back in the box
+- [x] Typing, or pressing Enter, while a folder opens is for the chat that opens
+- [x] A command picked from the list in that moment runs in the new chat
+- [x] When the folder cannot be opened, the words are back in the box
 
-**Size:** 2 · **Depends on:** TD-5527 · **Status:** Ready
+**Size:** 2 · **Depends on:** TD-5527 · **Status:** In review (TD-5582)
 
 ### TD-5548 — A strict chat template takes what joins a running turn
 
@@ -17738,10 +17741,10 @@ meanwhile, the to-do list that is still open, the images a tool returned. The tu
 that stays in the chat (the one sent meanwhile) makes every later turn fail as well. TD-5530 covers what
 a failed turn leaves behind; this was there before it.
 
-- [ ] Each of the three is taken by a stand-in server that counts as those templates do
-- [ ] Other models get the same request as today
+- [x] Each of the three is taken by a stand-in server that counts as those templates do
+- [x] Other models get the same request as today
 
-**Size:** 3 · **Depends on:** TD-5112, TD-5435, TD-5459, TD-5530 · **Status:** Ready
+**Size:** 3 · **Depends on:** TD-5112, TD-5435, TD-5459, TD-5530 · **Status:** In review (TD-5581)
 
 ### TD-5549 — A review that says pass and then says otherwise
 
@@ -17782,10 +17785,10 @@ print. Since a redirect counts as writing a file (TD-5524), they are taken for o
 because the reader of a command line (`shell_parts.py`) does not start fresh quotes inside `$( )`. The same
 lines with single quotes inside are read right. Before TD-5524 all of them were sent back.
 
-- [ ] Quotes inside `$( )` are read on their own, as the shell does, so these lines need no goal
-- [ ] `echo "$(date)" > notes.txt` still does
+- [x] Quotes inside `$( )` are read on their own, as the shell does, so these lines need no goal
+- [x] `echo "$(date)" > notes.txt` still does
 
-**Size:** 1 · **Depends on:** TD-5524 · **Status:** Ready
+**Size:** 1 · **Depends on:** TD-5524 · **Status:** In review (with TD-5579)
 
 ### TD-5552 — A file still being read stays with its chat
 
@@ -17795,10 +17798,10 @@ file lands there and goes out with that chat's message; the first chat keeps its
 It takes a slow source: a held-back file of 200 ms and a photo from the window's own camera did it, a local
 file of 32 MB is read in about a tenth of a second. It was so before TD-5527.
 
-- [ ] The file goes to the chat whose box it was picked in, also when that chat is no longer in view
-- [ ] The same for a photo taken in the window and for dictated words that arrive late
+- [x] The file goes to the chat whose box it was picked in, also when that chat is no longer in view
+- [x] The same for a photo taken in the window and for dictated words that arrive late
 
-**Size:** 2 · **Depends on:** TD-5527 · **Status:** Ready
+**Size:** 2 · **Depends on:** TD-5527 · **Status:** In review (TD-5582)
 
 ### TD-5553 — `/plan` sent while a Grok chat opens arrives whole
 
@@ -17808,10 +17811,10 @@ window sends the waiting message before it has noted which engine the chat runs 
 `ChatPane.svelte`, `fanOut` in `connection-status.svelte.ts`). Picking a Grok chat from the list and sending
 before its state has arrived did the same before TD-5527. TD-5547 is about the same moment.
 
-- [ ] A waiting message is sent once the chat's engine is known, and "/plan build a shed" reaches Grok whole
-- [ ] In a chat on the built-in engine it still switches plan mode on
+- [x] A waiting message is sent once the chat's engine is known, and "/plan build a shed" reaches Grok whole
+- [x] In a chat on the built-in engine it still switches plan mode on
 
-**Size:** 1 · **Depends on:** TD-5527 · **Status:** Ready
+**Size:** 1 · **Depends on:** TD-5527 · **Status:** In review (TD-5582)
 
 ### TD-5554 — A suggestion pressed while a chat opens is in the box
 
@@ -17819,10 +17822,10 @@ After New chat, a suggestion such as "Review this repo" pressed before the new c
 box of the chat before it: the box in view stays empty, and the suggestion replaces what the other chat had
 unsent. `ChatPane.svelte` sets `chat.draft` there instead of going through `setBoxText`.
 
-- [ ] The suggestion is in the box at once and goes to the new chat
-- [ ] The chat before it keeps its unsent words
+- [x] The suggestion is in the box at once and goes to the new chat
+- [x] The chat before it keeps its unsent words
 
-**Size:** 1 · **Depends on:** TD-5527 · **Status:** Ready
+**Size:** 1 · **Depends on:** TD-5527 · **Status:** In review (TD-5582)
 
 ### TD-5555 — A review looks at the whole picture first
 
@@ -18028,3 +18031,1718 @@ agent, and again after each question of the app's.
 - [x] A done-check in words is judged from the report. After a "no" the agent writes it again, and that one counts
 
 **Size:** 5 · **Depends on:** TD-5002, TD-5112, TD-5521, TD-5560 · **Status:** In review
+
+### TD-5567 — Three looks: Modern, Classic and Retro
+
+The window had one look, and it had grown busy. Settings → Appearance now starts with Look: Modern, Classic or
+Retro. Classic is the window as it was. Light, System and Dark work in each of them.
+
+- [x] A window without a choice shows Modern. The choice is kept per device and is stamped on the page before the
+      first frame, by the same small file in the desktop app, in a browser and on the phone
+- [x] Three tiles with a small drawing of the window, and a line under them that says what the picked look is. The
+      arrow keys move between them, and the command palette has the three looks too
+- [x] Each look keeps its own background. Modern and Retro start with none and without click ripples. What was
+      picked before belongs to Classic, and the background called Classic is now called Halo
+- [x] Classic is the same as before, pixel for pixel, in both themes, on the desktop and on the phone
+- [x] Every look and theme is held to the same rules by the tests: known names only, the two dark blocks alike,
+      readable text on every surface
+- [x] Modern is a grey desk with white sheets on it: the chat, the right pane, a card that asks something. One slim
+      header has the chat's name and the tools, a thin line at the foot has the folder and the numbers. What a person
+      presses is black, or white in the dark. The one signal colour, yellow, says that something waits for the person;
+      what works by itself is a ring that turns. On and off are real switches
+- [x] Retro is a late-nineties desktop by day: grey plates with raised and sunken edges, title bars, index-card tabs,
+      message boxes with a sign, headings in a pixel face drawn for the app. By night the same shapes are single lines
+      in amber on black
+- [x] The two looks that are not on do not slow the one that is: menus, Settings and a long chat are as fast in
+      Classic as without them
+- [x] The message box has its height when the chat comes back into view. On a phone the list and Settings hide the chat,
+      and a box measured then was 16 px high until the next letter; that was so before this story too, in every look
+- [x] In Modern and Retro one kind of card is open at a time: requests for a yes first, then a question, then a plan,
+      then the proposals. Each of the others is a line that says what it is and its title, and a press on it opens that
+      card and folds the open one. What was typed stays, and a new card never folds the one the person is in, has typed
+      in or has opened. The open card has its answers in view, on the desktop and on the phone, upright and on its side.
+      The second press of a double press answers no card that opened under it, and does not stop the turn.
+      Of several requests each says which one it is, "1 of 3"
+- [x] In Modern and Retro the line over the message box is one line. What is longer ends in dots, and its title says all
+      of it
+- [x] In Modern and Retro a window without a folder says what to do, and on the computer has the button that opens one.
+      A question that opens under its row comes into view
+- [x] With a contrast theme of the system, both new looks still show switches, buttons, marks and what is chosen
+      (seen in Chromium's imitation of one)
+- [x] On the phone, Retro's title bars, buttons and fields grow with the phone's larger text, and what is small to the
+      eye is no lower to the thumb than in Classic
+- [x] On the phone, Modern has air. The line at the foot is one row at every width from 344 to 430 px and with letters
+      up to 130 %; what gives way does so in a fixed order, and no number is cut. The card of the work says what happens
+      now with a short count, and under it the task. The header has the list, the chat's name, search, the side panel
+      and More, a menu with Decisions and Doctor. The chat's words stand 20 px from the edges and clear of the header
+- [x] Nothing in the head or the foot of the window says that approvals are off. Settings → Policy says it
+- [ ] The phone's own bars above and below the page have the colours of the look. The page's part and the choice of
+      dark or light signs are tested; to be seen on a real phone
+- [x] Nothing that can be clicked, read or reached by keyboard in Classic is missing in the other two. What Classic says
+      twice may stand there once, and on a phone Scheduled and an open artifact show one column at a time, with a button
+      to the other
+
+Two tests that were there before are looser now. The walk through the window used to ask that the words "General
+coding and chat" can be seen in the menu of the models. It now asks only that the menu had them when it was first drawn:
+opening the menu makes the engine try each model's server, none answers in the walk, and a moment later the row says
+that instead. The test of a chat message in its own shadow root has more time, 15 seconds for the whole and 10 for the
+first formula, because loading what draws formulas can take over a second on a busy computer.
+
+Three of Classic's own colours in light are excused from the contrast of 4.5 to 1 that every other pair has to reach.
+All three stand on the sunken ground (#f1eee6): the accent as text (#b4532a, 4.30), a number in code (#9a6a1b, 4.07) and
+a string in code (#3e7a4e, 4.42). They were so before there were looks, and Classic stays as it is.
+
+**Size:** 13 · **Depends on:** TD-5202, TD-5531 · **Status:** In progress
+
+### TD-5565 — Whole jobs from outside: the runner
+
+The engine's tests know it from inside. A part of it written in another language could not run them, and a fault
+between the parts, such as a message that a window drops, passes them. A whole job starts an engine as the app
+does, with the shipped settings, and checks what the person gets.
+
+- [x] The engine is a command. The jobs know it only by its socket, its files and its exit, and a test makes sure
+      that nothing in `core/wholejobs/` imports `tstd`
+- [x] Each job runs in a box of its own: an empty home, its own key store, a network with nothing but loopback.
+      Jobs run side by side, and beside a TST Desk that somebody uses
+- [x] The model is a stand-in whose answers stand in the job: pieces of a stream, tool calls, usage, errors, a cut
+      connection, slowness. An answer can check the request it answers
+- [x] The person is played: messages with files, approvals, answers to questions, Stop, a window that leaves and
+      comes back, a second window, a phone
+- [x] Everything is recorded in one folder a job: the requests as bytes, the messages both ways, the project and
+      the data folder before and after, the engine's own output, times, bytes written
+- [x] `compare` lists every difference between the recordings of two engines. What may differ is one short list with
+      a reason for each entry. The same engine twice gives none
+- [x] Every job also checks that others cannot read what the engine keeps, that it starts and ends in the time the
+      app gives it, and that nothing it started is left at work. A run that is stopped ends all of its boxes
+- [x] Six jobs: a small piece of work that ends as done; a question and an approval; Stop in the middle of an
+      answer; a window that leaves in the middle of an answer and comes back; a hard stop and a restart; a private
+      key in two pieces of a streamed answer
+- [x] Twenty jobs about the front, what stands between a window or a phone and the work: who is let in, a phone and
+      what it may do, the list and the search, two windows on one chat, a window that stops reading, a very long
+      chat, an answer that already runs, messages that are refused, files to fetch, keys, damaged files, data of
+      another version, a hard stop, the engine as a program. Each was red once with one wrong line in the engine
+- [x] A job that shows a fault of the engine is marked with it and does not fail the run: it is red, says which
+      fault it is, and turns the run red when it says anything else. The marks went when TD-5568, TD-5569
+      and TD-5570 mended the faults
+- [x] A check of its own on GitHub, beside the others
+- [x] Twenty jobs about the work: how a turn ends and what it names as left, a plan, a refusal, Stop and "continue",
+      a question in Spanish, a server that goes away, an empty account with and without a backup, a stuck job with
+      a stronger model, a helper, a scheduled and an unattended run, a chat that is shortened, a picture, a long
+      command. Each was red once with one wrong line in the engine; the one with a known fault was good with the
+      line at fault mended
+- [x] 23 faults were put back into the engine, one wrong line each: five from the work on jobs that ended too early,
+      ten in what the front does, eight in the work. All but one were chosen before the jobs were read. The 46 jobs
+      noticed six of the 22; `compare` noticed five more
+- [x] Fourteen jobs were added for the others: a failed check behind one that passed, a command line that cannot be
+      taken apart, a check that was written wrong and mended, a goal of which the model never says that it is met, a
+      step left out of the list, the start of a key without its end, a message changed later, undo, a project's own
+      instructions and memory, the files of a message, an edit that fits in two places, another model for one chat,
+      commands that ask again once their list is off, and what a deleted chat leaves behind, which showed a fault that
+      TD-5568 mended. Two jobs look at more: what a phone is sent at any time, and that a job for one hour runs
+      once. Now each of the 23 turns a job red
+- [x] Somebody who had built nothing of it put back 49 more faults. 12 turned a job red, `compare` told 11 more, and 26
+      were noticed by nothing. So there are 84 jobs now: a phone that is paired with what the screen shows, a leave
+      that ends, all kinds of keys, keys and copies outside the data folder, addresses in the log, a call in pieces, a
+      cut answer, thoughts, cached words, "Always allow", a message into a running turn, names in every script and of
+      sent files, the best find first, a chat begun with a chosen model, a slow start, and what other windows are told.
+      Each of the 26 turns a job red now
+- [x] The same check found right engines that were red or different. A window takes only the answer to its own question,
+      JSON counts by its content, times count by how they are written and when, and how a picture is drawn does not
+      count
+- [x] All jobs together take some five minutes, four side by side: the long ones begin first, and a wait ends when
+      what it waits for is there
+- [x] The 84 jobs three times on one commit: none red but for the one that is marked, and no difference between the
+      runs
+- [x] The README says how to run them
+
+**Size:** 8 · **Status:** In review
+
+### TD-5566 — A message is described once, and everything else is written from it
+
+A message was written by hand in four places: the model in Python, the window's type, a sample and a row in the
+guide. The copies had drifted. Fourteen comments in the window's file stood above the wrong type, one field was
+missing there, and 26 messages had no sample.
+
+- [x] `core/tstd/protocol.py` is the one place. `core/scripts/generate_protocol.py` writes from it the window's
+      `protocol.ts`, the samples, the two tables of `docs/architecture.md` and `docs/protocol.schema.json`
+- [x] `docs/protocol.schema.json` is a JSON Schema of every message, so that a part in another language can read
+      and write the same ones. It takes every sample
+- [x] No message changes. The window's code and its tests stay as they are, and so do the samples there were
+- [x] The comments and the narrower types of `protocol.ts` are kept. They are said in Python now, once
+- [x] Every message has a sample. One without a hand-written one gets it from its types
+- [x] CI and the suite fail when a copy is not what the script writes, and name the copy and the first difference
+- [x] The guide says step by step how a message is added
+- [x] A message whose union was forgotten stops the script, and is named
+- [x] The schema says what a new front has to know: a direct error has no `seq` (`ErrorReply`), which fields a phone
+      isn't sent, that the window counts on every event's `seq`, and all that the engine takes from a client
+- [x] "Sign and start" says "no limit" where a charter sets a limit to null
+
+**Size:** 5 · **Depends on:** TD-204 · **Status:** In review
+
+### TD-5568 — What the window shows is whole, and one bad file stops nothing
+
+A chat opened during an answer missed the letters that came while its past was being sent. A key that a model
+wrote a few letters at a time stood readable in the chat and in the search. One settings file with bytes that are
+no text ended every start. And what one window changed in the list, the others showed only after a restart.
+
+- [x] A window that opens a chat during an answer gets every message, once and in order
+- [x] A key in a streamed reply, in the model's thinking and in a command's output is hidden however it is cut
+      up. Letters wait only while the end of the text may still be the start of a key
+- [x] The key saved for a model's host is hidden wherever it is said, whatever its shape
+- [x] A key in a chat's name is hidden before the name is cut to 60 letters
+- [x] A message with a line separator (U+2028, U+2029, U+0085) comes back after a restart
+- [x] A file whose bytes are no text is treated like any other damaged file: the app starts, the chat opens
+- [x] A newer version's data folder without its machine id or remote token opens read-only
+- [x] The app starts when the saved remote address isn't there
+- [x] A missing chat list is put together again from its backup and the chats' folders, and the window says so
+- [x] New, renamed, starred, filed away, moved and deleted chats, pinned folders, coworker mode and remote attach
+      reach every open window
+- [x] A deleted chat's words are in no file of the search and in no copy of the list
+- [x] A save of the list that a hard stop cut short leaves no file behind after the next start
+- [x] The window connects as soon as the host has the engine, not at its next try
+
+**Size:** 8 · **Depends on:** TD-5129, TD-5160, TD-5201 · **Status:** In review
+
+### TD-5569 — What the second check of the engine found
+
+A check of the engine from outside, after TD-5568, found more. A damaged file with the starred chats, the pinned
+folders or one of thirteen other small things was read as empty and written over at the next change. Two windows that
+changed a setting at the same moment could end on different ones. A command that printed a link and waited showed
+only "open http://". And a cancelled chat could leave its request to the model open.
+
+- [x] A small list or settings file that can't be read is kept beside the new one, and the window and `tstd doctor`
+      name it
+- [x] A turn whose beginning was dropped from its chat's log is still marked cut off after a hard stop
+- [x] Half of a character pair, from a model, a tool, a file name or a window, doesn't stop a chat
+- [x] The words of a chat deleted with an earlier version leave the search file at the first start after the update
+- [x] Clearing a deleted chat's words doesn't hold up another chat's answer or the search
+- [x] Two windows that change a setting at the same moment both end on the setting that holds
+- [x] Another window's list says that a chat is complete, not only that its work is over
+- [x] A name, a star or a deletion builds and scrubs the chat list once, for the window that asked and for the others
+- [x] What a command printed without a line end shows after half a second of quiet
+- [x] A long value after "token:" that has no digit in it, or that is a sentence in Chinese or Japanese, doesn't wait
+      for the next blank
+- [x] A cancelled chat's request to the model is closed at once, however often it is cancelled
+- [x] `config.yaml` is closed to other users from its first writing
+
+The whole jobs (TD-5565) did not notice eleven faults that the check put into the engine: a key in clear on a card, in
+thinking, in the settings editor or where an old message is cut, a deleted chat's worktree that stays, a phone without
+pings, an engine that outlives its app, damaged settings without a copy, a voice switch that is lost, a log without an
+end or a level.
+
+- [x] Fourteen more jobs, 98 in all, and more in some of the old ones: each of the eleven turns a job red. The new jobs
+      about a damaged small file, a long turn, half of a character pair and the rights of `config.yaml` were written
+      before the engine was mended, showed its faults, and are good now
+- [x] `compare` looks at settings that were pushed as it does at lists of chats: at the last answer, and at what the
+      window did not know before it
+- [x] The walk through the window (`ui/e2e`) does not depend any more on how fast the engine says which models can run
+
+**Size:** 5 · **Depends on:** TD-5568, TD-5570 · **Status:** In review
+
+### TD-5570 — Every window is told when a chat's work begins and when it is over
+
+A window hears only the chat it shows; for the others it has the list. The list went out when a chat got a mark
+(failed, needs you, cut off) or a name. Work that ends well gives none, so another window, or the phone, went on
+showing "Working" until something else in the list changed. The start of a second message went untold, too.
+
+- [x] A chat whose turn begins or ends sends the list to every window. What happens within 50 ms shares one list, as before
+- [x] A chat with another message waiting stays at work between the two
+- [x] A cancelled chat is no longer at work in any window
+
+**Size:** 1 · **Depends on:** TD-5523 · **Status:** Done
+
+### TD-5572 — The engine starts sooner and takes less memory
+
+At rest, with no chat in it, the packed engine took 93 MB, and with a very long chat 127 MB. It built a reader and a
+writer for each of its 230 messages, loaded every library any of its tools could need, and kept what a start or a turn
+had needed for a moment. As one file it also unpacked itself at every start: half a second, and 82 MB in `/tmp`, which
+many systems keep in memory.
+
+- [x] A message model, a long key pattern and a library that only some work needs come with their first use. A broken
+      message is refused in the same words, and the same keys are hidden
+- [x] A long chat's log takes less than half: events of one shape share what pydantic notes for each
+- [x] The packed engine carries no docstrings but the ones that describe tools, and nothing of the packing tools
+- [x] What a start, an opened chat or a turn needed goes back to the system soon after (Linux with glibc)
+- [x] The AppImage, the `.deb` and the `.rpm` carry the engine as a folder, and `tstd` in `usr/bin` starts it. An
+      installed one-file version is updated to it, and back
+- [x] An engine that runs while a newer version is installed over it goes on reading its own files
+- [x] Tests: `test_late_model.py`, `test_late.py`, `test_event_log_memory.py`, `test_memory_back.py`,
+      `test_pack_tstd.py`, `test_packed_engine.py`, `test_build_sidecar.py`
+
+**Size:** 8 · **Depends on:** TD-1301, TD-5199 · **Status:** In review
+
+### TD-5573 — The provider's own reason, whole and without a key, and a notice that is not used up
+
+TD-5462 words a failure by its status and keeps the provider's sentence. Several forms still lost it. An answer
+that was JSON without `error.message` was cut after 300 letters before it was read, so a reason further back was
+gone. A sentence that quotes a list was taken for raw JSON. A 413 whose reason was such a sentence, or whose JSON
+had no words, lost the advice what to do. A LiteLLM answer with a failed fallback behind it could show the
+fallback's reason instead of the request's own. An error that is a plain string, or has `"object": "error"`, was
+no error at all inside a 200. And a saved key of no known shape that stood where the sentence is cut kept its first
+half, in the chat too. The notice about uncommitted changes, said once per chat, came with a write of files git
+ignores, for which no checkpoint is made, and was missing at the first real one. A helper's write used it up with
+no word in the chat.
+
+- [x] `refusal_words.reason_in` finds the sentence in the forms OpenAI, Anthropic, OpenRouter, LiteLLM, vLLM, llama.cpp, Ollama, Google and FastAPI send, as JSON or the way Python prints it. What a sentence quotes from the request is left out
+- [x] `ProviderError.message` is that sentence for everyone who shows it: the chat, a helper, a key test, compaction. Keys are hidden before anything is cut, in the log lines too. `heard` keeps the message as it came for the rules that look for a setting in it
+- [x] Too big (413) says what to do whatever the body looks like. A body without a reason says so, with its status
+- [x] An error under a 200, whole or in a stream, is one in all these forms on all three APIs
+- [x] The notice about uncommitted changes comes with the first checkpoint that is made. A skipped or failed one leaves it for the next, and so does a write stopped in its hooks
+- [x] A one-time notice that a helper's write brings up is told in the chat
+- [x] Tests: `test_provider_reason.py`, `test_checkpoint_ignored.py`, `test_checkpoint_wiring.py`
+
+**Size:** 2 · **Depends on:** TD-5462, TD-5463 · **Status:** Done
+
+### TD-5574 — The chat itself: stop, order, what is kept and what every window is told
+
+After Stop the rest of a batch of calls went on, and a Stop just before a turn began was lost. A message could be
+seen in the chat and be gone after a crash. In a long chat the person's own messages went with the oldest part of
+the log. A damaged file left a chat that could only be read, a search that found nothing, or a loss that nobody was
+told of.
+
+- [x] After Stop no further call begins, and a Stop before the turn's start stops that turn
+- [x] The person's messages and the endings are saved before a window shows them
+- [x] The messages of the part of the log that was let go are kept and shown
+- [x] A chat whose saved conversation is damaged goes on from its log, and says so; a damaged search index is made anew
+- [x] What a run without a window found damaged is told by the next one, the lists of phones and computers too
+- [x] When a turn fails, its helpers are stopped, and what they had is kept and shown
+- [x] A change of a setting, and the switch that stops computer use, reach every window at once
+- [x] A memory note that was decided doesn't come back when the chat is opened
+- [x] A quit right after an answer keeps the audit log's last rows
+
+**Size:** 8 · **Depends on:** TD-5568, TD-5569 · **Status:** In review
+
+### TD-5576 — A turn in a nearly full window doesn't fetch the same things again and again
+
+In a chat much longer than the model's window, one question could run for hours and end without an answer. The
+text around the turn (the system prompt, the tools, the summary, the todo list) took two thirds of the budget or
+more. The trim cut the newest result first, before the model had read it, and the fold kept as many old stubs as
+the rest of the window held. So the model fetched the result again, and it was cut again.
+
+- [x] A result the model has not read is cut last, and keeps at least what the app gives a result at the least,
+      as long as the window has room for it
+- [x] Once a turn had to be trimmed, a fold is measured by the room its steps really have, with the todo list
+      counted in, so the next result fits
+- [x] A turn that is never trimmed sends the same requests as before
+- [x] Nothing judges or ends a turn, and no limit was added
+
+**Size:** 3 · **Depends on:** TD-5010, TD-5178, TD-5460 · **Status:** In review
+
+### TD-5577 — A search of the project takes a fraction of the time
+
+`fs_grep` handed the pattern engine one line at a time, at about 3 µs a line. In a project of 2,500 files that is
+three seconds a search, and a very big project ran into the limit of 30 s with half an answer.
+
+- [x] A file is searched a block of lines at a time, with the pattern rewritten so that nothing in it can match a
+      line break. Before that, a plain look for the words a hit must have
+- [x] The answer is the same to the letter: hits, order, context lines, cuts, notes and errors, for every kind of
+      line end, for anchors and lookarounds, and for patterns that match nothing at all or a line break
+- [x] A pattern whose meaning in a block isn't certain is tried line by line, as before
+- [x] A pattern that backtracks still ends the search on the same line, in the same words
+- [x] A pattern that is slower on blocks than on lines goes back to lines by itself
+- [x] `fs_list` and the search's own walk work out a folder's path once, not again for every name in it
+
+**Size:** 3 · **Depends on:** TD-5102, TD-5501 · **Status:** In review
+
+### TD-5578 — Long chats open at once, and many answers come without delay
+
+Opening a chat of 10,000 events took the engine most of a second, and in that time no other chat got on: every piece
+of every old answer went out as a message of its own. And with 30 chats answering at once the pieces came more than
+a second late.
+
+- [x] The window gets a chat's past in a few messages, the pieces of one text joined. The text is the same letter for
+      letter: answers, thinking, command output, an answer that was cut off
+- [x] The log on the disk stays as it is: chats of older versions open, and an older version reads the new ones
+- [x] A client that doesn't ask for it gets one message for each event, as before
+- [x] While a chat's past goes out, the other chats have their turn, for older phones too
+- [x] A window that comes back "since number N" gets every event once and in order, also when it comes during an
+      answer
+- [x] With up to 10 answers at once each piece goes out as it comes. With more, the pieces of one answer that follow
+      each other closely go out as one: a piece waits a little longer for each further answer, at most a tenth of a
+      second
+- [x] What happens during an answer (a message, Stop, a tool) stands in the log after the pieces that came before it
+
+**Size:** 5 · **Depends on:** TD-5411, TD-5568 · **Status:** In review
+
+### TD-5575 — A request can be read and answered on every phone, and small faults of the three looks go
+
+A double tap on Approve also approved the next request, which nobody had read. On a phone the cards that wait pushed
+the command, the message box or Stop out of the window, and a long command could be approved with its end unseen.
+
+- [x] The second press of a double press on the same spot does nothing when another request came up under it. A
+      proposal is answered once, however often its button is pressed
+- [x] The card says how many lines of a command or a change were not in view yet, and that a key was taken out of
+      the text. The system notice has "Approve" only when it shows the whole call, otherwise "Open"
+- [x] On a phone, upright or on its side, with one to seven waiting requests the title, the first line of the
+      command, the answers, the message box and Stop are in view, on a phone 390 px wide with the keyboard up too.
+      On a smaller one the keyboard leaves no room for all of it: the rest is scrolled to
+- [x] With letters at 130 % and 200 % nothing in a request is wider than the phone, and only the answers stand still
+- [x] After an answer, a deletion or a "sure?" the keyboard's place is at what comes next, and Tab goes the way the
+      eye goes
+- [x] On a phone: the list of chats closes with its own button and with a tap on the open chat; Artifacts and
+      Scheduled show one page at a time in Classic too; what only the computer can do says so; a notice stands under
+      the last line of the chat in Modern; the app follows the phone's night
+- [x] Classic starts in the theme that was picked, marks what is chosen under a contrast theme, shows every tab of
+      the right pane, and an open microphone looks open with the mouse on it
+
+**Size:** 5 · **Depends on:** TD-5405, TD-5567, TD-5568 · **Status:** In review
+
+### TD-5579 — Dangerous commands are asked about in every spelling, and runs left alone say what happened
+
+The question before a dangerous command came for some spellings and not for others. An unattended run could reach
+GitHub and the browser with the network off, its check didn't see new files, and a scheduled job could run
+twice after a full disk or a crash.
+
+Commands:
+
+- [x] What the specification calls a boundary action is one in every spelling that can be read: a delete or write
+      outside the project, a force-push, `git clean`, a system package, a stored key, a steering file that is
+      written or removed. Ordinary work is asked about no more often: the recorded commands show it
+- [x] A `never` rule on `git push` holds with git's own options in front of it
+- [x] Commands run in `bash` where it is installed, else in `sh`, and the tool's text says which
+- [x] A wish to keep a command running that can't be followed is answered, in the text and in the result
+- [x] The scratch folder and `/dev/` files are no project files, and a group's redirect is a write
+- [x] A link to itself ends no turn
+
+Runs left alone:
+
+- [x] "Network off" covers GitHub, the browser and the web tools. The switch says that controlling the desktop is
+      no network
+- [x] The check sees what every new file holds, and is held to the validator's budget
+- [x] When the check puts files back, the agent is told which ones and why
+- [x] A scheduled job's time is spent before it runs: a full disk, a failed save or a crash doesn't run it again
+- [x] A report that the done-check sent back says so in the mail and in the chat channels (gone again with TD-5610)
+- [x] A job tells its own channel once how it ended, and an alert says how many steps never ran
+
+And:
+
+- [x] The chat names a skill, command, worker or memory file that the agent wrote
+- [x] The GitHub tools are offered once somebody is signed in
+- [x] What a model server refused is known after a restart, and half-written files of an earlier run are cleared away
+
+**Size:** 8 · **Depends on:** TD-4805, TD-5108, TD-5543, TD-5551 · **Status:** In review
+
+### TD-5580 — What counts as a check, how a job ends, and faults of the to-do loop
+
+The ending of a job said "Done and checked" beside an open git conflict or a file that was removed after the tests,
+didn't know some ways to run a check, and could wait for a person who had already answered.
+
+- [x] Files that git couldn't merge are named in the ending, and the job isn't "Done and checked" while they are open
+- [x] Checks in a here-document, behind an `if`, under `set -e`, in an array, with `!` in front, or written another way
+      in the next job are read the way bash runs them. A line with a broken quote ran nothing and is no failed check
+- [x] A file that git keeps and that is gone after the last pass is a change
+- [x] A pass that names failing tests is "not checked"
+- [x] A job never stops to wait for a person about its open steps: the turn ends and names them
+- [x] A "no" to one step stays with that step, and a "yes" to the next doesn't undo it
+- [x] "The export is not implemented yet" beside "Goal: met" is asked about once, by the question that was there already
+- [x] After a click or typing on the screen the ending says that nothing was changed in the files
+- [x] A command that a scheduled job never ran is named
+- [x] More commands that only look are known, more ways to say "go on", and promises in German, French and Portuguese
+
+A finished step that nobody ticked is still named as open: only the agent ticks.
+
+**Size:** 8 · **Depends on:** TD-5543, TD-5550, TD-5563 · **Status:** In review
+
+### TD-5581 — Own copies of a project, notes, settings, keys and providers
+
+Thirty-four small faults in one place each: work that went away with a chat's own copy, notes that were accepted
+and not used, a settings file that was gone, keys shown or hidden too much, and providers that answer in their own
+way. TD-5541, TD-5542, TD-5544, TD-5546 and TD-5548 are part of it.
+
+- [x] Closing a chat's own copy names every file and commit that is nowhere else, and says when work is in the stash
+- [x] Merge back lists the files that are in no commit, each with a tick. The repository's own check runs at that
+      commit, and its refusal is told
+- [x] The app's own files in `.tst` stay out of commits; rules, skills, settings and notes don't
+- [x] A `config.yaml` that is missing at a start is made anew from the last copy that worked, and the window says so
+- [x] An accepted note is kept in the project, not in the chat's own copy, and is used by the next chat even in a
+      folder whose other files aren't trusted. The offer is made when a chat has been quiet, and can be accepted later
+- [x] A stand-in in a pasted tool-server snippet is asked for, not stored as the key
+- [x] What is hidden on the screen says that the model did read it; a password after `--password` is hidden
+- [x] A computer without a key service keeps a checked audit log, and Doctor claims no more than it checked
+- [x] A provider's model list is asked for with the headers of the entry's API
+- [x] A strict chat template takes a message sent during a turn, an open to-do list and pictures from tools
+- [x] What a refusal quotes of the chat moves no model to another API
+- [x] A picture a model can't see is told by the app, on the turn's card. A new `vision` line counts in open chats
+- [x] Instructions saved in Windows-1252 or UTF-16 are in force; a file that is no text is named
+- [x] Tool servers start side by side
+- [x] A page that isn't a list of results is not "No search results"
+- [x] A chat's log that is shortened keeps the lines a newer version wrote
+
+**Size:** 8 · **Depends on:** TD-5532, TD-5536, TD-5569, TD-5573 · **Status:** In review
+
+### TD-5582 — Chat, message box, panes, reading aloud, and drawing for nothing
+
+Words, files and dictation could land in another chat than the one they were meant for, some panes said less than
+they knew, and small endless animations kept the computer drawing.
+
+- [x] A file that is still being read, a photo, dictated words, a suggestion, and what is typed while a folder opens go
+      to the chat they were meant for, and are back in the box when the folder is refused
+- [x] Cells of a sheet are pasted as text, with the picture offered below the box
+- [x] A reader who scrolled up stays where they are when the text above changes its height
+- [x] Another reply in the same turn starts its own paragraph
+- [x] "Discard comments" asks first and says how many
+- [x] A web page in the preview doesn't run with the rights of the place files come from
+- [x] After files are taken back, the list of changed files matches the disk
+- [x] The chat of a scheduled job has the job's name
+- [x] The microphone works with the keyboard and a screen reader, Escape stops the reading aloud, and a computer
+      without a sound output is told so
+- [x] A locked key store reads "Key store locked" instead of "No key", and the setup window shows a refusal in the step
+      that asked
+- [x] "Stop computer use" instead of "Stop CU", and "cached 3,840 of 240,000 tokens"
+- [x] Endless animations move in steps, and a moving background rests after 5 minutes without a sign of a person
+
+**Size:** 8 · **Depends on:** TD-5547, TD-5552, TD-5554, TD-5567 · **Status:** In review
+
+### TD-5583 — The outer app: start, quit, restart and update
+
+A second copy of the app stopped the engine of the first when it quit, and Quit and "Restart to update" stopped
+agents at work without a word. An engine that didn't start was given up after three tries. A failed update left no
+app at all.
+
+- [x] A window that only attached to a running engine closes its own connection when it quits and leaves the engine
+- [x] Quit (menu, tray, the command, the last window without Keep running) and "Restart to update" ask first while
+      agents work
+- [x] An engine that ends or doesn't start is tried for as long as the app is open: three times quickly, then after
+      30 s and with pauses that double up to half an hour. The window says so and has a button "Start the engine again"
+- [x] An engine that ends while it starts is noticed at once, not after half a minute
+- [x] An engine that runs and answers nothing for a minute is said to do so, with the same button. Nothing restarts
+      it by itself
+- [x] The window asks the host how the engine is when it opens, and no longer begins with "Couldn't start the daemon"
+- [x] A click on a file name never runs the file. On Windows and macOS a script opens in the text editor and another
+      program is shown in its folder
+- [x] An update that fails opens the app from before again, and it says why. The Windows installer gets its path in
+      quotes
+- [x] An app from `setup.exe` is updated with `setup.exe`, one from the `.msi` with the `.msi`
+- [x] On Windows the engine knows the name of the computer's time zone
+- [ ] Seen on Windows and on a Mac. The parts for them are tested as far as Linux can: rules, scripts with stand-ins,
+      and the PowerShell script by reading
+
+**Size:** 5 · **Depends on:** TD-1002, TD-4837, TD-5411 · **Status:** In review
+
+### TD-5584 — A quit just as an answer ends still makes the chat's notes with the chat's own model
+
+A turn counts as over as soon as its end is in the chat's log. Which model it ran on was noted only after that end
+was on the disk. A quit in between took the chat for one that had never run on its hosted model: its last notes went
+to the first local model, or to none where that has no name yet ("no model has been resolved"). On a busy computer
+the test of such a quit failed in 5 of 40 runs.
+
+- [x] The model is noted before the end of the turn is written
+- [x] A test holds that write back and quits meanwhile; without the change it fails
+
+**Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
+
+### TD-5585 — The undo store: what a command changed can be put back
+
+"Restore files" knows the file tools only. What a command, an outside tool or a background program changed is gone,
+and so is everything in a folder without git. This is the store alone: it looks at the project before and after each
+call and keeps what is new. The calls and the dialog are its second part, at the end of this file.
+
+- [x] A point before and after a call: what `rm -rf`, `mv`, `sed -i`, a script or writing over in place did comes back
+      byte for byte, with rights, links and empty folders, in folders with git and without
+- [x] Each change is this chat's, the person's, another chat's, a running program's, or not certain. What changed
+      while another chat's command ran is never this chat's for certain, not even a file tool's own file
+- [x] Before anything is put back, the files as they are get a point of their own: a putting back can be taken back.
+      A file that changed since, or whose present content couldn't be kept, stays and is named
+- [x] Each content is kept once, packed, in one pack for each repository, so that a chat with its own copy starts with
+      next to nothing
+- [x] A file of 16 MB or more is cloned where the disk can, else linked at once and copied behind the scenes while a
+      tenth of the disk stays free. One that was written over before that is named as lost
+- [x] A project's own `.git` that a command ruined comes back, its objects too, and `git fsck` finds no fault. Other
+      copies of the repository and their branches stay as they are. A history that couldn't be kept is never removed
+- [x] Nothing outside the project is read or written through a link, not even when a folder, or the project itself,
+      is swapped for a link meanwhile (macOS and Windows: but for a moment)
+- [x] Two big files never become one, and rights that a command took away come back
+- [x] After `kill -9` at any step everything from before is there, and the same putting back does the rest
+- [x] On a full disk the call goes on without a point, and what the look had taken in is given back
+- [x] Points older than 30 days can go, all of it can go, and what other chats' points need stays. What goes is written
+      over
+- [x] A second engine in the same data folder has no undo and does no harm
+
+**Still open: a file that is removed after the tests in a folder without git.** There nobody knows which files were
+part of the work. This store will know. What the to-do loop needs from it
+(TD-5605):
+
+- the names of the files that are gone now and were there before the last passed check began. A file that the check
+  made itself and that is cleared away is no change
+- the same for the lines of a background command, up to when its end is read
+- for each of them, whose change it was, or that this isn't certain
+- "nothing is gone" told apart from "I can't tell": no point was made, or the folder is one that is left out
+- names only, no content, and from the looks that are made around each call anyway: the loop asks after each one
+
+**Size:** 8 · **Depends on:** TD-705, TD-5571 · **Status:** In review
+
+### TD-5585, second part — "Restore files" puts back what commands did
+
+The store of the first part gets its callers. Every message, and every call that can change files, has a look at the
+project before and after it: the file tools, commands, background programs, outside tools, and each turn of Grok.
+"Restore files" knows them all, says whose change each file is, and can itself be undone.
+
+- [x] A long chat of many commands goes back byte for byte, in a folder with git and in one without, after a restart too;
+      so do the undo of that and the undo of the undo (whole jobs `commands-are-put-back` and
+      `commands-are-put-back-with-git`)
+- [x] The dialog groups the files: "Changed while this chat worked" is ticked. What another chat or something else
+      changed, and what isn't certain, is named and not ticked. What can't come back is named with the reason
+- [x] A file that the person changed too is merged: their words stay, the agent's go. Where both changed the same line
+      it is left to the person
+- [x] Git's own state (branch, commits, what is staged) is a tick of its own, off, with what it would change
+- [x] "Not covered" says which folders, which size of file and which commands undo doesn't know
+- [x] Above 200 files the dialog shows folders, each with a tick for all of it
+- [x] A restore stands in the chat with "Undo", and in the activity too
+- [x] Of files that look like keys (`.env`) the window and the phone get the name, never the content
+- [x] When undo doesn't work (a full disk, a folder too large to look through) the chat says so once and work goes on
+- [x] A step that brought nothing closer to the goal is undone from the same store, what its commands did included
+- [x] "Restore files" works for an unattended run once the run is over, and for a chat with Grok
+- [x] What is older than 30 days goes, a project's part goes with its last chat, and "Free up" in Settings → About
+      empties all of it and says how much it was
+- [x] The copy of the data folder (TD-5399) leaves it out, and a support bundle has its number and size only
+- [ ] Programs that Grok, or a command in the foreground, leaves running are not known as this chat's afterwards
+- [ ] A chat in a worktree of its own can't put its commits back
+
+**Size:** 8 · **Depends on:** TD-5585 (first part), TD-5125, TD-5399 · **Status:** In review
+
+### TD-5586 — Work freely, for one chat or one scheduled job
+
+Who wanted one chat to work without asking had to stop every chat on the computer from asking. A scheduled job that
+needed a yes waited for one through the night. And a tool of an MCP server asked again for each new search, since
+"Always allow" saves one call with its exact input.
+
+- [x] "Ask me / Work freely" under the message box, for this chat alone. A card that waits when "Work freely" is
+      chosen is answered. The choice holds over a restart, and a new chat starts with the last one made in its project
+- [x] The same in a scheduled job, for its runs. On the card of a job the agent proposed it takes the place of "Run
+      without approval prompts". The agent can't set it
+- [x] A job saved from the agent's proposal asks also while all chats work freely, unless the person ticks "Run without
+      approval prompts" on the proposal (TD-5263). Jobs saved before keep what they had
+- [x] "Always allow this tool, whatever the input" on the card of a tool from an MCP server or a plugin
+- [x] A `never` rule and the limits the person typed hold in a chat that works freely, also for its workers
+- [x] While the switch for all chats is on, both places say "Work freely (all chats)"
+- [x] A phone needs the permission "Skip approvals", another computer can't set it, a cloned folder can't bring it, and
+      a policy file that pins the switch off keeps all chats and jobs asking
+- [x] One line says at the first use what a chat that works freely does and what can't be undone
+- [x] The same work in a whole job: four cards in a chat that asks, none in a chat or a scheduled job that works freely
+- [x] A command of a chat that works freely can't turn the switch for all chats on through its file
+- [ ] "Ask me once, at the end" (the message has its place already) and undo for what commands change
+
+**Size:** 8 · **Depends on:** TD-804, TD-5149, TD-5263 · **Status:** In review
+
+### TD-5587 — A turn that a restart, an update or a crash cut goes on by itself
+
+A turn that was cut ended as "Cut off by a restart" and stood still until somebody pressed Continue. Overnight that
+was the end of the work. Only a turn that was waiting for its model server went on.
+
+- [x] `sessions/<id>/turn.json` says where the open turn stands. At start the daemon does the cut step from there. It is
+      written before each model call, before a reply's calls run and before each call that must not run twice
+- [x] The chat says "TST Desk restarted. The agent goes on." with Stop, in the same reply
+- [x] Half an answer is taken back and asked for again. An answer that ran out of room is gone on from
+- [x] A command or a change that was running isn't run again: the agent reads that it was cut and looks first. Reading
+      is done again without a word. A call that never began says so
+- [x] An open approval card, question or plan is there again, once. An answer that was given before the restart is used,
+      and so is one that comes before the turn has opened the card again
+- [x] What a person stopped stays stopped, also when TST Desk ends right after the click
+- [x] After a second crash at the same step the turn waits for Resume, with the alert that a pause sends. A stop of TST
+      Desk and a turn that only waited don't count as crashes
+- [x] Cost, tokens, the caps on calls and hours, the steps, the review rounds and the audit log go on as one turn
+- [x] A turn that can't go on is closed as before: a damaged or unknown file, a folder that is gone, an older version in
+      between, a chat on the Grok engine
+- [x] TST Desk may die at any moment: a message the chat shows is one the agent has, with its pictures, or it waits for
+      Send. A message sent into a running turn counts too
+- [x] What one helper found isn't lost because another one was still at work. A helper's open card goes when its run is
+      gone, and a crash in what the person approved for a helper counts as one
+- [x] What waited in the queue behind a cut turn follows it by itself, in its order and with its pictures. So does what
+      waited between two turns or in a new chat. After a Stop, a pause or a second crash it waits
+- [x] Until its turn begins the window shows it over the composer as sent, once, and the person can take it out
+- [x] An unattended run goes on with its charter, the hours it worked, its turns and its drift checks. The time that TST
+      Desk was off is not among those hours. Both checks before a run are made again; without a container the run ends
+      with a message that says so
+- [x] A scheduled run goes on in its chat, by itself at start, and has one receipt. One that waits for a yes waits on
+      with its card. After a second crash the job waits for its person
+- [x] Whole jobs: three messages behind a killed turn, also after a Stop, a pause and a second crash; an unattended run
+      cut in a question to the model, in a command, before a command and twice; a scheduled job that asks at the end,
+      one in an action, one that waits for a yes, one after two crashes and one with a quit
+- [x] An update waits for the end of the step (TD-5603)
+
+**Size:** 8 · **Depends on:** TD-5018, TD-5579 · **Status:** In review
+
+### TD-5588 — Three small leaks of cost
+
+A provider that remembers a chat charges little for what it was sent before. In seven recorded long jobs the person
+paid nearly 7 dollars more for text that was read again, and could not see why. Two more leaks were the app's own: the
+tool that hands over a file was looked up at the end of the work, which changed the start of the request; and an edit
+that came in one reply with the answer to the app's question was sent back, to be written once more.
+
+- [x] `send_file` is among the tools the agent has from the start, in a window of more than 32,768 tokens
+- [x] An edit in the reply that says "yes" without a check, or "not sure", runs. The check stays due, and the next edit
+  waits for it. With `goal_check: per_change` the edit joins the step that waits
+- [x] The refusals for a missing goal, an open question and a step just undone stay as they were
+- [x] The cost popover says how often the chat was read again at full price, what that cost, and why: "Read again at
+  full price 3 times, $0.21 more: pause over 5 minutes (2), the tools changed (1)"
+- [x] The reasons: another model, the thinking level, the tools, the instructions, a summary, an older picture, result or
+  message, a pause of over 5 minutes, or nothing the app knows of. From 10,000 tokens up
+- [x] A provider that says nothing of its memory gets no line. A model without prices gets tokens instead of dollars
+- [x] Tests: a table with every reason (`test_last_request.py`), four whole jobs that are red on the engine before, the
+  popover (`full-reads.test.ts`)
+
+**Size:** 3 · **Depends on:** TD-5483, TD-5481 · **Status:** Done
+
+### TD-5589 — The agent changes its to-do list and no longer writes it anew
+
+With each step it ticked off an agent wrote its whole list again: on seven big recorded jobs 261 times, the longer the
+list, the more. Each answer gave the whole list back, and the list stood at the end of the request as well. The time
+went into writing: a list of thirty steps is some 1,500 tokens.
+
+- [x] After the first list a call sends only what is new: each item by its number `n`, with the fields that change, and
+      0 for a new one. What it does not name stays
+- [x] The number is the one the agent read. A number that no item has is named, and the answer brings the list
+- [x] The answer is one line where each request ends with the list, with what needs saying: a step taken in new words,
+      an item cut short, a full list
+- [x] In the list at the end of a request each open step stays whole. A finished one has its number and its name, a
+      dropped one its reason. Each review brings the whole list with every check and note
+- [x] The note of a long turn's fold does not repeat the list that stands at the end
+- [x] The question after "done" says the goal no longer: the list below it is headed by it
+- [x] A call without a number is a whole list, as before. 641 recorded ones, 352 of them of a small model, lead to the
+      same lists and the same notes as before
+- [x] Helpers, and `enforcement: remind` and `off`, have no list at the end of a request: they send and get it whole
+- [x] An edited message, another version of it and a restart bring the right list back
+- [x] No open step and no finished one goes because the agent used its number for another step, and a step that is
+      finished on a full list stays there for the question about it
+- [x] Whole jobs with sixty steps: by changes the agent writes 5,700 tokens of lists instead of 170,200, and all requests
+      of the job together have 777,000 instead of 2,837,000
+- [ ] Seen with real models: whether they send changes, and whether the work is as good
+
+**Size:** 8 · **Depends on:** TD-5122, TD-5459, TD-5481 · **Status:** In review
+
+### TD-5590 — The app knows how each check of a command line ended
+
+A line has one exit code, and agents write `npm test | tail`, `npm test; npm run lint` or `npm test || true`. The
+app then didn't know how the tests had ended, or knew it only when the agent ran them again. And "every test passes"
+as a goal was judged by what the agent said of the tests.
+
+- [x] The shell itself says how each check of a line ended, in front of a pipe, before `;`, `||` or `&&`, in groups,
+      loops and `$( … )`. The result of the call names each code that the line's own doesn't tell, for the agent and
+      for the app, also in the sandbox, in a background job and after the time is up
+- [x] A check that the line went past is named as one that did not run, so its code isn't taken for a pass
+- [x] Codes that a line prints itself (`echo "exit: $?"`) are read one by one, each for the check it belongs to
+- [x] A line whose tests failed is no longer "a check nobody knows the result of": it is a failed check, and the
+      ending and the review name which of the line's checks it was
+- [x] A command runs as it did: the same output, code, files, variables and processes, after `set -a` too. A long loop
+      in a function of a sourced file is soon left alone
+- [x] A tool that knows how its own check ended says so (`check_code`), and the step, the job and the log keep it
+- [x] Whoever judges a goal in words gets the last five commands, how each ended, its last twenty lines and what
+      changed since, marked as data. Without a run "every test passes" isn't met
+- [x] `! npm test | tail`, `! x=$(npm test)`, `npm test &> out.log` and `npm test; > made` are read as bash reads them
+- [x] `case … esac` is a group: `|| true` or a `!` belongs to all of it, and of several clauses nobody knows which ran
+- [x] `run() { "$@"; }; run npm test; run pytest` is read as the two checks it runs, and `bash -euo pipefail -c "…"` as
+      the script in it with those options
+
+Known only from the line's own code and what it prints, as before: on Windows and with the bash 3.2 of macOS, in the
+container of a run left alone, for a check sent to the background with `&` or stopped by `| head`, and on a line that
+has functions or traps of its own.
+
+**Size:** 8 · **Depends on:** TD-5550, TD-5580 · **Status:** In review
+
+### TD-5591 — The agent looks at its pages itself, on every system
+
+The app has a browser of its own on macOS only. On Windows and Linux no `browser_*` tool was ever offered, and nobody
+said so. So the agent wrote its own scripts to look at a page, and 171 recorded calls switched Chrome's own protection
+off in them.
+
+The driver:
+
+- [x] The person's Chrome, Edge, Chromium or Brave is found where it usually lies, or it says why there is none: not
+      there, a snap or flatpak, forbidden by the administrator, run as root
+- [x] It is driven over a pipe, without a window and without a port, with an empty profile that is thrown away.
+      Chrome's own protection stays on
+- [x] One browser for the engine, started at the first page and ended with the last. Each chat has its own page and
+      its own cookies
+- [x] `check(...)` opens an address, a file or a folder, goes through window sizes and steps (click, type, key, scroll,
+      wait, run, expect, picture) and brings back values, pictures, and what went wrong in the page: its mistakes,
+      `console.error`, files that are missing. The page stays open for the next call
+- [x] A page from the disk gets the address `http://<name>-<16 random letters and digits>.tst-desk.localhost/`, so its
+      modules and workers run. It stays the same in a chat, and no other page can guess it. The driver answers from the
+      page's folder and from nowhere else, links that lead out of it included. What Chrome asks for without asking the
+      driver goes nowhere, not to a program that listens at port 80
+- [x] Such a page can talk to the project's own server on this computer
+- [x] A page that nobody looks at draws nothing: after each call an empty tab lies in front of it. Its scripts go on:
+      a worker in an endless loop keeps a processor busy until the page is closed
+- [x] A page of which one part never comes (a picture, a script, a frame) is gone on with, and the result names the part
+- [x] Stop ends an endless script and closes the page. When the time is up the script ends too, in frames of other
+      sites as well, and the page stays
+- [x] A browser that dies is told at once to whoever waits, with how it ended. One that hangs is ended, though other
+      chats have pages in it. The next call starts a new one and says so
+- [x] A page from the disk that Chrome wrongly doesn't let through to a server on this computer is loaded once more,
+      and nothing is told of the first time
+- [x] The older tools say when a page answered 404 or 500, or is blank because its script failed, and such a look is no
+      check of the work. `browser_navigate` tells the page's errors
+- [x] Nothing is left when the engine is killed, and its leftovers are deleted at the next start, the small folder
+      Chrome keeps in the system's temporary one included
+- [x] Long files and pictures go through the pipe in pieces, so the engine goes on meanwhile
+- [x] A graphics card is used where there is one, tried once for each version of the browser and kept in `browser.json`
+- [x] A page from the disk gets no file or folder whose name begins with a dot, `.env` or `.git` for instance, however
+      it asks: other spellings of the address, a frame, a worker, a style, a download, a link that leads to one. One
+      note for each page names what was asked for, so that the agent doesn't have to guess
+- [x] A page that the agent names in a hidden folder still opens, with what lies beside it and below it. No other page
+      of the chat gets that, not even one that knows the address and goes there
+- [x] A file that was kept back isn't also told as a missing one, however late the browser tells of it. For a missing
+      file that a script waits for on the spot, the error names the file and not the page
+
+The scripts of such a page can read all the other files of its folder and send them anywhere (`DECISIONS.md`).
+
+The tool, and what a person gets:
+
+- [x] The agent has one tool, `browser_check`, that does this in one call and says to use it instead of a script. The
+      answer begins with what is wrong. The todo list's guide names it while there is a browser
+- [x] When a page lies outside the workspace, the question to the person names the whole folder the page can read:
+      "The page can read everything in the folder /home/ana/notes, except hidden files". The last words are left out
+      where another browser opens the page
+- [x] A check that fails is an ending: an `expect` that is false, a step that can't be done, a page that doesn't open.
+      It is named with its page, and the same page has to pass before the job is done. Other pages answer nothing for it
+- [x] A chat's page closes when its turn ends, also by Stop. A helper has a page of its own, which ends with the helper
+- [x] On macOS the side panel shows the web, as before. Pages from the disk open in the agent's Chrome, so that hidden
+      files stay back there too
+- [x] Settings, Computer use: "Browser for the agent: Google Chrome 159", or why there is none
+- [x] One line, once on a computer, when the agent first uses the person's browser
+- [x] What it types stands nowhere but in the page: its length is in the chat, the log and a helper's report
+- [x] The key `computer_use.browser_program`, in the file only
+- [x] A picture of the screen in the data folder is for its owner alone, as every file there
+
+Still to come:
+
+- [ ] A picture is loaded in a frame that is closed off (`sandbox`) and has its text in the page itself (`srcdoc`). Now
+      it is missing, with "net::ERR_NAME_NOT_RESOLVED"
+- [ ] A worker that another worker starts runs. Now it doesn't, and the agent isn't told
+- [ ] The packaged app opens a page on Windows and macOS: the check stands in the packaging job and hasn't run
+- [ ] Several pages at a time in one chat
+
+**Size:** 8 · **Depends on:** TD-5471 · **Status:** In review
+
+### TD-5592 — A closed-off space that stays open for a chat
+
+In the closed-off space for commands (TD-5138) every command gets a space of its own, which ends with it. A server
+is gone before the next command can ask it, `/tmp` is empty again, and nothing outside reaches a port in there. So
+the agent can't start a web page and look at it, and people leave the space off.
+
+The space itself, used by nothing yet:
+
+- [x] `ChatBox` opens one space for a folder and keeps it. Each command is started in it and has the same face as any
+      other: output, errors, exit code, process group, time limit, background job
+- [x] A server and the files in `/tmp` are there for the next command
+- [x] A port in it is reached from this computer, on `127.0.0.1` and `::1`, under the same number when that is free.
+      The way in can be closed by itself
+- [x] The walls are those of `build_plan`. It says when a wall would stand elsewhere now, because the settings or the
+      websites changed or a shut file was replaced. Until it is opened again, a process in it can write a file that was
+      put in a shut one's place
+- [x] No file of the engine is lent to it, and none of the engine's environment
+- [x] A project without `.git` can't be given one from in there, also not by a process that a command left behind.
+      `AGENTS.md` and `CLAUDE.md` made in there are moved aside, at the latest when the space ends
+- [x] A command can neither stop nor end the program that starts the commands, and can't answer in its place
+- [x] Nothing runs on when it ends: closed, its runner killed, or its engine killed
+- [x] A command keeps the memory cap it has today. The space has none of its own
+- [x] The packaged app is its own runner (`tstd --box-runner`), so no Python is needed for that
+- [x] A command no longer dies with "Bad file descriptor" when its way to the listed websites has file number 9
+
+The shell tool, `.git`, the caches, the list of websites and the switch are in its second part, at the end of this
+file.
+
+**Size:** 8 · **Depends on:** TD-5138, TD-5306, TD-5116 · **Status:** In review
+
+### TD-5593 — A refused step ends nothing, and a chat can ask once, at the end
+
+An unattended run that wanted one step only a person can allow stopped there, with the rest of the work undone. A
+check that said "no progress" stopped it too, and an agent that made the same call again and again paused the chat
+until somebody pressed Resume. Who left a chat alone found it waiting at the first card.
+
+- [x] A step that an unattended run may not take is refused, the agent is told, and it goes on with the rest. The
+      message at the end names what was refused, by whom, and what waits for the person
+- [x] The two stops for want of progress are gone, and so is the pause of a chat after equal calls. The agent alone is
+      told; the chat, the notice and the alert say nothing of it
+- [x] A third choice, "Ask me once, at the end", under the message box and in a scheduled job. What would ask is
+      refused for now, the work goes on, and one list at the end shows each command and file as it would run or
+      change, each question and the plan. One button answers all of it and lets the agent go on
+- [x] A yes is for that one call, once. The same command with other words, in the background, by a helper or through
+      another program asks again. What got a no is refused for that turn. An agent that tries all of these gets
+      nowhere, before the answer and after it
+- [x] The list holds over a restart, and so does a yes that the agent has not read yet
+- [x] A scheduled job with this choice does not stand on a card through the night. Its run ends in "Needs you"
+- [x] The agent is told that only this call waits, and which parts of a command line ask: it runs the others without
+      them. It goes on with later steps as far as they can be prepared, says what is provisional, and sends, publishes
+      or deletes nothing that rests on what is missing. A line that can't be cut safely waits as a whole
+- [x] The list has one entry for each line the agent sent, with only the parts that ask, one below the other. One answer
+      is for all that it shows. After a yes each part may be made once, so the checks of the same line don't run again
+      because of it. The same line sent again, or one of its parts alone, adds nothing
+- [x] The agent asks for a later step along with the one that waits now (`ask_ahead`), so that one answer does for both.
+      Such a call never runs. The list says "Runs later, when the steps before it are done.", and after the yes the
+      agent is told that it has to wait for those
+- [x] A line whose parts would each run without a question runs without one, in every chat, where two calls would do the
+      same. The person's "ask" and "never" rules on the whole line hold
+- [x] A `cd` to the folder in which the command starts anyway counts for nothing at the front of a line, except for the
+      person's "ask" and "never" rules on the line as written
+- [x] While anything is held for the end, the to-do loop does not push on open or blocked steps; one waiting note comes
+      once instead, numbering what waits so the agent can drop unneeded entries (`Needed:`, never shown to the user),
+      finish unblocked or provisional work, and ask ahead for later commands (scheduled runs with `at_end` too)
+- [x] What waits for a yes stays held under another name: a line that visibly starts the held script file or PATH program
+      (`git push`, not every `git`) out of another program (`python3 -c`, `bash -c`, `sh x.sh`, `env`, `xargs`, etc.)
+      joins that held entry even when a rule allows the outer program; reading the file stays free, and after Allow or
+      No nothing of it remains
+- [x] A limit the person typed for money, time or calls holds in a chat that works freely: for its own calls, its
+      helpers, the advice of a stronger model and the pages that are read for it
+- [x] On the phone the list is the same, and who may press Approve may answer it
+- [ ] A chat or a job on the Grok engine can't ask at the end: Grok stops at each question. The menu says so
+- [ ] Three stops of an unattended run stay as the specification has them: no line of the definition of done green for
+      three steps, one file written 15 times, the same calls three times. So does the check for drift (12.6), one of
+      whose three questions is whether progress is real: twice in a row, and the run stops
+
+**Size:** 13 · **Depends on:** TD-5118, TD-5586, TD-5587 · **Status:** In review
+
+### TD-5594 — A small job ends after its check, and a round that left things as they were is the last one
+
+A job of one step went through the whole review: of the time of the recorded small jobs a third came after the first
+final answer. And a review round that put something in and took it out again was followed by another round, for the
+app counted the edits and not what was there afterwards.
+
+- [x] A job of one step ends once a check passed on the work as it is. Its end is compared with the goal, in the reply
+      that the tick asks for anyway: six calls to the model where there were eight
+- [x] "Not met" puts what is missing on the list, and the whole review follows, as it does for every bigger job
+- [x] A script that made the change is not its own check: the files must be the same before and after the check
+- [x] A page, a picture or a document that was changed must also have been looked at, or the review comes
+- [x] A turn that changes nothing is asked for no list, however much it reads
+- [x] The list's texts say that what one check proves is one step
+- [x] Whether a round changed the work is read from the files when it ends. What was put in and taken out again starts
+      no other round; a page built of files in the scratch folder does, though no call named it
+- [x] A command that writes something else on each run starts no round, nor does what only the person changed
+- [x] Nothing passed on the files that a round put back: then the agent is asked for the check, and no round comes
+- [x] Where nobody can look, the calls count as before. A restart keeps what a round began with
+- [x] The files of the undo store can be read by their owner only, as its folder
+- [ ] In a chat's first job a question that is answered by running a command ("do the tests pass?") still gets a goal
+      and a list
+- [ ] From the second round on the agent is not yet told what passed and hasn't changed since: that text is
+      tried out first
+
+**Size:** 8 · **Depends on:** TD-5571, TD-5585 · **Status:** In review
+
+### TD-5595 — Screenshots that fit, and a small start for small models
+
+A screenshot is about a megabyte, and every request carries the whole chat. After some twenty the host refused the
+request as too big. The older ones were made smaller then, and the provider read the chat again at full price.
+
+- [x] A tool's picture of 200 kB and more joins the chat as a JPEG with the same number of pixels, once, if that is
+      smaller. It never changes after that
+- [x] A picture that is partly see-through, moves, is damaged or of a rare kind stays as it came. So do a file on the
+      disk and what the user attaches
+- [x] Helpers get the same
+- [x] A whole job with thirty screenshots of a megabyte each: every request begins as the one before it
+- [x] A model with a window of 32,768 tokens or less starts with files, shell, its list and questions to the user, and
+      finds the other tools by what they are for. The tools for background commands come when one starts
+- [x] It is told the folders of a large project and how many files each holds, in 3 % of its window
+- [x] For every model `exit_plan_mode` is sent only in plan mode, and `load_skill` only when there is a skill
+- [x] When a model is added and in Settings → Model one sentence says what less than 32,000 tokens are good for.
+      Nothing is blocked
+- [x] The first request to a 16,000 token model in a project of 3,000 files takes less than half of what it may hold,
+      and a whole job reads, edits, checks and ends there without a fold
+
+**Size:** 8 · **Depends on:** TD-5556, TD-5588 · **Status:** In review
+
+### TD-5596 — A long wait doesn't cost the whole chat again
+
+A provider remembers a chat for some five minutes. While a build runs longer, or an approval waits, it forgets, and the
+next step reads everything again at the full price. In the recorded chats 42 of 42 waits over five minutes lost it.
+
+- [x] While a tool runs, the user is asked or background workers are waited for, the last request goes out again every
+      four minutes with room for one word. The answer is thrown away, and the chat shows nothing of it
+- [x] What the calls cost is in the chat's sum, under its spend cap and in the audit log, and not in the turn's cost
+- [x] They end before they cost as much as reading the chat once, on Stop, after the computer slept, and when a call
+      fails
+- [x] Where a call finds the chat forgotten, gets a long answer or is refused, the model gets no more of them until TST
+      Desk starts again. What a server refuses about such a call changes nothing about the chat's own requests
+- [x] The call never waits for a server's slot and never holds the turn up
+- [x] Only for models in `keep_prompt_warm`. The list has the one that passed a paid test, Kimi K3.2 Flash on OpenRouter
+- [ ] Between two messages of the user nothing is kept: nobody knows whether there will be a next one
+- [ ] A helper's own steps are not kept, and neither is a turn that waits on after a restart
+
+**Size:** 5 · **Depends on:** TD-5588, TD-5595 · **Status:** In review
+
+### TD-5597 — What the user said once holds for the whole job, also after the chat was shortened
+
+A long chat is shortened for the model. Its summary was written from the newest messages, and the oldest, with what
+must never be done, were the first to go. Commands that still failed were gone from it, too. Nothing in the chat said
+that the agent knew only a summary, and what an old chat had no room for on the screen could not be read at all.
+
+- [x] The agent files what the user means for good as a rule (`task_list`, `rules`). The app takes only words that
+      stand in a message of the user's, and says so when they don't
+- [x] Rules hold for the chat, not for one job. Every request ends with them, whole, those of helpers and of the
+      questions about the goal, too. They follow an edited message and a switch between its versions
+- [x] The Plan pane shows them under "You asked for", each with Edit and Remove, on the computer and on the phone, also
+      for a chat of a paired computer. What the agent took back on the user's word stands there, too
+- [x] The summary has every message the user wrote in the shortened part, word for word, up to a tenth of the window.
+      Beyond that the longest are cut in the middle, with a mark
+- [x] For the summary tool results and answers are shortened before the user's messages
+- [x] The summary, and the note of a long turn that folds, name the commands that failed and have not passed since, with
+      the last three lines of each
+- [x] One line in the chat where the agent goes on from a summary: by itself, after `/compact` and after "Summarize from
+      here". It says so when the summary failed and the messages were only shortened
+- [x] "Show older messages" and "Show the whole message" bring what the first look at a long chat has no room for
+- [x] Edit and Retry of a message that is shown cut send the whole message
+- [x] Whole jobs: a rule after ten summaries and a restart; a made-up rule, one taken back, one reworded on the phone;
+      forty messages in a new window and on the phone; a chat too long for one look
+- [ ] **The look-up of older parts by the agent.** It waits for the recall test. Its place: a tool or notes beside the
+      summary (`compaction.recall` in `config.yaml`), next to `compaction_text.compose` and `plan_review.carry_for`
+
+Chats on Grok Build have none of this: Grok keeps its own conversation. The configuration page says so.
+
+**Size:** 13 · **Depends on:** TD-5571, TD-5574 · **Status:** In review
+
+### TD-5598 — The computer stays awake while an agent works
+
+A computer nobody touches goes to sleep after a while, and the work stopped with it.
+
+- [x] While a turn, a helper, a review or a background command runs, the computer doesn't go to sleep by itself, also
+      while a turn waits for its model server
+- [x] A turn that only waits for the person holds nothing, unless another call of the same reply still works, or a
+      paired phone's alert connection is open that can bring the answer (while plugged in)
+- [x] A closed lid, Sleep in the menu and the screen's own switching off work as before
+- [x] Only while the computer is plugged in. A switch in Settings → Appearance, beside "Keep running in background",
+      makes it so on battery too (`power.stay_awake`)
+- [x] It ends with the engine, however the engine ends. Whole job `awake-while-it-works`
+- [ ] Tried by hand on a Mac and on Windows
+
+**Size:** 3 · **Depends on:** — · **Status:** In review
+
+### TD-5599 — Answer on the phone's alert, without Google: the engine
+
+Away from the computer the person learned that the agent waits only by one-way texts through Slack, ntfy or the like,
+one for each ended turn, so ten rounds of an unattended run sent ten. The computer's own notices need its window.
+
+- [x] A paired phone keeps one connection for its alerts alone. It gets nothing else there, isn't shown as
+      "Connected", and at rest exchanges a few small messages in ten minutes
+- [x] An alert says of what kind it is (it needs you, it failed, it ended), and whether Approve and Deny may stand on
+      it. Approve only where the text shows all that the call does, by the same rule as the computer's own notices
+- [x] A question stays until it is over, in whatever way: answered on any device, stopped, timed out, its chat closed.
+      Every phone that was asked is told how, and so is one whose line was dead then
+- [x] Of each chat the newest ending stays until the phone says that it has shown it. "Needs you" leaves once the
+      person has written in the chat, wherever that was
+- [x] A pause and a wait for the model server leave the phone when they are over, however long it was away
+- [x] An alert says which chat it is about
+- [x] A phone may answer without opening the chat. A second answer changes nothing and is told so: the refusal names
+      the chat and the call in fields of their own (`session_id`, `tool_call_id`)
+- [x] A question that waited when the engine started anew is the same question for the phone: its notice stays, doesn't
+      ring again, and its buttons work at once
+- [x] A round of an unattended run that went well rings nobody, on any channel. One that failed does, and the end
+- [x] No text by Slack, ntfy, Discord, Telegram or email says how the work gets on: a pause says that the chat waits
+- [x] ntfy is told not to hand messages on through Google (`X-Firebase: no`)
+- [x] Whole jobs `answered-from-the-pocket` and `rounds-do-not-ring`
+- [x] The alert's sentence about an ending is the one of the ending card (`alerts.ending_card`)
+- [ ] "The first version is ready" as a kind of its own, once per job, comes with that event
+
+The service, the notices and the switch on the phone are the Android half of this story.
+
+**Size:** 8 · **Depends on:** TD-5441, TD-5507, TD-5579 · **Status:** In review
+
+### TD-5599 — Answer on the phone's alert, without Google: the phone
+
+Away from the computer, a person learned only from a chat service that the agent waits, and had to open the app, find
+the chat and answer there. The phone app now has a connection of its own for this, and the answer is on the alert.
+
+- [x] Settings, "This device": the switch "Alerts from this computer", off at first. Android asks twice: for notices
+      and for running in the background. The switch says how the connection stands, and what is missing
+- [x] An alert for a command has Approve, Deny and Open; one that is not whole in the notice Deny and Open; a
+      dangerous one no buttons. A command wider than one row rings without a pop-up and is whole when unfolded
+- [x] On a locked phone Approve asks for finger, face or PIN. Android 8 to 11 through a small screen of its own
+- [x] A press goes out only on a line that has just answered. "Not sent." means that it never arrives later, "Not
+      confirmed." that it may have counted, and then the phone looks again and says what is true
+- [x] Answered elsewhere, the alert leaves. Pressed here and ended otherwise, it says how it ended
+- [x] The phone looks at its line every 15 minutes, when the network changes and when the app opens, and dials again. A
+      press doesn't wait for such a look, and until it is out the last press counts
+- [x] Whatever takes a notice away but the person, an open question comes back: the switch off and on, or Android's own
+- [x] Approve pops up only under the command itself, never under a sentence such as "Not confirmed"
+- [x] A second tap on a question that is over does nothing, and one that came too late is told how it ended
+- [x] The notice names the chat; "Paused" leaves once the chat goes on; switched on again, the phone doesn't ring for what
+      ended meanwhile
+- [x] The app looks at the lock itself: a press that reaches it without Android's unlock doesn't approve on a locked phone
+- [x] The switch names each kind of alert that is off in Android's settings, and the other kinds go on
+- [x] Tests hold the unlock before Approve and the whole line under it, in the plain rules and in the phone's own classes
+- [x] A tap opens the chat, also when the app was closed. A chat that is gone is said to be gone
+- [x] Paired anew, the alerts take the new key; "Forget this computer" and a removed phone end them; an older TST Desk
+      on the computer is named as such
+- [x] No library was added, and the web view sends no usage numbers to Google
+- [ ] Two nights and the ten-minute test on a real phone: nothing here has been tried on one yet
+
+The messages and the computer's side are the engine's half of this story.
+
+**Size:** 8 · **Depends on:** TD-5441, TD-5507 · **Status:** In review
+
+### TD-5600 — A review looks at the whole of any work, and sees what it was before
+
+Each review round read the same long text, and only pictures and pages were judged as a whole. A later round didn't
+know what the round before had changed, and an older version that was better was gone from its sight. In a review the
+agent could also write itself a smaller goal and meet that one.
+
+- [x] The first look of a review is at the whole, for every kind of work: a page on its first screen at the usual
+      sizes, an app used from the first screen to the end, a report read as its reader does, code read as one change
+      and called as it is really called. The first list, too, begins with the finished whole
+- [x] What a person would see, run into or be misled by comes first. A fault that nobody would ever see is named, and
+      not mended
+- [x] From the second look at the whole on the agent is told which files changed since the last one, and finds the
+      older ones beside them, to compare and to copy back. They come from the undo store, never from git, without the
+      files git ignores, without `.env` and the like, and without what the person changed too. They are gone when
+      the turn ends, and when the chat is opened again after a crash
+- [x] In a review the goal stays: what the agent sends adds to how it is checked. Once the person has written
+      something, the goal can become another one. An agent that finds it wrong or out of reach says so and asks
+- [x] The first look at the whole names up to three files that hold the first version, once a job. That is round 1, or
+      round 2 when round 1 begins with "not met". It names what the goal or the list names, else what the reply names
+      (a page, a table, a part to print, a bundle, any kind but source code), else the page or document that changed
+      last, else the last file of any other kind that no tool made by itself, else source code that the reply names. The
+      window's side is TD-5601
+- [x] The last words name what was made up or assumed, also where nobody asked
+- [x] Nothing is sent, paid or imported again only to check it: whole jobs with letters still send each once
+- [x] Whole jobs: the older file comes back, a check is added, the person changes the goal
+- [ ] A shorter text for the later rounds, which leaves alone what passed and hasn't changed. It is written
+      (`PUNCH_REVIEW_AGAIN`) and off: works with a known mistake have to show first that it finds at least as many
+
+**Size:** 8 · **Depends on:** TD-5555, TD-5594, TD-5607, TD-5609 · **Status:** In review
+
+### TD-5601 — The end of a job shows its result, and a first version is told early
+
+A job ended with "Done", and the person looked for the file. Now it lies in the card, with a button that opens it.
+
+- [x] The card at the end is one box: its title, its sentence where it has one, the result's file with "Open", and
+      "4 files changed". Nothing else came into it: what reached outside, what is left, the time and the cost stay
+      where they were
+- [x] The number counts what this chat changed since the message, with its commands and the programs it left running,
+      and without what git ignores. Behind it is a list of the files, each before and now. What the person or another
+      chat changed meanwhile is named apart and not counted. A file that holds keys (`.env`) is there by its name only
+- [x] "Open" opens the file on the computer. A phone, a browser and a window on another computer get a copy of it
+- [x] Only what an ending or a first version of this chat has named opens. Any other path is refused
+- [x] A file that is gone, that is too big to send or that lies outside the project says so where the button was. A
+      program can't be opened from a phone, and it says that before anybody presses. A page that needs files beside it
+      says that they are only on the computer
+- [x] Once a job, when its check begins: "A first version is ready: index.html. It is still being checked." with
+      "Open" and "Good enough, stop here", and one alert. The work goes on. A restart doesn't tell it again
+- [x] "Good enough, stop here" ends the check. The card says "Done, not checked" and has the file. When the check changed
+      files after the first version was shown, the card's one sentence says which, or how many
+- [x] In all three looks, light and dark, on the desktop and at a phone's width
+- [ ] The list behind the number gives the first version of a file back
+- [ ] A second and a third result: the event names them, the card shows the first
+- [ ] The same for jobs without a person at the window and for Grok
+
+**Size:** 8 · **Depends on:** TD-5600, TD-5607, TD-5571, TD-5599 · **Status:** In review
+
+### TD-5602 — Long commands go on, and the agent waits for them and is woken
+
+A build that took longer than its two minutes was killed, and the work with it. A server or a build in the background
+was not allowed in a scheduled job, in an unattended run or in a helper. No agent was told when such a command ended,
+so it asked again and again, or ended its turn with a promise that nothing kept.
+
+- [x] A command that reaches its time limit goes on in the background, in every kind of chat and also when eight run
+      already. The limit of eight is for those that the agent starts there itself. `on_timeout: "kill"` still ends it
+- [x] The agent waits with `wait_for`, for a command, for a time or for the first of the two. The turn stays open and
+      makes no model call. The chat says "Waiting for job-1" or "Until 14:20", with **Go on now** and **Stop**
+- [x] It also waits for a file: until the file is there and no longer grows, or, if it is there already, until it
+      changes. Alone or with a command or a time, and the answer says which came first. Without a reason from the
+      agent the chat says "Waiting for sales.csv". A file that the agent may not read is refused as `fs_read` does it
+- [x] A message ends the wait and joins the turn, also one that was in the queue. **Go on now** ends it and leaves the
+      command running. **Stop** ends the turn and the command it waited for
+- [x] A restart goes on waiting until the same time. The command does not outlive it, and the agent reads that at once
+- [x] A command that ends while the agent does something else is told before its next step, with the exit code and the
+      last lines. When the turn is over, the app starts one, and the chat shows one quiet line for it. Not after Stop,
+      a failed turn or a cap, and not for a command that the person or the agent stopped
+- [x] The card "Waiting" says for what, or "Write to me when it is finished." when the agent named nothing. When
+      nothing will wake the agent, it has the button "It's finished, go on", which says so in the chat
+- [x] A test or a build in the background counts with the exit code it ended with: read by either tool or by nobody, also
+      after a restart, in the next turn, and beside a helper's command of the same number. A red one is red. One that
+      still runs is named as such
+- [x] What a helper had found is there after a quit. Stop holds in the moment a connection opens too, and a reload of the
+      MCP servers leaves none open
+- [x] A chat that a command will wake has no button and no mark, and is not under "Needs attention". No notice, alert
+      or mail tells of that end; the woken turn is told when it ends
+- [x] Quitting asks first when a chat waits for a command. A server that nobody waits for doesn't count
+- [x] A scheduled run, `tst run`, an unattended run and a helper leave no command running when they end
+- [x] After a crash the next start ends the commands that were left, by process id and start time, so that none of
+      them holds a port
+- [x] An update waits for a command that the chat or its turn waits for, and not for a turn that waits for a time;
+      "Stop everything" wakes nobody after the next start
+- [x] A model with a small window gets `wait_for` with the other two tools for background commands, once one runs
+- [x] Whole jobs: a command that outlives its time and is waited for, the same with the engine killed and with a quit
+      in between, Stop while it waits, a command that ends while the person writes, a turn that ends waiting, and a
+      scheduled run that starts a server
+
+**Still open:** a background command does not outlive a restart of the engine itself. After a crash, a command whose
+first process is gone while its children live on is not found.
+
+In an unattended run every command had a container and a network of its own: a server that
+the agent started could not be reached by the test it was started for. A command that was stopped left its container
+running. And the agent could propose a new scheduled job but no other hour for one there was, so it proposed a second.
+
+- [x] A container of an unattended run has a name. While a background command runs, the next commands join its network
+      (`--network=container:<name>`): a test reaches the server on localhost, and the outside stays shut
+- [x] A command that ends by a Stop, by its time limit or by the agent takes its container with it (`podman rm --force`),
+      and so does the next start after a crash
+- [x] `schedule_propose` takes the `job_id` of a job in the same project, with what changes, or `stop`. The card shows
+      the job as it would be and as it is, and only the person's Save (Pause, for a stop) changes it
+- [x] What the person edited in the Scheduled pane meanwhile stays. A job that was deleted is not made anew
+- [x] A job that works freely goes back to asking when the agent rewrites its text, and the card says so
+- [x] Whole job: another hour and a pause, each proposed, refused once and saved
+
+**Still open:** tried with a stand-in for podman that has real network walls, not with podman itself.
+
+**Size:** 21 · **Depends on:** TD-5137, TD-5263, TD-5574, TD-5587, TD-5603, TD-5607 · **Status:** In review
+
+### TD-5603 — Agents go on when the window is gone (the outer app)
+
+Quit stopped the agents or stopped nobody: there was no "finish first". A crash of the window took the engine and its
+work along, and an update cut off whatever ran. This story is the outer app's half; the engine's half (`--outlive`,
+`engine_version`, `stop_work`, `between_steps`) has its own entry at the end. With an engine that doesn't have it, the
+app behaves as before.
+
+- [x] Quit while agents work has three answers: **Keep working** closes the windows and quits when they are done,
+      **Stop everything and quit** ends them, **Cancel** changes nothing. It names the scheduled jobs that won't run
+      meanwhile
+- [x] While they finish, the tray says "Working: 2 chats. Stop everything and quit". Showing a window keeps the app
+      open. Where nothing shows a tray icon, the windows are minimised
+- [x] "Keep working" lasts until an unattended run ends, also while it checks its goal, and until the chats that wait
+      for their model server are done. An update in between hands it on. If the engine can't be started any more, a
+      window says so
+- [x] **Stop everything and quit** reaches an engine that is only starting, and one that is down
+- [x] An app that was started without a window never stops the agents because its page didn't draw
+- [x] An engine outlives a window that crashed. The next start finds it, looks after it and restarts it when it dies
+- [x] An engine of another version is replaced between two steps, and one that can't stop there when nothing runs. One
+      that another open window has is left alone. Its chats take messages meanwhile, except for 3 s now and then
+- [x] **Restart to update** waits for the step that runs and names it. **Restart now** cuts it off, **Later** lets the
+      agents go on
+- [x] The installer waits until the old engine has ended, and opens the new version without a window if none was open
+- [x] **Start with the computer** on Linux, macOS and Windows, asked once after the setup and in Settings. It starts
+      without a window
+- [x] **Stop everything and quit** in Settings
+- [x] On Windows the engine runs from a copy, so that an installer started by hand can replace the app
+- [ ] The engine's half, and both together
+- [ ] Tried on macOS and Windows, and at a real login
+
+**Size:** 13 · **Depends on:** TD-5583, TD-5605 · **Status:** In review
+
+### TD-5603 — Agents go on when the window is gone (the engine)
+
+The outer app could ask for it, but the engine didn't know how: it ended with its app, an update refused messages until
+every turn was over, and "Stop everything" was a plain quit after which the turns went on at the next start. A quit
+could also take so long on a busy disk that the engine was killed in the middle of it.
+
+- [x] With `--outlive` the engine goes on without the app that started it while a chat or a job is at work, or while a
+      window or `tst` on this computer is connected. Then it ends by itself, within a second or two
+- [x] A turn that a restart left open goes on first, and the engine ends after it
+- [x] An update waits between two steps: no new step begins, and what runs is waited for. A chat takes messages
+      meanwhile, and their turns begin after the restart by themselves, or at once when it doesn't come
+- [x] A turn that waits can still be stopped, and takes up what the person writes for it
+- [x] A chat whose turns don't go on after a restart (Grok) takes plain words meanwhile. These wait in the queue and
+      begin by themselves
+- [x] A quit no longer begins an answer in its last second that would be cut and paid for twice
+- [x] **Stop everything and quit** and the new `tst stop` end each turn as Stop does. Nothing goes on after the next
+      start, also not in chats that the engine had not opened yet. A message that waited behind a turn waits for Send
+- [x] A quit no longer waits for the disk once for each chat and twice for each database, but only while the disk is
+      quick: with one that takes 0.6 s for each wait it was killed after 5 s, and now ends after 1 to 2 s. The limit is
+      the same
+- [x] Killed at any moment of an update or a quit, no message, no answer and no point of undo is lost, and no step is
+      done twice
+- [x] After the restart the window shows a message that waits behind a turn, and it can be taken out (TD-5587)
+- [ ] The packaged app doesn't bring the `tst` command, so `tst stop` runs from a source checkout only
+- [ ] Tried on macOS and Windows
+
+**Size:** 8 · **Depends on:** TD-5587, TD-5605 · **Status:** In review
+
+### TD-5605 — What the reviews of the repairs found, in the engine and in the window
+
+Four readers tried to break the seven repair parts. In the engine they found work that could still be lost, a "Done
+and checked" that was none, and commands no rule saw; in the window, keys, messages and files that went to another
+card or chat than the one they were meant for. What the parts had left for later is here too.
+
+Chats and work:
+
+- [x] A chat's file that can't be read just now is left as it is and read again later. It was taken for damaged or
+      empty, and the agent's memory was made anew for good
+- [x] A memory made anew keeps the messages from before an edit, or the chat says that some may be missing
+- [x] A Stop that came too late leaves the next message alone, and a helper's result is told after a restart
+- [x] What a newer version saved with a chat is kept
+- [x] An early message that hides a key says beside it that the model did read it, as a later one does
+- [x] A check before a merge that is cut off gives back the files it had put aside
+- [x] Closing a chat's copy names a person's files in a virtualenv, and a stash in a submodule or on another branch
+- [x] Two chats that write one note don't mix its parts. A note that git ignores reaches new copies, and an empty one
+      doesn't stop a merge
+- [x] A file whose name looks like a key can be merged. A check that needs husky doesn't stop a merge where husky
+      isn't installed
+
+Commands and keys:
+
+- [x] `never` and `ask` rules, and the question before a dangerous command, see what `find -exec`, `env -S`, `flock`,
+      `watch`, `parallel`, `git submodule foreach` or a shell fed with a text runs
+- [x] A line with thousands of names or braces holds up no other chat and ends no turn
+- [x] The value after `--client-secret`, `--password=`, `--pass` and flags like them is hidden, in a list too
+- [x] More stand-ins such as `ghp_your_token` and `$API_KEY` are asked for, not stored as the key
+- [x] Rows of the audit log from a run without the key store are not called changed
+- [x] A search page that answers with an error in JSON is not "No search results"
+- [x] An instruction file in a code page nobody can tell is left out, not garbled
+
+How a job ends:
+
+- [x] A question that needs no answer doesn't end it as "Needs you", and "then finish the rest" takes up the open steps
+- [x] Files git couldn't merge are named again in the next job while they are open
+- [x] `(npm test; rc=$?); exit $rc`, `sh -c` without `set -e`, a code kept again behind `if` and lines like them give no
+      false pass
+- [x] A file that a script, `find -delete` or `xargs rm` takes away is a change, in a project with git
+- [x] `sed … -i` and an `awk` that writes are no looks
+- [x] A pass that speaks of failing tests ("no longer fail") counts, one that says they fail now doesn't
+- [x] The report the done-check took after all goes out as it is
+- [x] A job that ends in "Needs you" is mailed once, and one that is too late says that it is skipped
+- [x] Replies of one turn stand apart in `tst run` and `tst attach`
+
+The window and the outer app:
+
+- [x] After a card is answered the focus goes to the next one, and a key that is held or pressed twice doesn't answer
+      that one or send the half message under it
+- [x] A card says how much of a long name, change or call is out of view, and a change of long lines breaks them
+- [x] The notice of the system has "Approve" only when the whole call stands in it
+- [x] Escape stops the voice before it stops the turn
+- [x] Two folders opened one after the other: what was written goes to the chat of the last one, and what was already
+      sent for the first is in the message box again
+- [x] A message sent while its file is still read waits for the file. A file that can't be read is said
+- [x] The offer to attach a pasted picture stays with its chat, and the microphone keeps the focus while it writes
+- [x] An answer that never comes is told: a refused model or server from another app, a merge whose connection ended,
+      a gap in the chat after messages were left out
+- [x] In Modern the message box stays with seven cards open, in a low window too
+- [x] "Browse…" for a job and "Choose folder…" say on a phone where a folder is picked
+- [x] A second TST Desk doesn't stop the engine of the first. Quit is heard while the engine starts. A click shows a
+      `.jar` in its folder on every system
+- [ ] The update of 0.5.20 to 0.5.21 on Windows still runs the old script; the release says what to do
+
+For developers: the benchmarks run by themselves, and the whole job `window-that-stops-reading` gives its window a
+fixed room in the kernel. That room could grow to 32 MB, everything fitted in, and nothing was cut off.
+
+**Still open: a file that is removed after the tests in a folder without git.** There nobody knows which files were
+part of the work. The undo store (TD-5585) will know. What the to-do loop needs from it:
+
+- the names of the files that are gone now and were there before the last passed check began. A file that the check
+  made itself and that is cleared away is no change
+- the same for the lines of a background command, up to when its end is read
+- for each of them, whose change it was, or that this isn't certain
+- "nothing is gone" told apart from "I can't tell": no point was made, or the folder is one that is left out
+- names only, no content, and from the looks that are made around each call anyway: the loop asks after each one
+
+**Size:** 13 · **Depends on:** TD-5571, TD-5574, TD-5575, TD-5579, TD-5580, TD-5581, TD-5582, TD-5583 · **Status:** In review
+
+### TD-5606 — What a last check of the engine found: half a password on the screen, a deletion cut off, a cancel lost
+
+A program that stopped for half a second in the middle of a password showed what it had written of it. The search
+file could keep words of a deleted chat, and a deletion that was cut off left half a chat behind. A cancel that came
+in the wrong moment was lost, and a cancelled turn read as cut off.
+
+- [x] Nothing that is held back goes out while a password, key or token behind its name is not at its end. All else
+      still shows after half a second
+- [x] The copy of the search file is built anew from its rows, so no word of a deleted chat stays in it
+- [x] A deletion is noted before its first step and finished at the next start, and the list of chats is written once
+      more
+- [x] When the words of a deleted chat could not be taken out, it is tried again later. A file in which an older
+      version deleted something is cleaned, too
+- [x] A quit just after a deletion gives the cleaning no more time than it has, and the next start does the rest
+- [x] A cancel that comes while a wait winds up is kept and raised after it
+- [x] A cancelled turn counts as ended
+- [x] Damaged phone permissions, device trust and job lists are kept and told, as the other files are
+- [x] A private key that follows an `sk-` key without a line end is hidden
+- [x] A `config.yaml` that an earlier version left open to others is closed at the next start
+- [x] Two usage exports of one second are two files, and only the owner can read them
+- [x] Whole jobs for five faults that no job had noticed, and two tests that wait for the right moment
+
+**Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
+
+### TD-5607 — The reply is the result, the card is one sentence
+
+At the end of a job the app asks the agent whether the goal is met, and after a step whether it did its part. The
+answers stood in the chat, and so did the agent's talk about its steps and checks. The person saw "Goal: met", a
+second report that said the same, and a comparison nobody had asked for. Now the reply holds the result and nothing
+else. The app still asks and still reads the answers, and the to-do loop decides as before.
+
+- [x] No line about the goal, and no answer about a step or an item, in the chat, a chat opened again, its older
+      messages, a copied reply, reading aloud, the search, a notice, a mail, Telegram or a scheduled report. Also when
+      the line comes in pieces, is cut and continued, is bold, in a code block, or in Spanish or German
+- [x] A reply that begins with "Goal: met" or "Goal: not met", alone on the first line and with the report below it, shows the report only
+- [x] What the agent writes about its checks in the last check goes to the reply's thinking and the chat's log. The
+      agent's own conversation keeps every word
+- [x] A corrected report stands below the first one, under "This replaces the reply above:", and only it is sent on
+- [x] What was done after the report is folded below it: "From the last check"
+- [x] The chat shows no comparison with the goal, only a step that was taken back, with its files
+- [x] When the job has ended, the strip above the message box doesn't repeat a step and a count
+- [x] The agent is asked to weigh the goal in its thinking, to say what works, what doesn't and what it needs, and to
+      put a new report below "New reply:"
+- [x] A blocked step has `ask` (what the person must decide, give or do) or `waits_for`, a sentence that the ending
+      says. Nothing wakes the agent for what comes by itself, so its card has a button to go on (TD-5602)
+- [x] A restart at any moment from the report to the turn's end keeps the report. An older log opens as before
+- [x] The banner of a paused chat and the card of a run that stopped don't say how the work got on
+- [x] The card is a title and at most one plain sentence: "Needs you", "Not finished", "Waiting", "Done, not checked"
+      or "Done". It names no step, no goal and no reason of the app's own
+- [x] A tap on its title opens the Plan pane, with the question above each step, the checks that failed, the files
+      changed since, and what is left from an earlier job
+- [x] The notice, the alerts, a mail, the row of a scheduled job, the list of chats, the status line, a screen reader
+      and `tst run` say the same title and sentence
+- [x] Nothing stands below the card. What never ran because no goal was written is in the Plan pane, and a notice, an
+      alert and a mail hold the reply and the card alone: also no "The done-check still fails: ...". `tst run` still
+      prints what never ran, because a terminal has no Plan pane
+- [x] An older chat gets its cards when it is opened, and its file stays as it is. An older engine's ending shows its
+      title
+- [ ] The same for jobs without a person at the window, for helpers and for Grok
+
+**Size:** 13 · **Depends on:** TD-5466, TD-5555, TD-5587, TD-5589 · **Status:** In progress
+
+### TD-5608 — Checks and merges: no "passed" for a line nobody can follow, and a merge without a check that can't run
+
+Lines like `eval 'npm test'; echo ok` or `f; return` read as passed tests although nobody could tell which command
+ran. A "never" rule didn't hold in `bash -euo pipefail -c '…'`. And a repository whose check needs `node_modules`
+refused every merge from a chat's own copy.
+
+- [x] A "never" and an "ask" rule hold inside a shell that is called with options, inside `bash <<'SH'`, and behind
+      `env`, `timeout` and the like
+- [x] A line with `return` outside a function, with `eval`, or with a function whose end can't be told is "not known",
+      never "passed". A check in it that failed for certain is still told
+- [x] `npm test; npm run lint | tail` with failed tests is "Needs you", as it was without the pipe.
+      `npm test || pytest` stays as it was: the second one stands in for the first
+- [x] A `$` command of a done-check is red when a check in front of a pipe failed in it (`$ npm test | tail -5`)
+- [x] The password in `mysql -pX` and `curl -u name:X` is hidden, also while the text still comes in
+- [x] When the repository's own check refuses a merge and seems to need something the copy lacks, there is a button
+      "Merge without the check" beside the refusal. Nothing but the person's click sends it
+- [x] Three tests that failed now and then on a busy computer wait for the right moment. The suite names the tests
+      that did not run for want of systemd. The backup of a store is closed to others before anything is in it
+- [x] A job that waits for leave goes on mailing its alert and its report, and a test holds it
+
+**Since then:** those rules also read a script that a shell gets in other ways (`echo … | bash`, `ssh host '…'`,
+`docker run image sh -c '…'`, `python -c`): TD-5610.
+
+**Size:** 8 · **Depends on:** TD-5571, TD-5574, TD-5581, TD-5605 · **Status:** In review
+
+### TD-5609 — A check never does the work again
+
+An agent sent 13 invitations with `./send.sh` and looked at the mail log. Then it wrote the report, and the app put the
+sending back: "Yes needs a check run after your last edit, and none ran. Run the check now." The check was the script
+that sends, so 13 people got a second invitation.
+
+- [x] Wherever the app asks for a check it asks for a look at the result that changes nothing, and says that what went
+      out would go out twice: the step put back, the edit that waits, the review rounds, the checks left at the end,
+      the advice, the guide, the tool that writes the list, the prompt and the goal that the app writes itself
+- [x] A step's check is named as a command to run only when every word of it says that it tests, builds, lints or
+      only looks: `./check_and_send.sh` and `npm run build:deploy` are not
+- [x] A step whose own work was an action and no edit, and that was looked at after it, isn't made old by the report
+      that another step writes. The app goes by the calls it saw while the step was in progress, not by its name
+- [x] A second script is no look at the first, and what changed since the step acted counts, whatever test passed since
+- [x] Code, pages, settings, data and every document that was there, or that lies among others, make a step old as
+      before, and so does every edit for a step that was tested, built, linted, seen on a screen or that edited
+      something itself
+- [x] A step that already did something is not told to be worked again: not under the list, and not when the turn ends
+- [x] The document is still unchecked, and its own step wants a look at it
+- [x] It holds after a restart, a retry and a new name for the step
+- [x] The recorded jobs, answer by answer: which steps still go back, and that no unchecked edit is let through
+- [x] Whole jobs: an agent that does word for word what the app says sends its letters once, and code that is edited
+      after its tests goes back
+
+**Size:** 5 · **Depends on:** TD-5481, TD-5502, TD-5580 · **Status:** In review
+
+### TD-5610 — Small things the builders had left open
+
+Each piece of the release left something open that was small once somebody had said how it should be: a rule that a
+script in the line slipped past, a job that went on working freely after a phone had changed it, an undo that gave up
+after one slow look, an agent that didn't know its files had been put back, and one that could take a rule back alone.
+
+- [x] A "never" and an "ask" rule also read the script that stands in the line: `echo '…' | bash`, `bash <(echo …)`,
+      `ssh host '…'`, `docker run image sh -c '…'`, `su -c`, `npx -c`, and `python -c` where it starts a program by
+      name. What a file, a variable or the network brings in stays unread, and the configuration page says so (TD-5608)
+- [x] They also read the program that `docker exec` or `run`, `docker compose exec` or `run`, `podman exec` or `run`, or
+      `kubectl exec` starts without a shell, behind the tool's own options: `docker exec -it -e A=b web curl x` is
+      `curl x` (TD-5608)
+- [x] A line that no rule means doesn't begin to ask: 8,243 recorded lines read as before
+- [x] Who may not skip approvals and gives a job that works freely another text or folder puts it back to asking. They
+      see that before they save. An edit by somebody who may changes nothing (TD-5586)
+- [x] A phone without "Skip approvals" can't let a job the agent proposed follow the switch for all chats: not by the
+      choice on its card, not in a save that pauses it, and not by saving the proposal. The window shows it off and says
+      why. Another text or folder from such a phone takes the leave off again, and the form says so before the save.
+      Taking it off stays open (TD-5586)
+- [x] A job's mail, and what it says on its row and to Slack, holds the reply and the card: also no "The done-check sent
+      this text back (...)". The reason stands in the Plan pane (TD-5607)
+- [x] One look at a folder of over 3 s takes commands out of the undo until the next message. After two such messages
+      in a row it holds until the engine starts anew. The chat says it once (TD-5585)
+- [x] After files were put back, the agent gets their names with the next message, once: up to 20, "and N more". The
+      chat doesn't show it, and it is none of the person's words (TD-5585)
+- [x] The agent takes a rule back only with words from a message that is newer than the rule. Else the rule stays, and
+      the tool's answer says so (TD-5597)
+
+**Still unread by the rules:** a program that `uv run`, `nerdctl`, `oc` or another wrapper starts without a shell,
+podman's `--entrypoint` as a list, `node -e`, `perl -e`, `tmux send-keys`, and a script that is decoded or changed on
+its way to the shell.
+
+**Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review
+
+### TD-5611 — A choice stays what it was, and a button allows only what was seen
+
+On the list at the end a "No" was "Allow" again after a look at another page, and one press allowed what the agent had
+added meanwhile. Around it stood smaller things of the same kind: a strip that named another call than the card, a list
+of chats that could not be tapped behind a card, and a Quit that asked nothing because the engine was silent.
+
+- [x] A No, a pick, a note and a typed answer stay on a card that waits: over another page, another chat and a restart
+      of the window. A second window on the same computer shows them. It holds for the list at the end and for the cards
+      of an approval, a question, a plan, a rule, a schedule and a memory
+- [x] What comes onto the list later has no answer yet, stands there as new, and isn't allowed with the rest. An entry
+      that wasn't on the screen isn't either
+- [x] A list with a question that nobody answered can be sent: the question is left to the agent. The engine had refused
+      the whole answer
+- [x] What is kept leaves the computer's storage as soon as it is sent, when its card is gone, and with its chat. A
+      refused answer is back on its card
+- [x] When the list changes it says so, and a press within half a second of it does nothing on a button that means
+      something else now. One that the change left as it was takes it. The same for what Restore files offers once it
+      has looked, for the buttons of a queued message, and for the second press of a double press on a card that came
+      up under it
+- [x] A press on Send or Stop that begins within half a second of the turn's end or beginning does nothing: it may have
+      been meant for the other one. A half-written text stays in the box. Typing, pasting and attaching hold nothing
+      back, and Enter in the box sends at once
+- [x] The strip and the update's banner name the call whose card is shown. With several: "2 things need your OK"
+- [x] The list of chats has a narrow window to itself, in the three looks, at 390 px and from 600 px of height. A
+      request for a yes leaves one line there, whose Review leads to it
+- [x] A tap on a chat shows it, from every page and also when it is the open one
+- [x] A refusal that a panel or a card says in its own words isn't said again by a notice with the engine's code. If
+      its place isn't on the screen any more, the notice stays
+- [x] A failure without words of its own is "That didn't work", the engine's sentence, and its code small at the end. A
+      tap anywhere on a notice puts it away
+- [x] Quit, "Stop everything and quit" and an update ask when the engine doesn't answer within three seconds
+- [x] The app starts with the computer only when the person was told so: on a full disk an error stood beside an entry
+      that was on
+- [x] A notice stands above whatever asks for an answer, and wholly on the screen
+- [x] A request that is answered in another window or on the phone leaves every window at that moment, not when its
+      command has ended. The command shows as running there too, also in a window that opens the chat meanwhile
+- [x] An answer about the computer's permissions that was lost with the connection is no longer waited for
+- [x] On Linux the window finds out whose engine runs without starting a program for each process above it. With many
+      processes, or started from a deep shell, joining another window's engine took more than a second
+
+**Size:** 5 · **Depends on:** TD-5567, TD-5593, TD-5603 · **Status:** In review
+
+### TD-5612 — What the card, the alerts and the reply say, after fresh readers tried them
+
+Readers who hadn't built the card found a key half on it, a card that said the opposite of the agent, JSON in an alert,
+and replies that lost what the person needed to decide.
+
+- [x] A secret goes before a text is cut, at every place that shows or sends one: card, list, alerts, mail, receipt, Plan
+      pane, the line of a failed check. One function does both, and a test finds a cut without it
+- [x] The card has the agent's whole sentence, also behind a dash, a "but" or an "except". Several are joined with
+      semicolons up to 160 characters; else the first ends with "…" and the Plan pane has the rest
+- [x] The marks that end a sentence in Chinese, Japanese, Arabic and Hindi are known
+- [x] No JSON: "May the agent click in the browser?", "May the agent use create_issue of github?"
+- [x] With something held for the end, "2 more things" counts what the person can answer there, each question by itself,
+      and neither the steps that wait for that yes nor a failed test
+- [x] When the end isn't "met", what the agent wrote above its goal line stays in the reply. Only lines that say nothing
+      but how far the work is go to the thinking, in a job of one step too
+- [x] A goal line is taken out only where it stands alone at the start or the end, never in a code block or a template
+- [x] "Goal changed" and the goal that the app wrote stand under "Notes on the work"
+- [x] A job never ends as done over an empty reply: the app asks once for the answer, and the card says when none came
+- [x] A second message that is only answered doesn't take the card of the unfinished job, and an alert without a card
+      has a text
+- [x] The list tool promises a job of one step no review rounds
+- [x] Such lines about how far the work is go out of an answer about a step too, unless the person has just written
+- [x] An alert and a notice show each argument of a call below its words ("channel: general") and have Approve, when all
+      are short, whole and mean something to a person; else they have Open. So has a call on a site where the person is
+      signed in, which the alert doesn't name
+- [x] A password known by its name alone (`--password x`, `API_KEY=x`, `"password": "x"`) is in no alert, notice, mail,
+      message or card at the end. The agent, the approval card and the list have it whole
+
+**Size:** 5 · **Depends on:** TD-5593, TD-5594, TD-5607 · **Status:** In review
+
+### TD-5592, second part — Commands of a chat run in the closed-off space, and only what must leave asks
+
+Who lets the agent ask gets a card for nearly every command. Who lets it work freely gives each command the whole
+computer: the keys, the other projects, and the app's own folder, where a program could write a "yes" for the next
+start. The space of the first part is a third way: commands run without asking because they can't get anywhere.
+
+- [x] Settings, Policy: "Run commands in a closed-off space", off for everybody. On changes three lines of
+      `config.yaml` and nothing else in it. Where it can't work (Windows, macOS, no bubblewrap, walls with a gap) it is
+      grey and says why. Open chats follow at once
+- [x] All commands of a chat run in one space, those of its helpers too. A new one is opened when it ended or when its
+      walls no longer fit, and the agent is told what stopped with it. It closes with the chat, and after a turn when
+      nothing runs in it
+- [x] Commands in there don't ask, also those that the walls stop anyway and those in `/tmp`, which is the chat's own.
+      Still asked: deleting the whole project, `git clean`, a file in the project that runs something outside later or
+      steers the agent from a subfolder
+- [x] What must leave asks: `outside: true` in the shell tool, offered only while the
+      space is on, goes the way of any other command: a card, the list at the end, or no question in a free chat. A
+      `git push` leaves by itself. Under `sandbox.default: require` nothing leaves
+- [x] `git add`, `commit`, `switch`, `merge` and `stash` work in there, also in a chat's own copy. Git's settings and
+      hooks, `commondir` and the name `.git` are shut, and links left where git writes are taken away
+- [x] npm, pip, uv, cargo, go and others keep their downloads per project in the app's data folder. `/tmp` is the
+      chat's until it ends
+- [x] The websites: public package registries and GitHub's downloads, shown under the switch and editable. "A listed
+      site can also receive data." A command that asked for another one is told which, and how to ask for it
+- [x] A server in there opens at its usual `localhost` address in the side panel, from a link in the chat, in the
+      agent's browser and in the page check. Where the number is taken, at another one, and the agent is told
+- [x] The app's data folder can't be read or written from in there. In every chat, a saved "yes" that the app didn't
+      write itself counts for nothing at the next start
+- [x] 72 ways out, tried one by one from outside: three get out, and all three are written down below
+- [x] A whole job (`core/wholejobs/jobs/closed_space.py`): install, server, page check, commit, push, with one card
+- [x] An ordinary job (npm, a virtual environment, tests, a server, two commits, a push): 9 cards before, 1 after
+- [x] An unattended run with the network off can look at a page of the project, in a browser that reaches nothing else
+- [x] Git outside the space (the app's own, `git push`, `outside: true`) can write in the project and, for a push to
+      a folder of this computer, in that repository. A link that a program inside swaps in a loop leads nowhere.
+      Tried at 13 places in `.git`, before and after, with at least 500 commits and 500 pushes each
+- [x] What the app writes in the project itself never goes through a link out of it, also one that came with a commit
+- [x] A file of the project that git's settings include is read-only in the space
+- [x] New outbound links in `.git` (`logs`, `refs`, `objects`, `info`, `rebase-merge`, `HEAD`, `index`, `packed-refs`,
+      etc.) are moved aside to `<name>.blocked-<time>` at the top of `.git` after each foreground command, at the end of
+      a background command, and when the space closes, restoring moved files/folders (`git reflog`), `HEAD`/branch tips,
+      and leaving pre-existing links (`git-new-workdir`) untouched
+- [x] Every text that a person reads says "closed-off space"
+
+**Still open:**
+
+- [ ] A hook that is a file of the project (`core.hooksPath`, as with husky) stays as it is at a push outside (documented
+      in `docs/configuration.md`): it can't write outside the project, but it can read the user's files and use the network
+- [ ] Formatters and language servers that a person set up stay outside in this release
+- [ ] Git behind the walls can't keep what it learns: a new host in `known_hosts`, a new password in `credential.helper
+      store`. It works, and says so each time
+- [ ] The user's own git in a terminal is not behind the walls and can still be misled by a planted `.git` link while a
+      program inside is still running (documented in Settings and `docs/configuration.md`); once the program ends or the
+      space closes, the link is moved aside
+- [ ] Tokens in the environment that the app was started with are passed on, as before
+- [ ] With the switch off, a chat that works freely still reaches the app's data folder
+- [ ] `git init` in a project without `.git`, and git in a project that is a subfolder of a repository
+
+**Size:** 13 · **Depends on:** TD-5592, TD-5593, TD-5586, TD-5591 · **Status:** In review
+
+### TD-5613 — No word of a person is lost, and a yes counts for one thing
+
+A fresh reader tried the undo and the held questions on the joined work. An undo could take a person's words along with
+a file that the agent had moved, or with one they saved while it was at work. A yes for one site, file or call could
+reach another.
+
+- [x] What anybody wrote in a file counts as theirs also after the agent moved, copied or renamed it or its folder. An
+      undo and a step taken back put those words back at the old place or leave them where they are, and the list says
+      which (TD-5585)
+- [x] Right before an undo writes or deletes a file it looks at it again. One that has changed stays and is named. The
+      same for "Undo" of a restore, a step taken back, and files that come back from git (TD-5585)
+- [x] A yes for a click, a key, typing or a tool of a server counts for the site, window or server it was asked on.
+      Elsewhere it asks anew (TD-5593)
+- [x] A write that waited runs only on the file it was shown for, also while a card stands open and over a restart. When
+      the file has changed, the agent is told and makes its change on the file as it is now (TD-5593)
+- [x] An answer belongs to one call by an id the app makes. An id that a helper or Grok uses again carries no yes to
+      another call: not in the engine, the window, the phone or a notice (TD-5593)
+- [x] A No on the list holds in the turn that reads it, in every mode, also under "Work freely" (TD-5593)
+- [x] Editing a message takes the old message's held questions off the list (TD-5593)
+- [x] An entry of the list keeps its id while it waits: over a second attempt, a restart and a compaction. No other call
+      ever gets that id (TD-5593)
+- [x] "Never" and "ask" rules see through `xargs`, `parallel` and `env -`. Names that come through a pipe aren't known,
+      and the configuration page says so (TD-5605)
+- [x] A rule is kept with the whole sentence it stands in. A piece that drops the "never" is refused, and the agent is
+      told to send the whole sentence (TD-5597)
+
+**Limits:** Windows and some disks can't swap two files in one step. There a save in the instant between the last look
+and the write can still be overwritten.
+
+**Size:** 8 · **Depends on:** TD-5585, TD-5593, TD-5597, TD-5605 · **Status:** In review
+
+### TD-5604 — One place says whose request a turn works on
+
+An unattended run, a helper and a Grok chat are to work with the same goal, list and review rounds as a chat. Seven
+places asked for an unattended run or a helper themselves, so each would have needed the same change, and a helper's
+loop had no way to those steps at all. This story changes nothing that a person or an agent sees.
+
+- [x] `owns_request` answers for a chat, a Grok chat, an unattended run and a helper from one table, as before
+- [x] What only a helper goes without (the list with each request) has a question of its own, so an unattended run still
+      sees its list and the person's rules
+- [x] The steps of a turn stand in `TurnRules` by the moment at which they come. The chat's loop calls them, and so does
+      a helper's loop when the request is its own
+- [x] With that switched on in a test, a helper writes a goal and a list, a change before that comes back unrun, its step
+      is asked about, a review round runs, and the chat hears nothing of it
+- [x] A Grok turn sends its prompt in one place, so that it can send more than one
+- [x] The recorded jobs send the same requests as before, letter for letter
+
+**Size:** 3 · **Depends on:** TD-5459, TD-5466, TD-5580 · **Status:** In review
+
+### TD-5599 — Approve, Deny and Open under an alert in Telegram
+
+On a phone without TST Desk's own app, such as an iPhone, a Telegram alert only told that the agent waited and could not
+answer it. Telegram alerts that ask now carry buttons, under the same safety rules as the phone's own alerts.
+
+- [x] An approval alert in a private Telegram chat carries Approve, Deny and Open; a long command, one with a secret or a
+      file change carries Deny and Open; a dangerous command, a question or a plan carries Open alone. Same rule as the
+      paired phone (`alerts.alert_for`)
+- [x] Open sends the whole command, question or plan into the chat, with secrets taken out before any cut and without file
+      contents
+- [x] TST Desk fetches presses (`getUpdates`) only while a message with buttons is open, and only presses from the saved
+      private chat and its own user count. A group, a channel, a bot with a webhook, or a computer whose managed policy
+      switches remote attach off gets plain text alerts with no buttons
+- [x] An answer belongs to the exact call it was shown for, by the app's alert id; the buttons leave as soon as the
+      question is answered anywhere, and the message says how it ended
+- [x] A press that comes late — after an answer, a restart, a lost connection or the computer's sleep — does nothing and
+      says so in the message. Double presses count once. Two engines can share one bot
+- [x] Open messages survive a restart in `telegram-alerts.json`: a question that goes on keeps its message, and one that
+      doesn't loses its buttons. The bot token stands in no log, error, audit row or state file
+- [x] The audit log names such an answer `telegram` (schema v13)
+- [x] Settings note states that on Android Telegram's own alerts come through Google while TST Desk's phone app doesn't;
+      the configuration guide states that whoever holds that Telegram account can answer with no fingerprint
+- [x] Stand-in server tests cover lost connections, sleep, double presses, old presses after restart, two engines on one
+      bot, stranger chats, webhooks, policy locks and token redaction; whole job `answered-in-telegram`
+- [ ] Real-phone Telegram check (five-step checklist in the build report)
+
+**Size:** 5 · **Depends on:** TD-4707, TD-5587, TD-5599 (engine), TD-5612 · **Status:** In review
+
+### TD-5614 — Wave 3a safety and data-loss mends
+
+A fresh safety audit of the joined Wave 3 tree (`check3-a`) proved 14 safety and data-loss gaps across the closed-off
+space, app writes, shell policy, held refusals, session sealing, schedule proposals, and phone permissions, plus 3
+additional read-only code gaps.
+
+- [x] Closed-off space `.git` link checks follow in-git directory links, block new `.git` directory links, and temporarily
+      restore owner mode bits on `0100`/`0500`/`0000` directories so outbound links cannot be hidden or pinned (TD-5592)
+- [x] `git push -u`, `git branch`, and `git remote` keep `.git/hooks`, submodule hooks, `.git/commondir`, and
+      `.git/worktrees` read-only outside the space (TD-5592)
+- [x] App writes (`held_folder.open_own`/`write_own`, `scratch.py`, `worktree_config.refresh_config`, `tools/write.py`)
+      refuse in-project symlinks and still pin writes through `held()` in symlinked workspaces (TD-5592)
+- [x] Undo restore keeps the stat of the restored file across the 5 ms `_MOMENT` hold window so a newer user save is
+      never overwritten or unlinked (TD-5585)
+- [x] Shell policy sees through valued `env` flags before `-S` and optional-arg GNU `xargs` long flags; Work freely
+      enforces a user's `No` across shell mode flags and compound sub-commands; `held_under` catches script-runner flags,
+      `python -m`, and stdin redirects `<`, and `_joins_held` honours `ask_everything_fn` and `before_tool` hooks;
+      `rule_sentence` preserves restricting words (`only`, `forbid`, `prohibit`, `skip`, `refrain`, `ban`) (TD-5593,
+      TD-5597, TD-5605)
+- [x] `YesSeal` fails closed whenever the integrity signature cannot be verified (for both `asks.json` and domain-separated
+      `run.json`), closing waiting-list summary spoofing and unattended-run charter widening across restarts (TD-5587,
+      TD-5592)
+- [x] Agent-proposed instruction changes clear `allow_skip_all` and set `asks_again`; phone `save_job` zero-permission
+      pause exemption applies only to pure pauses, and `save_charter` requires `UNATTENDED_RUNS` and respects managed
+      workspace roots (TD-5263, TD-5586, TD-5587)
+
+**Size:** 8 · **Depends on:** TD-5571, TD-5585, TD-5587, TD-5592, TD-5593, TD-5613 · **Status:** In review
+
+### TD-5604 (Wave 5c) — Grok chats get review rounds, quiet replies, and a plain cut-turn notice
+
+Grok chats run Grok Build's own tool loop over ACP without TST Desk's `task_list`. Previously a Grok turn sent one prompt and ended even when files changed, had no review check or ending card, and after a restart showed only "Cut off by a restart" without saying that Grok cannot continue by itself.
+
+- [x] After a Grok turn that changed project files (seen through `WorkPoints`), TST Desk sends review follow-up prompts up to `loop.review_rounds` (5 by default, 1 under `enforcement: end_check`, none under `off`/`remind` or when `OWNS_REQUEST["grok"]` is false) until `Goal: met` without further changes, never stopping early for want of progress
+- [x] Slash commands (`/compact`, `/review`, `/clear`, etc.) and turns that change no project files (or only gitignored files, or changes reverted before prompt end) get no review follow-ups and no ending card
+- [x] Each review prompt runs inside its own `GrokTurn` for undo attribution, tokens and cost are summed across prompts, round 1 announces the first version once on `TodoLoop(kind="review_started")`, rounds 2+ lay out older versions under `.tst/scratch/<chat>/before/` and clean it up on exit, and `"Good enough, stop here"` names files changed after the first version
+- [x] Grok replies stream through `QuietReply`/`SortedReply` (`AssistantModel(clean=True)`), routing `Goal:` lines, progress talk, and unchanged confirmations to `AssistantReasoning(for_app=True)` and supporting `New reply:` replacement; `TurnComplete` gets an honest TD-5607 ending card (`Done`, `Needs you`, `Waiting`, `Not finished`, `Done, not checked`) plus `result`/`changed`/`changed_count`
+- [x] `grok_session_id` is written with mode `0600` (caught by `wholejobs/always.py`)
+- [x] Where a Grok turn was cut off by a restart (`interrupted_by_restart`), the chat status line, toast notice, and screen-reader announcement say plainly that Grok can't go on by itself (with safe single-line truncation and `Continue` intact across Modern, Classic, and Retro)
+- [x] Four whole jobs in `core/wholejobs/jobs/grok.py` cover file-change reviews, slash/no-change skip, the 5-round cap without progress-stopping, and cut-turn sealing
+
+**Size:** 5 · **Depends on:** TD-5604, TD-5585, TD-5600, TD-5601, TD-5607 · **Status:** In review
+
+### TD-5604 / TD-5596 — Helpers check their own work, research helpers compare once, and helper waits stay warm
+
+Helpers previously ran without a list, review rounds, or an outcome line, so a coding helper could return untested or broken work and a research helper was never asked to compare its findings against its task. A helper's own slow commands also let its prompt fall out of the provider's cache.
+
+- [x] `turn_owner.py` distinguishes `helper_changes` (coding/editing helpers), `helper_reads` (read-only research helpers), and `helper_check` (workflow checkers, `owns_request=False`); `has_list(session)` separates list-bearing helpers from read-only helpers
+- [x] Coding/editing helpers (`worker` and writing named workers) receive `task_list` (worded via `worded_for`), goal gate, step checks, review rounds, isolated `.tst/scratch/<parent>/before-<child>/` snapshots cleaned on exit, `WorkPoints` attributed to `parent.id`, `page_checks` when `browser_check` is bound, `refused_for_the_list` fallback to `app_goal`, `no_answer` preservation on review failure/empty/cap, and a summary ending with `Outcome: checked.` or `Outcome: not finished.` / `Outcome: not checked.` listing what is missing (fitted inside `SUMMARY_TOKEN_CAP`)
+- [x] Read-only research helpers (`research` and read-only named workers) get one comparison against their task at turn end with no `task_list`, no goal gate, and no looping; they keep their clean findings when `Goal: met` and report what is missing or unsettled otherwise
+- [x] The person sees nothing of a helper's internal list, step answers, review rounds, or `Goal:` lines in chat, cards, alerts, `parent.event_log`, `parent.task_list`, helper `done.summary`, or helper `done.steps` transcript (routed through `quiet_reply.sort_reply`)
+- [x] Helper tool waits (`dispatch_worker_child_tools`) keep the helper's prompt warm under `keep_prompt_warm` using `KeepWarm` with `worker_id` / `parent_call_id`, recording `source="keep"` off-turn on `parent.cost_tracker` (session cost, not turn cost, without disturbing `parent.cost_tracker.keep_warm` or `full_reads`, and honouring background `WorkerLimits`)
+
+**Size:** 5 · **Depends on:** TD-5604, TD-5596, TD-5607 · **Status:** In review
+
+### TD-5604 (Wave 5a) — Unattended charter runs have the goal, list and review rounds of a chat
+
+Unattended charter runs now run through the same turn rules as chats while keeping their signed charter, caps, breakers, container wall and wake-up summary.
+
+- [x] `OWNS_REQUEST["charter_run"]` is `True`; at run start the app writes the goal from the signed charter (`request = objective`, `check = definition of done`) and logs `todo_loop` `goal_set` (`by_app=True`)
+- [x] Continued turns (`queued.autonomy_step`) count as `goes_on` and stay on the run's goal and list without re-asking for a new goal or list
+- [x] Review rounds count across the whole run (`session.autonomy_review_rounds`, persisted in `autonomy/kept.py` across turns and restarts), keeping the existing `loop.review_rounds` (5 by default) with no new limits
+- [x] Red definition-of-done items go to the next turn's prompt privately (`autonomy_private`, never shown in user chat, history, cards or alerts)
+- [x] Replies and cards follow TD-5607 (app lines sorted to thinking, quiet intermediate turns, wake-up summary at run end); stuck or goalless turns still advance autonomy instead of hanging; runs never stop for want of progress
+- [x] `TodoLoop` protocol guide updated (`core/tstd/protocol.py` + `docs/architecture.md`) so charter runs are no longer listed as excluded
+- [x] `autonomy/supervisor.py::_made_since` allows `_TICK_SECS = 0.02` (as `file_wait.py`, `e4eced7b`) so files written within the same few milliseconds of `checked_at` are not missed
+- [x] Whole jobs in `alone.py`, `alone_cut.py` and `alone_serves.py` updated and extended with a run with a list, five rounds over three turns, and a restart in round 2; before/after calls, words and minutes measured
+
+**Size:** 5 · **Depends on:** TD-5604 (4a), TD-5587, TD-5593, TD-5607 · **Status:** In review

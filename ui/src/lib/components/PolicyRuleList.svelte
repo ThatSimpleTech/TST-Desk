@@ -18,6 +18,9 @@
 	import { permissionCopy } from '../phone-permissions';
 	import { isManaged, managedNote } from '../managed';
 	import ManagedNote from './ManagedNote.svelte';
+	import { question } from '../looks/into-view.svelte.js';
+	import { look } from '../looks/store.svelte.js';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -54,16 +57,18 @@
 	let remoteName = $derived(machineNameFor(sessionId));
 </script>
 
-<div class="skip-all">
+<div class="skip-all" data-part="settings-row settings-tick">
 	<div>
-		<p class="skip-title" id="{uid}-switch-1">Dangerously skip permissions</p>
-		<p class="hint" id="{uid}-switch-1-help">
-			Run tool calls without asking (explicit never rules still block).
+		<p class="skip-title" data-part="settings-title title" id="{uid}-switch-1">Dangerously skip permissions</p>
+		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">
+			Run tool calls without asking, for all chats on this computer. Explicit never rules still block.
 		</p>
 	</div>
 	<button
 		class="choice"
+		data-part="settings-switch switch"
 		class:choice--active={settings.skipAllApprovals}
+		data-state={settings.skipAllApprovals ? 'on' : 'off'}
 		type="button"
 		role="switch"
 		aria-labelledby="{uid}-switch-1"
@@ -77,22 +82,25 @@
 {#if confirmingSkipAll}
 	<!-- APPROVE-05: turning approvals off is one deliberate step, not one
 	     click; turning them back on needs no confirmation. -->
-	<div class="skip-confirm" role="alertdialog" aria-label="Turn off approvals?">
-		<p class="skip-question">
+	<div class="skip-confirm" data-part="settings-skip-confirm" role="alertdialog" aria-label="Turn off approvals?" {@attach question}>
+		<p class="skip-question" data-part="settings-skip-question">
 			Turn off approvals for every session on this computer? Commands and file
-			changes then run without anyone confirming them, including Class C and ones
-			outside the project folder, until you turn this back on.
+			changes then run without anyone confirming them,
+			including steps that can do lasting harm and ones outside the project folder,
+			until you turn this back on.
 		</p>
-		<div class="skip-actions">
+		<div class="skip-actions" data-part="settings-skip-actions actions">
 			<button
 				class="choice choice--danger"
+				data-part="settings-button button button-danger"
 				class:arming={!skipArming.armed}
+				data-state={!skipArming.armed ? 'arming' : undefined}
 				type="button"
 				aria-disabled={!skipArming.armed}
 				onpointerdown={() => (skipArming = notePress(skipArming))}
 				onclick={confirmSkipAll}>Turn off approvals</button
 			>
-			<button class="choice" type="button" onclick={() => (confirmingSkipAll = false)}
+			<button class="choice" data-part="settings-button button" data-autofocus type="button" onclick={() => (confirmingSkipAll = false)}
 				>Keep asking</button
 			>
 		</div>
@@ -102,19 +110,21 @@
 	<ManagedNote text={managedNote(settings.managed)} />
 {:else if !settings.skipAllApprovals && !canSkipAll}
 	<!-- TD-5283: a phone turns this on only if the computer allowed it. -->
-	<p class="hint off-note">{skipAllOffNote}</p>
+	<p class="hint off-note" data-part="settings-hint hint settings-tick-more">{skipAllOffNote}</p>
 {/if}
 
-<div class="skip-all">
+<div class="skip-all" data-part="settings-row settings-tick">
 	<div>
-		<p class="skip-title" id="{uid}-switch-2">Load global memory</p>
-		<p class="hint" id="{uid}-switch-2-help">
+		<p class="skip-title" data-part="settings-title title" id="{uid}-switch-2">Load global memory</p>
+		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">
 			Include personal memory notes from ~/.tstdesk/memory/.
 		</p>
 	</div>
 	<button
 		class="choice"
+		data-part="settings-switch switch"
 		class:choice--active={settings.loadGlobalMemory}
+		data-state={settings.loadGlobalMemory ? 'on' : 'off'}
 		type="button"
 		role="switch"
 		aria-labelledby="{uid}-switch-2"
@@ -125,6 +135,10 @@
 	>
 </div>
 
+{#if look.current === 'modern'}
+	<h2 data-part="settings-sub title">Saved rules</h2>
+{/if}
+<SheetGroup title="Saved rules">
 {#if sessionId === null}
 	<EmptyState align="start" body="Open a workspace to see the rules saved for it." />
 {:else if remoteName !== null}
@@ -132,14 +146,14 @@
 {:else if settings.rules.length === 0}
 	<EmptyState align="start" body="No always-allow rules saved for this workspace." />
 {:else}
-	<ul class="rules">
+	<ul class="rules" data-part="settings-rules list">
 		{#each settings.rules as rule (rule.tool + rule.args)}
-			<li class="rule">
-				<span class="rule-text">
-					<span class="rule-tool">{rule.tool}</span>
-					<span class="rule-args" title={rule.args}>{ruleArgsText(rule)}</span>
+			<li class="rule" data-part="settings-rule row">
+				<span class="rule-text" data-part="settings-rule-text">
+					<span class="rule-tool" data-part="settings-rule-tool">{rule.tool}</span>
+					<span class="rule-args" data-part="settings-rule-args" title={rule.args}>{ruleArgsText(rule)}</span>
 				</span>
-				<span class="rule-effect">{rule.effect}</span>
+				<span class="rule-effect" data-part="settings-rule-effect">{rule.effect}</span>
 				<ConfirmButton
 					label="Revoke"
 					buttonClass="revoke"
@@ -151,6 +165,7 @@
 		{/each}
 	</ul>
 {/if}
+</SheetGroup>
 
 <style>
 	.skip-confirm {
@@ -210,15 +225,15 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
 
 	.choice--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.rules {

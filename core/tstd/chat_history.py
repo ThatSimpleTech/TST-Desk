@@ -21,8 +21,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .attachments import IMAGE_NOTE_OPENING
-from .chat_history_rows import has_images, newest_rows, plain, typed_text
-from .compaction import summary_user_turns
+from .chat_history_rows import digest, has_images, message_text, plain, rows_and_first, said_text
+from .compaction import is_window_turn, summary_user_turns
 from .hooks import HOOK_BLOCKED_NOTE
 from .logging import redact_structure
 from .protocol import (
@@ -37,7 +37,7 @@ from .protocol import (
     TurnComplete,
     UserTurn,
 )
-from .provider import ChatMessage, content_as_text
+from .provider import ChatMessage, shown_text
 
 
 def restorable_history(
@@ -72,7 +72,7 @@ def history_before_window(
     if any(isinstance(event, ConversationReset) for event in window):
         return unknown
     blocked = blocked_turns(window)
-    owners = _turn_owners(conversation)
+    owners = turn_owners(conversation)
     shown = sum(
         1 for at, event in enumerate(window) if isinstance(event, UserTurn) and at not in blocked
     )
@@ -82,17 +82,39 @@ def history_before_window(
     end, starts_at_first_turn = _boundary(conversation, window, blocked, owners, first)
     if end is None or not _numbering_agrees(conversation, owners, end, first):
         return unknown
-    rows, truncated = newest_rows(conversation[:end], owners, first)
+    rows, truncated, begins = rows_and_first(conversation[:end], owners, first)
     if not rows:
         if not starts_at_first_turn:
             return unknown
         return ConversationHistory(session_id=session_id, user_turns=0)
     return ConversationHistory(
-        session_id=session_id, messages=rows, user_turns=first, truncated=truncated
+        session_id=session_id,
+        messages=rows,
+        user_turns=first,
+        truncated=truncated,
+        # Always named: what the file of earlier messages has may not fit either.
+        older=message_key(conversation, owners, begins),
     )
 
 
-def _turn_owners(conversation: Sequence[ChatMessage]) -> list[int]:
+def message_key(conversation: Sequence[ChatMessage], owners: Sequence[int], index: int) -> str:
+    """What the part of the chat before the message at *index* is asked for with
+    (:mod:`tstd.older_history`)."""
+    turn = next((n for n in range(len(owners) - 1, -1, -1) if owners[n] <= index), 0)
+    message = conversation[index]
+    if message.role == "system":
+        return f"z{turn}"
+    if message.role == "user":
+        return f"t{turn}"
+    return f"a{turn}.{index - owners[turn] if owners else index}.{digest(reply_mark(message))}"
+
+
+def reply_mark(message: ChatMessage) -> str:
+    """What tells a reply's message from the others: its text and the calls it makes."""
+    return "\0".join([message_text(message), *(call.id for call in message.tool_calls or ())])
+
+
+def turn_owners(conversation: Sequence[ChatMessage]) -> list[int]:
     """For each user turn of the session, the index of the message holding it.
 
     The same count as ``compaction.window_user_turns``, except that a turn
@@ -103,7 +125,7 @@ def _turn_owners(conversation: Sequence[ChatMessage]) -> list[int]:
         if index == 0 and message.role == "system":
             continue
         if message.role == "user":
-            if not message.check:
+            if is_window_turn(message):
                 owners.append(index)
             continue
         folded = summary_user_turns(message)
@@ -117,20 +139,29 @@ def _worker_event(event: DaemonEvent) -> bool:
     return isinstance(event, ToolCall | ToolResult) and event.worker_id is not None
 
 
+def _is_block_note(event: DaemonEvent) -> bool:
+    return isinstance(event, AssistantDelta) and event.delta.startswith(HOOK_BLOCKED_NOTE)
+
+
 def blocked_turns(window: Sequence[DaemonEvent]) -> set[int]:
     """Positions of the user turns a user_prompt hook blocked, and their notes (TD-5134).
 
     Each is logged as a user_turn that the daemon answers with its note,
-    but it never enters the conversation, so it is no turn of it.
+    but it never enters the conversation, so it is no turn of it. The log can
+    begin with the note of a message it let go of (TD-5605).
     """
     blocked: set[int] = set()
+    asked = False
     for at, event in enumerate(window):
         if not isinstance(event, UserTurn):
+            if not asked and _is_block_note(event):
+                blocked.add(at)
             continue
+        asked = True
         for later in range(at + 1, len(window)):
             follower = window[later]
             if isinstance(follower, AssistantDelta):
-                if follower.delta.startswith(HOOK_BLOCKED_NOTE):
+                if _is_block_note(follower):
                     blocked.update((at, later))
                 break
             if _worker_event(follower):
@@ -222,7 +253,7 @@ def _same_words(message: ChatMessage, shown: str) -> bool:
     if has_images(message.content):
         cut = shown.rfind(IMAGE_NOTE_OPENING)
         shown = shown if cut < 0 else shown[:cut]
-    return plain(typed_text(message.content)) == plain(shown)
+    return plain(said_text(message.content)) == plain(shown)
 
 
 def _numbering_agrees(
@@ -265,7 +296,7 @@ def _last_reply_before(conversation: Sequence[ChatMessage], owner: int) -> int:
         role = conversation[index].role
         if role == "assistant":
             return index
-        if role == "user" and not conversation[index].check:
+        if is_window_turn(conversation[index]):
             break
     return owner
 
@@ -295,11 +326,11 @@ def _streamed_boundary(
         joined = ""
         for index in range(len(conversation) - 1, -1, -1):
             message = conversation[index]
-            if message.role == "user" and not message.check:
+            if is_window_turn(message):
                 break
             if message.role != "assistant":
                 continue
-            text = plain(content_as_text(message.content))
+            text = plain(shown_text(message))
             joined = text + joined
             if joined.endswith(tail) or text.endswith(tail):
                 return index
@@ -309,6 +340,6 @@ def _streamed_boundary(
     if not finished:
         return len(conversation)
     for index in range(len(conversation) - 1, -1, -1):
-        if conversation[index].role == "user" and not conversation[index].check:
+        if is_window_turn(conversation[index]):
             return index + 1
     return None

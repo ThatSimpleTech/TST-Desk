@@ -16,6 +16,7 @@ import yaml
 
 from .data_version import read_only
 from .logging import get_logger
+from .store_recovery import keep_damaged
 
 log = get_logger("tstd.memory_pref")
 
@@ -32,9 +33,13 @@ def load_global_memory(data_dir: str | Path) -> bool:
         return False
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        keep_damaged(path, "setting", exc)
+        return False
+    if data is None:
         return False
     if not isinstance(data, dict):
+        keep_damaged(path, "setting")
         return False
     return data.get("load_global") is True
 

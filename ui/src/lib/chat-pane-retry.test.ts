@@ -31,6 +31,8 @@ vi.mock("./connection-status.svelte.js", async (importOriginal) => {
 
 import ChatPane from "./components/chat/ChatPane.svelte";
 import { ws } from "./connection-status.svelte.js";
+import type { LookId } from "./looks/looks";
+import { setLook } from "./looks/store.svelte.js";
 
 let app: ReturnType<typeof mount> | null = null;
 let seq = 1;
@@ -167,5 +169,45 @@ describe("what the chat tells a screen reader", () => {
     emit({ type: "turn_complete", duration: 3 });
     emit({ type: "replay_done" });
     expect(announced()).toBe("");
+  });
+});
+
+// TD-5567: Modern and Retro keep the line to one line and end it in dots, so
+// its title says all of it. Classic lets it wrap and has no title there.
+describe("a line that may be longer than the window", () => {
+  const line = (part: string): HTMLElement | null => document.querySelector(`[data-part~="${part}"]`);
+
+  afterEach(() => setLook("classic"));
+
+  it.each<LookId>(["modern", "retro"])("says all of it in its title in %s", (look) => {
+    setLook(look);
+    startTurn();
+    emit({ type: "assistant_delta", delta: "The first step is", response_id: "r1" });
+    emit({ type: "assistant_retract", response_id: "r1", reason: "stream_stalled" });
+    expect(line("chat-status-working")?.title).toBe("Reply interrupted. Asking again…");
+    expect(line("chat-status-working")?.textContent).toBe("Reply interrupted. Asking again…");
+  });
+
+  it("has no title in Classic", () => {
+    setLook("classic");
+    startTurn();
+    emit({ type: "assistant_delta", delta: "The first step is", response_id: "r1" });
+    emit({ type: "assistant_retract", response_id: "r1", reason: "stream_stalled" });
+    expect(line("chat-status-working")?.hasAttribute("title")).toBe(false);
+  });
+
+  it.each<[LookId, boolean]>([["modern", true], ["retro", true], ["classic", false]])("no answer for a while, in %s", (look, titled) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
+    try {
+      setLook(look);
+      startTurn();
+      vi.advanceTimersByTime(30_000);
+      flushSync();
+      const words = "No response yet — the model may be slow or unreachable.";
+      expect(line("chat-status-stalled")?.textContent).toBe(words);
+      expect(line("chat-status-stalled")?.getAttribute("title") ?? null).toBe(titled ? words : null);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

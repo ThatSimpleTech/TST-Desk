@@ -27,10 +27,11 @@ from ..data_writes import write_off_loop
 from ..logging import get_logger
 from .email_delivery import deliver_job
 from .history import append_run
-from .models import Job, JobValidationError
+from .models import CutRun, Job, JobValidationError
 from .park import ParkHook, park_run
 from .runner import Deliver, InFlight, TurnFn, TurnResult, _turn_result, stamp_run
 from .schedule import record_run
+from .slot import marks_run
 from .store import get_job, transform_job
 
 log = get_logger("tstd.scheduler.chain")
@@ -113,7 +114,7 @@ async def follow_chain(
         await _record_miss(data_dir, child, now, MISSED_RUNNING, note, deliver)
         return
     try:
-        await _run_linked(
+        await run_linked(
             data_dir,
             child,
             now,
@@ -129,7 +130,7 @@ async def follow_chain(
             in_flight.release(child.id)
 
 
-async def _run_linked(
+async def run_linked(
     data_dir: Path,
     child: Job,
     now: datetime,
@@ -140,9 +141,14 @@ async def _run_linked(
     deliver: Deliver,
     in_flight: InFlight | None,
     on_parked: ParkHook | None,
+    joins: CutRun | None = None,
 ) -> None:
-    """One chained fire. The schedule is not moved. Ok continues the chain."""
-    result = await _turn_result(child, run_turn, in_flight)
+    """One chained fire. The schedule is not moved. Ok continues the chain.
+
+    *joins* is such a fire that a restart cut (cut.py).
+    """
+    opened = marks_run(data_dir, child.id, now, trigger="chained", note=note, depth=depth)
+    result = await _turn_result(child, run_turn, in_flight, opened=opened, joins=joins)
     if result.waiting and result.session_id:
         # A parked follow-on is not an ok end, so its own ``then`` waits.
         started = await park_run(
@@ -172,6 +178,7 @@ async def _run_linked(
         trigger="chained",
         status="ok" if result.ok else "failed",
         outcome=result.outcome,
+        card=result.card,
         summary=result.summary,
         session_id=result.session_id,
         note=note,
@@ -187,7 +194,7 @@ async def _run_linked(
         result.summary,
         now,
         body=result.report,
-        outcome=result.outcome,
+        card=result.card,
         started_at=recorded.started_at,
     )
     if stamped is not None and result.starts_next:

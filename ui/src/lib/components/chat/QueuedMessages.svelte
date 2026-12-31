@@ -11,38 +11,79 @@
 	// A row sent with Send now while a turn runs (TD-5112) stays here, read
 	// only and without buttons, saying it waits for the next step, until the
 	// daemon hands it to the turn and it moves into the transcript.
+	//
+	// So does what follows a turn that goes on after a restart (TD-5587). The
+	// daemon has it, begins it by itself, and still gives it back: Remove.
+	import { droppedNote, FOLLOWS, type HeldMessage } from "../../chat-held";
 	import { showQueue, waitingLabel, type QueuedMessage } from "../../chat-queue";
+	import { FreshPress } from "../../fresh-press";
 	import Icon from "../Icon.svelte";
 
 	let {
 		queued,
+		following = [],
+		disabled = false,
 		engine = null,
 		onsendnow,
 		onedit,
 		onremove,
+		ontakeout,
 	}: {
 		queued: QueuedMessage[];
+		following?: HeldMessage[];
+		/** No daemon to ask for a row of `following`. */
+		disabled?: boolean;
 		engine?: "native" | "grok" | null;
 		onsendnow: (id: string) => void;
 		onedit: (id: string, text: string) => void;
 		onremove: (id: string) => void;
+		/** Remove for a row of `following`. */
+		ontakeout?: (id: string) => void;
 	} = $props();
+
+	// The next row can move to where the first one was: a press for that one's
+	// buttons is no press for these (TD-5611).
+	const press = new FreshPress();
+	const first = $derived(`${following[0]?.id} ${queued[0]?.id}`);
+	$effect.pre(() => {
+		void first;
+		press.changed();
+	});
 </script>
 
-{#if showQueue(queued)}
-	<div class="queue" role="list" aria-label="Queued messages">
+{#if showQueue(queued, following)}
+	<div class="queue" data-part="queue" role="list" aria-label="Queued messages" {@attach press.watch}>
+		{#each following as row (row.id)}
+			{@const note = droppedNote(row.imagesDropped)}
+			<div class="row waiting" data-part="queue-row row" data-state="waiting" role="listitem" aria-label="Sent message">
+				<p class="text sent" data-part="queue-text">{row.text.trim() === "" ? "Attached files" : row.text}</p>
+				<span class="state" data-part="queue-state" role="status">{note === null ? FOLLOWS : `${FOLLOWS}. ${note}`}</span>
+				<button
+					class="act"
+					data-part="queue-act button"
+					type="button"
+					title="Remove from queue"
+					aria-label="Remove from queue"
+					disabled={disabled || row.pending}
+					onclick={() => ontakeout?.(row.id)}
+				>
+					<Icon name="x" size={14} />
+				</button>
+			</div>
+		{/each}
 		{#each queued as row (row.id)}
 			{#if row.waiting}
-				<div class="row waiting" role="listitem" aria-label="Sent message">
-					<p class="text sent">{row.text}</p>
-					<span class="state" role="status">{waitingLabel(engine)}</span>
+				<div class="row waiting" data-part="queue-row row" data-state="waiting" role="listitem" aria-label="Sent message">
+					<p class="text sent" data-part="queue-text">{row.text}</p>
+					<span class="state" data-part="queue-state" role="status">{waitingLabel(engine)}</span>
 				</div>
 			{:else}
-				<div class="row" role="listitem">
+				<div class="row" data-part="queue-row row" role="listitem">
 					<!-- A textarea, not an input: an input silently drops the newlines
 					     of a multi-line message the moment it round-trips. -->
 					<textarea
 						class="text"
+						data-part="queue-text field"
 						rows="1"
 						aria-label="Queued message"
 						value={row.text}
@@ -50,6 +91,7 @@
 					></textarea>
 					<button
 						class="act"
+						data-part="queue-act button"
 						type="button"
 						title="Send now — the agent reads it at its next step"
 						aria-label="Send now"
@@ -59,6 +101,7 @@
 					</button>
 					<button
 						class="act"
+						data-part="queue-act button"
 						type="button"
 						title="Remove from queue"
 						aria-label="Remove from queue"
@@ -92,7 +135,7 @@
 	}
 
 	.row:focus-within {
-		border-color: var(--color-accent);
+		border-color: var(--color-field-focus);
 	}
 
 	.text {
@@ -138,7 +181,7 @@
 		color: var(--color-ink-muted);
 		background: transparent;
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-round);
 		cursor: pointer;
 		transition:
 			color var(--transition-fast),
@@ -151,7 +194,7 @@
 	}
 
 	.act:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 </style>

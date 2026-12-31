@@ -16,6 +16,7 @@ from typing import cast
 
 import pytest
 
+from tests.platform_helpers import listening
 from tstd.daemon import Daemon
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.session import Session, SessionRegistry, SessionRunner
@@ -156,10 +157,7 @@ class TestDaemonRestart:
 
             async def run_daemon(d: Daemon) -> None:
                 task = asyncio.create_task(d.run())
-                for _ in range(50):
-                    if d.ws_server.port:
-                        break
-                    await asyncio.sleep(0.05)
+                await listening(d)
                 assert d.ws_server.port > 0
                 d._shutdown_event.set()
                 await asyncio.gather(task, return_exceptions=True)
@@ -180,21 +178,15 @@ class TestDaemonRestart:
 
             d1 = Daemon(data_dir=data_dir)
             d1_task = asyncio.create_task(d1.run())
-            for _ in range(50):
-                if d1.ws_server.port:
-                    break
-                await asyncio.sleep(0.05)
+            await listening(d1)
             d1._shutdown_event.set()
             await asyncio.gather(d1_task, return_exceptions=True)
 
             d2 = Daemon(data_dir=data_dir)
             d2_task = asyncio.create_task(d2.run())
-            for _ in range(50):
-                if d2.ws_server.port:
-                    break
-                await asyncio.sleep(0.05)
+            await listening(d2)
             h = d2.health()
-            assert h["version"] == "0.5.20"
+            assert h["version"] == "0.5.21"
             assert h["active_sessions"] == 0
             assert h["ws_port"] == d2.ws_server.port
 

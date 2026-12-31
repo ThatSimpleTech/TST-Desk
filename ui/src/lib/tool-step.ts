@@ -34,6 +34,15 @@ function host(url: string): string {
 	}
 }
 
+/** The page a `browser_check` looks at, and in which sizes: its pictures are named by them. */
+function pageAndSizes(args: Args): string {
+	const open = text(args, "open");
+	const page = /^https?:/i.test(open) ? host(open) : shortPath(open);
+	const sizes = Array.isArray(args?.sizes) ? args.sizes.filter((s) => typeof s === "string") : [];
+	if (page === "" || sizes.length === 0) return page;
+	return `${page} at ${short(sizes.join(", "))}`;
+}
+
 /** What the call works on: a path, a command, a site, a query. "" when the
  *  tool has none, or this does not know the tool. */
 export function toolTarget(name: string, args: Args): string {
@@ -52,6 +61,8 @@ export function toolTarget(name: string, args: Args): string {
 			return host(text(args, "url"));
 		case "web_search":
 			return short(text(args, "query"));
+		case "browser_check":
+			return pageAndSizes(args);
 		case "workflow": {
 			if (!Array.isArray(args?.tasks)) return "";
 			const n = args.tasks.length;
@@ -83,12 +94,16 @@ export function stepWords(name: string, args: Args): string {
 			return on("Running", "Running a command");
 		case "shell_job_output":
 			return "Reading a command's output";
+		case "wait_for":
+			return "Waiting";
 		case "shell_job_stop":
 			return "Stopping a command";
 		case "web_fetch":
 			return on("Reading", "Reading a web page");
 		case "web_search":
 			return target === "" ? "Searching the web" : `Searching the web for “${target}”`;
+		case "browser_check":
+			return on("Checking", "Checking a page");
 		case "task_list":
 			return "Updating the to-do list";
 		case "send_file":

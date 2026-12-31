@@ -35,7 +35,9 @@ from tstd.worker_jobs import WorkerJobs
 
 
 def _read_then_answer(request: ChatCompletionRequest) -> Any:
-    return READ if request.messages[-1].role != "tool" else _text("read it")
+    if any(m.role == "tool" for m in request.messages):
+        return _text("Goal: met") if request.messages[-1].role == "user" else _text("read it")
+    return READ
 
 
 async def _dispatched(parent: Session, call_id: str, name: str, run: Any) -> Any:

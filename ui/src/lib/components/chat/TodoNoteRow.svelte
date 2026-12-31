@@ -1,21 +1,20 @@
 <script lang="ts">
-	// One todo-loop step (TD-5459), or the agent's answer about a step, an
-	// item or the whole work against its goal (TD-5466), on the reply it
-	// belongs to: a muted line, so the window shows why the agent kept going,
-	// undid or stopped.
+	// One todo-loop step (TD-5459), or a step the app took back (TD-5466), on
+	// the reply it belongs to: a muted line, so the window shows why the agent
+	// kept going, undid or stopped.
 	import type { GoalNote, TodoNote } from '../../chat-message';
-	import { goalLabel, todoLabel } from '../../todo-loop';
+	import { todoLabel, undoneLabel } from '../../todo-loop';
 
 	let { note = null, goal = null }: { note?: TodoNote | null; goal?: GoalNote | null } = $props();
 
-	const text = $derived(note !== null ? todoLabel(note) : goal !== null ? goalLabel(goal) : '');
+	const text = $derived(note !== null ? todoLabel(note) : goal !== null ? undoneLabel(goal) : '');
 	const kind = $derived(
 		note !== null ? (note.byApp ? 'goal-by-app' : note.kind) : goal !== null ? `goal-${goal.answer}` : ''
 	);
 </script>
 
 {#if text !== ''}
-	<p class="todo-note" data-kind={kind} role="note">{text}</p>
+	<p class="todo-note" data-part="todo-note" data-kind={kind} role="note">{text}</p>
 {/if}
 
 <style>
@@ -31,8 +30,7 @@
 	.todo-note[data-kind='paused'],
 	.todo-note[data-kind='goal_changed'],
 	.todo-note[data-kind='goal-by-app'],
-	.todo-note[data-kind='goal-not_closer'],
-	.todo-note[data-kind='goal-needs_user'] {
+	.todo-note[data-kind='goal-not_closer'] {
 		color: var(--color-ink);
 	}
 </style>

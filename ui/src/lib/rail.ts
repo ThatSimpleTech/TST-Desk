@@ -430,6 +430,7 @@ export const CLOSE_WORKTREE_HINTS = {
 	keep: "Leave the worktree folder and its branch on disk.",
 	merge: "Commit its changes on the branch and merge the branch into the main checkout.",
 	remove: "Delete the worktree and its branch, changes included.",
+	unchecked: "Merge back now. The project's own check does not look at these files.",
 } as const;
 
 function allRowActions(archived: boolean, starred: boolean): RailRowAction[] {
@@ -556,10 +557,11 @@ export function accountRow(
 	options: {
 		labels?: Readonly<Record<string, string>>;
 		keyRequired?: boolean;
+		keyStoreLocked?: boolean;
 		hasModel?: boolean;
 	} = {},
 ): AccountRow {
-	const { labels = {}, keyRequired = true, hasModel = true } = options;
+	const { labels = {}, keyRequired = true, keyStoreLocked = false, hasModel = true } = options;
 	if (!hasModel || activePreset === "") {
 		return { initial: null, label: "No model yet", note: "Add a model" };
 	}
@@ -568,7 +570,13 @@ export function accountRow(
 	return {
 		initial: first === null ? null : first.toUpperCase(),
 		label,
-		note: hasApiKey ? "Key stored" : keyRequired ? "No key" : "No key needed",
+		note: hasApiKey
+			? "Key stored"
+			: !keyRequired
+				? "No key needed"
+				: keyStoreLocked
+					? "Key store locked"
+					: "No key",
 	};
 }
 

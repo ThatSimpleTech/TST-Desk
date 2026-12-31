@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .clip_text import keep_start
 from .desktop.factory import OVERLAY_ENV
 from .logging import get_logger
 
@@ -64,7 +65,7 @@ def grok_configured_model() -> str | None:
         return None
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return None
     models = data.get("models")
     if not isinstance(models, dict):
@@ -107,7 +108,7 @@ def list_grok_sessions(limit: int = 40) -> list[dict[str, str]]:
 def _read_summary(path: Path, session_dir: Path) -> tuple[float, dict[str, str]] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict):
         return None
@@ -129,7 +130,7 @@ def _read_summary(path: Path, session_dir: Path) -> tuple[float, dict[str, str]]
         stamp = path.stat().st_mtime
     return stamp, {
         "id": session_id,
-        "title": title[:200],
+        "title": keep_start(title, 200, ""),
         "cwd": cwd,
         "updated_at": str(updated),
     }
@@ -196,7 +197,7 @@ def mcp_servers_for_acp() -> list[dict[str, Any]]:
         return []
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return []
     raw = data.get("mcp_servers")
     if not isinstance(raw, dict):
@@ -320,7 +321,7 @@ def _mcp_from_toml(path: Path) -> list[dict[str, str]]:
         return []
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return []
     servers = data.get("mcp_servers")
     if not isinstance(servers, dict):
@@ -332,7 +333,7 @@ def _mcp_from_toml(path: Path) -> list[dict[str, str]]:
         command = str(spec.get("command") or "")
         enabled = spec.get("enabled", True)
         detail = command if enabled else f"disabled · {command}"
-        items.append({"kind": "mcp", "name": str(name), "detail": detail[:200]})
+        items.append({"kind": "mcp", "name": str(name), "detail": keep_start(detail, 200, "")})
     return items
 
 

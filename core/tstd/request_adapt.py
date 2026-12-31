@@ -8,8 +8,8 @@ the calls the app makes for itself.
 
 A 400 (or 422) that names a setting of the request is answered here: the
 request goes out again without that setting, or under the name the server
-asks for. What worked is kept per server and model, for as long as the
-engine runs, so the next request is right the first time. A refusal that
+asks for. What worked is kept per server and model, over a restart too
+(refused_store.py), so the next request is right the first time. A refusal that
 names no setting is not touched: sending it again would only be refused
 again.
 
@@ -20,6 +20,10 @@ when they are there.
 A refusal can also name the API to use instead (TD-5517). OpenAI's current
 models take function tools only on ``/v1/responses`` and say so. The
 request then goes there, and that is kept in the same way.
+
+Some chat templates (Mistral's) take user and assistant in turn and count
+no tool step, so they refuse a user message right after a tool's result
+(TD-5548). For a model that says so, a line of the assistant's goes between.
 """
 
 from __future__ import annotations
@@ -27,11 +31,13 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, get_args
 
+from . import refused_store
 from .logging import get_logger
-from .refusal_words import own_words
+from .refusal_words import FALLBACK_TAIL, complains_of_a_part, own_words
 from .wires import ModelApi
 
 if TYPE_CHECKING:
@@ -48,6 +54,7 @@ _PLAIN = frozenset({"temperature"})
 
 #: A server that names what the setting asks for instead of the setting.
 _NO_THINKING = re.compile(r"\bnot support (?:the )?(?:thinking|reasoning|effort)\b", re.IGNORECASE)
+_APIS: frozenset[str] = frozenset(get_args(ModelApi))
 _THINKING_SETTINGS = ("reasoning_effort", "reasoning.effort", "output_config.effort", "think")
 
 # ``"loc": ["body", "top_k"]`` in JSON, or the Python tuple some servers quote.
@@ -65,6 +72,20 @@ _INSTEAD = re.compile(
 _RESPONSES = re.compile(
     r"(?<![\w./-])/?v\d/responses\b|(?:^|[\s'\"`(])/responses\b|\bResponses API\b",
     re.IGNORECASE,
+)
+
+# A chat template that counts user and assistant only, and Mistral's own API.
+_IN_TURN = re.compile(
+    r"\broles must alternate\b|\bunexpected role '?user'? after role '?tool\b", re.IGNORECASE
+)
+#: Stands between a tool's result and a message that joins the running turn (TD-5548).
+STILL_AT_WORK = "[Still at work when the next message came.]"
+
+# The value a check did not take, the way pydantic prints it; a longer text in quotes.
+_INPUT_VALUE = re.compile(r"\binput_value=.*?(?=, input_type=|\]|$)", re.DOTALL)
+_QUOTED = re.compile(
+    r"""(?<!\w)'(?=(?:[^'\s]|'(?=\w))*\s)(?:[^']|'(?=\w))*'"""  # an apostrophe is no end
+    r"""|"(?=[^"\s]*\s)[^"]*"|`(?=[^`\s]*\s)[^`]*`"""
 )
 
 # The server refuses the setting whatever its value ...
@@ -93,6 +114,8 @@ class Refusal:
     value: Any = None
     #: Another value of the same setting is still sent.
     value_only: bool = False
+    #: When it was learned (ISO 8601).
+    learned: str = field(default="", compare=False)
 
     def applies_to(self, body: dict[str, Any]) -> bool:
         found, value = _get(body, self.setting)
@@ -114,15 +137,21 @@ class RefusedSettings:
     """What each model on each server was found to refuse.
 
     One instance per engine, shared by every client it builds
-    (``Daemon._build_client``). It is not saved: a server that learns to
-    take a setting is asked again after a restart, at the price of one
-    refused request per model.
+    (``Daemon._build_client``). With a *path* it is kept there over a restart
+    (TD-5579), each entry for 30 days: a server that learns to take a setting is
+    asked again after that, at the price of one refused request per model.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, path: Path | None = None) -> None:
+        self._path = path
         # By API too: they name their settings differently.
         self._known: dict[tuple[str, str, ModelApi], list[Refusal]] = {}
         self._apis: dict[tuple[str, str], ModelApi] = {}
+        self._apis_learned: dict[tuple[str, str], str] = {}
+        # The models that take user and assistant in turn only (TD-5548), and since when.
+        self._in_turn: dict[tuple[str, str], str] = {}
+        for entry in refused_store.load(path) if path is not None else ():
+            self._take(entry)
 
     def open(
         self,
@@ -147,14 +176,50 @@ class RefusedSettings:
         for refusal in self._known.get((server, model, api), ()):
             if refusal.applies_to(body):
                 body = refusal.change(body)
-        return body
+        return _answered(body) if api == "chat" and (server, model) in self._in_turn else body
+
+    def _take(self, entry: refused_store.Entry) -> None:
+        """One entry of the file; one that does not read as one is passed over."""
+        server, model, api = entry.get("server"), entry.get("model"), entry.get("api")
+        if not (isinstance(server, str) and isinstance(model, str) and api in _APIS):
+            return
+        learned = entry["learned"]
+        setting = entry.get("setting")
+        if entry.get("in_turn") is True:
+            self._in_turn[server, model] = learned
+        elif setting is None:
+            self._apis[server, model], self._apis_learned[server, model] = api, learned
+        elif isinstance(setting, str) and isinstance(sent_as := entry.get("sent_as", ""), str):
+            value_only = entry.get("value_only") is True
+            refusal = Refusal(setting, sent_as, entry.get("value"), value_only, learned)
+            self._known.setdefault((server, model, api), []).append(refusal)
+
+    def _save(self) -> None:
+        if self._path is None:
+            return
+        entries: list[refused_store.Entry] = [
+            {"server": key[0], "model": key[1], "api": api, "learned": self._apis_learned[key]}
+            for key, api in self._apis.items()
+        ]
+        entries += [
+            {"server": key[0], "model": key[1], "api": "chat", "in_turn": True, "learned": learned}
+            for key, learned in self._in_turn.items()
+        ]
+        entries += [
+            {"server": server, "model": model, "api": api, **asdict(refusal)}
+            for (server, model, api), refusals in self._known.items()
+            for refusal in refusals
+        ]
+        refused_store.save(self._path, entries)
 
     def learn(self, server: str, model: str, api: ModelApi, refusals: Iterable[Refusal]) -> None:
         known = self._known.setdefault((server, model, api), [])
+        learned = refused_store.now()
+        before = len(known)
         for refusal in refusals:
             if refusal in known:
                 continue
-            known.append(refusal)
+            known.append(replace(refusal, learned=learned))
             # The one sign in the log: from here on it is left out in silence.
             log.warning(
                 "model server refused a setting",
@@ -167,15 +232,28 @@ class RefusedSettings:
                     }
                 },
             )
+        if len(known) > before:
+            self._save()
 
     def learn_api(self, server: str, model: str, api: ModelApi) -> None:
         if self.api(server, model) == api:
             return
         self._apis[server, model] = api
+        self._apis_learned[server, model] = refused_store.now()
+        self._save()
         log.info(
             "model server asked for another API",
             extra={"extra_fields": {"base_url": server, "model": model, "api": api}},
         )
+
+    def learn_in_turn(self, server: str, model: str) -> None:
+        if (server, model) not in self._in_turn:
+            self._in_turn[server, model] = refused_store.now()
+            self._save()
+            log.info(
+                "model server takes user and assistant messages in turn only",
+                extra={"extra_fields": {"base_url": server, "model": model}},
+            )
 
     def left_out(self, server: str, model: str, api: ModelApi | None = None) -> list[str]:
         """The settings that are not sent to *model*, for a person to read."""
@@ -202,6 +280,7 @@ class Adapting:
         # An entry that names its API is never sent to another one.
         self._may_move = api is None
         self._made: list[Refusal] = []
+        self._answered = False
         self._first: ProviderError | None = None
         # The refusal that named the other API, while that one is tried.
         self._pointer: ProviderError | None = None
@@ -211,6 +290,7 @@ class Adapting:
         self.api: ModelApi = api
         self.body = self._memory.without_known(self._server, self._model, api, self._body_for(api))
         self._made = []
+        self._answered = False
 
     def adapt(self, error: ProviderError) -> bool:
         """Change the request so *error* does not happen again; False when it cannot be.
@@ -230,7 +310,21 @@ class Adapting:
             error, self._pointer = self._pointer, None
             self._ask("chat")
             self._first = error
-        return self._leave_out(error)
+        return self._answer_tools(error) or self._leave_out(error)
+
+    def _answer_tools(self, error: ProviderError) -> bool:
+        if self.api != "chat" or error.status_code not in (400, 422, 500):
+            return False
+        said = error.heard or error.message
+        if not _IN_TURN.search(own_words(said.split(FALLBACK_TAIL, 1)[0])):
+            return False
+        body = _answered(self.body)
+        if body == self.body:
+            return False
+        self._first = self._first or error
+        self._answered = True
+        self.body = body
+        return True
 
     def _leave_out(self, error: ProviderError) -> bool:
         if error.status_code not in (400, 422) or error.retryable:
@@ -241,7 +335,7 @@ class Adapting:
         if setting is None:
             return False
         self._first = self._first or error
-        refusal = self._refusal(error.message, setting)
+        refusal = self._refusal(error.heard or error.message, setting)
         self._made.append(refusal)
         self.body = refusal.change(self.body)
         return True
@@ -260,6 +354,8 @@ class Adapting:
         if self._pointer is not None:
             self._memory.learn_api(self._server, self._model, self.api)
             self._pointer = None
+        if self._answered:
+            self._memory.learn_in_turn(self._server, self._model)
         if self._made:
             self._memory.learn(self._server, self._model, self.api, self._made)
             self._made = []
@@ -286,8 +382,30 @@ def _points_to_responses(error: ProviderError) -> bool:
     if error.status_code not in (400, 404, 422) or error.retryable:
         return False
     # A body without a message is the message, cut short: read the body then.
-    texts = {error.detail, "" if error.detail.startswith(error.message) else error.message}
-    return any(_RESPONSES.search(own_words(text)) for text in texts)
+    said = error.heard or error.message
+    texts = {error.detail, "" if error.detail.startswith(said) else said}
+    return any(_RESPONSES.search(_unquoted(own_words(text))) for text in texts)
+
+
+def _unquoted(said: str) -> str:
+    """*said* without what it quotes of the chat (TD-5581).
+
+    A gateway may put the server's whole sentence in quotes. Only a sentence
+    that finds fault with a value or a content quotes the chat's.
+    """
+    said = _INPUT_VALUE.sub("", said)
+    rest = _QUOTED.sub("", said)
+    return rest if complains_of_a_part(rest) else said
+
+
+def _answered(body: dict[str, Any]) -> dict[str, Any]:
+    """*body* with a line of the assistant's before a user message that follows a tool's result."""
+    messages: list[dict[str, Any]] = []
+    for message in body["messages"]:
+        if message["role"] == "user" and messages and messages[-1]["role"] == "tool":
+            messages.append({"role": "assistant", "content": STILL_AT_WORK})
+        messages.append(message)
+    return {**body, "messages": messages}
 
 
 def _settings(body: dict[str, Any], prefix: str = "") -> Iterator[str]:
@@ -307,14 +425,15 @@ def _tokens(name: str) -> list[str]:
 def _named(error: ProviderError, settings: Iterable[str]) -> str | None:
     """The one of *settings* that *error* refuses, or None."""
     settings = list(settings)
-    pointed_at = [*_params(error.detail), *_locs(f"{error.message}\n{error.detail}")]
+    said = error.heard or error.message
+    pointed_at = [*_params(error.detail), *_locs(f"{said}\n{error.detail}")]
     if pointed_at:
         for name in pointed_at:
             for setting in settings:
                 if _tokens(setting) == _tokens(name):
                     return setting
         return None  # it names a message or a tool, not a setting
-    leading = _LEADING_PATH.match(error.message)
+    leading = _LEADING_PATH.match(said)
     if leading is not None and leading.group(1) in _CONTENT:
         return None
     if leading is not None and leading.group(1) in settings:
@@ -324,11 +443,11 @@ def _named(error: ProviderError, settings: Iterable[str]) -> str | None:
     mentions = [
         (found.start(), -len(setting), setting)
         for setting in settings
-        if (found := _mention(setting).search(error.message)) is not None
+        if (found := _mention(setting).search(said)) is not None
     ]
     if mentions:
         return min(mentions)[2]
-    if _NO_THINKING.search(error.message):
+    if _NO_THINKING.search(said):
         return next((name for name in _THINKING_SETTINGS if name in settings), None)
     return None
 

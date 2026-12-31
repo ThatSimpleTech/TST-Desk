@@ -8,6 +8,8 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from ..asked_about import mark_of
+from ..in_time import in_time
 from ..logging import get_logger
 from .calls import (
     CallTimedOut,
@@ -65,6 +67,7 @@ class StdioMcpClient:
         if not command:
             raise McpError("stdio MCP command must be a non-empty argv")
         self._command = command
+        self.server_mark = mark_of((command, sorted((env or {}).items())))
         self._use_proxy = use_proxy
         self._env = dict(env or {})
         self._inherit = list(inherit)
@@ -211,7 +214,7 @@ class StdioMcpClient:
             message["params"] = params
         try:
             await self._write(message)
-            return await asyncio.wait_for(future, timeout=wait)
+            return await in_time(future, timeout=wait)
         finally:
             self._pending.pop(req_id, None)
 
@@ -323,7 +326,7 @@ class StdioMcpClient:
                     proc.stdin.close()
             proc.terminate()
             try:
-                await asyncio.wait_for(proc.wait(), timeout=5.0)
+                await in_time(proc.wait(), timeout=5.0)
             except TimeoutError:
                 proc.kill()
                 await proc.wait()

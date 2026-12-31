@@ -6,7 +6,16 @@
 	// by session-status — the UI never derives spend it wasn't given.
 	import { session } from '../session-status.svelte.js';
 	import { formatUsd } from '../cost-format.js';
+	import { fullReadsLine } from '../full-reads.js';
 	import { openUsage } from '../usage.svelte.js';
+	import { states } from '../looks/parts';
+
+	interface Props {
+		/** How near the spend is to a limit the person set. The bar beside the
+		 *  number shows it; where the bar has no room, the number does. */
+		limit?: 'ok' | 'warning' | 'danger';
+	}
+	let { limit = 'ok' }: Props = $props();
 
 	let costBreakdown = $derived(
 		Object.entries(session.cost.byTier).sort((a, b) => b[1] - a[1]),
@@ -25,6 +34,9 @@
 					(cap > 0 ? ' The spend cap cannot see them.' : '')
 			: '',
 	);
+
+	// TD-5588: what was paid in full though the chat had sent it before, and why.
+	let readAgain = $derived(fullReadsLine(session.cost.fullReads));
 
 	// Escape closes the popover and goes no further (TD-5406, A11Y-03, WCAG
 	// 1.4.13): it shows on hover and focus, so "closed" lasts until the
@@ -55,47 +67,52 @@
 <svelte:document onkeydown={onWindowKeydown} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="meter" bind:this={root} class:meter--dismissed={dismissed} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)}>
+<div class="meter" data-part="cost-meter" bind:this={root} class:meter--dismissed={dismissed} data-state={dismissed ? 'dismissed' : undefined} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)}>
 	<button
 		class="cost"
+		data-part="cost-button button"
 		class:cost--unpriced={unpriced > 0}
+		data-state={states({ unpriced: unpriced > 0, [limit]: limit !== 'ok' })}
 		type="button"
 		title={unpriced > 0 ? `Cost breakdown. Not all spend is counted: ${unpricedNote}` : 'Cost breakdown'}
 		aria-haspopup="true"
 	>
 		{formatUsd(session.cost.session)}{unpriced > 0 ? '+' : ''}
 	</button>
-	<div class="popover" role="group" aria-label="Cost breakdown">
-		<p class="hero">
-			<span class="hero-num">{formatUsd(session.cost.session)}{unpriced > 0 ? '+' : ''}</span>
-			<span class="hero-sub">this session{cap > 0 ? ` · ${formatUsd(cap)} cap` : ''}</span>
+	<div class="popover" data-part="cost-popover popover" role="group" aria-label="Cost breakdown">
+		<p class="hero" data-part="cost-hero">
+			<span class="hero-num" data-part="cost-hero-num">{formatUsd(session.cost.session)}{unpriced > 0 ? '+' : ''}</span>
+			<span class="hero-sub" data-part="cost-hero-sub">this session{cap > 0 ? ` · ${formatUsd(cap)} cap` : ''}</span>
 		</p>
 		{#if cap > 0}
-			<div class="bar" aria-hidden="true">
-				<span class="fill" style={`width: ${Math.round(ratio * 100)}%`}></span>
+			<div class="bar" data-part="cost-bar meter" aria-hidden="true">
+				<span class="fill" data-part="cost-fill meter-fill" style={`width: ${Math.round(ratio * 100)}%`}></span>
 			</div>
 		{/if}
-		<dl class="rows">
-			<div class="row"><dt>This turn</dt><dd>{formatUsd(session.cost.turn)}</dd></div>
+		<dl class="rows" data-part="cost-rows pairs">
+			<div class="row" data-part="cost-row"><dt>This turn</dt><dd>{formatUsd(session.cost.turn)}</dd></div>
 			{#each costBreakdown as [tier, cost] (tier)}
-				<div class="row row--tier">
+				<div class="row row--tier" data-part="cost-row">
 					<dt>{tier}</dt>
 					<dd>{formatUsd(cost)}</dd>
-					<dd class="tier-bar" aria-hidden="true">
-						<span class="tier-fill" style={`width: ${largest > 0 ? Math.round((cost / largest) * 100) : 0}%`}></span>
+					<dd class="tier-bar" data-part="cost-tier-bar meter" aria-hidden="true">
+						<span class="tier-fill" data-part="cost-tier-fill meter-fill" style={`width: ${largest > 0 ? Math.round((cost / largest) * 100) : 0}%`}></span>
 					</dd>
 				</div>
 			{/each}
 			{#if session.cost.classifier > 0}
-				<div class="row"><dt>classifier</dt><dd>{formatUsd(session.cost.classifier)}</dd></div>
+				<div class="row" data-part="cost-row"><dt>classifier</dt><dd>{formatUsd(session.cost.classifier)}</dd></div>
 			{/if}
 		</dl>
+		{#if readAgain !== ''}
+			<p class="read-again" data-part="cost-read-again" role="note">{readAgain}</p>
+		{/if}
 		{#if unpriced > 0}
-			<p class="unpriced" role="note">{unpricedNote}</p>
+			<p class="unpriced" data-part="cost-unpriced" role="note">{unpricedNote}</p>
 		{/if}
 		<!-- The meter is this session's running spend; the usage pane
 		     (TD-1706) is the audit store's history across all of them. -->
-		<button class="popover-link" type="button" onclick={openUsage}>
+		<button class="popover-link" data-part="cost-popover-link link-button" type="button" onclick={openUsage}>
 			Usage and cost history →
 		</button>
 	</div>
@@ -155,7 +172,7 @@
 	.hero-num {
 		font-family: var(--font-display);
 		font-size: var(--text-xl);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
 	}
@@ -170,6 +187,16 @@
 		color: var(--color-warn);
 	}
 
+	/* A sentence: it wraps at the width the figures give the popover. */
+	.read-again {
+		width: 0;
+		min-width: 100%;
+		margin: var(--space-2) 0 0;
+		font-size: var(--text-xs);
+		color: var(--color-ink-muted);
+		white-space: normal;
+	}
+
 	.hero-sub {
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);
@@ -178,7 +205,7 @@
 	.bar {
 		height: 4px;
 		margin-bottom: var(--space-3);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-bar);
 		background: var(--color-hairline);
 		overflow: hidden;
 	}
@@ -186,8 +213,8 @@
 	.fill {
 		display: block;
 		height: 100%;
-		border-radius: var(--radius-full);
-		background: var(--color-accent);
+		border-radius: var(--radius-bar);
+		background: var(--color-meter);
 	}
 
 	.rows {
@@ -218,7 +245,7 @@
 	.tier-bar {
 		grid-column: 1 / -1;
 		height: 3px;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-bar);
 		background: var(--color-sunken);
 		overflow: hidden;
 	}
@@ -226,7 +253,7 @@
 	.tier-fill {
 		display: block;
 		height: 100%;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-bar);
 		background: var(--color-ink-muted);
 	}
 
@@ -240,13 +267,13 @@
 		background: transparent;
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
-		color: var(--color-accent);
+		color: var(--color-link);
 		text-align: left;
 		cursor: pointer;
 	}
 
 	.popover-link:hover {
-		color: var(--color-accent-hover);
+		color: var(--color-link-hover);
 	}
 
 	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {

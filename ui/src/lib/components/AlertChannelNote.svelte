@@ -17,10 +17,10 @@
 </script>
 
 {#if none}
-	<p class="alert-note">
+	<p class="alert-note" data-part="alert-note">
 		No alert channel is on, so nothing reaches you when this pauses, asks a question or stops
 		while you are away.
-		<button type="button" onclick={() => openSettings('email')}
+		<button data-part="link-button" type="button" onclick={() => openSettings('email')}
 			>Set up email and send a test message</button
 		>
 	</p>
@@ -39,7 +39,7 @@
 		background: none;
 		padding: 0;
 		font: inherit;
-		color: var(--color-accent);
+		color: var(--color-link);
 		text-decoration: underline;
 		cursor: pointer;
 	}

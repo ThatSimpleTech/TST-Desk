@@ -1,11 +1,12 @@
 // The todo loop's steps on the reply they belong to (TD-5459). The daemon
 // sends a `todo_loop` event each time it asks for a list, sends the model
-// back to an open item, starts or ends a review round, or pauses the turn,
-// and when the agent writes or changes its goal (TD-5466). A `goal_check`
-// event is the agent's answer about a step, an item or the whole work against
-// that goal.
+// back to an open item, or starts or ends a review round (before TD-5580 also
+// when it paused the turn), and when the agent writes or changes its goal
+// (TD-5466). A `goal_check` event is the agent's answer about a step, an item
+// or the whole work against that goal: it is for the app (TD-5607).
 
-import type { GoalNote, TodoNote } from "./chat-message";
+import type { ChatMessage, GoalNote, TodoNote } from "./chat-message";
+import { resultName } from "./job-result";
 import type { GoalCheck, TodoLoop } from "./protocol";
 
 export function todoFromEvent(event: TodoLoop): TodoNote {
@@ -20,6 +21,7 @@ export function todoFromEvent(event: TodoLoop): TodoNote {
     ...(event.check ? { check: event.check } : {}),
     ...(event.model ? { model: event.model } : {}),
     ...(event.advice ? { advice: event.advice } : {}),
+    ...(event.result?.length ? { result: event.result[0] } : {}),
   };
 }
 
@@ -30,61 +32,44 @@ export function goalFromEvent(event: GoalCheck): GoalNote {
     reason: event.reason ?? null,
     item: event.item ?? null,
     kept: event.kept ?? false,
+    ...(event.waits ? { waits: true } : {}),
     undone: event.undone ?? [],
     undoNote: event.undo_note ?? null,
   };
 }
 
-function why(note: GoalNote): string {
-  return note.reason ? `: ${note.reason}` : "";
+/** That a step was undone (TD-5466): the person's files changed. It is all that the chat
+ *  shows of the agent's answers about its work (TD-5607). */
+export function undoneLabel(note: GoalNote): string {
+  return `Took the last step back: ${note.undone.join(", ")}${note.reason ? ` (${note.reason})` : ""}`;
 }
 
-/** The comparison of the whole work with the goal, before the turn ends. */
-function comparedLabel(note: GoalNote): string {
-  switch (note.answer) {
-    case "closer":
-      return "Compared with the goal: met";
-    case "not_closer":
-      return `Compared with the goal: not met, now on the list${why(note)}`;
-    case "needs_user":
-      return `Compared with the goal: needs you${why(note)}`;
-    case "not_sure":
-      return `Compared with the goal: not sure${why(note)}`;
-    case "unanswered":
-      return "Not compared with the goal: the agent did not answer";
+const COMPARED: Record<GoalNote["answer"], string> = {
+  closer: "Met",
+  not_closer: "Not met",
+  needs_user: "Needs you",
+  not_sure: "Not sure",
+  unanswered: "The agent did not answer",
+};
+
+/** How the work stood against the goal when the agent last compared the two (TD-5607), for
+ *  the Plan pane. Null when it did not, or a new goal was set since. */
+export function comparedWith(messages: readonly Pick<ChatMessage, "parts">[]): string | null {
+  for (const part of messages.flatMap((message) => message.parts ?? []).reverse()) {
+    if (part.kind === "todo" && part.todo.kind.startsWith("goal_")) return null;
+    if (part.kind !== "goal" || part.goal.scope !== "goal") continue;
+    const { answer, waits, reason } = part.goal;
+    const word = waits ? "Waiting" : COMPARED[answer];
+    return answer !== "closer" && reason ? `${word}: ${reason}` : word;
   }
+  return null;
 }
 
-/** The answer's one line. */
-export function goalLabel(note: GoalNote): string {
-  if (note.scope === "goal") return comparedLabel(note);
-  if (note.answer === "unanswered") {
-    return note.scope === "step"
-      ? "Step not compared with the goal: the agent did not answer"
-      : "Finished items not checked against the goal: the agent did not answer";
-  }
-  if (note.scope === "item") {
-    const name = note.item ? `“${note.item}”` : "Item";
-    if (note.answer === "closer") return `${name} does its part of the goal${why(note)}`;
-    const short = note.answer === "not_closer";
-    if (note.kept) {
-      const left = "left as done (no change seen since it was reopened)";
-      return `${name} ${short ? "falls short" : "not sure"}, ${left}${why(note)}`;
-    }
-    return `${name} ${short ? "falls short, reopened" : "not sure, reopened to check"}${why(note)}`;
-  }
-  if (note.answer === "closer") return `Step brought it closer to the goal${why(note)}`;
-  if (note.answer === "not_sure") {
-    const next = note.kept
-      ? "still not sure, left as it is (nothing changed since)"
-      : "not checked yet; the check runs next";
-    return `Step ${next}${why(note)}`;
-  }
-  if (note.kept) return `Step not closer, kept${why(note)}`;
-  if (note.undone.length > 0) {
-    return `Step not closer, undone: ${note.undone.join(", ")}${why(note)}`;
-  }
-  return `Step not closer${note.undoNote ? `; nothing undone (${note.undoNote})` : ""}${why(note)}`;
+/** What the row, a notice and a screen reader say once, when the first round starts (TD-5601). */
+export const FIRST_VERSION = "A first version is ready";
+
+export function firstVersionLine(result: string): string {
+  return `${resultName(result)}. It is still being checked.`;
 }
 
 function items(n: number): string {
@@ -121,7 +106,8 @@ export function todoLabel(note: TodoNote): string {
         ? `Sent back to work: ${items(note.openItems)} still open, next “${note.nextItem}”`
         : `Sent back to work: ${items(note.openItems)} still open`;
     case "review_started":
-      return `Review round ${note.round}: re-running each item's check`;
+      if (note.result) return `A first version was ready: ${resultName(note.result)}`;
+      return `Review round ${note.round}: checking each item again`;
     case "review_clean":
       return `Review round ${note.round} found nothing to fix${blocked(note)}`;
     case "review_failed":

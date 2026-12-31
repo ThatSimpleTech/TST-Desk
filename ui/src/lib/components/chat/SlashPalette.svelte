@@ -23,18 +23,21 @@
 
 <div
 	class="palette"
+	data-part="slash-palette menu"
 	id="slash-list"
 	role="listbox"
 	aria-label="Slash commands"
 	tabindex="-1"
 >
 	{#if items.length === 0}
-		<p class="empty">No slash commands</p>
+		<p class="empty" data-part="slash-empty">No slash commands</p>
 	{:else}
 		{#each items as command, i (command.name)}
 			<div
 				class="row"
+				data-part="slash-row"
 				class:row--active={i === selectedIndex}
+				data-state={i === selectedIndex ? 'active' : undefined}
 				id={optionId(i)}
 				role="option"
 				aria-selected={i === selectedIndex}
@@ -42,13 +45,14 @@
 			>
 				<button
 					class="pick"
+					data-part="slash-pick row-button"
 					type="button"
 					disabled={command.too_large === true}
 					onclick={() => oninsert(command)}
 					onmouseenter={() => onhover?.(i)}
 				>
-					<span class="name">/{command.name}</span>
-					<span class="sub">
+					<span class="name" data-part="slash-name">/{command.name}</span>
+					<span class="sub" data-part="slash-sub">
 						{#if command.too_large}
 							too large to insert
 						{:else if command.description}
@@ -60,6 +64,7 @@
 				</button>
 				<button
 					class="send"
+					data-part="slash-send button button-primary"
 					type="button"
 					disabled={command.too_large === true}
 					title="Insert and send"

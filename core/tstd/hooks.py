@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from .clip_text import keep_start
 from .hooks_config import (
     HOOK_EVENTS,
     TOOL_EVENTS,
@@ -50,6 +51,7 @@ from .hooks_config import (
     HooksConfigError,
     hooks_from_mapping,
 )
+from .in_time import in_time
 from .logging import get_logger
 from .protocol import HookInfo, HookResult, HookRun, HooksState
 
@@ -120,8 +122,7 @@ class HookVerdict:
 
 
 def _clip(text: str, limit: int = MAX_TEXT_CHARS) -> str:
-    text = text.strip()
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    return keep_start(text.strip(), limit)
 
 
 def interpret(event: HookEvent, exit_code: int, stdout: str, stderr: str) -> HookOutcome:
@@ -265,11 +266,11 @@ async def run_command(
         return out, err, await proc.wait()
 
     try:
-        out, err, code = await asyncio.wait_for(converse(), timeout=hook.entry.timeout_seconds)
+        out, err, code = await in_time(converse(), timeout=hook.entry.timeout_seconds)
     except TimeoutError:
         _kill(proc)
         with contextlib.suppress(Exception):
-            await asyncio.wait_for(proc.wait(), timeout=5)
+            await in_time(proc.wait(), timeout=5)
         return HookOutcome(
             "timeout",
             None,

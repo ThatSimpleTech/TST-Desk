@@ -1,7 +1,8 @@
 """TD-5122: the native loop keeps a task list the user can see.
 
-``task_list`` goes through the real dispatcher (classifier, policy) and
-replaces the session's list. Each change logs one ``task_list`` event with
+``task_list`` goes through the real dispatcher (classifier, policy). Here an agent
+sends the whole list each time, which replaces the session's; the calls that send only
+what changed are in ``test_list_changes.py``. Each change logs one ``task_list`` event with
 the whole list, which the Plan pane and the phone read. A compaction, by
 the budget or on request, carries the list into its summary, so the plan
 outlives the turns that made it. A restart rebuilds it from the log.
@@ -102,8 +103,8 @@ def test_the_native_loop_offers_task_list() -> None:
     status = tool.parameters["properties"]["tasks"]["items"]["properties"]["status"]
     assert status["enum"] == ["pending", "in_progress", "done", "blocked", "dropped"]
     assert "task_list" in {d.function.name for d in registry.to_provider_definitions()}
-    # A delegated child has its own short list; the plan is the parent's.
-    assert "task_list" not in WORKER_CHILD_TOOLS
+    # TD-5604: helpers that change files have their own list; read-only helpers do not.
+    assert "task_list" in WORKER_CHILD_TOOLS
     assert "task_list" not in RESEARCH_CHILD_TOOLS
 
 
@@ -169,8 +170,9 @@ async def test_one_item_is_one_line(tmp_path: Path) -> None:
     ("arguments", "code"),
     [
         ({"tasks": [{"content": "Fix it", "status": "almost"}]}, "invalid_arguments"),
-        ({"tasks": [{"content": "Fix it"}]}, "invalid_arguments"),
-        ({"tasks": [{"content": "", "status": "pending"}]}, "invalid_arguments"),
+        # A change may leave out either (TD-5589), so the call itself asks a list for them.
+        ({"tasks": [{"content": "Fix it"}]}, "task_list_invalid"),
+        ({"tasks": [{"content": "", "status": "pending"}]}, "task_list_invalid"),
         ({"tasks": [{"content": "x", "status": "pending"}] * 51}, "invalid_arguments"),
         ({"tasks": [{"content": "   ", "status": "pending"}]}, "task_list_invalid"),
         ({}, "invalid_arguments"),
@@ -393,6 +395,26 @@ async def test_a_revived_session_keeps_its_list(tmp_path: Path) -> None:
         session = daemon.session_registry.get(SID)
         assert session is not None
         assert session.task_list == _items(PLAN)
+    finally:
+        await _stop(daemon)
+
+
+async def test_opening_a_chat_takes_a_reviews_older_files_away(tmp_path: Path) -> None:
+    """A crash in the middle of a review leaves them (TD-5600)."""
+    from tests.test_queued_restart import SID
+    from tstd.before_files import FOLDER
+    from tstd.scratch import scratch_dir
+
+    data_dir, workspace = tmp_path / "data", tmp_path / "ws"
+    data_dir.mkdir()
+    folder = scratch_dir(workspace, SID) / FOLDER
+    folder.mkdir(parents=True)
+    (folder / "index.html").write_text("older")
+    await _seed(data_dir, workspace, [], [TaskList(session_id=SID, items=_items(PLAN), seq=1)])
+    daemon = await _revive(data_dir, cap=50)
+    try:
+        assert daemon.session_registry.get(SID) is not None
+        assert folder.parent.exists() and not folder.exists()
     finally:
         await _stop(daemon)
 

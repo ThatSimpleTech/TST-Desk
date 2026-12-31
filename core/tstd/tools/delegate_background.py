@@ -15,8 +15,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from collections.abc import Sequence
 from dataclasses import replace
 
+from ..clip_text import one_line
+from ..in_time import in_time
+from ..protocol import WorkerStep
 from ..session import Session
 from ..worker_jobs import CURRENT_JOB, WorkerJob
 from .delegate import ChildTask, bound_runtime, run_child_task
@@ -141,6 +145,10 @@ async def spawn(parent: Session, spec: ChildTask) -> str:
         job.cost_usd += cost
         await jobs.changed(job, progress=True)
 
+    async def on_keep_cost(cost: float) -> None:
+        job.cost_usd += cost
+        await jobs.changed(job, progress=True)
+
     # TD-5423: the run is named now and announced below, while its delegate
     # call is being dispatched: it may wait for a slot until after that call
     # returned, and a later call may have the same id.
@@ -152,6 +160,7 @@ async def spawn(parent: Session, spec: ChildTask) -> str:
         limits=limits,
         steps=job.steps,
         progress=progress,
+        on_keep_cost=on_keep_cost,
         isolate_writer=True,
         tag=tag,
     )
@@ -212,9 +221,24 @@ async def _run(
 
 
 def _had(job: WorkerJob) -> str:
+    """What a stopped worker leaves: its last words, what it did last, and where its
+    files are (TD-5574). Its last words alone were nothing for one that had only
+    read and run things so far, and the branch with its files was not named."""
     replies = [s.text for s in job.steps if s.kind == "reply"]
-    why = job.stopped or "stopped"
-    return replies[-1] if replies else f"Worker stopped: {why}."
+    # What was said last when its worktree was settled, if it had one.
+    files = [s.text for s in job.steps[-1:] if job.worktree_path and s.kind == "note"]
+    parts = replies[-1:] or [f"Worker stopped: {job.stopped or 'stopped'}."]
+    if lines := _last_steps([s for s in job.steps if s.kind in ("tool_call", "tool_result")]):
+        parts.append("Its last steps:\n" + "\n".join(lines))
+    return "\n\n".join([*parts, *files])
+
+
+def _last_steps(steps: Sequence[WorkerStep]) -> list[str]:
+    lines = []
+    for step in steps[-_STEPS_SHOWN:]:
+        text = one_line(step.text, _STEP_CHARS, "")
+        lines.append(f"  {step.kind}{f' {step.tool}' if step.tool else ''}: {text}")
+    return lines
 
 
 def _describe(job: WorkerJob, *, steps: bool) -> str:
@@ -226,10 +250,7 @@ def _describe(job: WorkerJob, *, steps: bool) -> str:
     )
     if not steps:
         return head
-    lines = [head]
-    for step in job.steps[-_STEPS_SHOWN:]:
-        text = " ".join(step.text.split())[:_STEP_CHARS]
-        lines.append(f"  {step.kind}{f' {step.tool}' if step.tool else ''}: {text}")
+    lines = [head, *_last_steps(job.steps)]
     if not job.live:
         lines.append(f"Summary:\n{job.summary}")
     return "\n".join(lines)
@@ -250,7 +271,7 @@ async def delegate_output(
         raise HandlerRefusal("worker_not_found", f"There is no worker {worker_id!r}.")
     if job.live and wait_secs > 0:
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(jobs.wait_change(), timeout=min(wait_secs, 30))
+            await in_time(jobs.wait_change(), timeout=min(wait_secs, 30))
     if not job.live:
         # Read here, so the loop does not hand the model the same result again.
         job.delivered = True

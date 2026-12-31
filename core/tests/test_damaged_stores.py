@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tstd.scheduler.models import JobDraft
 from tstd.scheduler.store import jobs_path, list_jobs, recovery, save_job
 from tstd.session_store import SessionStore
@@ -79,12 +81,65 @@ async def test_every_save_keeps_the_file_it_replaces(tmp_path: Path) -> None:
     assert (tmp_path / "sessions.json.bak").stat().st_mode & 0o777 == 0o600
 
 
+async def test_a_deleted_chat_is_in_no_copy_of_the_list(tmp_path: Path) -> None:
+    # TD-5568: its name, the first words of the chat, stayed in the .bak.
+    store = SessionStore(tmp_path)
+    await store.upsert("s1", "/ws", "idle")
+    await store.upsert("s2", "/ws", "idle")
+    await store.maybe_set_title("s2", "Where the key to the shed lies")
+    await store.remove("s2")
+    for name in ("sessions.json", "sessions.json.bak"):
+        rows = json.loads((tmp_path / name).read_text())
+        assert [row["session_id"] for row in rows] == ["s1"], name
+
+
+def test_a_save_that_was_cut_short_leaves_nothing(tmp_path: Path) -> None:
+    # TD-5568: every hard stop during a save left one more, for good.
+    (tmp_path / "sessions.json").write_text(json.dumps(ROWS), encoding="utf-8")
+    (tmp_path / ".sessions.json.jwjzb8hw.tmp").write_text('[{"session_id": "s1", "wo')
+    (tmp_path / ".sessions.json.bak.tmp").write_text("[")
+    (tmp_path / ".session_stars.x1.tmp").write_text("not the list's")
+    store = SessionStore(tmp_path)
+    assert len(store.records()) == 2 and store.recovery is None
+    names = {path.name for path in tmp_path.iterdir()}
+    assert names == {"sessions.json", ".session_stars.x1.tmp"}
+
+
 def test_with_nothing_to_recover_from_it_says_so(tmp_path: Path) -> None:
     _damaged(tmp_path / "sessions.json", "not json at all")
     store = SessionStore(tmp_path)
     assert store.records() == []
     assert store.recovery is not None
     assert (store.recovery.from_backup, store.recovery.rebuilt) == (0, 0)
+
+
+async def test_a_list_that_is_gone_comes_back_from_backup_and_folders(tmp_path: Path) -> None:
+    # TD-5568: the start took the folder for a new one and showed no chats.
+    (tmp_path / "sessions.json.bak").write_text(json.dumps(ROWS), encoding="utf-8")
+    _folder(tmp_path, "s1", "/ws/one", "already listed")
+    _folder(tmp_path, "s3", "/ws/three", "Fix the login page")
+
+    store = SessionStore(tmp_path)
+
+    assert sorted(r.session_id for r in store.records()) == ["s1", "s2", "s3"]
+    assert store.recovery is not None
+    assert (store.recovery.kept_as, store.recovery.from_backup, store.recovery.rebuilt) == (
+        "",
+        2,
+        1,
+    )
+    saved = {row["session_id"] for row in json.loads((tmp_path / "sessions.json").read_text())}
+    assert saved == {"s1", "s2", "s3"}
+    assert SessionStore(tmp_path).recovery is None  # the next start has nothing to say
+
+
+@pytest.mark.parametrize("left", [None, "[]", "not json"])
+def test_a_new_data_folder_is_no_recovery(tmp_path: Path, left: str | None) -> None:
+    if left is not None:
+        (tmp_path / "sessions.json.bak").write_text(left, encoding="utf-8")
+    store = SessionStore(tmp_path)
+    assert store.records() == [] and store.recovery is None
+    assert not (tmp_path / "sessions.json").exists()
 
 
 def test_a_readable_list_is_no_recovery(tmp_path: Path) -> None:
@@ -103,10 +158,23 @@ def _draft(tmp_path: Path, instruction: str) -> JobDraft:
     )
 
 
-def test_a_damaged_jobs_file_is_kept_and_read_back_from_its_backup(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"version": 1, "jobs": [{"id": "trunc',
+        # TD-5606: good JSON and no jobs. It read as an empty list, and the next
+        # save put it over the backup.
+        '["no job", 1]',
+        '{"version": 1, "jobs": ["no job"]}',
+        '{"jobs": {"id": "j1"}}',
+    ],
+)
+def test_a_damaged_jobs_file_is_kept_and_read_back_from_its_backup(
+    tmp_path: Path, text: str
+) -> None:
     save_job(tmp_path, _draft(tmp_path, "first"))
     save_job(tmp_path, _draft(tmp_path, "second"))  # the backup now holds "first"
-    original = _damaged(jobs_path(tmp_path), '{"version": 1, "jobs": [{"id": "trunc')
+    original = _damaged(jobs_path(tmp_path), text)
 
     jobs = list_jobs(tmp_path)
 

@@ -11,10 +11,12 @@
 		closeSettings,
 		setSection,
 		setTheme,
+		setAwakeOnBattery,
 		setCoworker,
 		setRemoteAttach,
 		rotateRemoteToken,
 		loadRules,
+		SETTINGS_GROUP_STARTS,
 		SETTINGS_SECTIONS,
 		THEMES,
 		type SettingsSection,
@@ -37,10 +39,14 @@
 	import CuIndicatorToggles from './CuIndicatorToggles.svelte';
 	import DictationSwitch from './DictationSwitch.svelte';
 	import SettingsBackground from './SettingsBackground.svelte';
+	import StartAndStop from './StartAndStop.svelte';
+	import SettingsLook from './SettingsLook.svelte';
+	import ClosedSpaceSettings from './ClosedSpaceSettings.svelte';
 	import CuPolicyPane from './CuPolicyPane.svelte';
 	import SettingsBrowserLogins from './SettingsBrowserLogins.svelte';
 	import SettingsJudgments from './SettingsJudgments.svelte';
 	import PairedDevices from './PairedDevices.svelte';
+	import PhoneAlerts from './PhoneAlerts.svelte';
 	import PhonePermissions from './PhonePermissions.svelte';
 	import { isGranted } from '../phone-permissions';
 	import SettingsMachines from './SettingsMachines.svelte';
@@ -49,6 +55,8 @@
 	import Icon from './Icon.svelte';
 	import ManagedNote from './ManagedNote.svelte';
 	import { managedNote } from '../managed';
+	import { look } from '../looks/store.svelte.js';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -101,6 +109,7 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="overlay"
+		data-part="settings-overlay overlay"
 		role="dialog"
 		tabindex="-1"
 		aria-modal="true"
@@ -110,12 +119,14 @@
 			if (e.target === e.currentTarget) closeSettings();
 		}}
 	>
-		<div class="pane">
-			<nav class="nav" aria-label="Settings sections">
+		<div class="pane" data-part="settings dialog">
+			<nav class="nav" data-part="settings-nav" aria-label="Settings sections">
 				{#each SETTINGS_SECTIONS as name (name)}
 					<button
 						class="nav-item"
+						data-part={SETTINGS_GROUP_STARTS.includes(name) ? 'settings-nav-item settings-nav-group row-button' : 'settings-nav-item row-button'}
 						class:nav-item--active={settings.section === name}
+						data-state={settings.section === name ? 'active' : undefined}
 						type="button"
 						aria-current={settings.section === name ? 'page' : undefined}
 						onclick={() => pick(name)}>{SECTION_LABEL[name]}</button
@@ -123,12 +134,13 @@
 				{/each}
 			</nav>
 
-			<div class="main">
-				<div class="head">
-					<h1 class="title">{SECTION_LABEL[settings.section]}</h1>
+			<div class="main" data-part="settings-main">
+				<div class="head" data-part="settings-head dialog-head">
+					<h1 class="title" data-part="settings-page-title dialog-title title">{SECTION_LABEL[settings.section]}</h1>
 					<!-- TD-5535: on a phone this takes the menu's and the title's place. -->
 					<select
 						class="page"
+						data-part="settings-page-picker field"
 						aria-label="Settings page"
 						value={settings.section}
 						onchange={(e) => pick(e.currentTarget.value as SettingsSection)}
@@ -137,31 +149,44 @@
 							<option value={name}>{SECTION_LABEL[name]}</option>
 						{/each}
 					</select>
-					<button class="close" type="button" aria-label="Close" onclick={closeSettings}>
+					<button class="close" data-part="settings-close icon-button" type="button" aria-label="Close" onclick={closeSettings}>
 						<Icon name="x" size={14} />
 					</button>
 				</div>
 
-				<div class="content">
+				<div class="content" data-part="settings-content" data-page={settings.section}>
 				{#if settings.section === 'appearance'}
-					<div class="group" role="radiogroup" aria-label="Theme">
-						{#each THEMES as option (option)}
-							<button
-								class="choice"
-								class:choice--active={settings.theme === option}
-								type="button"
-								role="radio"
-								aria-checked={settings.theme === option}
-								onclick={() => setTheme(option)}>{option}</button
-							>
-						{/each}
+					<SettingsLook />
+					<SheetGroup>
+					<div class="keep-running" data-part="settings-block group-rows">
+						<p class="keep-title" data-part="settings-title title group-title">Theme</p>
+						<div class="group" data-part="settings-choices choices" role="radiogroup" aria-label="Theme">
+							{#each THEMES as option (option)}
+								<button
+									class="choice"
+									data-part="settings-choice choice"
+									class:choice--active={settings.theme === option}
+									data-state={settings.theme === option ? 'active' : undefined}
+									type="button"
+									role="radio"
+									aria-checked={settings.theme === option}
+									onclick={() => setTheme(option)}>{option}</button
+								>
+							{/each}
+						</div>
 					</div>
+					</SheetGroup>
+					<SheetGroup>
 					<SettingsBackground />
-					<div class="keep-running">
-						<p class="keep-title" id="{uid}-switch-1">Keep running in background</p>
+					</SheetGroup>
+					<SheetGroup title="Options">
+					<div class="keep-running" data-part="settings-block settings-tick">
+						<p class="keep-title" data-part="settings-title title" id="{uid}-switch-1">Keep running in background</p>
 						<button
 							class="choice"
+							data-part="settings-switch switch"
 							class:choice--active={settings.coworkerEnabled}
+							data-state={settings.coworkerEnabled ? 'on' : 'off'}
 							type="button"
 							role="switch"
 							aria-labelledby="{uid}-switch-1"
@@ -171,15 +196,42 @@
 							>{settings.coworkerEnabled ? 'On' : 'Off'}</button
 						>
 					</div>
-					<p class="hint" id="{uid}-switch-1-help">Stay running when the window closes. Quit always exits.</p>
+					<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Stay running when the window closes. Quit ends TST Desk, and asks first while agents work.</p>
+					{#if settings.awakeOnBattery !== null}
+						<div class="keep-running" data-part="settings-block settings-tick">
+							<p class="keep-title" data-part="settings-title title" id="{uid}-switch-awake">Keep the computer awake on battery too</p>
+							<button
+								class="choice"
+								data-part="settings-switch switch"
+								class:choice--active={settings.awakeOnBattery}
+								data-state={settings.awakeOnBattery ? 'on' : 'off'}
+								type="button"
+								role="switch"
+								aria-labelledby="{uid}-switch-awake"
+								aria-describedby="{uid}-switch-awake-help"
+								aria-checked={settings.awakeOnBattery}
+								onclick={() => setAwakeOnBattery(!settings.awakeOnBattery)}
+								>{settings.awakeOnBattery ? 'On' : 'Off'}</button
+							>
+						</div>
+						<p class="hint" data-part="settings-hint hint" id="{uid}-switch-awake-help">
+							While an agent works, or a server it left running, the computer does not go to sleep by itself. Off means only while it is plugged in.
+						</p>
+					{/if}
+					{#if onComputer}<StartAndStop />{/if}
 					<DictationSwitch />
+					</SheetGroup>
+					<SheetGroup title="Computer use">
 					<CuIndicatorToggles />
+					</SheetGroup>
 				{:else if settings.section === 'devices'}
-					<div class="keep-running keep-running--first">
-						<p class="keep-title" id="{uid}-switch-3">Allow remote attach</p>
+					<div class="keep-running keep-running--first" data-part="settings-block settings-tick">
+						<p class="keep-title" data-part="settings-title title" id="{uid}-switch-3">Allow remote attach</p>
 						<button
 							class="choice"
+							data-part="settings-switch switch"
 							class:choice--active={settings.remoteAttachEnabled}
+							data-state={settings.remoteAttachEnabled ? 'on' : 'off'}
 							type="button"
 							role="switch"
 							aria-labelledby="{uid}-switch-3"
@@ -190,7 +242,7 @@
 							>{settings.remoteAttachEnabled ? 'On' : 'Off'}</button
 						>
 					</div>
-					<p class="hint" id="{uid}-switch-3-help">
+					<p class="hint" data-part="settings-hint hint" id="{uid}-switch-3-help">
 						{#if settings.remoteBind}
 							Listening at {settings.remoteBind}{settings.remotePort ? `:${settings.remotePort}` : ''}.
 						{:else}
@@ -201,41 +253,53 @@
 					<!-- TD-5015: a phone no longer gets the hub's device list, which
 					     now names its computers' links too. -->
 					{#if onComputer}
-						<div class="keep-running">
-							<p class="keep-title">Paired phones</p>
-							<button class="choice" type="button" onclick={openPairDialog}>Pair a phone</button>
+						{#snippet pairButton()}
+							<button class="choice" data-part="settings-button button" type="button" onclick={openPairDialog}>Pair a phone</button>
+						{/snippet}
+						<SheetGroup>
+						<div class="keep-running" data-part="settings-block group-rows">
+							<p class="keep-title" data-part="settings-title title group-title">Paired phones</p>
+							{#if look.current !== 'retro'}{@render pairButton()}{/if}
 						</div>
 						<PairedDevices canManage={onComputer} />
+						{#if look.current === 'retro'}<div data-part="settings-actions actions">{@render pairButton()}</div>{/if}
+						</SheetGroup>
+						<SheetGroup>
 						<PhonePermissions />
+						</SheetGroup>
 					{/if}
 					{#if !onComputer}
-						<p class="hint">Manage paired devices from Settings on the computer.</p>
+						<p class="hint" data-part="settings-hint hint">Manage paired devices from Settings on the computer.</p>
 						{#if settings.thisDeviceFullTrust}
-							<p class="hint">This device has full trust on the paired computer.</p>
+							<p class="hint" data-part="settings-hint hint">This device has full trust on the paired computer.</p>
 						{/if}
-						<div class="keep-running">
-							<p class="keep-title">This device</p>
-							<button class="choice" type="button" onclick={() => forgetRemoteTarget()}
+						<SheetGroup>
+						<div class="keep-running" data-part="settings-block group-rows">
+							<p class="keep-title" data-part="settings-title title group-title">This device</p>
+							<button class="choice" data-part="settings-button button" type="button" onclick={() => forgetRemoteTarget()}
 								>Forget this computer</button
 							>
 						</div>
-						<p class="hint">
+						<p class="hint" data-part="settings-hint hint">
 							{remoteAttach.durable
 								? 'Clears the saved encrypted key and disconnects.'
 								: 'Clears this tab’s key and disconnects.'}
 						</p>
 						{#if remoteAttach.storeNote !== null}
-							<p class="hint" role="status">{remoteAttach.storeNote}</p>
+							<p class="hint" data-part="settings-hint hint" role="status">{remoteAttach.storeNote}</p>
 						{/if}
+						<PhoneAlerts />
+						</SheetGroup>
 					{/if}
 					<button
 						class="disclosure"
+						data-part="settings-disclosure link-button"
 						type="button"
 						aria-expanded={showLegacy}
 						onclick={() => (showLegacy = !showLegacy)}>Older way: token</button
 					>
 					{#if showLegacy}
-						<p class="hint">
+						<p class="hint" data-part="settings-hint hint">
 							{#if settings.remoteBind}
 								Phone address: ws://{settings.remoteBind}{settings.remotePort
 									? `:${settings.remotePort}`
@@ -246,16 +310,18 @@
 							{/if}
 						</p>
 						{#if settings.remoteBind}
-							<div class="keep-running">
-								<p class="keep-title">Phone token</p>
-								<button class="choice" type="button" onclick={() => rotateRemoteToken()}
+							<SheetGroup>
+							<div class="keep-running" data-part="settings-block group-rows">
+								<p class="keep-title" data-part="settings-title title group-title">Phone token</p>
+								<button class="choice" data-part="settings-button button" type="button" onclick={() => rotateRemoteToken()}
 									>New token</button
 								>
 							</div>
-							<p class="hint">
+							<p class="hint" data-part="settings-hint hint">
 								A new token disconnects every phone that uses it. Paste the new remote-token
 								file into each of those phones again. Paired phones keep their own keys.
 							</p>
+							</SheetGroup>
 						{/if}
 					{/if}
 					{#if onComputer}
@@ -281,7 +347,10 @@
 						sessionId={session.sessionId}
 						canSkipAll={onComputer || phoneMay('approval_switches')}
 					/>
-					{#if onComputer || settings.thisDeviceFullTrust}<TrustedFolders />{/if}
+					{#if settings.closedSpace !== null && (onComputer || settings.thisDeviceFullTrust)}
+						<SheetGroup><ClosedSpaceSettings /></SheetGroup>
+					{/if}
+					{#if onComputer || settings.thisDeviceFullTrust}<SheetGroup><TrustedFolders /></SheetGroup>{/if}
 				{:else if settings.section === 'mcp'}
 					<SettingsMcp canManage={onComputer || phoneMayManageMcp} />
 				{:else if settings.section === 'email'}
@@ -308,7 +377,7 @@
 		z-index: var(--z-modal);
 		display: grid;
 		place-items: center;
-		background: rgb(0 0 0 / 0.28);
+		background: var(--color-scrim);
 	}
 
 	.pane {
@@ -424,16 +493,16 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 		text-transform: capitalize;
 	}
 
 	.choice--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.hint {

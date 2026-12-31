@@ -110,6 +110,25 @@ def wire_for(api: ModelApi) -> Wire:
     return wires[api]()
 
 
+def error_object(data: dict[str, Any]) -> dict[str, Any] | None:
+    """The error a reply or an event consists of, None when it is none.
+
+    Most servers send ``{"error": {...}}``. Ollama's own is a plain string,
+    and vLLM has long written the fields at the top beside ``"object":
+    "error"`` (TD-5573). Without this the first read as an answer with parts
+    missing and the second as a stream that said nothing.
+    """
+    found = data.get("error")
+    if isinstance(found, dict):
+        return found
+    if data.get("object") == "error":
+        return data
+    if not found:
+        return None
+    said = data.get("message") or found
+    return {"code": data.get("code"), "type": data.get("type"), "message": said}
+
+
 def error_event(error: dict[str, Any]) -> tuple[str, int]:
     """An error object found inside a 200, with the status it stands for."""
     from .provider import is_context_overflow

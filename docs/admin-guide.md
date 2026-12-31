@@ -52,21 +52,25 @@ release made after they are merged. On 0.5.13 a deployed `policy.yaml` is not re
   a Secret Service running (GNOME Keyring, KWallet or the desktop's equivalent). Without it the
   app still starts and runs a keyless local model; saving a key fails with "install
   libsecret-tools" ([linux.md §2](linux.md#2-keychain)).
-- **Linux: the shell sandbox** uses bubblewrap (`bwrap`), on x86_64 and aarch64 only
+- **Linux: the closed-off space for commands** uses bubblewrap (`bwrap`), on x86_64 and aarch64 only
   ([configuration.md §4.13](configuration.md#413-sandbox--run-shell-commands-under-bubblewrap-td-5138)).
   It is off by default.
 - **Linux: desktop computer use** works on an X11 session only. A Wayland session is refused
   ([linux.md §4](linux.md#4-computer-use)).
 - **macOS: desktop computer use** asks for Screen Recording and Accessibility the first time.
   Windows has no such grant ([windows.md §7](windows.md#7-computer-use-integrity)).
-- **Browser tools** need Playwright installed and `computer_use.browser: playwright`.
+- **Browser tools** use the Google Chrome, Microsoft Edge, Chromium or Brave that is installed,
+  started apart from the person's own and with an empty profile (not one from Snap or Flatpak). On
+  macOS web pages open in the app's side panel. The browser's own policy
+  `RemoteDebuggingAllowed: false` keeps the agent out of it
+  ([configuration.md `computer_use`](configuration.md#computer_use)).
 - **Unattended (autonomy) runs** use a container runtime, Podman by default
   (`autonomy.runtime`).
 - **Chat search** needs SQLite 3.35 or later; on an older library the search box says search is
   unavailable ([configuration.md `session`](configuration.md#session)).
 
 The packaged app bundles the daemon (`tstd`), not the `tst` command line. The `tst` commands in
-this guide (`tst support-bundle`, `tst audit export`, `tst drain`) run from a source checkout as
+this guide (`tst support-bundle`, `tst audit export`, `tst drain`, `tst stop`) run from a source checkout as
 `cd core && uv run tst …` ([README, Development](../README.md#development)).
 
 ---
@@ -77,9 +81,9 @@ this guide (`tst support-bundle`, `tst audit export`, `tst drain`) run from a so
 |---|---|---|
 | `.dmg` | What the in-app updater does: mount the image read-only (`hdiutil attach -nobrowse -readonly -mountpoint <dir> <file>.dmg`), copy `TST Desk.app` out to a staging folder with `ditto`, and `hdiutil detach <dir>`. Once the app has quit, it moves the old `/Applications/TST Desk.app` aside, copies the staged app into place with `ditto`, clears the download quarantine (`xattr -dr com.apple.quarantine "/Applications/TST Desk.app"`) and deletes the old copy. A script should also remove or move aside the old app first: `ditto` onto an existing bundle merges into it and leaves stale files. | No `.pkg` is built. |
 | `.AppImage` | Copy the file where it should live and `chmod +x` it. Nothing is installed. | The updater can replace it only when the person can write its folder (see §6). |
-| `.deb` | `sudo apt install ./<file>.deb` (the README's command). It installs `/usr/bin/tst-desk`, `/usr/bin/tstd`, `/usr/bin/agent-desktop` and `/usr/bin/agent-desktop-linux-clipboard-owner`, with `LICENSE` and `NOTICE` under `/usr/lib/…/licenses/`. | The project's own clean-machine test uses `dpkg -i` then `apt-get install -f` ([linux.md §8](linux.md#8-clean-guest-smoke)). |
+| `.deb` | `sudo apt install ./<file>.deb` (the README's command). It installs `/usr/bin/tst-desk`, `/usr/bin/tstd`, `/usr/bin/agent-desktop` and `/usr/bin/agent-desktop-linux-clipboard-owner`, the engine that `/usr/bin/tstd` starts in `/usr/libexec/tst-desk/engine/`, and `LICENSE` and `NOTICE` under `/usr/lib/…/licenses/`. | The project's own clean-machine test uses `dpkg -i` then `apt-get install -f` ([linux.md §8](linux.md#8-clean-guest-smoke)). |
 | `.msi` | The in-app updater runs `msiexec /i <file>.msi /passive /norestart` (a progress bar, no questions). | A fully quiet `/qn` install, an install folder of your choice and other MSI properties are not documented or tested by the project yet. CI only unpacks the MSI with an administrative image (`msiexec /a <file>.msi /qn TARGETDIR=<dir>`), which registers nothing and is not an install. |
-| NSIS `…-setup.exe` | `<file>-setup.exe /S /D=<folder>`, with `/D` last and unquoted. CI installs it this way. | The in-app updater on Windows always downloads the `.msi`, whichever package was installed. |
+| NSIS `…-setup.exe` | `<file>-setup.exe /S /D=<folder>`, with `/D` last and unquoted. CI installs it this way. | An app installed this way is updated with the next `…-setup.exe`, one from the `.msi` with the next `.msi`. |
 
 The project documents no install-time options for settings or keys. Settings go in the person's
 `config.yaml` (created on first run) and in the machine policy file (§6); keys go in the OS
@@ -93,7 +97,7 @@ keychain.
 
 | What | Linux / BSD | macOS | Windows |
 |---|---|---|---|
-| The app | AppImage: wherever you put it. `.deb`: `/usr/bin/tst-desk`, `/usr/bin/tstd`, `/usr/bin/agent-desktop`, `/usr/bin/agent-desktop-linux-clipboard-owner`, licenses under `/usr/lib/…/licenses/` | `/Applications/TST Desk.app` | The updater looks for `tst-desk.exe` in `%ProgramFiles%\TST Desk\`, `%ProgramFiles(x86)%\TST Desk\` or `%LOCALAPPDATA%\TST Desk\`; `tstd.exe` sits beside it |
+| The app | AppImage: wherever you put it. `.deb`: `/usr/bin/tst-desk`, `/usr/bin/tstd`, `/usr/bin/agent-desktop`, `/usr/bin/agent-desktop-linux-clipboard-owner`, the engine in `/usr/libexec/tst-desk/engine/`, licenses under `/usr/lib/…/licenses/` | `/Applications/TST Desk.app` | The updater looks for `tst-desk.exe` in `%ProgramFiles%\TST Desk\`, `%ProgramFiles(x86)%\TST Desk\` or `%LOCALAPPDATA%\TST Desk\`; `tstd.exe` sits beside it |
 | Data folder | `$XDG_DATA_HOME/tst-desk`, else `~/.local/share/tst-desk` | `~/Library/Application Support/com.thatsimpletech.tstdesk` | `%APPDATA%\com.thatsimpletech.tstdesk` (`<home>\AppData\Roaming\…` when `APPDATA` is unset) |
 | The person's settings | `config.yaml` in the data folder | same | same |
 | Logs | `logs/` in the data folder | same | same |
@@ -125,27 +129,38 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | Name | What it is |
 |---|---|
 | `config.yaml` | The person's settings, copied from the packaged seed on first run and never overwritten by an upgrade. |
-| `sessions.json`, `sessions/<id>/` | The chat list, and each chat's event log (`events.jsonl`) and files. Each save keeps a `.bak`. |
-| `session_index.db` | The chat search index. It can be deleted; it is rebuilt from the chat logs. |
+| `sessions.json`, `sessions/<id>/` | The chat list, and each chat's event log (`events.jsonl`) and files. Each save keeps a `.bak`. A `sessions.json` that is gone or damaged is put together again at the next start, from the `.bak` and the chats' folders. In a chat's folder `conversation.json` is what the model reads and `earlier.json` the messages that `events.jsonl` no longer has. A damaged `conversation.json` is made again from those two. |
+| `<name>.damaged-<stamp>` | A file that could not be read, as it was, kept beside the one that took its place (`remote-devices.yaml` and `computers.yaml` are kept as `<name>.corrupt-<stamp>`). The app never changes or deletes it, so it goes on holding what was in it: a kept `sessions.json` the title and folder of every chat in it, chats deleted later too, and a kept `scheduler/jobs.json` the text of every job. Delete such a file by hand once nothing in it is needed. |
+| `deleting.json` | The ids of the chats being deleted, only while that takes. After a hard stop the next start finishes those deletions. |
+| `recoveries.json` | Files that a run found damaged while no window was open. The next window is told, and the file goes. |
+| `session_index.db` | The chat search index. It can be deleted; it is rebuilt from the chat logs, also when it is damaged. After a chat is deleted, `session_index.db.new` stands beside it for a moment: the index written anew without that chat's words. |
 | `audit.db` (with `-wal`, `-shm`) | The tamper-evident audit log. A copy that was set aside keeps its `audit.db.<reason>-<stamp>` name and is never deleted. |
 | `audit.key`, `audit.chain-begun` | Only on a computer whose keychain cannot be used: the audit integrity key and the chain's start record. |
 | `audit.jsonl`, `audit.jsonl.1` | Only with `audit.forward: jsonl` (§8). |
 | `data_version.json` | The version and data format that last ran on the folder ([upgrade-rollback.md](upgrade-rollback.md)). |
 | `update.yaml` | `automatic: true` or `false`: the person's **Check online in the background** switch. |
+| `autostart.yaml` | That the person was asked about **Start with the computer**, and the answer. The system's own login entry decides ([linux.md](linux.md#5-close-vs-quit), [windows.md](windows.md#6-close-vs-quit); on macOS `~/Library/LaunchAgents/com.thatsimpletech.tstdesk.plist`). |
 | `port.json` | The loopback port and its auth token, while the daemon runs. |
+| `window.lock` | Held by the window that looks after the daemon. Empty. |
+| `engine/<version>/` | Only on Windows: the copy of the daemon that runs. |
 | `remote-token`, `remote-attach.yaml`, `remote-devices.yaml`, `device-trust.yaml`, `phone-permissions.yaml`, `computers.yaml`, `machine-id` | Remote attach, paired phones and paired computers. |
 | `scheduler/jobs.json` | Scheduled jobs. |
+| `telegram-alerts.json` | Only with Telegram on: which messages in the chat still have buttons, with their text, and which presses were read. No token and no address. |
 | `logs/` | `tstd.log`, `tstd.stderr.log`, `host.log` (§8). |
 | `exports/` | Audit and usage exports, and support bundles. |
 | `updates/` | The updater's download area (one `stage-<process id>/` per open window) and its install log (`apply.log`). |
-| `browser-profile/` | The browser tools' profile. |
+| `browser-profile/` | The profile of `computer_use.browser: playwright`. |
+| `browser-run/` | Empty unless the agent's Chrome runs: then its throw-away profile and downloads. What a hard stop leaves there goes at the next start. |
+| `browser.json`, `browser-told` | Which browser the agent uses and how it draws here; and an empty file that says the person was told of it once. |
 | `read-aloud/` | The voice that reads replies aloud, once someone has downloaded it (125 MB on Linux). It can be deleted; the speaker button then offers the download again. |
+| `undo/` | How each project's files were at each message, for up to 30 days, so that they can be put back; files with keys (`.env`) included. Readable by its user alone. A project's part goes with its last chat, and Settings → About → **Free up** empties it. |
 | `worktrees/` | Each chat's git worktree, one folder per worktree (`<repository>-<id>`) on a branch `tst/wt/<id>`, with any edits not yet merged back. `worktree.folder` can put them elsewhere ([configuration.md `worktree`](configuration.md#worktree)). |
 | `<folder>.backup-<version>-<date>`, `….incomplete` (beside the data folder) | Copies made by **Continue with a backup…** (§4), and a copy that failed its check. Each holds the chats and the audit log. |
 
-**Permissions.** On Linux and macOS, `sessions.json`, `port.json`, `remote-token`, `audit.db`
-with its WAL and SHM, `session_index.db`, audit exports, support bundles, `tstd.log` and
-`tstd.stderr.log` are owner-only (0600). On Windows those modes do nothing: the folder's own
+**Permissions.** On Linux and macOS, `config.yaml`, `sessions.json`, `port.json`, `remote-token`,
+`audit.db` with its WAL and SHM, `session_index.db`, audit and usage exports, support bundles, `tstd.log` and
+`tstd.stderr.log` are owner-only (0600). A `config.yaml` that an earlier version made becomes
+owner-only at the next start. On Windows those modes do nothing: the folder's own
 permissions protect the files, and any local Administrator can read the port file's token
 ([windows.md §3](windows.md#3-file-permissions)).
 
@@ -183,7 +198,8 @@ write. Rolling back from that copy is in [upgrade-rollback.md](upgrade-rollback.
 
 ## 5. Uninstall and full removal
 
-**Remove the app:**
+**Remove the app.** Switch **Start with the computer** off first (Settings → Appearance → Options),
+or delete its login entry (`autostart.yaml` in §3 says where). An entry that is left does nothing.
 
 - **macOS:** quit TST Desk and delete `/Applications/TST Desk.app`.
 - **AppImage:** quit TST Desk and delete the file.
@@ -214,7 +230,7 @@ What removing the app leaves:
    `git branch -D` clear them). With `worktree.folder` set, the worktrees are in that folder.
 2. Remove the app (above).
 3. Delete the data folder (§3). This removes chats, settings, the audit log and its exports,
-   logs and support bundles.
+   logs, support bundles and what undo kept of the projects.
 4. Delete any `<folder>.backup-…` and `….incomplete` copies beside it; they hold chats and the
    audit log too.
 5. Delete the cache folders (the `network.ca_file` bundle and the app's cache) and, on Linux and
@@ -252,8 +268,18 @@ installs depends on the package:
 | `.dmg` | Replaces `TST Desk.app` in place, if the person can write its folder; otherwise it opens the downloaded installer. |
 | AppImage | Replaces the AppImage in place, if the person can write its folder; otherwise it opens the download. |
 | `.deb` | Opens the download in the system installer. |
-| `.msi` (and NSIS installs) | Quits, then runs `msiexec /i <file>.msi /passive /norestart`. |
+| `.msi` | Quits, then runs `msiexec /i <file>.msi /passive /norestart`. |
+| NSIS `…-setup.exe` | Quits, then runs `<file>-setup.exe /P /UPDATE` (a progress bar, no questions). |
 | Run from a source checkout | Reports the release; never replaces itself. |
+
+When an install fails after the app has quit, the app opens again in the version from before and
+says why. Until then the reason stands in `updates/failed.txt`.
+
+While agents work, **Restart to update** waits until each is between two steps, and they go on after
+the restart. **Restart now** cuts the step off. The installer waits until the old daemon has ended,
+too, and the new version opens without a window if none was open. If **Keep working** was chosen at
+Quit, the new version quits when the agents are done. **Quit TST Desk** asks first
+([linux.md, Close vs Quit](linux.md#5-close-vs-quit)).
 
 Downloads are staged in `updates/stage-<process id>/` in the data folder, one folder per open
 window, and the installer's output is appended to `updates/apply.log`. When a window opens,
@@ -277,6 +303,7 @@ switch for the app's own background calls: the release check and the daily model
 **Rolling out yourself.** If you deploy new versions with your own tools, let open turns finish
 first: `tst drain --timeout 120` waits for them and then holds new ones off, then quit TST Desk
 and replace the app ([linux.md, Restarting for a deploy](linux.md#restarting-for-a-deploy)).
+The daemon can go on without the app while agents work; `tst stop` ends all work and the daemon.
 Launching a new build while the old one runs only raises the old window.
 
 ### The policy file
@@ -294,7 +321,8 @@ full reference is [managed-policy.md](managed-policy.md); in short:
   person cannot write it, change its attributes, permissions or owner, or delete it. Any other
   file is **ignored**, and Doctor's `policy` row says why.
 - **`lock:`** pins any `config.yaml` key (dotted) to a value, plus `policy.skip_all` for the
-  "Skip all approvals" switch. Pinned controls in Settings say "Managed by your organisation"
+  "Skip all approvals" switch and, when it is `false`, for "Work freely" in a single chat or
+  scheduled job. Pinned controls in Settings say "Managed by your organisation"
   with the file's path, and the daemon refuses a change however it arrives. A lock naming a key
   the running build does not know makes the whole file unreadable (see the checklist, §9).
 - **`allow:`** `model_hosts`, `mcp_servers` and `workspace_roots`. A list left out restricts
@@ -377,7 +405,7 @@ again when the daemon starts.
 ### Doctor
 
 **Run doctor** (the stethoscope button in the window, or the command palette) checks the daemon,
-keys, providers, the policy file, the audit chain, TLS, the sandbox and more. Each failed row
+keys, providers, the policy file, the audit chain, TLS, the closed-off space and more. Each failed row
 says how to fix it.
 
 ### The audit log
@@ -442,13 +470,13 @@ it.
 - [ ] **Limit folders:** `allow: workspace_roots: [...]`.
 - [ ] **Make every shell command ask:** `lock: shell.read_only.enabled: false` (by default 16
       read-only commands run without asking).
-- [ ] **Linux: sandbox shell commands by default:** `lock: sandbox.default: require`. Every
+- [ ] **Linux: commands in the closed-off space by default:** `lock: sandbox.default: require`. Every
       interactive shell command runs under bubblewrap unless the workspace says otherwise, and
-      one the sandbox only partly holds is refused. It does not bind a workspace: a workspace's
-      own `.tst/config.yaml` can still turn the sandbox off, exclude commands or turn on
+      one the closed-off space only partly holds is refused. It does not bind a workspace: a workspace's
+      own `.tst/config.yaml` can still turn the closed-off space off, exclude commands or turn on
       auto-run, once the person trusts that file (excluded commands run on the host and ask as
-      usual). Off Linux, `on` and `require` refuse every sandboxed command, so this stops
-      interactive shell commands there unless a workspace turns the sandbox off.
+      usual). Off Linux, `on` and `require` refuse every command that would run in it, so this stops
+      interactive shell commands there unless a workspace turns the closed-off space off.
 - [ ] **Decide how updates arrive:** `updates: automatic: false` if you roll out releases
       yourself, and `channel_pin: "<line>"` to stay on one release line.
 - [ ] **Stop the background price refresh** if no background calls are wanted:
@@ -464,7 +492,7 @@ it.
 - [ ] **Windows:** know that any local Administrator can read `port.json`'s token
       ([windows.md §3](windows.md#3-file-permissions)).
 
-The policy file stops changes made through TST Desk. It is not a sandbox against a person who
+The policy file stops changes made through TST Desk. It is no wall against a person who
 can run other software as themselves.
 
 ---

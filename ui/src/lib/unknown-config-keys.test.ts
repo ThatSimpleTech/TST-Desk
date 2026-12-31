@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import type { DaemonEventUnion } from "./protocol";
-import { clearNotifications, notifyEvent, toasts } from "./notifications.svelte.js";
+import { banners, clearNotifications, notifyEvent, toasts } from "./notifications.svelte.js";
 import { unknownConfigKeysNotice } from "./error-copy";
 
 function setup(keys: string[]): DaemonEventUnion {
@@ -24,5 +24,22 @@ describe("unknown config keys", () => {
   it("shortens a long list", () => {
     const body = unknownConfigKeysNotice(["a.b", "c.d", "e.f", "g.h", "i.j"]).body;
     expect(body).toContain("a.b, c.d, e.f and 2 more");
+  });
+});
+
+describe("settings that were put back (TD-5542)", () => {
+  const state = (config_put_back?: boolean) =>
+    ({ type: "setup_state", seq: 1, config_put_back }) as unknown as DaemonEventUnion;
+
+  it("are told once, and an engine that says nothing raises nothing", () => {
+    notifyEvent(state());
+    notifyEvent(state(false));
+    expect(banners).toHaveLength(0);
+    notifyEvent(state(true));
+    expect(banners.map((b) => b.title)).toEqual(["config.yaml was missing"]);
+    expect(banners[0].body).toContain("put the last copy that worked back");
+    clearNotifications();
+    notifyEvent(state(true));
+    expect(banners).toHaveLength(0);
   });
 });

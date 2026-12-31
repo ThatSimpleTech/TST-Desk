@@ -134,6 +134,18 @@ afterEach(async () => {
 });
 
 describe("API key fields (TD-4838)", () => {
+	it("does not say there is no key when the key store is locked", async () => {
+		app = mount(SettingsKeys, { target: document.body });
+		emit(setupState({ has_api_key: false, key_store_locked: true, credentials: [{ id: "local", name: "Local", stored: false }] }));
+		await tick();
+		expect(document.body.textContent).toContain("The key store is locked");
+		expect(document.body.textContent).not.toContain("No key stored");
+		// Unlocked meanwhile: a test looks again.
+		const test = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Test");
+		test?.click();
+		expect(mocks.sent).toContainEqual({ type: "validate_api_key", credential: "local" });
+	});
+
 	it("uses a neutral placeholder and enables Test when a key is stored", async () => {
 		await mountWith(setupState());
 

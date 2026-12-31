@@ -8,11 +8,11 @@
 </script>
 
 {#if held.note}
-	<p class="note">{held.note}</p>
+	<p class="note" data-part="settings-note notice">{held.note}</p>
 {/if}
 {#if held.warning}
-	<div class="warning" role="alert">
-		<p class="headline">{held.warning}</p>
+	<div class="warning" data-part="settings-warning notice" role="alert">
+		<p class="headline" data-part="settings-headline title">{held.warning}</p>
 		{#each held.fixes as fix (fix)}
 			<p>{fix.text}</p>
 			{#if fix.command}<code>{fix.command}</code>{/if}

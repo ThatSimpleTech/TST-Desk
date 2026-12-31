@@ -20,16 +20,22 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 import websockets.exceptions
-from websockets.asyncio.client import ClientConnection, connect
 
+from .in_time import in_time
+from .late import late_function
 from .logging import get_logger
 from .protocol import PROTOCOL_VERSION
 from .remote_devices import normalize_code
 from .tailscale_bind import is_tailscale_address
+
+if TYPE_CHECKING:
+    from websockets.asyncio.client import ClientConnection, connect
+else:  # the client half of the library, for an engine with paired computers
+    connect = late_function("websockets.asyncio.client", "connect")
 
 log = get_logger("tstd.machine_pairing")
 
@@ -216,7 +222,7 @@ async def dial(host: str, port: int, policy: DialPolicy) -> ClientConnection:
 async def _recv_json(ws: ClientConnection, within: float) -> dict[str, Any]:
     """The next frame that is not an application ping."""
     while True:
-        raw = await asyncio.wait_for(ws.recv(), within)
+        raw = await in_time(ws.recv(), within)
         if not isinstance(raw, str):
             continue
         frame = json.loads(raw)

@@ -16,6 +16,8 @@ from .net import is_private_or_loopback_url
 
 if TYPE_CHECKING:
     from .config import ModelConfig, TierConfig
+    from .keep_warm import KeepWarm
+    from .last_request import FullReads
     from .protocol import CostUpdate
     from .provider import Usage
     from .router import TierName
@@ -301,6 +303,10 @@ class CostTracker:
         self._prior = PriorSpend()
         # TD-5468: the catalog a Settings change last brought, for prices only.
         self._prices: ModelConfig | None = None
+        #: TD-5588: what the provider read again and why. The chat's loop sets it.
+        self.full_reads: FullReads | None = None
+        # The chat's last request, for the calls that keep it remembered (TD-5596).
+        self.keep_warm: KeepWarm | None = None
 
     def carry(self, prior: PriorSpend) -> None:
         """Count what this chat spent before this loop started (JOURNEY1-14)."""
@@ -349,6 +355,21 @@ class CostTracker:
         """
         self._turn_calls = []
 
+    def go_on_from(self, before: CallRecord) -> None:
+        """The turn goes on after a restart (TD-5587): *before* is what it had used, which
+        the session and the day have already (``carry``)."""
+        self._turn_calls.append(before)
+
+    def turn_words(self) -> tuple[int, int, int | None]:
+        """The turn's prompt tokens, its completion tokens, and the cached ones if told."""
+        calls = self._turn_calls
+        cached = self.turn_cached_tokens() if self.turn_cache_reported() else None
+        return (
+            sum(c.prompt_tokens for c in calls),
+            sum(c.completion_tokens for c in calls),
+            cached,
+        )
+
     def record(
         self,
         tier: TierName,
@@ -381,12 +402,31 @@ class CostTracker:
         self._notify(record, is_classifier=False)
         return cost
 
+    def prices_now(self, tier: TierName, cfg: TierConfig | None = None) -> TierConfig:
+        """*cfg*, or *tier*'s own entry, with the prices the catalog has now (TD-5468)."""
+        tier_cfg = cfg or self._config.tier(tier)
+        return tier_cfg if self._prices is None else current_prices(tier_cfg, tier, self._prices)
+
+    def price_of_reading_again(
+        self, tier: TierName, usage: Usage, cfg: TierConfig | None = None
+    ) -> float:
+        """What each token of *usage*'s call that was not remembered cost more than one
+        that was (TD-5588), in dollars."""
+        tier_cfg = self.prices_now(tier, cfg)
+        bill = prompt_bill(usage, tier_cfg)
+        if not bill.uncached_tokens:
+            return 0.0
+        read = bill.prompt_cost / bill.uncached_tokens
+        return max(0.0, read - tier_cfg.cache_read_price / 1_000_000)
+
     def record_off_turn(
         self,
         tier: TierName,
         usage: Usage,
         cfg: TierConfig | None = None,
         source: str = "",
+        worker_id: str | None = None,
+        parent_call_id: str | None = None,
     ) -> float:
         """Record a worker (or other) call that is not a user turn.
 
@@ -394,6 +434,8 @@ class CostTracker:
         pricing and the session ledger, and must not move ``turn_cost``.
         """
         record, cost = self._build_record(tier, usage, cfg, source=source)
+        record.worker_id = worker_id
+        record.parent_call_id = parent_call_id
         self._calls.append(record)
         self._notify(record, is_classifier=False)
         return cost
@@ -450,9 +492,7 @@ class CostTracker:
         source: str = "",
     ) -> tuple[CallRecord, float]:
         """Build a CallRecord for *usage* and compute its dollar cost."""
-        tier_cfg = cfg or self._config.tier(tier)
-        if self._prices is not None:
-            tier_cfg = current_prices(tier_cfg, tier, self._prices)
+        tier_cfg = self.prices_now(tier, cfg)
         cost = compute_call_cost(usage, tier_cfg)
         bill = prompt_bill(usage, tier_cfg)
         uncached = bill.uncached_tokens
@@ -523,6 +563,11 @@ class CostTracker:
         if not self._calls:
             return None
         return self._calls[-1].cached_prompt_tokens
+
+    @property
+    def last_prompt_tokens(self) -> int | None:
+        """All prompt tokens of the call ``last_cached_prompt_tokens`` is about (TD-5582)."""
+        return self._calls[-1].prompt_tokens if self._calls else None
 
     def turn_uncached_tokens(self) -> int:
         """Total uncached prompt tokens in the current turn."""
@@ -638,6 +683,7 @@ class CostTracker:
             cost_by_tier=self.cost_by_tier(),
             unpriced_calls=self.unpriced_calls(),
             unpriced_models=self.unpriced_models(),
+            full_reads=self.full_reads.lines() if self.full_reads is not None else [],
             seq=1,  # overwritten by the event log
         )
 

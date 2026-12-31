@@ -17,18 +17,21 @@ from typing import Annotated, Literal, cast, get_args
 from zoneinfo import ZoneInfo
 
 from pydantic import (
-    BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
     ValidationError,
+    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
 
+from ..chat_permissions import read_permissions
 from ..form_refusal import sentence
+from ..late_model import BaseModel
 from ..logging import redact_secrets
-from ..protocol import TurnOutcome
+from ..named_secrets import without_named_secrets
+from ..protocol import CardState, ChatPermissions, TurnOutcome
 from .calendar_path import CalendarPathError, normalize_skip_calendar, normalize_skip_match
 from .grace import GraceError, parse_grace
 from .limit import MaxRunError, parse_max_run
@@ -52,6 +55,14 @@ def _known_outcome(value: object) -> object:
 
 
 KnownOutcome = Annotated[TurnOutcome | None, BeforeValidator(_known_outcome)]
+
+
+def _known_card(value: object) -> object:
+    """The same for the title of a card."""
+    return value if value in get_args(CardState) else None
+
+
+KnownCard = Annotated[CardState | None, BeforeValidator(_known_card)]
 
 #: A run summary is a receipt, not a transcript. Anything longer is cut so
 #: jobs.json cannot grow without bound on a job that fires every minute.
@@ -92,6 +103,7 @@ _FIELD_LABELS = {
     "then": "Then",
     "skip_calendar": "Skip calendar",
     "skip_match": "Only events matching",
+    "permissions": "Permissions",
 }
 #: Checks across fields, whose errors name no field, and the field to say it at.
 EMAIL_REQUIRED = "email address is required"
@@ -179,6 +191,27 @@ class JobDraft(BaseModel):
     skip_match: str | None = None
 
 
+class CutRun(BaseModel):
+    """The run whose turn works now, for the start after a stop in the middle (cut.py)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    session_id: str = Field(min_length=1)
+    started_at: str
+    #: The time it is for. None for Run now and after another job.
+    slot: str | None = None
+    #: What began it: its time, Run now, or the job before it.
+    trigger: Literal["schedule", "manual", "chained"] = "schedule"
+    #: Of a run after another job: its history note, and its place in the chain.
+    note: str | None = None
+    depth: int = 0
+
+    @field_validator("started_at")
+    @classmethod
+    def _started_iso(cls, value: str) -> str:
+        return normalize_next_run(value)
+
+
 class Job(BaseModel):
     """A persisted scheduled job.
 
@@ -226,6 +259,11 @@ class Job(BaseModel):
     # retry instant and ``resume_at`` is the regular slot to restore.
     attempt: int = 0
     resume_at: str | None = None
+    # The ``next_run`` the last scheduled run was for, written before it
+    # began (TD-5579, slot.py), and whether that run is still to end.
+    # Disk only.
+    used_slot: str | None = None
+    run_open: bool = False
     # The job to start once after this one ends ok (TD-3817). None means
     # the run stands alone. The id is not checked against the other rows
     # here: a receipt stamp must still save when the follow-on was deleted
@@ -247,6 +285,8 @@ class Job(BaseModel):
     # How the job of an ``ok`` run ended (TD-5521). None when its turn was no
     # job, on every other status, and on a receipt written before the field.
     last_outcome: KnownOutcome = None
+    # The title of the card it ended with (TD-5607): what a person is shown.
+    last_card: KnownCard = None
     last_summary: str | None = None
     last_session_id: str | None = None
     # Mail outcome for the last fire (TD-3820). Separate from ``last_status``
@@ -260,13 +300,34 @@ class Job(BaseModel):
     # ``last_status`` and ``last_session_id``; these two are not on the wire.
     parked_session_id: str | None = None
     parked_started_at: str | None = None
+    # TD-5587: the run whose turn works now (cut.py). Disk only.
+    running: CutRun | None = None
     # TD-5263: who wrote the job. ``agent`` is one the person saved from the
     # agent's proposal card; the daemon sets it, never a client. Such a job
-    # does not run under skip-all unless ``allow_skip_all`` is set: its
-    # asks park for the person instead. Old rows are the person's own.
+    # does not run under skip-all unless the person set ``allow_skip_all``: its
+    # asks park for them instead. Old rows are the person's own, and those run under it.
     origin: Literal["user", "agent"] = "user"
     origin_session_id: str | None = None
     allow_skip_all: bool = True
+    # TD-5586: whether a run asks before it acts, as the person set it on the
+    # job. Not the project's last choice: that is about the chats they watch.
+    permissions: ChatPermissions = "ask"
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def _known_permissions(cls, value: object) -> ChatPermissions:
+        # A newer build's word must not make the whole job unreadable.
+        return read_permissions(value)
+
+    @field_validator("running", mode="wrap")
+    @classmethod
+    def _readable_run(cls, value: object, read: ValidatorFunctionWrapHandler) -> CutRun | None:
+        # A mark that cannot be read ends the run it was for, not the job.
+        try:
+            found: CutRun | None = read(value)
+        except ValueError:
+            return None
+        return found
 
     @field_validator("id")
     @classmethod
@@ -614,7 +675,7 @@ def normalize_summary(raw: str | None) -> str | None:
     """
     if raw is None:
         return None
-    text = redact_secrets(raw).strip()
+    text = without_named_secrets(redact_secrets(raw)).strip()
     if len(text) > MAX_SUMMARY_CHARS:
         text = text[:MAX_SUMMARY_CHARS] + "…"
     return text or None

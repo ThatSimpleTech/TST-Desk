@@ -6,10 +6,13 @@
 	import { onMount } from "svelte";
 	import { onEvent, sendToDaemon } from "../connection-status.svelte.js";
 	import { modelDescription, modelLabel } from "../effort";
+	import { claimInline } from "../inline-errors";
 	import { copyLabel, LABEL_MAX, renameTarget } from "../model-catalog";
+	import { question } from "../looks/into-view.svelte.js";
 	import { settings } from "../settings.svelte.js";
 	import { isManaged, managedNote } from "../managed";
 	import ManagedNote from "./ManagedNote.svelte";
+	import SheetGroup from "./SheetGroup.svelte";
 
 	let busy = $state<string | null>(null);
 	let problem = $state<string | null>(null);
@@ -26,6 +29,7 @@
 				busy = null;
 				problem = null;
 			} else if (event.type === "error" && (event.session_id ?? null) === null) {
+				claimInline(event);
 				busy = null;
 				problem = event.message;
 			}
@@ -87,13 +91,15 @@
 </script>
 
 {#if settings.presets.length > 0}
-	<h3 class="heading">Your models</h3>
-	<ul class="list" aria-label="Your models">
+	<SheetGroup>
+	<h3 class="heading" data-part="settings-heading title group-title">Your models</h3>
+	<ul class="list" data-part="settings-list list" aria-label="Your models">
 		{#each settings.presets as name (name)}
-			<li class="row">
+			<li class="row" data-part="settings-row row">
 				{#if renaming === name}
 					<input
 						class="input"
+						data-part="settings-input field"
 						type="text"
 						aria-label={`New name for ${label(name)}`}
 						maxlength={LABEL_MAX}
@@ -106,9 +112,10 @@
 							}
 						}}
 					/>
-					<div class="actions">
+					<div class="actions" data-part="settings-actions actions">
 						<button
 							class="btn"
+							data-part="settings-button button"
 							type="button"
 							aria-label={`Save name for ${label(name)}`}
 							disabled={renameTarget(draft, label(name)) === null}
@@ -116,44 +123,49 @@
 						>
 						<button
 							class="btn"
+							data-part="settings-button button"
 							type="button"
 							aria-label={`Cancel renaming ${label(name)}`}
 							onclick={() => (renaming = null)}>Cancel</button
 						>
 					</div>
 				{:else}
-					<div class="text">
-						<span class="name">{label(name)}</span>
+					<div class="text" data-part="settings-text">
+						<span class="name" data-part="settings-name">{label(name)}</span>
 						{#if name === settings.activePreset}
-							<span class="tag">Default</span>
+							<span class="tag" data-part="settings-tag badge">Default</span>
 						{/if}
 						{#if modelDescription(name, settings.presetDescriptions)}
-							<span class="sub">{modelDescription(name, settings.presetDescriptions)}</span>
+							<span class="sub" data-part="settings-sub">{modelDescription(name, settings.presetDescriptions)}</span>
 						{/if}
 						{#if !removable(name) || !renamable(name)}<ManagedNote
 								text={managedNote(settings.managed)}
 							/>{/if}
 					</div>
 					{#if confirming === name}
-						<div class="actions">
-							<span class="ask">Remove {label(name)}?</span>
+						<div class="actions" data-part="settings-actions actions" data-state="asking" {@attach question}>
+							<span class="ask" data-part="settings-ask">Remove {label(name)}?</span>
 							<button
 								class="btn btn--danger"
+								data-part="settings-button button button-danger"
 								type="button"
 								aria-label={`Yes, remove ${label(name)}`}
 								onclick={() => remove(name)}>Remove</button
 							>
 							<button
 								class="btn"
+								data-part="settings-button button"
+								data-autofocus
 								type="button"
 								aria-label={`Keep ${label(name)}`}
 								onclick={() => (confirming = null)}>Keep</button
 							>
 						</div>
 					{:else}
-						<div class="actions">
+						<div class="actions" data-part="settings-actions actions">
 							<button
 								class="btn"
+								data-part="settings-button button"
 								type="button"
 								aria-label={`Duplicate ${label(name)}`}
 								disabled={busy !== null}
@@ -161,6 +173,7 @@
 							>
 							<button
 								class="btn"
+								data-part="settings-button button"
 								type="button"
 								aria-label={`Rename ${label(name)}`}
 								disabled={busy !== null || !renamable(name)}
@@ -168,6 +181,7 @@
 							>
 							<button
 								class="btn btn--danger"
+								data-part="settings-button button button-danger"
 								type="button"
 								aria-label={`Remove ${label(name)}`}
 								disabled={busy !== null || !removable(name)}
@@ -180,8 +194,9 @@
 		{/each}
 	</ul>
 	{#if problem}
-		<p class="hint problem" role="alert">{problem}</p>
+		<p class="hint problem" data-part="settings-hint hint" role="alert">{problem}</p>
 	{/if}
+	</SheetGroup>
 {/if}
 
 <style>
@@ -269,7 +284,7 @@
 	}
 
 	.btn:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.btn:disabled {

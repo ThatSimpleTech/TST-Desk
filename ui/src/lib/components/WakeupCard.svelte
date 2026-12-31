@@ -3,9 +3,10 @@
 	// One control opens the ledger in the OS editor and copies the branch.
 	import { localWorkspacePath } from "../session-status.svelte.js";
 	import { wakeup } from "../wakeup.svelte.js";
-	import { openBranchAndLedger } from "../wakeup";
+	import { openBranchAndLedger, stoppedText } from "../wakeup";
 	import { pending as steeringPending } from "../steering-proposal-store.svelte.js";
 	import { runProposalsLine } from "../steering-proposal";
+	import CardSign from './CardSign.svelte';
 
 	let copied = $state(false);
 	// TD-5140: a restart closes open proposals, so "waiting" needs a card.
@@ -21,21 +22,22 @@
 </script>
 
 {#if wakeup.summary}
-	<section class="wakeup" aria-label="Autonomy summary">
-		<header class="head">
-			<h2 class="title">Autonomy stopped</h2>
-			<p class="reason">{wakeup.summary.reason}</p>
+	<section class="wakeup" data-part="wakeup-card card card-box" aria-label="Autonomy summary">
+		<CardSign name="note" />
+		<header class="head" data-part="wakeup-head card-head">
+			<h2 class="title" data-part="wakeup-title card-title title">Autonomy stopped</h2>
+			<p class="reason" data-part="wakeup-reason">{stoppedText(wakeup.summary.reason)}</p>
 		</header>
-		<dl class="facts">
-			<div class="row">
+		<dl class="facts" data-part="wakeup-facts pairs">
+			<div class="row" data-part="wakeup-row">
 				<dt>Branch</dt>
 				<dd><code>{wakeup.summary.branch || "(none)"}</code></dd>
 			</div>
-			<div class="row">
+			<div class="row" data-part="wakeup-row">
 				<dt>Ledger</dt>
 				<dd><code>{wakeup.summary.ledger_path}</code></dd>
 			</div>
-			<div class="row">
+			<div class="row" data-part="wakeup-row">
 				<dt>Changed</dt>
 				<dd>
 					{#if wakeup.summary.changed.length === 0}
@@ -49,9 +51,21 @@
 					{/if}
 				</dd>
 			</div>
+			{#if (wakeup.summary.waiting ?? []).length > 0}
+				<div class="row" data-part="wakeup-row">
+					<dt>Waits for you</dt>
+					<dd>
+						<ul>
+							{#each wakeup.summary.waiting ?? [] as item, i (`${i}:${item}`)}
+								<li>{item}</li>
+							{/each}
+						</ul>
+					</dd>
+				</div>
+			{/if}
 			{#if wakeup.summary.refusals.length > 0}
-				<div class="row">
-					<dt>Refusals</dt>
+				<div class="row" data-part="wakeup-row">
+					<dt>Only you can allow</dt>
 					<dd>
 						<ul>
 							{#each wakeup.summary.refusals as item, i (`${i}:${item}`)}
@@ -62,7 +76,7 @@
 				</div>
 			{/if}
 			{#if (wakeup.summary.steering_proposals ?? []).length > 0}
-				<div class="row">
+				<div class="row" data-part="wakeup-row">
 					<dt>Steering edits</dt>
 					<dd>
 						{runProposalsLine(openFromRun)}
@@ -75,13 +89,13 @@
 				</div>
 			{/if}
 			{#if wakeup.summary.ledger_excerpt}
-				<div class="row excerpt">
+				<div class="row excerpt" data-part="wakeup-row">
 					<dt>Ledger excerpt</dt>
 					<dd><pre>{wakeup.summary.ledger_excerpt}</pre></dd>
 				</div>
 			{/if}
 		</dl>
-		<button class="open" type="button" onclick={() => void openBoth()}>
+		<button class="open" data-part="wakeup-open button" type="button" onclick={() => void openBoth()}>
 			{copied ? "Opened ledger · branch copied" : "Open branch and ledger"}
 		</button>
 	</section>

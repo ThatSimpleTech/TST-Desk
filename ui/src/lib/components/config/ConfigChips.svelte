@@ -42,11 +42,13 @@
 	}
 </script>
 
-<div {id} class="cfg-segments" role="group" aria-labelledby={labelId}>
+<div {id} class="cfg-segments" data-part="config-segments choices" role="group" aria-labelledby={labelId}>
 	{#each choices as choice (String(choice))}
 		<button
 			class="cfg-button"
+			data-part="config-button button"
 			class:cfg-button--on={chosen.includes(choice)}
+			data-state={chosen.includes(choice) ? 'active' : undefined}
 			type="button"
 			aria-pressed={chosen.includes(choice)}
 			{disabled}

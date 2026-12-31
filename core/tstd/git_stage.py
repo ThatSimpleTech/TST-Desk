@@ -15,11 +15,12 @@ from __future__ import annotations
 import asyncio
 import os
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from .data_writes import write_off_loop
 from .git_eol import checkin_eol, eol_action, eol_config, has_text_crlf, path_attributes
 from .git_raw import (
     GitRawError,
@@ -70,7 +71,7 @@ def repo_relative(top: Path, path: Path) -> str:
     return rel
 
 
-async def _ls_stage(
+async def tracked_blobs(
     top: Path, rels: Sequence[str], env: Mapping[str, str]
 ) -> dict[str, tuple[str, str]]:
     """Index entries at or under *rels*: path to (mode, oid)."""
@@ -262,7 +263,7 @@ async def worktree_blob_id(cwd: Path, path: Path, env: Mapping[str, str]) -> str
     """The blob id staging would give *path* now; nothing is written."""
     top = await repo_top(cwd, env)
     rel = await asyncio.to_thread(repo_relative, top, path)
-    tracked = await _ls_stage(top, [rel], env)
+    tracked = await tracked_blobs(top, [rel], env)
     return (await blob_ids(top, [rel], tracked, env, write=False))[0]
 
 
@@ -382,7 +383,7 @@ async def ignored_untracked(
     """
     rel_of = await asyncio.to_thread(_judged_rels, top, paths)
     rels = list(dict.fromkeys(rel_of.values()))
-    tracked = await _ls_stage(top, rels, env)
+    tracked = await tracked_blobs(top, rels, env)
     untracked = [rel for rel in rels if rel not in tracked]
     bools = await config_bools(top, env, "core.ignorecase")
     if untracked and bools.get("core.ignorecase", False):
@@ -407,7 +408,7 @@ async def stage_paths(
     rels = list(
         dict.fromkeys(await asyncio.to_thread(lambda: [repo_relative(top, p) for p in paths]))
     )
-    tracked = await _ls_stage(top, rels, env)
+    tracked = await tracked_blobs(top, rels, env)
     bools = await config_bools(top, env, "core.filemode", "core.symlinks", "core.ignorecase")
     filemode = bools.get("core.filemode", os.name != "nt")
     symlinks = bools.get("core.symlinks", os.name != "nt")
@@ -417,7 +418,7 @@ async def stage_paths(
     )
     explicit = [*plan.files, *plan.links]
     if plan.folders:
-        tracked.update(await _ls_stage(top, plan.folders, env))
+        tracked.update(await tracked_blobs(top, plan.folders, env))
         listed = await _ls_folders(top, plan.folders, env)
         inner = await asyncio.to_thread(_plan, top, listed, tracked, explicit=False)
         plan.files.update(inner.files)
@@ -461,8 +462,30 @@ async def stage_paths(
     return entries
 
 
+#: Looks at what is about to be committed, before the commit is made: the work
+#: tree's top, and the environment whose ``GIT_INDEX_FILE`` holds it. Raises to
+#: refuse, and may stage more itself, as a pre-commit hook does.
+IndexCheck = Callable[[Path, Mapping[str, str]], Awaitable[None]]
+
+
+async def _committed(top: Path, old: str, new: str, env: Mapping[str, str]) -> list[IndexEntry]:
+    """What the tree *new* holds that *old* does not, as index entries."""
+    out = await checked_git(top, "diff-tree", "-r", "-z", "--no-renames", old, new, env=env)
+    fields = out.split(b"\0")
+    entries = []
+    for meta, path in zip(fields[::2], fields[1::2], strict=False):
+        _old_mode, mode, _old_oid, oid, _status = meta.decode().lstrip(":").split(" ")
+        entries.append(IndexEntry(mode if mode.strip("0") else "0", oid, os.fsdecode(path)))
+    return entries
+
+
 async def commit_on_head(
-    cwd: Path, paths: Sequence[Path], message: str, *, env: Mapping[str, str]
+    cwd: Path,
+    paths: Sequence[Path],
+    message: str,
+    *,
+    env: Mapping[str, str],
+    check: IndexCheck | None = None,
 ) -> str | None:
     """Commit *paths* as they are on disk on top of HEAD; ``None`` when nothing changed.
 
@@ -471,7 +494,7 @@ async def commit_on_head(
     staged, HEAD (or the branch it names) moves with a reflog line, and
     the user's index gets the committed entries. ``commit-tree`` signs
     only when asked, so ``-S`` is passed when ``commit.gpgSign`` is set,
-    as ``git commit`` would.
+    as ``git commit`` would. *check* runs before anything is committed.
     """
     top = await repo_top(cwd, env)
     out = await checked_git(top, "rev-parse", "--git-dir", env=env)
@@ -487,11 +510,15 @@ async def commit_on_head(
         if parent is not None:
             await checked_git(top, "read-tree", parent, env=index_env)
         entries = await stage_paths(top, paths, env=index_env)
+        if check is not None:
+            await check(top, index_env)
         tree = (await checked_git(top, "write-tree", env=index_env)).decode().strip()
     if parent is not None:
         base = await checked_git(top, "rev-parse", f"{parent}^{{tree}}", env=env)
         if base.decode().strip() == tree:
             return None
+        if check is not None:  # it may have staged something of its own
+            entries = await _committed(top, parent, tree, env)
 
     args = ["commit-tree", tree]
     if parent is not None:
@@ -519,3 +546,33 @@ async def commit_on_head(
         top, "update-ref", "-m", reflog, "HEAD", commit, parent or "0" * len(commit), env=env
     )
     return commit
+
+
+async def _index_file(top: Path, env: Mapping[str, str]) -> Path:
+    out = await checked_git(top, "rev-parse", "--absolute-git-dir", env=env)
+    return Path(os.fsdecode(out.rstrip(b"\r\n"))) / "index"
+
+
+async def index_bytes(top: Path, env: Mapping[str, str]) -> bytes:
+    """The work tree's index as it is, for :func:`take_back`."""
+    index = await _index_file(top, env)
+    return await asyncio.to_thread(lambda: index.read_bytes() if index.is_file() else b"")
+
+
+def _put_index(index: Path, held: bytes) -> None:
+    lock = index.with_name("index.lock")  # git's own way: nobody writes it meanwhile
+    with open(lock, "xb") as f:
+        f.write(held)
+    lock.replace(index)
+
+
+async def take_back(top: Path, commit: str, index: bytes, env: Mapping[str, str]) -> None:
+    """Undo the :func:`commit_on_head` that made *commit*: its files are uncommitted again.
+
+    *index* is what the work tree's index held before it (TD-5605). Nothing
+    happens when ``HEAD`` has moved on.
+    """
+    parent = (await checked_git(top, "rev-parse", f"{commit}^", env=env)).decode().strip()
+    await checked_git(top, "update-ref", "-m", "merge refused", "HEAD", parent, commit, env=env)
+    if index:
+        await write_off_loop(_put_index, await _index_file(top, env), index)

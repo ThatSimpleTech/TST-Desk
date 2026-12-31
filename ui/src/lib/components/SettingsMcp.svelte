@@ -23,6 +23,7 @@
 	import ManagedNote from "./ManagedNote.svelte";
 	import ManagedScope from "./ManagedScope.svelte";
 	import { isManaged, managedNote, mcpRefusal } from "../managed";
+	import SheetGroup from "./SheetGroup.svelte";
 
 	// A server is a command the computer runs, so off the computer the page
 	// is the list and nothing else, and the daemon refuses the rest, unless
@@ -139,19 +140,19 @@
 	}
 </script>
 
-<p class="hint">
+<p class="hint" data-part="settings-hint hint">
 	MCP servers available to new sessions. Secrets are stored in the OS keychain.
 </p>
 
 {#if settings.mcpServers.length === 0}
-	<p class="hint">No servers listed.</p>
+	<p class="hint" data-part="settings-hint hint">No servers listed.</p>
 {/if}
 
 {#each settings.mcpServers as server (server.id)}
 	{@const refused = refusalOf(`mcp:${server.id}`)}
-	<div class="row">
-		<p class="name" id="{uid}-server-{server.id}">{server.id}</p>
-		<p class="meta">
+	<div class="row" data-part="settings-row group-frame">
+		<p class="name" data-part="settings-name group-title" id="{uid}-server-{server.id}">{server.id}</p>
+		<p class="meta" data-part="settings-meta">
 			{server.transport}
 			{#if server.transport === "stdio"}
 				· {server.command.join(" ") || "(no command)"}
@@ -160,18 +161,18 @@
 			{/if}
 		</p>
 		{#if server.originDevice}
-			<p class="meta origin">{originWords(server.originDevice, server.originAt)}</p>
+			<p class="meta origin" data-part="settings-meta">{originWords(server.originDevice, server.originAt)}</p>
 		{/if}
 		{#each server.excludedTools ?? [] as tool (tool.name)}
-			<p class="excluded">Left out {tool.name}: {tool.reason}</p>
+			<p class="excluded" data-part="settings-excluded">Left out {tool.name}: {tool.reason}</p>
 		{/each}
 		{#if mcpRefusal(settings.managed, server.id)}
-			<p class="excluded">{mcpRefusal(settings.managed, server.id)}</p>
+			<p class="excluded" data-part="settings-excluded">{mcpRefusal(settings.managed, server.id)}</p>
 		{/if}
 		{#if held(server.id)}<ManagedNote text={managedNote(settings.managed)} />{/if}
 		{#each server.values ?? [] as value (value.name)}
-			<div class="value">
-				<p class="meta">
+			<div class="value" data-part="settings-value">
+				<p class="meta" data-part="settings-meta">
 					{valueLabel(server)}
 					{value.name} · {valueState(value)}
 				</p>
@@ -188,10 +189,12 @@
 		{/each}
 		{#if canManage}
 		<ManagedScope held={held(server.id)}>
-		<div class="actions">
+		<div class="actions" data-part="settings-actions actions">
 			<button
 				class="btn"
+				data-part="settings-switch switch"
 				class:btn--on={server.enabled}
+				data-state={server.enabled ? 'on' : 'off'}
 				type="button"
 				role="switch"
 				aria-labelledby="{uid}-server-{server.id}"
@@ -206,12 +209,13 @@
 				onconfirm={() => deleteMcpServer(server.id)}
 			/>
 		</div>
-		<details class="secret-fold">
-			<summary class="secret-summary">Add key / token</summary>
-			<label class="field">
-				<span class="field-name">{server.transport === "stdio" ? "Env var" : "Header"}</span>
+		<details class="secret-fold" data-part="settings-secret-fold fold">
+			<summary class="secret-summary" data-part="settings-secret-summary fold-summary">Add key / token</summary>
+			<label class="field" data-part="settings-field form-field">
+				<span class="field-name" data-part="settings-field-name field-label">{server.transport === "stdio" ? "Env var" : "Header"}</span>
 				<input
 					class="input"
+					data-part="settings-input field"
 					type="text"
 					{...refusedAttrs(`${uid}-${server.id}-name`, refused.fields.name)}
 					autocomplete="off"
@@ -221,10 +225,11 @@
 				/>
 			</label>
 			<FieldError id="{uid}-{server.id}-name" words={refused.fields.name} />
-			<label class="field">
-				<span class="field-name">Value</span>
+			<label class="field" data-part="settings-field form-field">
+				<span class="field-name" data-part="settings-field-name field-label">Value</span>
 				<input
 					class="input"
+					data-part="settings-input field"
 					type="password"
 					{...refusedAttrs(`${uid}-${server.id}-value`, refused.fields.value)}
 					autocomplete="off"
@@ -235,9 +240,10 @@
 			</label>
 			<FieldError id="{uid}-{server.id}-value" words={refused.fields.value} />
 			<FieldError id="{uid}-{server.id}-refused" words={refused.message || undefined} />
-			<div class="actions">
+			<div class="actions" data-part="settings-actions actions">
 				<button
 					class="btn"
+					data-part="settings-button button"
 					type="button"
 					disabled={!canSaveSecret(server.id)}
 					onclick={() => saveSecret(server.id)}>Save to keychain</button
@@ -246,17 +252,19 @@
 		</details>
 		</ManagedScope>
 		{:else}
-			<p class="meta state">{server.enabled ? "On" : "Off"}</p>
+			<p class="meta state" data-part="settings-meta">{server.enabled ? "On" : "Off"}</p>
 		{/if}
 	</div>
 {/each}
 
 {#if canManage}
-<p class="hint">Add a server — id is a lowercase slug.</p>
-<label class="field">
-	<span class="field-name">Id</span>
+<SheetGroup title="Add a server">
+<p class="hint" data-part="settings-hint hint">Add a server — id is a lowercase slug.</p>
+<label class="field" data-part="settings-field form-field">
+	<span class="field-name" data-part="settings-field-name field-label">Id</span>
 	<input
 		class="input"
+		data-part="settings-input field"
 		type="text"
 		{...refusedAttrs(`${uid}-id`, adding.fields.id)}
 		bind:value={draftId}
@@ -264,12 +272,14 @@
 	/>
 </label>
 <FieldError id="{uid}-id" words={adding.fields.id} />
-<div class="field">
-	<span class="field-name">Transport</span>
-	<div class="group" role="radiogroup" aria-label="Transport">
+<div class="field" data-part="settings-field">
+	<span class="field-name" data-part="settings-field-name field-label">Transport</span>
+	<div class="group" data-part="settings-group choices" role="radiogroup" aria-label="Transport">
 		<button
 			class="choice"
+			data-part="settings-choice choice"
 			class:choice--active={draftTransport === "stdio"}
+			data-state={draftTransport === "stdio" ? 'active' : undefined}
 			type="button"
 			role="radio"
 			aria-checked={draftTransport === "stdio"}
@@ -277,7 +287,9 @@
 		>
 		<button
 			class="choice"
+			data-part="settings-choice choice"
 			class:choice--active={draftTransport === "http"}
+			data-state={draftTransport === "http" ? 'active' : undefined}
 			type="button"
 			role="radio"
 			aria-checked={draftTransport === "http"}
@@ -287,28 +299,30 @@
 </div>
 {#if draftTransport === "stdio"}
 	{#each draftCommand as token, i (i)}
-		<label class="field">
-			<span class="field-name">{i === 0 ? "Command" : "Arg"}</span>
+		<label class="field" data-part="settings-field form-field">
+			<span class="field-name" data-part="settings-field-name field-label">{i === 0 ? "Command" : "Arg"}</span>
 			<input
 				class="input"
+				data-part="settings-input field"
 				type="text"
 				{...i === 0 ? refusedAttrs(`${uid}-command`, adding.fields.command) : {}}
 				value={token}
 				placeholder={i === 0 ? "npx" : "-y"}
 				oninput={(e) => setArg(i, e.currentTarget.value)}
 			/>
-			<button class="btn" type="button" onclick={() => removeArg(i)}>Remove</button>
+			<button class="btn" data-part="settings-button button" type="button" onclick={() => removeArg(i)}>Remove</button>
 		</label>
 	{/each}
 	<FieldError id="{uid}-command" words={adding.fields.command} />
-	<div class="actions">
-		<button class="btn" type="button" onclick={addArg}>Add argument</button>
+	<div class="actions" data-part="settings-actions actions">
+		<button class="btn" data-part="settings-button button" type="button" onclick={addArg}>Add argument</button>
 	</div>
 {:else}
-	<label class="field">
-		<span class="field-name">URL</span>
+	<label class="field" data-part="settings-field form-field">
+		<span class="field-name" data-part="settings-field-name field-label">URL</span>
 		<input
 			class="input"
+			data-part="settings-input field"
 			type="text"
 			{...refusedAttrs(`${uid}-url`, adding.fields.url)}
 			bind:value={draftUrl}
@@ -321,12 +335,13 @@
 	<ManagedNote text={managedNote(settings.managed)} />
 {/if}
 <FieldError id="{uid}-refused" words={adding.message || undefined} />
-<div class="actions">
-	<button class="btn" type="button" disabled={!canAdd()} onclick={addServer}>Add server</button>
+<div class="actions" data-part="settings-actions actions">
+	<button class="btn" data-part="settings-button button" type="button" disabled={!canAdd()} onclick={addServer}>Add server</button>
 </div>
+</SheetGroup>
 <SettingsMcpImport />
 {:else}
-	<p class="hint">{offNote}</p>
+	<p class="hint" data-part="settings-hint hint">{offNote}</p>
 {/if}
 
 <style>
@@ -410,15 +425,15 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
 
 	.choice--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.actions {
@@ -438,7 +453,7 @@
 	}
 
 	.btn:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.btn:disabled {
@@ -447,9 +462,9 @@
 	}
 
 	.btn--on {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.secret-fold {

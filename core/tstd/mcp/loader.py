@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ..config import McpConfig, McpServerConfig
+from ..in_time import in_time
 from ..logging import get_logger
 from ..managed_guard import mcp_refusal
 from ..tools.dispatch import ToolDispatcher
@@ -186,6 +187,7 @@ class McpSupervisor:
                 if self._live.get(server_id) is not live:
                     return  # reloaded meanwhile
                 tools, excluded = sanitize_remote_tools(server_id, listed)
+                changed = tools != live.remote_tools
                 live.remote_tools = tools
                 self._set_row(server_id, live, tools, [*live.client.excluded, *excluded])
                 for registry, dispatcher in self._attached.live():
@@ -197,10 +199,11 @@ class McpSupervisor:
                         tools,
                         self._read_only(server_id),
                     )
-                log.info(
-                    "mcp tool list refreshed",
-                    extra={"extra_fields": {"server_id": server_id, "tools": len(tools)}},
-                )
+                if changed:
+                    log.info(
+                        "mcp tool list refreshed",
+                        extra={"extra_fields": {"server_id": server_id, "tools": len(tools)}},
+                    )
                 if server_id not in self._refresh_again:
                     return
         finally:
@@ -256,12 +259,23 @@ class McpSupervisor:
     async def _connect_all(self) -> None:
         self._live = {}
         self._statuses = []
-        for server_id in sorted(self._config.servers):
-            spec = self._config.servers[server_id]
+
+        async def connect(server_id: str, spec: McpServerConfig) -> None:
             status, live = await self._connect_one(server_id, spec)
             self._statuses.append(status)
             if live is not None:
                 self._live[server_id] = live
+
+        # Side by side: a new chat waits for the slowest, not for the sum of
+        # all (TD-5581). In the order of their names whichever came first, so
+        # the tools stand in the same order in every request.
+        try:
+            await asyncio.gather(*(connect(*item) for item in self._config.servers.items()))
+        except asyncio.CancelledError:
+            await self._reset_unlocked()
+            raise
+        self._statuses.sort(key=lambda row: row.server_id)
+        self._live = dict(sorted(self._live.items()))
 
     async def _connect_one(
         self, server_id: str, spec: McpServerConfig
@@ -313,6 +327,10 @@ class McpSupervisor:
                 use_proxy=spec.use_proxy,
             )
             return await self._handshake(server_id, client, spec)
+        except asyncio.CancelledError:
+            if client is not None:
+                await client.aclose()
+            raise
         except Exception as e:
             if client is not None:
                 await client.aclose()
@@ -374,6 +392,10 @@ class McpSupervisor:
                 use_proxy=spec.use_proxy,
             )
             return await self._handshake(server_id, client, spec)
+        except asyncio.CancelledError:
+            if client is not None:
+                await client.aclose()
+            raise
         except Exception as e:
             if client is not None:
                 await client.aclose()
@@ -410,8 +432,8 @@ class McpSupervisor:
             if step is not None
             else contextlib.nullcontext()
         ):
-            await asyncio.wait_for(client.start(), timeout=client.startup_seconds)
-            listed = await asyncio.wait_for(client.list_tools(), timeout=startup)
+            await in_time(client.start(), timeout=client.startup_seconds)
+            listed = await in_time(client.list_tools(), timeout=startup)
         tools, excluded = sanitize_remote_tools(server_id, listed)
         excluded = [*client.excluded, *excluded]
         for item in excluded:

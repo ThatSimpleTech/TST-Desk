@@ -2,9 +2,21 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from tstd.protocol import AssistantDelta, SessionState, TurnComplete, UserTurn
 from tstd.provider import ChatMessage, FunctionCall, ToolCall
-from tstd.turn_seal import CUT_BY_RESTART, cut_calls, open_turn, repair_cut_conversation
+from tstd.session_persist import SessionPersist
+from tstd.turn_seal import (
+    CUT_BY_RESTART,
+    SHUTDOWN_REASON,
+    TASK_CANCELLED,
+    cut_calls,
+    open_turn,
+    repair_cut_conversation,
+)
 
 
 def _call(call_id: str) -> ToolCall:
@@ -40,9 +52,41 @@ class TestOpenTurn:
         ]
         assert open_turn(events)
 
+    @pytest.mark.parametrize(
+        ("reason", "cut"),
+        [("cancelled by user", False), (SHUTDOWN_REASON, True), (TASK_CANCELLED, True)],
+    )
+    def test_a_cancelled_turn_has_ended(self, reason: str, cut: bool, tmp_path: Path) -> None:
+        """TD-5606: a cancel writes no ``turn_complete``. The app's own end cuts the turn off."""
+        turn = UserTurn(session_id="s", turn_id="t1", content="hi", seq=2)
+        delta = AssistantDelta(session_id="s", delta="he", seq=3)
+        cancelled = SessionState(session_id="s", state="cancelled", reason=reason, seq=4)
+        persist = SessionPersist(tmp_path)
+        for name, events in {
+            "with its start": [turn, delta, cancelled],
+            "its start is gone": [delta, cancelled],
+        }.items():
+            persist.prepare(name)
+            for event in events:
+                persist.append_event(name, event)
+            assert open_turn(events) is cut
+            assert persist.turn_open(name, persist.tail(name)) is cut
+            assert persist.turn_open(name, None) is cut
+        again = UserTurn(session_id="s", turn_id="t2", content="again", seq=5)
+        assert open_turn([turn, delta, cancelled, again])
+
     def test_no_turns_is_not_open(self) -> None:
         assert not open_turn([])
         assert not open_turn([SessionState(session_id="s", state="idle", seq=1)])
+
+    def test_open_when_the_log_begins_inside_a_turn(self) -> None:
+        """TD-5569: the turn's own events pushed its start out of the log."""
+        state = SessionState(session_id="s", state="running", seq=41)
+        inside = [state, AssistantDelta(session_id="s", delta="he", seq=42)]
+        assert open_turn(inside)
+        assert not open_turn([*inside, _complete(43)])
+        assert not open_turn([state]), "nothing in it is a turn's"
+        assert not open_turn([AssistantDelta(session_id="s", delta="he", seq=1)]), "not trimmed"
 
 
 class TestRepairCutConversation:

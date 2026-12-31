@@ -6,15 +6,23 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, tick, unmount } from "svelte";
+import ApprovalBar from "./components/ApprovalBar.svelte";
 import ChatPane from "./components/chat/ChatPane.svelte";
 import SessionRail from "./components/SessionRail.svelte";
 import { chat } from "./chat-store.svelte.js";
 import { connectRemote, disconnect } from "./connection-status.svelte.js";
 import { closePalette, openPalette, paletteEntries, runPaletteEntry } from "./palette-store.svelte.js";
 import CommandPalette from "./components/CommandPalette.svelte";
-import { newSession, resetSessions, selectRow, startSessions } from "./sessions.svelte.js";
+import { newSession, newSessionInWorkspace, resetSessions, selectRow, startSessions } from "./sessions.svelte.js";
+import { session } from "./session-status.svelte.js";
+import { clearNotifications, toasts } from "./notifications.svelte.js";
+import { projects, showProjects } from "./projects.svelte.js";
+import { grok, resetGrok } from "./grok.svelte.js";
+import { openRecent } from "./workspaces.svelte.js";
 import { resolveShortcut, type ShortcutContext } from "./shortcuts";
 import { narrowMediaQuery } from "./layout-mode";
+import fixtures from "./protocol-fixtures.json";
+import { watchModals } from "./modal-open.svelte.js";
 
 class FakeSocket {
   static last: FakeSocket;
@@ -23,7 +31,15 @@ class FakeSocket {
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   readyState = 1;
-  sent: { type: string; session_id?: string; content?: string; attachments?: { name: string }[] }[] = [];
+  sent: {
+    type: string;
+    session_id?: string;
+    content?: string;
+    name?: string;
+    argument?: string;
+    plan?: boolean;
+    attachments?: { name: string }[];
+  }[] = [];
   constructor() {
     FakeSocket.last = this;
   }
@@ -36,7 +52,7 @@ class FakeSocket {
 }
 
 const apps: ReturnType<typeof mount>[] = [];
-const show = (component: typeof ChatPane | typeof SessionRail | typeof CommandPalette): void => {
+const show = (component: typeof ApprovalBar | typeof ChatPane | typeof SessionRail | typeof CommandPalette): void => {
   apps.push(mount(component, { target: document.body }));
   flushSync();
 };
@@ -125,6 +141,7 @@ afterEach(() => {
   for (const app of apps.splice(0)) unmount(app);
   disconnect();
   closePalette();
+  resetGrok();
   chat.sessionId = null;
   chat.draft = "";
   resetSessions();
@@ -287,6 +304,281 @@ describe("while a new chat opens", () => {
   });
 });
 
+/** A folder's own chat, as the engine answers an open_workspace. */
+const folderRow = (path = "/work/other") => ({ ...row("cccc3333-folder", null, 3), workspace_path: path });
+const folderOpened = async (): Promise<void> => {
+  serve(running("cccc3333-folder"), list(folderRow(), row("aaaa1111-old", "The old chat", 1)));
+  serve(replayed("cccc3333-folder"));
+  await settled();
+};
+
+describe("while a folder opens (TD-5547)", () => {
+  it("opens its chat, with what was typed and sent meanwhile", async () => {
+    type("half a thought");
+    openRecent("/work/other");
+    await settled();
+    expect(box().value).toBe("");
+    type("look around");
+    enter();
+    type("and then");
+    expect(messages()).toEqual([]);
+    await folderOpened();
+    expect(chat.sessionId).toBe("cccc3333-folder");
+    expect(session.workspacePath).toBe("/work/other");
+    expect(messages()).toEqual([["cccc3333-folder", "look around"]]);
+    expect(box().value).toBe("and then");
+    selectRow("aaaa1111-old");
+    await settled();
+    expect(box().value).toBe("half a thought");
+  });
+
+  it("does the same for a project that has no chat yet", async () => {
+    expect(newSessionInWorkspace("/work/other")).toBe(true);
+    type("look around");
+    await folderOpened();
+    expect(chat.sessionId).toBe("cccc3333-folder");
+    expect(box().value).toBe("look around");
+  });
+
+  it("gives the words back when the folder cannot be opened", async () => {
+    type("half a thought");
+    openRecent("/work/gone");
+    type("look around");
+    // Another folder's failure is not the answer.
+    serve({ type: "error", seq: 1, code: "workspace_not_found", in_reply_to: "list_commands", message: "No such folder." });
+    await settled();
+    expect(box().value).toBe("look around");
+    serve({ type: "error", seq: 1, code: "workspace_not_found", in_reply_to: "open_workspace", message: "No such folder." });
+    await settled();
+    expect(chat.sessionId).toBe("aaaa1111-old");
+    expect(box().value).toBe("half a thought\n\nlook around");
+  });
+
+  /** The chat of another folder, which only the list shows. */
+  const passedBy = () => serve(running("bbbb2222-wrong"), list(row("bbbb2222-wrong", null, 2), row("aaaa1111-old", "The old chat", 1)));
+
+  it("goes to the folder picked last, with everything that was written (TD-5605)", async () => {
+    type("half a thought");
+    openRecent("/work/wrong");
+    await settled();
+    await stage("notes.txt");
+    type("sent too early");
+    enter();
+    type("and more");
+    openRecent("/work/other");
+    await settled();
+    // Nothing went anywhere, and all of it is there to see.
+    expect(box().value).toBe("sent too early\n\nand more");
+    expect(staged()).toEqual(["notes.txt"]);
+    enter();
+    passedBy();
+    await settled();
+    expect(chat.sessionId).toBe("aaaa1111-old");
+    expect(messages()).toEqual([]);
+    type("and then");
+    await folderOpened();
+    expect(chat.sessionId).toBe("cccc3333-folder");
+    expect(session.workspacePath).toBe("/work/other");
+    expect(messages()).toEqual([["cccc3333-folder", "sent too early\n\nand more", "notes.txt"]]);
+    expect(box().value).toBe("and then");
+    selectRow("aaaa1111-old");
+    await settled();
+    expect(box().value).toBe("half a thought");
+  });
+
+  it("goes there too when New chat was pressed first, or the first folder is gone (TD-5605)", async () => {
+    newSession();
+    openRecent("/work/other");
+    type("look around");
+    passedBy();
+    // That chat goes on: it is not the answer to the second ask either.
+    serve({ ...running("bbbb2222-wrong"), state: "idle", seq: 2 });
+    await folderOpened();
+    expect([chat.sessionId, box().value]).toEqual(["cccc3333-folder", "look around"]);
+
+    openRecent("/work/gone");
+    openRecent("/work/fourth");
+    type("still here");
+    serve({ type: "error", seq: 1, code: "workspace_not_found", in_reply_to: "open_workspace", message: "No such folder." });
+    await settled();
+    expect(box().value).toBe("still here");
+    serve(running("dddd4444-fourth"));
+    await settled();
+    expect([chat.sessionId, box().value]).toEqual(["dddd4444-fourth", "still here"]);
+  });
+
+  it("opens the first of two chats when the same folder is pressed twice", async () => {
+    openRecent("/work/other");
+    openRecent("/work/other");
+    type("look around");
+    await folderOpened();
+    expect([chat.sessionId, box().value]).toEqual(["cccc3333-folder", "look around"]);
+    // The second one is no answer to what is asked next.
+    openRecent("/work/fourth");
+    serve(running("bbbb2222-twice"), running("dddd4444-fourth"));
+    await settled();
+    expect(chat.sessionId).toBe("dddd4444-fourth");
+  });
+
+  it("New chat says that one is coming with the folder, and shows its box (TD-5605)", async () => {
+    openRecent("/work/other");
+    showProjects();
+    flushSync();
+    expect(newSession()).toBe(false);
+    await settled();
+    expect(projects.surface).toBe("home");
+    expect(document.activeElement).toBe(box());
+    expect(toasts.map((toast) => toast.title)).toEqual(["The folder is still opening"]);
+    // It is one press on New chat, so there is one new chat.
+    expect(FakeSocket.last.sent.filter((m) => m.type === "new_session")).toEqual([]);
+    clearNotifications();
+    // Pressed twice for itself there is nothing to say: its box is there.
+    await folderOpened();
+    expect([newSession(), newSession()]).toEqual([true, false]);
+    expect(toasts).toHaveLength(0);
+  });
+
+  it("leaves the cursor in an open dialog, such as the first steps", async () => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("aria-modal", "true");
+    const button = document.createElement("button");
+    dialog.append(button);
+    document.body.append(dialog);
+    const stop = watchModals();
+    button.focus();
+    openRecent("/work/other");
+    await folderOpened();
+    expect(chat.sessionId).toBe("cccc3333-folder");
+    expect(document.activeElement).toBe(button);
+    stop();
+  });
+});
+
+describe("a command given before the chat's engine is known", () => {
+  const PLAN = "/plan build a shed";
+  const grokState = (id: string) => ({ ...running(id), engine: "grok" });
+  const plans = () => FakeSocket.last.sent.filter((m) => m.type === "set_plan").map((m) => [m.session_id, m.plan]);
+
+  it("reaches a new Grok chat whole (TD-5553)", async () => {
+    newSession();
+    type(PLAN);
+    enter();
+    serve(grokState("2efd37ad-new"));
+    await settled();
+    expect(messages()).toEqual([["2efd37ad-new", PLAN]]);
+    expect(plans()).toEqual([]);
+  });
+
+  it("still switches plan mode on in a new chat of the built-in engine", async () => {
+    newSession();
+    type(PLAN);
+    enter();
+    serve({ ...running("2efd37ad-new"), engine: "native" });
+    await settled();
+    expect(plans()).toHaveLength(1);
+    expect(messages()).toEqual([["2efd37ad-new", "build a shed"]]);
+  });
+
+  it("waits in the box of a chat picked from the list until its engine is known", async () => {
+    serve(list(row("bbbb2222-grok", "On Grok", 2), row("aaaa1111-old", "The old chat", 1)));
+    selectRow("bbbb2222-grok");
+    await settled();
+    type(PLAN);
+    enter();
+    expect(messages()).toEqual([]);
+    expect(box().value).toBe(PLAN);
+    serve(grokState("bbbb2222-grok"), replayed("bbbb2222-grok"));
+    await settled();
+    expect(messages()).toEqual([["bbbb2222-grok", PLAN]]);
+    expect(plans()).toEqual([]);
+    expect(box().value).toBe("");
+  });
+
+  it("stays unsent in the chat it was typed in when that chat is left", async () => {
+    serve(list(row("bbbb2222-grok", "On Grok", 2), row("aaaa1111-old", "The old chat", 1)));
+    selectRow("bbbb2222-grok");
+    await settled();
+    type(PLAN);
+    enter();
+    selectRow("aaaa1111-old");
+    await settled();
+    expect(box().value).toBe("");
+    selectRow("bbbb2222-grok");
+    await settled();
+    serve(grokState("bbbb2222-grok"), replayed("bbbb2222-grok"));
+    await settled();
+    expect(box().value).toBe(PLAN);
+    expect(messages()).toEqual([]);
+  });
+
+  describe("picked from Grok's list", () => {
+    const pick = (): void => {
+      type("/rev");
+      document.querySelector<HTMLButtonElement>('[aria-label="Grok commands"] button')!.click();
+      flushSync();
+    };
+    const ran = () => FakeSocket.last.sent.filter((m) => m.type === "run_grok_command").map((m) => [m.session_id, m.name]);
+
+    beforeEach(() => {
+      grok.commands = [{ name: "review", description: "Look at the change" }];
+      newSession();
+      pick();
+    });
+
+    it("runs in the new chat", async () => {
+      expect(ran()).toEqual([]);
+      serve(grokState("2efd37ad-new"));
+      await settled();
+      expect(ran()).toEqual([["2efd37ad-new", "review"]]);
+      expect(box().value).toBe("");
+    });
+
+    it("is in the box when the new chat has no such command", async () => {
+      serve({ ...running("2efd37ad-new"), engine: "native" });
+      await settled();
+      expect(ran()).toEqual([]);
+      expect(messages()).toEqual([]);
+      expect(box().value.trim()).toBe("/review");
+    });
+  });
+});
+
+describe("a suggestion (TD-5554)", () => {
+  beforeEach(async () => {
+    serve(running("aaaa1111-old"), replayed("aaaa1111-old"));
+    await settled();
+  });
+
+  const press = (words: string): void => {
+    [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Suggestions"] button')]
+      .find((b) => b.textContent?.trim() === words)!
+      .click();
+    flushSync();
+  };
+
+  it("pressed while a chat opens is that chat's, and the one before keeps its words", async () => {
+    type("half a thought");
+    newSession();
+    await settled();
+    press("Review this repo");
+    expect(box().value).toBe("Review this repo");
+    await opened();
+    expect(box().value).toBe("Review this repo");
+    selectRow("aaaa1111-old");
+    await settled();
+    expect(box().value).toBe("half a thought");
+  });
+
+  it("goes behind words that are there, and takes the place of another suggestion", () => {
+    press("Review this repo");
+    press("Explain this codebase");
+    expect(box().value).toBe("Explain this codebase");
+    type("In Spanish please.");
+    press("Review this repo");
+    expect(box().value).toBe("In Spanish please.\n\nReview this repo");
+  });
+});
+
 describe("the cursor", () => {
   it("goes to the message box when a chat is opened, from the palette too", async () => {
     serve(list(row("bbbb2222-two", "Two", 2), row("aaaa1111-old", "The old chat", 1)));
@@ -349,5 +641,52 @@ describe("the key", () => {
     expect(
       resolveShortcut({ key: "n", metaKey: true, ctrlKey: false }, { ...HOME, modalOpen: true }),
     ).toBeNull();
+  });
+});
+
+describe("a key that takes the cursor to the message box (TD-5605)", () => {
+  const DRAFT = "please do not yet del";
+  /** Enter where the focus is, as a browser gives it: on a button it is a click too. */
+  const enterHere = async (more: KeyboardEventInit = {}): Promise<void> => {
+    const at = document.activeElement as HTMLElement;
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...more });
+    // jsdom counts an event's time from another moment than the page's clock.
+    Object.defineProperty(event, "timeStamp", { value: performance.now() });
+    if (at.dispatchEvent(event) && at instanceof HTMLButtonElement) at.click();
+    await settled();
+  };
+
+  beforeEach(() => type(DRAFT));
+
+  it("does not send the words there when it is held down or pressed twice on Approve", async () => {
+    show(ApprovalBar);
+    serve(running("aaaa1111-old"), replayed("aaaa1111-old"), { ...fixtures.approval_request, session_id: "aaaa1111-old", tool_call_id: "tc-9", decision_class: "B", seq: 2 });
+    document.querySelector<HTMLElement>('[data-part~="approval-approve"]')!.focus();
+    await enterHere();
+    expect(FakeSocket.last.sent.map((m) => m.type)).toContain("approve");
+    expect(document.activeElement).toBe(box());
+    await enterHere();
+    await enterHere({ repeat: true });
+    expect(messages()).toEqual([]);
+    expect(box().value).toBe(DRAFT);
+    // Who goes on writing sends as ever.
+    type(`${DRAFT}ete it`);
+    await enterHere();
+    expect(messages()).toEqual([["aaaa1111-old", `${DRAFT}ete it`]]);
+  });
+
+  it("nor on a chat in the list, whose words those are", async () => {
+    serve(list(row("bbbb2222-other", "Another chat", 2), row("aaaa1111-old", "The old chat", 1)));
+    selectRow("bbbb2222-other");
+    await settled();
+    const line = [...document.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent?.includes("The old chat"))!;
+    line.focus();
+    await enterHere();
+    expect(box().value).toBe(DRAFT);
+    expect(document.activeElement).toBe(box());
+    await enterHere();
+    await enterHere({ repeat: true });
+    expect(messages()).toEqual([]);
+    expect(box().value).toBe(DRAFT);
   });
 });

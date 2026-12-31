@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import connect
 
+from tests.platform_helpers import listening
 from tests.test_dispatch import make_classifier, make_config, start_loop, wait_for_turn
 from tstd.autonomy.classifier import DecisionClass
 from tstd.daemon import Daemon
@@ -252,10 +253,7 @@ class TestDisconnectResume:
     async def test_disconnect_leaves_session_parked_and_resumable(self, tmp_path: Path) -> None:
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             uri = f"ws://127.0.0.1:{daemon.ws_server.port}"
@@ -330,6 +328,9 @@ class TestDisconnectResume:
                     err = msg
                     break
             assert err.get("code") == "no_pending_approval"
+            assert (err["session_id"], err["tool_call_id"]) == (session_id, "bogus")
+            # A phone from before these fields looks for both in the sentence.
+            assert "'bogus'" in err["message"] and f"'{session_id}'" in err["message"]
             await ws2.close()
         finally:
             daemon._shutdown_event.set()
@@ -461,10 +462,7 @@ class TestSkipAll:
     async def test_turning_on_releases_parked_b_and_c(self, tmp_path: Path) -> None:
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             ws, session = await _open_workspace(daemon, tmp_path)
@@ -492,7 +490,13 @@ class TestSkipAll:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + (10.0 if sys.platform == "win32" else 3.0)
             while loop.time() < deadline:
-                if session.get_pending_approval("tc-b") and session.get_pending_approval("tc-c"):
+                # A call is pending a moment before its card is there and the chat waits.
+                cards = [
+                    e.tool_call_id
+                    for e in session.event_log.all_events
+                    if isinstance(e, ApprovalRequestEvent)
+                ]
+                if session.state == "awaiting_approval" and {"tc-b", "tc-c"} <= set(cards):
                     break
                 await asyncio.sleep(0.02)
             assert session.state == "awaiting_approval"
@@ -575,10 +579,7 @@ class TestAlwaysAllow:
     async def test_always_allow_writes_narrow_rule_and_approves(self, tmp_path: Path) -> None:
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             ws, session = await _open_workspace(daemon, tmp_path)
@@ -628,10 +629,7 @@ class TestAlwaysAllow:
     async def test_always_allow_rejects_class_c(self, tmp_path: Path) -> None:
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             ws, session = await _open_workspace(daemon, tmp_path)
@@ -646,6 +644,8 @@ class TestAlwaysAllow:
             )
             err = await _recv_until(ws, "error")
             assert err["code"] == "class_c_not_always_allowable"
+            # In the words of the window; "Class C" is the code's (TD-5605).
+            assert err["message"] == "Steps that can do lasting harm can never be always-allowed"
 
             # Nothing was written and the approval is still pending.
             assert load_policy(tmp_path).rules == []
@@ -666,10 +666,7 @@ class TestAlwaysAllow:
         segment would allow `sh` alone, so nothing is offered or saved."""
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             ws, session = await _open_workspace(daemon, tmp_path)

@@ -12,6 +12,11 @@ const tauri = vi.hoisted(() => ({
   unlistened: [] as string[],
   label: "main",
   sent: [] as Array<Record<string, unknown>>,
+  invoked: [] as unknown[],
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (name: string, args: unknown) => void tauri.invoked.push([name, args]),
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -81,6 +86,17 @@ describe("the notification's buttons", () => {
     handler({ payload: { session_id: "s1", tool_call_id: "tc-2", action: "deny" } });
     handler({ payload: { session_id: "s1", tool_call_id: "tc-2", action: "show" } });
     expect(tauri.sent.map((m) => m.type)).toEqual(["deny"]);
+  });
+
+  it("tells the host when Open stands for Approve", async () => {
+    const about = { title: "Approval needed", body: "Write a.py", sessionId: "s1", toolCallId: "tc-1" };
+    const deny = { id: "deny", title: "Deny" } as const;
+    await createTauriOsNotifyBridge().send({ ...about, actions: [{ id: "open", title: "Open" }, deny] });
+    await createTauriOsNotifyBridge().send({ ...about, actions: [{ id: "approve", title: "Approve" }, deny] });
+    expect(tauri.invoked).toEqual([
+      ["approval_notice", { ...about, openOnly: true }],
+      ["approval_notice", { ...about, openOnly: false }],
+    ]);
   });
 
   it("only the main window answers, so a session window does not answer twice", async () => {

@@ -63,7 +63,7 @@ def load_cu_policy(path: Path | None = None) -> CuPolicy:
         raw: Any = yaml.safe_load(target.read_text(encoding="utf-8"))
     except OSError as exc:
         return _damaged(f"the file could not be read ({exc.strerror or exc})")
-    except yaml.YAMLError:
+    except (UnicodeDecodeError, yaml.YAMLError):
         return _damaged("the file is not valid YAML")
     if raw is None:
         return CuPolicy()
@@ -169,7 +169,7 @@ def save_overlay_prefs(*, enabled: bool, cursor: bool, path: Path | None = None)
     if target.exists():
         try:
             loaded = yaml.safe_load(target.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             return False
         if loaded is not None and not isinstance(loaded, dict):
             return False

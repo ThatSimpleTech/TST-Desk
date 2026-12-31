@@ -242,8 +242,8 @@ loop:
   review: punch_list
 
 # Which tools every request carries (TD-5483). true: the core tools (files,
-# shell, the web, the todo list, ask_user, load_skill), and the browser
-# tools while TST Desk's own browser is there; the others are named in
+# shell, the web, the todo list, ask_user, load_skill, send_file), and the
+# browser tools while the agent has a browser; the others are named in
 # tool_search's description and load when the agent asks for them, or when
 # plan mode, Ultracode or an @worker message needs them. false: every tool
 # in every request, as before.
@@ -324,6 +324,22 @@ prompt_caching:
     api: messages
     cache_read_share: 0.1
     cache_write_share: 1.25
+
+# Models whose server is kept from forgetting the chat while a turn waits
+# (TD-5596). Most forget a prompt after five minutes. When a command, an
+# approval or a question to you takes longer, the next step reads the whole
+# chat again at the full price. For a model listed here the last request goes
+# out again every `seconds` with room for one word of answer, which is thrown
+# away. The calls end before they cost as much as reading the chat once, and
+# count toward the chat's spend and its cap. Only models it was measured with
+# are listed. `prompt_cache: false` on a tier turns it off for that model,
+# `keep_prompt_warm: []` for all.
+keep_prompt_warm:
+  # Measured 2026-12-29: 98.6% still remembered after 20 minutes, nothing
+  # without these calls. One of them costs a 29th of reading the chat anew.
+  - host: openrouter.ai
+    models: [kimi-k3.2-flash]
+    seconds: 240
 
 # Models that take images, for a tier with no `vision:` line (TD-5435). Such
 # a tier takes images when its host's model list says the model does (read
@@ -454,17 +470,23 @@ shell:
       - grep
       - find
 
-# The shell sandbox for every workspace on this computer (TD-5295). Linux
-# only for now (bubblewrap). off: only a workspace whose .tst/config.yaml
-# says `sandbox: enabled: true` is sandboxed. on: every interactive shell
-# command is; a workspace file that turns it off or excludes a command
-# waits for your trust. require: the same, and where the sandbox only
-# partly holds (Doctor says which), commands are refused instead of asked.
+# Commands in a closed-off space, for every workspace on this computer
+# (TD-5295). Linux only for now (bubblewrap). off: only a workspace whose
+# .tst/config.yaml says `sandbox: enabled: true` runs its commands in it. on:
+# every interactive shell command runs in it; a workspace file that turns it
+# off or excludes a command waits for your trust. require: the same, and where
+# it only partly holds (Doctor says which), commands are refused instead of asked.
 sandbox:
   default: "off"   # off | on | require
-  on_partial: ask   # ask | refuse, for a partial sandbox
-  auto_allow: false # inside a full sandbox, a command that would ask runs
-  hidden_paths: []  # more paths no sandboxed command may read
+  on_partial: ask   # ask | refuse, where it only partly holds
+  auto_allow: false # where it holds in full, a command that would ask runs
+  hidden_paths: []  # more paths no command in it may read
+
+# The websites that commands in it may reach with `sandbox.network: allowlist`,
+# for every workspace (TD-5592): names as in pypi.org, or name:port. Settings writes
+# the app's list of package registries here when it turns the closed-off space on.
+closed_space:
+  websites: null
 
 # How stubbornly to retry a retryable provider failure (429, 5xx including
 # Cloudflare's 520-524 pages, transport). The default, 5, spends 6 attempts in
@@ -537,8 +559,10 @@ lsp:
 # Desktop computer-use (TD-3301). Empty command is mock-only — no sidecar,
 # no pointer motion. A non-empty command is argv for mcp/tst-cu-mcp over
 # stdio (no socket). The daemon owns the child.
-# browser: panel (default, TD-5471) is TST Desk's own browser in the side
-# panel; its tools are offered only while the TST Desk app is running.
+# browser: panel (default, TD-5471) is TST Desk's own browser: on macOS the
+# side panel, offered only while the TST Desk app is running, and beside it
+# the installed Chrome, Edge, Chromium or Brave, which is the only one on
+# Windows and Linux (TD-5591).
 # playwright (TD-1710) is headless Chromium when installed. mock is for
 # tests and is never offered to a model.
 # browser_asks: true puts the approval card back on browser actions; off,
@@ -689,6 +713,11 @@ speech:
 read_aloud:
   model_url: https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231
   packages_url: https://files.pythonhosted.org/packages
+
+# While an agent works the computer does not go to sleep by itself (TD-5598).
+# mains: only while it is plugged in. always: on battery too.
+power:
+  stay_awake: mains
 
 # Judgment-seam features (TD-708/709/710/711, dev). All off by default.
 # The default backend is the worker tier you already run. `typesafe` is an

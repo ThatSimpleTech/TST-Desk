@@ -122,6 +122,25 @@ class TestAppendIsAWrite:
         assert capped.append_event(SID, _delta(11)) == AppendResult(earliest_seq=9, trimmed=True)
         assert _disk_seqs(capped) == [9, 10, 11]
 
+    def test_a_chat_that_was_opened_is_not_read_again_to_go_on(
+        self, tmp_path: Path, reads: list[Path]
+    ) -> None:
+        """TD-5572: its first new message read and parsed the whole log once more."""
+        first = SessionPersist(tmp_path, log_max_events=20)
+        for seq in range(1, 19):
+            first.append_event(SID, _delta(seq))
+        second = SessionPersist(tmp_path, log_max_events=20)
+        reads.clear()
+        assert second.load(SID) is not None
+        for seq in (19, 20):
+            assert second.append_event(SID, _delta(seq)) == AppendResult(
+                earliest_seq=1, trimmed=False
+            )
+        assert len(reads) == 1
+        # The count is right: the 21st trims.
+        assert second.append_event(SID, _delta(21)) == AppendResult(earliest_seq=4, trimmed=True)
+        assert _disk_seqs(second) == list(range(4, 22))
+
     def test_another_writer_is_noticed(self, tmp_path: Path) -> None:
         one = SessionPersist(tmp_path, log_max_events=5)
         two = SessionPersist(tmp_path, log_max_events=5)
@@ -150,6 +169,7 @@ class TestAppendIsAWrite:
         for seq in range(1, 6):
             persist.append_event(SID, _delta(seq))
         persist.remove(SID)
+        persist.prepare(SID)  # a late append alone makes no folder (TD-5574)
         assert persist.append_event(SID, _delta(9)) == AppendResult(earliest_seq=9, trimmed=False)
         assert _disk_seqs(persist) == [9]
 
@@ -168,6 +188,20 @@ class TestAppendIsAWrite:
         # ERR2B-05: the cut line stands as a placeholder at its seq.
         assert [e.seq for e in loaded.events] == [1, 2, 3]
         assert loaded.events[1].type == "event_unreadable"
+
+    def test_nor_when_the_chat_was_opened_first(self, tmp_path: Path) -> None:
+        persist = SessionPersist(tmp_path, log_max_events=100)
+        persist.append_event(SID, _delta(1))
+        path = persist.dir_for(SID) / "events.jsonl"
+        with path.open("ab") as f:
+            f.write(_delta(2).model_dump_json().encode()[:-5])
+        restarted = SessionPersist(tmp_path, log_max_events=100)
+        assert restarted.load(SID) is not None
+        for seq in (3, 4):
+            restarted.append_event(SID, _delta(seq))
+        loaded = restarted.load(SID)
+        assert loaded is not None
+        assert [e.seq for e in loaded.events] == [1, 2, 3, 4]
 
     def test_a_failed_rotation_is_tried_again_on_the_next_append(
         self,

@@ -37,11 +37,15 @@
 	import { detectPlatform } from "../../sent-files";
 	import { COMPOSER_LINE_PADDING, keyboardInsetPx } from "../../composer-layout";
 	import { commands, loadCommands } from "../../commands.svelte.js";
+	import { appendWords } from "../../draft-store";
+	import { dictation } from "../../dictation.svelte.js";
 	import { acceptPickDrafts } from "../../design";
 	import { clearPicks, design, removePick } from "../../design.svelte.js";
+	import { LatePress } from "../../fresh-press";
 	import type { AttachmentLimits, VisionSource } from "../../protocol";
 	import { grok, matchingGrokCommands, runGrokCommand } from "../../grok.svelte.js";
-	import { isNewChatBox, newChatOpens } from "../../new-chat-box.svelte.js";
+	import { addWordsTo, isNewChatBox, NEW_CHAT, newChatOpens, sendOnceOpen } from "../../new-chat-box.svelte.js";
+	import { pastedText } from "../../paste";
 	import { localWorkspacePath, session } from "../../session-status.svelte.js";
 	import { onConnectionState, onDaemonEvent, sendToDaemon } from "../../connection-status.svelte.js";
 	import {
@@ -53,12 +57,14 @@
 		type SlashItem,
 	} from "../../slash-commands";
 	import { stack } from "../../stack-store.svelte.js";
+	import { look } from "../../looks/store.svelte.js";
 	import Icon from "../Icon.svelte";
 	import AttachmentChips from "./AttachmentChips.svelte";
 	import DesignChips from "./DesignChips.svelte";
 	import DictationButton from "./DictationButton.svelte";
 	import ModelControls from "./ModelControls.svelte";
 	import SlashPalette from "./SlashPalette.svelte";
+	import WorkFreelyNote from "./WorkFreelyNote.svelte";
 
 	let {
 		disabled = false,
@@ -68,6 +74,7 @@
 		limits,
 		allowImages = false,
 		imagesSource = 'none',
+		commandsWait = false,
 		onsubmit,
 		oncancel,
 		returned = $bindable(null),
@@ -87,6 +94,9 @@
 		allowImages?: boolean;
 		/** What decided `allowImages` (TD-5435), from `tier_state.vision_source`. */
 		imagesSource?: VisionSource;
+		/** The chat has not said yet which engine it runs on, so what a "/"
+		    means here is not known (TD-5553). */
+		commandsWait?: boolean;
 		onsubmit: (text: string, attachments: readonly AttachmentDraft[]) => void;
 		oncancel?: () => void;
 		/** COMPOSER-04: a refused send's files and reason, given back by the
@@ -158,16 +168,45 @@
 		}
 	});
 
-	// Re-measure on every edit; cap growth at MAX_ROWS lines.
+	/** The chat whose text went over one line. A look may then give the text a
+	    row of its own; it keeps it until the box is empty, so nothing jumps
+	    while a person writes (TD-5567). */
+	let tallIn: string | null = $state(null);
+	const tall = $derived(tallIn === (session.sessionId ?? ""));
+
+	/** Counts how often the box came into view again. On a phone the list and the
+	    Settings opened from it hide the chat, and a box that is not on the page
+	    has no height to measure. */
+	let shown = $state(0);
+	$effect(() => {
+		const box = textarea;
+		if (box === null || typeof ResizeObserver === "undefined") return;
+		let width = box.offsetWidth;
+		const watch = new ResizeObserver(() => {
+			if (width === 0 && box.offsetWidth > 0) shown += 1;
+			width = box.offsetWidth;
+		});
+		watch.observe(box);
+		return () => watch.disconnect();
+	});
+
+	// Re-measure on every edit; cap growth at MAX_ROWS lines. A look has its own
+	// letters, so the same text can take another height in it (TD-5567).
 	$effect(() => {
 		void value;
+		void tall;
+		void look.current;
+		void shown;
 		const box = textarea;
 		if (box === null) return;
 		const computed = parseFloat(getComputedStyle(box).lineHeight);
 		const lineHeight = Number.isFinite(computed) ? computed : 24;
 		const maxHeight = lineHeight * MAX_ROWS + COMPOSER_LINE_PADDING;
 		box.style.height = "auto";
-		box.style.height = `${Math.min(box.scrollHeight, maxHeight)}px`;
+		const needed = box.scrollHeight;
+		if (needed > 0) box.style.height = `${Math.min(needed, maxHeight)}px`;
+		if (value === "") tallIn = null;
+		else if (needed > lineHeight * 2) tallIn = session.sessionId ?? "";
 	});
 
 	/** Vet each file against the caps and the text test, one at a time so the
@@ -175,32 +214,57 @@
 	    The first refusal stops the batch and is what the user is told: naming
 	    one file and its fix beats a list nobody reads. */
 	async function addFiles(files: readonly File[]): Promise<void> {
-		const read: { name: string; bytes: Uint8Array }[] = [];
-		for (const file of files) read.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
-		await addBytes(read);
+		pastedPicture = null;
+		await forThisBox(async (box) => {
+			const read: { name: string; bytes: Uint8Array }[] = [];
+			for (const file of files) {
+				const bytes = await file.arrayBuffer().catch(() => null);
+				// Gone, or not ours to read. Without a word the message went without it.
+				if (bytes === null) return refuse(box, { name: file.name, code: "attachment_unreadable", message: `${file.name} could not be read.` });
+				read.push({ name: file.name, bytes: new Uint8Array(bytes) });
+			}
+			addBytes(read, box);
+		});
 	}
 
 	/** The same gate as addFiles, for bytes that never were a File — a camera
 	    frame arrives as bytes already (a File is just bytes with a name). */
-	async function addBytes(files: readonly { name: string; bytes: Uint8Array }[]): Promise<void> {
-		if (disabled) return;
-		refusal = null;
+	function addBytes(files: readonly { name: string; bytes: Uint8Array }[], box: StagingBox): void {
+		const here = box.id === stagedFor;
+		if (disabled && here) return;
+		const caps = here ? { limits, allowImages, imagesSource } : box.caps;
+		let staged: AttachmentDraft[] = here ? attachments : (stagedByChat.get(box.id)?.files ?? []);
+		let refused: AttachmentRefusal | null = null;
 		for (const file of files) {
-			const outcome = acceptAttachment(file.name, file.bytes, limits, attachments, allowImages, imagesSource);
+			const outcome = acceptAttachment(file.name, file.bytes, caps.limits, staged, caps.allowImages, caps.imagesSource);
 			if (!outcome.ok) {
-				refusal = outcome.refusal;
-				return;
+				refused = outcome.refusal;
+				break;
 			}
 			nextAttachmentId += 1;
 			const draft: AttachmentDraft = { ...outcome.draft, id: `a${nextAttachmentId}` };
 			if (draft.document !== undefined) {
-				const sessionId = session.sessionId;
-				// No session or no connection: the send measures it instead.
+				const sessionId = here ? session.sessionId : null;
+				// No session or no connection: the send measures it instead. So it
+				// does for a chat that is not in view, where nobody takes the answer.
 				const asked = sessionId !== null && sendToDaemon(extractRequest(sessionId, draft));
 				if (!asked) draft.measure = { state: "unmeasured" };
 			}
-			attachments = [...attachments, draft];
+			staged = [...staged, draft];
 		}
+		if (here) {
+			attachments = staged;
+			refusal = refused;
+			if (refused !== null) onTheWay = null;
+		} else stagedByChat.set(box.id, { files: staged, refusal: refused, offer: stagedByChat.get(box.id)?.offer ?? null });
+	}
+
+	/** No file from *box*'s pick: said there, and a message that waits for it stays. */
+	function refuse(box: StagingBox, refused: AttachmentRefusal): void {
+		if (box.id === stagedFor) {
+			refusal = refused;
+			onTheWay = null;
+		} else stagedByChat.set(box.id, { files: [], offer: null, ...stagedByChat.get(box.id), refusal: refused });
 	}
 
 	// The daemon's answer for a staged document (TD-5131), matched by the
@@ -235,31 +299,70 @@
 	// model is never sent to the next chat, which may be a hosted one.
 	// While a new chat opens the box is that chat's (TD-5527): what is staged
 	// then goes where its words go, to the new chat or back to the box in view.
-	const NEW_CHAT = "new chat";
-	const stagedByChat = new Map<string | null, { files: AttachmentDraft[]; refusal: AttachmentRefusal | null }>();
-	let stagedFor: string | null = untrack(() => session.sessionId);
-	function unpark(id: string | null): { files: AttachmentDraft[]; refusal: AttachmentRefusal | null } {
+	// So does the picture beside a pasted text that is only offered (TD-5605).
+	interface Staged {
+		files: AttachmentDraft[];
+		refusal: AttachmentRefusal | null;
+		offer: File[] | null;
+	}
+	const stagedByChat = new Map<string | null, Staged>();
+	let stagedFor: string | null = $state(untrack(() => session.sessionId));
+
+	/** The box a file was picked in, a photo taken in or words spoken in, held
+	    until they are there (TD-5552): another chat may be in view by then. */
+	interface StagingBox {
+		id: string | null;
+		/** What its chat takes, for when it is no longer in view. */
+		caps: { limits: AttachmentLimits; allowImages: boolean; imagesSource: VisionSource };
+	}
+	const awaited = new Set<StagingBox>();
+	/** Those of them that wait for a file or a photo. */
+	let reading: StagingBox[] = $state.raw([]);
+	function thisBox(): StagingBox {
+		return { id: stagedFor, caps: { limits, allowImages, imagesSource } };
+	}
+	async function forThisBox(work: (box: StagingBox) => Promise<void>): Promise<void> {
+		const box = thisBox();
+		awaited.add(box);
+		reading = [...reading, box];
+		try {
+			await work(box);
+		} finally {
+			awaited.delete(box);
+			reading = reading.filter((one) => one !== box);
+		}
+	}
+	function unpark(id: string | null): Staged {
 		const back = stagedByChat.get(id);
 		stagedByChat.delete(id);
 		// An answer to a read sent from the other chat may have been missed.
 		const files = back?.files ?? [];
-		return { files: unmeasurePending(files) ?? files, refusal: back?.refusal ?? null };
+		return { files: unmeasurePending(files) ?? files, refusal: back?.refusal ?? null, offer: back?.offer ?? null };
 	}
 	$effect(() => {
 		const id = isNewChatBox() ? NEW_CHAT : session.sessionId;
 		const opens = newChatOpens();
 		untrack(() => {
 			if (id !== stagedFor) {
-				if (attachments.length > 0 || refusal !== null) {
-					stagedByChat.set(stagedFor, { files: attachments, refusal });
+				if (attachments.length > 0 || refusal !== null || pastedPicture !== null) {
+					stagedByChat.set(stagedFor, { files: attachments, refusal, offer: pastedPicture });
 				}
-				({ files: attachments, refusal } = unpark(id));
+				({ files: attachments, refusal, offer: pastedPicture } = unpark(id));
+				// Sent into a chat that was still opening: it goes on in that chat, and
+				// not in the one before it when none came.
+				const came = stagedFor === NEW_CHAT && !opens && session.sessionId !== onTheWay?.over;
+				if (onTheWay !== null) onTheWay = came ? { ...onTheWay, box: id } : null;
 				stagedFor = id;
 			}
-			if (opens || !stagedByChat.has(NEW_CHAT)) return;
+			if (opens) return;
+			// The new chat's box is this one now, or it gave everything to it.
+			for (const box of awaited) if (box.id === NEW_CHAT) box.id = id;
+			reading = [...reading];
+			if (!stagedByChat.has(NEW_CHAT)) return;
 			const late = unpark(NEW_CHAT);
 			attachments = [...attachments, ...late.files];
 			refusal = late.refusal ?? refusal;
+			pastedPicture = late.offer ?? pastedPicture;
 		});
 	});
 
@@ -328,12 +431,13 @@
 		}
 		cameraBusy = true;
 		try {
-			const outcome = await capturePhoto();
-			if (!outcome.ok) {
-				refusal = { name: photoName(), code: outcome.failure.code, message: outcome.failure.message };
-				return;
-			}
-			await addBytes([{ name: photoName(), bytes: outcome.bytes }]);
+			await forThisBox(async (box) => {
+				const outcome = await capturePhoto();
+				if (outcome.ok) addBytes([{ name: photoName(), bytes: outcome.bytes }], box);
+				else if (box.id === stagedFor) {
+					refusal = { name: photoName(), code: outcome.failure.code, message: outcome.failure.message };
+				}
+			});
 		} finally {
 			cameraBusy = false;
 		}
@@ -349,8 +453,15 @@
 
 	function handlePaste(event: ClipboardEvent): void {
 		const files = [...(event.clipboardData?.files ?? [])];
+		pastedPicture = null;
 		// No files on the clipboard means an ordinary text paste; leave it be.
 		if (files.length === 0) return;
+		// Cells of a sheet come as text and as a picture of themselves: the
+		// text is pasted, as anywhere, and the picture is offered.
+		if (pastedText(event.clipboardData?.getData("text/plain") ?? "", files) !== null) {
+			if (allowImages) pastedPicture = files;
+			return;
+		}
 		event.preventDefault();
 		void addFiles(files);
 	}
@@ -371,13 +482,51 @@
 			...picks.drafts.map((d, i) => ({ ...d, id: `d${i}` })),
 		];
 		// TD-1709: attached files alone are a message worth sending.
-		if ((text === "" && outgoing.length === 0) || disabled || held !== null) return;
+		if ((text === "" && outgoing.length === 0 && !fileOnTheWay) || disabled || held !== null) return;
+		if (fileOnTheWay || (commandsWait && text.startsWith("/"))) {
+			onTheWay = { text, box: stagedFor, over: session.sessionId };
+			return;
+		}
+		pastedPicture = null;
+		dictation.error = null;
 		onsubmit(text, outgoing);
 		value = "";
 		attachments = [];
 		clearPicks();
 		refusal = null;
 	}
+
+	/** One place has Send and, while a turn runs, Stop: a press for the one is no
+	 *  press for the other (TD-5611). What is typed, pasted or attached changes
+	 *  neither of them. */
+	const stops = $derived(running && !disabled && held === null);
+	const press = new LatePress();
+	let was = untrack(() => stops);
+	$effect.pre(() => {
+		if (stops !== was) press.changed();
+		was = stops;
+	});
+
+	/** A file or a photo for the box in view is still being read. */
+	const fileOnTheWay = $derived(reading.some((box) => box.id === stagedFor));
+
+	/** A command given before its chat said which engine reads it, or a message
+	    whose file is still being read: it went without the file, which then lay
+	    in the empty box (TD-5605). It stays in the box with its files and goes
+	    out by itself, unless it is changed, its file is refused or the chat is
+	    left meanwhile. `over` is the chat in view when it was sent. */
+	let onTheWay: { text: string; box: string | null; over: string | null } | null = $state.raw(null);
+	$effect(() => {
+		if (onTheWay === null) return;
+		if (value.trim() !== onTheWay.text || (isNewChatBox() ? NEW_CHAT : session.sessionId) !== onTheWay.box) onTheWay = null;
+		else if (!fileOnTheWay && !(commandsWait && onTheWay.text.startsWith("/"))) {
+			onTheWay = null;
+			untrack(submit);
+		}
+	});
+
+	/** The picture beside a text that was just pasted. */
+	let pastedPicture: File[] | null = $state(null);
 
 	let slashHits = $derived(value.startsWith("/") ? matchingGrokCommands(value, session.sessionId) : []);
 
@@ -387,6 +536,15 @@
 			return;
 		}
 		const rest = value.replace(/^\/\S*\s*/, "");
+		// The list is the chat's before it: the new one runs the command if it
+		// is Grok's too, and else has the words in its box (TD-5547).
+		if (isNewChatBox()) {
+			const run = (): boolean =>
+				session.engine === "grok" && session.sessionId !== null && runGrokCommand(session.sessionId, name, rest);
+			sendOnceOpen({ text: `/${name} ${rest}`, files: [], send: run });
+			value = "";
+			return;
+		}
 		// The draft stays when nothing was sent.
 		if (!runGrokCommand(session.sessionId, name, rest)) return;
 		value = "";
@@ -458,27 +616,35 @@
 		}
 	}
 
+	// Dictated words come back seconds later: they are for the box they were
+	// spoken in (TD-5552).
+	let spokenIn: StagingBox | null = null;
+	$effect(() => {
+		if (!dictation.holding) return;
+		untrack(() => {
+			if (spokenIn !== null) awaited.delete(spokenIn);
+			spokenIn = thisBox();
+			awaited.add(spokenIn);
+		});
+	});
+
 	function appendDictation(text: string): void {
-		const piece = text.trim();
-		if (!piece) return;
-		const cur = value;
-		if (!cur) {
-			value = piece;
-			return;
-		}
-		const sep = /[\s\n]$/.test(cur) ? "" : " ";
-		value = `${cur}${sep}${piece}`;
+		const box = spokenIn;
+		spokenIn = null;
+		if (box !== null) awaited.delete(box);
+		if (box === null || box.id === null || box.id === stagedFor) value = appendWords(value, text);
+		else addWordsTo(box.id, text);
 	}
 </script>
 
-<div class="composer" bind:this={composerElement}>
+<div class="composer" data-part="composer" bind:this={composerElement}>
 	{#if slashHits.length > 0 && grok.commands.length > 0}
-		<ul class="slash" role="listbox" aria-label="Grok commands">
+		<ul class="slash" data-part="composer-slash menu list" role="listbox" aria-label="Grok commands">
 			{#each slashHits as cmd (cmd.name)}
 				<li>
-					<button type="button" onclick={() => pickSlash(cmd.name)}>
-						<span class="slash-name">/{cmd.name}</span>
-						<span class="slash-desc">{cmd.description}</span>
+					<button data-part="composer-slash-item menu-item" type="button" onclick={() => pickSlash(cmd.name)}>
+						<span class="slash-name" data-part="composer-slash-name">/{cmd.name}</span>
+						<span class="slash-desc" data-part="composer-slash-desc">{cmd.description}</span>
 					</button>
 				</li>
 			{/each}
@@ -489,9 +655,11 @@
 	     dropped. -->
 	<div
 		class="card"
+		data-part="composer-card card"
 		role="group"
 		aria-label="Message composer — drop text files here to attach them"
 		class:dragging
+		data-state={dragging ? 'dragging' : undefined}
 		ondragover={(e) => {
 			e.preventDefault();
 			dragging = true;
@@ -518,9 +686,10 @@
 				onhover={(index) => (slashIndex = index)}
 			/>
 		{/if}
-		<div class="entry" data-model-placement="footer">
-			<div class="draft">
+		<div class="entry" data-part="composer-entry" data-state={tall ? "tall" : undefined} data-model-placement="footer">
+			<div class="draft" data-part="composer-draft">
 				<textarea
+					data-part="field-bare"
 					bind:this={textarea}
 					data-undo-scope={session.sessionId ?? ""}
 					bind:value
@@ -537,18 +706,19 @@
 					onfocus={handleFocus}
 				></textarea>
 			</div>
-			<div class="bar">
-				<div class="model-slot">
+			<div class="bar" data-part="composer-bar">
+				<div class="model-slot" data-part="composer-model-slot">
 					<ModelControls />
 				</div>
-				<div class="actions">
+				<div class="actions" data-part="composer-actions actions">
 					<DictationButton disabled={disabled || held !== null} ontranscript={appendDictation} />
-					<div class="attach-wrap">
+					<div class="attach-wrap" data-part="composer-attach-slot">
 						<input
 							bind:this={picker}
 							type="file"
 							multiple
 							class="picker"
+							data-part="composer-picker"
 							tabindex="-1"
 							aria-hidden="true"
 							onchange={handlePick}
@@ -562,6 +732,7 @@
 							accept="image/png,image/jpeg"
 							capture="environment"
 							class="picker"
+							data-part="composer-picker"
 							tabindex="-1"
 							aria-hidden="true"
 							onchange={handlePick}
@@ -569,6 +740,7 @@
 						<button
 							type="button"
 							class="attach"
+							data-part="composer-attach icon-button"
 							{disabled}
 							title="Attach a file or take a photo"
 							aria-label="Attach a file or take a photo"
@@ -579,10 +751,11 @@
 							<Icon name="paperclip" size={16} />
 						</button>
 						{#if attachMenuOpen}
-							<div class="attach-menu" role="menu" aria-label="Add attachment">
+							<div class="attach-menu" data-part="composer-attach-menu menu" role="menu" aria-label="Add attachment">
 								<button
 									type="button"
 									class="attach-item"
+									data-part="composer-attach-item menu-item"
 									role="menuitem"
 									onclick={() => {
 										attachMenuOpen = false;
@@ -595,6 +768,7 @@
 								<button
 									type="button"
 									class="attach-item"
+									data-part="composer-attach-item menu-item"
 									role="menuitem"
 									disabled={cameraBusy}
 									onclick={() => void takePhoto()}
@@ -605,10 +779,12 @@
 							</div>
 						{/if}
 					</div>
-					{#if running && !disabled && held === null}
+					{#if stops}
 						<button
+							{@attach press.watch}
 							type="button"
 							class="send"
+							data-part="composer-send icon-button button-primary"
 							title="Stop this turn (Esc in the message box)"
 							onclick={() => oncancel?.()}
 							aria-label="Stop this turn"
@@ -617,8 +793,10 @@
 						</button>
 					{:else}
 						<button
+							{@attach press.watch}
 							type="button"
 							class="send"
+							data-part="composer-send icon-button button-primary"
 							disabled={disabled || held !== null}
 							title={held ?? "Send message"}
 							onclick={submit}
@@ -631,8 +809,24 @@
 			</div>
 		</div>
 	</div>
+	{#if onTheWay !== null && fileOnTheWay}
+		<p class="offer" data-part="composer-offer" role="status">The message goes out as soon as its file is read.</p>
+	{/if}
+	<WorkFreelyNote />
+	{#if pastedPicture !== null}
+		<p class="offer" data-part="composer-offer">
+			<button type="button" data-part="composer-offer-attach link-button" onclick={() => void addFiles(pastedPicture ?? [])}>
+				Attach it as a picture too
+			</button>
+		</p>
+	{/if}
 	{#if refusal !== null}
-		<p class="refusal" role="alert">{refusal.message}</p>
+		<p class="refusal" data-part="composer-refusal error" role="alert">{refusal.message}</p>
+	{/if}
+	{#if dictation.error !== null}
+		<!-- The button's own words are a tooltip, which nobody sees who does not
+		     look for one. -->
+		<p class="refusal" data-part="composer-refusal error" role="status">{dictation.error}</p>
 	{/if}
 </div>
 
@@ -687,20 +881,20 @@
 		padding: var(--space-3) var(--space-3) var(--space-2);
 		background: var(--color-lifted);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-xl);
-		box-shadow: var(--shadow-sm);
+		border-radius: var(--composer-radius);
+		box-shadow: var(--composer-shadow);
 		transition:
 			border-color var(--transition-fast),
 			background var(--transition-fast);
 	}
 
 	.card:focus-within {
-		border-color: var(--color-accent);
+		border-color: var(--color-field-focus);
 	}
 
 	/* A file is over the card: say so before it lands. */
 	.card.dragging {
-		border-color: var(--color-accent);
+		border-color: var(--color-field-focus);
 		background: var(--color-sunken);
 	}
 
@@ -826,7 +1020,7 @@
 	}
 
 	.attach-item:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: -1px;
 	}
 
@@ -845,7 +1039,7 @@
 		color: var(--color-ink-muted);
 		background: transparent;
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-round);
 		cursor: pointer;
 		transition:
 			color var(--transition-fast),
@@ -858,7 +1052,7 @@
 	}
 
 	.attach:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
@@ -874,21 +1068,38 @@
 		flex-shrink: 0;
 		width: var(--space-8);
 		height: var(--space-8);
-		color: var(--color-on-accent);
-		background: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-round);
 		cursor: pointer;
 		transition: background var(--transition-fast);
 	}
 
 	.send:hover:not(:disabled) {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.send:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
+	}
+
+	.offer {
+		margin: 0;
+		padding-top: var(--space-2);
+		font-size: var(--text-xs);
+		text-align: center;
+	}
+
+	.offer button {
+		padding: 0;
+		font-size: var(--text-xs);
+		color: var(--color-link);
+		background: transparent;
+		border: 0;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 
 	.refusal {

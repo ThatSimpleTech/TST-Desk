@@ -200,6 +200,8 @@ def test_every_builtin_is_decided_and_only_readers_run() -> None:
             "show_artifact",
             "task_list",
             "tool_search",
+            # TD-5602: waiting for a background command or a time.
+            "wait_for",
             "web_fetch",
             "web_search",
         }
@@ -239,7 +241,8 @@ def test_outside_plan_mode_nothing_changes() -> None:
 def test_the_plan_rule_comes_before_every_other_rule() -> None:
     first = RULE_TABLE[0]
     assert (first.id, first.decision_class, first.refuses) == ("plan-mode", DecisionClass.C, True)
-    assert [r.id for r in RULE_TABLE if r.refuses] == ["plan-mode"]
+    # The other one that refuses is a charter's "network off" (TD-5579).
+    assert [r.id for r in RULE_TABLE if r.refuses] == ["plan-mode", "network-off"]
 
 
 # ── Dispatch: no policy rule, approval or skip-all runs a refused call ──

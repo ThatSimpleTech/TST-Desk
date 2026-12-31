@@ -20,9 +20,11 @@ export interface UpdateStatus {
 	can_apply: boolean;
 	can_open_installer: boolean;
 	announce: boolean;
+	/** The restart waits until every agent is between two steps (TD-5603). */
+	waiting: boolean;
 }
 
-export type UpdateAction = "download" | "restart" | "open" | "retry" | "releases";
+export type UpdateAction = "download" | "restart" | "restart_now" | "open" | "retry" | "releases";
 
 export function bannerVisible(status: UpdateStatus | null, dismissed: boolean): boolean {
 	if (dismissed || status === null || !status.announce) return false;
@@ -40,7 +42,7 @@ export function primaryAction(status: UpdateStatus): UpdateAction | null {
 			if (status.can_apply || status.can_open_installer) return "download";
 			return status.release_url ? "releases" : null;
 		case "ready":
-			if (status.can_apply) return "restart";
+			if (status.can_apply) return status.waiting ? "restart_now" : "restart";
 			if (status.can_open_installer) return "open";
 			return status.release_url ? "releases" : null;
 		case "error":
@@ -56,6 +58,8 @@ export function actionLabel(action: UpdateAction): string {
 			return "Download";
 		case "restart":
 			return "Restart to update";
+		case "restart_now":
+			return "Restart now";
 		case "open":
 			return "Open installer";
 		case "retry":
@@ -63,6 +67,12 @@ export function actionLabel(action: UpdateAction): string {
 		case "releases":
 			return "Open releases page";
 	}
+}
+
+/** *step*: what the open chat is doing, when it is doing something. */
+export function bannerText(status: UpdateStatus, step: string | null): string {
+	if (!status.waiting) return status.detail;
+	return step === null ? "Restarts after this step." : `Restarts after this step: ${step}`;
 }
 
 /** The version in the title is the host's `latest`, not a guess. */

@@ -4,6 +4,7 @@
 	// Copy and actions come from the host snapshot.
 	import {
 		actionLabel,
+		bannerText,
 		bannerTitle,
 		bannerVisible,
 		primaryAction,
@@ -14,17 +15,21 @@
 		downloadUpdate,
 		openReleasePage,
 		openUpdateInstaller,
+		restartNow,
 		restartToUpdate,
 		update,
 	} from './update.svelte';
+	import { runningStep } from './running-step.svelte.js';
 
 	let status = $derived(update.status);
 	let visible = $derived(bannerVisible(status, update.dismissed));
 	let action = $derived(status ? primaryAction(status) : null);
+	let text = $derived(status ? bannerText(status, status.waiting ? runningStep() : null) : '');
 
-	async function runAction(): Promise<void> {
+	async function runAction(press: MouseEvent): Promise<void> {
 		if (action === 'download') await downloadUpdate();
 		else if (action === 'restart') await restartToUpdate();
+		else if (action === 'restart_now') await restartNow(press);
 		else if (action === 'open') await openUpdateInstaller();
 		else if (action === 'retry') await checkForUpdates();
 		else if (action === 'releases') await openReleasePage();
@@ -32,18 +37,18 @@
 </script>
 
 {#if visible && status}
-	<div class="update" role="status">
-		<div class="text">
-			<span class="title">{bannerTitle(status)}</span>
-			{#if status.detail}
-				<span class="body">{status.detail}</span>
+	<div class="update" data-part="update card" role="status">
+		<div class="text" data-part="update-text">
+			<span class="title" data-part="update-title title">{bannerTitle(status)}</span>
+			{#if text}
+				<span class="body" data-part="update-body">{text}</span>
 			{/if}
 		</div>
-		<div class="actions">
+		<div class="actions" data-part="update-actions actions">
 			{#if action}
-				<button class="go" type="button" onclick={runAction}>{actionLabel(action)}</button>
+				<button class="go" data-part="update-go button button-primary" type="button" onclick={runAction}>{actionLabel(action)}</button>
 			{/if}
-			<button class="later" type="button" onclick={dismissUpdate}>Later</button>
+			<button class="later" data-part="update-later button" type="button" onclick={dismissUpdate}>Later</button>
 		</div>
 	</div>
 {/if}
@@ -58,7 +63,7 @@
 		padding: var(--space-3) var(--space-6);
 		background: var(--color-sunken);
 		border-bottom: var(--border-width) solid var(--color-hairline);
-		border-left: 3px solid var(--color-accent);
+		border-left: 3px solid var(--color-ask);
 	}
 
 	.text {
@@ -89,15 +94,15 @@
 	.go,
 	.later {
 		font-size: var(--text-sm);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
 
 	.go {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border: 1px solid var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
+		border: 1px solid var(--color-primary);
 	}
 
 	.later {

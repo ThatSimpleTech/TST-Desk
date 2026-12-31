@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import json
 import re
 import subprocess
@@ -77,6 +78,9 @@ from tstd.local_servers import scan_local_servers
 from tstd.notify.discord import send as discord_send
 from tstd.notify.ntfy import send as ntfy_send
 from tstd.notify.slack import send as slack_send
+from tstd.notify.telegram import BotError as TelegramError
+from tstd.notify.telegram import bot_at as telegram_bot_at
+from tstd.notify.telegram import call as telegram_call
 from tstd.notify.telegram import send as telegram_send
 from tstd.provider import ChatCompletionRequest, ChatMessage, ProviderClient, RetryConfig
 from tstd.speech import transcribe
@@ -252,6 +256,10 @@ _ASYNCIO_NETWORK_CALLS = frozenset(
 
 # Every module allowed to reach the network, and the reason it may.
 _OUTBOUND_CAPABLE = {
+    "late.py": (
+        "TD-5572: hands the libraries out and opens nothing; a module that takes one from "
+        "here is found, and has to be in this list, as if it imported the library"
+    ),
     "fast_switch.py": (
         "Fast toggle (TD-5176): POST/GET a preset's fast.hook_url, which FastConfig "
         "refuses unless it is loopback; only on the person's set_fast or their next turn"
@@ -268,9 +276,29 @@ _OUTBOUND_CAPABLE = {
         "TD-5306: socket pairs between the daemon and a sandboxed command's bridge; it "
         "dials nothing itself (the proxy does, to boundary.network's hosts only)"
     ),
+    "sandbox/chat_box.py": (
+        "TD-5592: reaches a server that runs inside the chat's own box, on the box's loopback "
+        "only, through a socket that was made in there; no other address is dialled"
+    ),
+    "sandbox/box_passage.py": (
+        "TD-5592: listens on this computer's loopback for that same server and hands the "
+        "bytes over; it dials nothing itself"
+    ),
+    "sandbox/box_runner.py": (
+        "TD-5592: runs inside the box; makes a socket there and gives it to the engine, "
+        "and connects none itself"
+    ),
+    "sandbox/box_wire.py": (
+        "TD-5592: the pair of AF_UNIX sockets between the engine and that runner; no "
+        "network address is involved"
+    ),
     "net.py": (
         "TD-5181: builds a proxy-free transport for a caller's loopback URL; it sends "
         "nothing itself and has no destination of its own"
+    ),
+    "steady_connect.py": (
+        "TD-5602: opens the connections of provider.py, mcp/http.py and tools/web_search.py in "
+        "tasks of their own; the host is their caller's, and it has no destination of its own"
     ),
     "discovery.py": "GET /v1/models, refused before sending unless the endpoint is loopback",
     "network_trust.py": (
@@ -318,6 +346,7 @@ _OUTBOUND_CAPABLE = {
     "cli_run.py": "tst run (TD-5111); dials only 127.0.0.1 from the daemon port file",
     "cli_pairing.py": "tst pair / tst devices; dials only 127.0.0.1 from the daemon port file",
     "cli_drain.py": "tst drain; dials only 127.0.0.1 from the daemon port file (TD-5023)",
+    "cli_stop.py": "tst stop; dials only 127.0.0.1 from the daemon port file (TD-5603)",
     "bridge_link.py": "dials only a paired computer's Tailscale address (TD-5015)",
     "machine_pairing.py": "dials only a paired computer's Tailscale address (TD-5015)",
     "tools/web_search.py": "web_search; destinations are search.base_url + fallbacks from config",
@@ -357,7 +386,9 @@ _OUTBOUND_CAPABLE = {
         "discord incoming webhook; destination host is notify.discord.host from config"
     ),
     "notify/telegram.py": (
-        "telegram sendMessage; destination host is notify.telegram.host from config"
+        "telegram sendMessage, and for the buttons getUpdates, answerCallbackQuery, "
+        "editMessageText and getWebhookInfo (TD-5599); destination host is "
+        "notify.telegram.host from config for each"
     ),
     "notify/email.py": ("SMTP report delivery; destination host is notify.email.host from config"),
     "speech.py": ("hold-to-talk transcriptions; destination is speech.base_url from config"),
@@ -394,6 +425,9 @@ def _imported_roots(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             roots.update(f"{node.module}.{alias.name}" for alias in node.names)
             roots.add(node.module)
+        elif isinstance(node, ast.ImportFrom) and node.module == "late":
+            # TD-5572: ``from .late import httpx`` is that library, loaded later.
+            roots.update(alias.name for alias in node.names)
     return roots
 
 
@@ -406,6 +440,17 @@ def _opens_transport(path: Path) -> bool:
         isinstance(node, ast.Attribute) and node.attr in _ASYNCIO_NETWORK_CALLS
         for node in ast.walk(tree)
     )
+
+
+@pytest.mark.parametrize(
+    "line", ["import httpx", "from .late import httpx", "from ..late import re, smtplib"]
+)
+def test_a_module_that_can_reach_the_network_is_found(tmp_path: Path, line: str) -> None:
+    planted = tmp_path / "planted.py"
+    planted.write_text(f"{line}\n", encoding="utf-8")
+    assert _opens_transport(planted)
+    planted.write_text("from .late import jsonschema\nfrom .late_model import BaseModel\n")
+    assert not _opens_transport(planted)
 
 
 def test_outbound_capable_modules_are_confined() -> None:
@@ -762,6 +807,26 @@ async def test_telegram_destination_traces_to_config(
     )
     assert recorder.origins() == {"http://127.0.0.1:64112"}
     assert {str(u) for u in recorder.urls} == {"http://127.0.0.1:64112/botTOKEN/sendMessage"}
+
+
+async def test_the_other_telegram_calls_go_to_the_same_host_or_nowhere(
+    recorder: TransportRecorder,
+) -> None:
+    """What sends the buttons and fetches the presses is held to the same setting."""
+    config = _config(LOCAL_ENDPOINT, "sentinel-model")
+    config.notify = NotifyConfig(
+        telegram=TelegramNotifyConfig(enabled=True, host="127.0.0.1", timeout_seconds=1)
+    )
+    bot = telegram_bot_at(config, "http://127.0.0.1:64112/botTOKEN/sendMessage?chat_id=1")
+    assert bot is not None
+    for method in ("sendMessage", "getUpdates", "editMessageText"):
+        with contextlib.suppress(TelegramError):
+            await telegram_call(bot, method)
+    assert recorder.origins() == {"http://127.0.0.1:64112"}
+    elsewhere = "https://somewhere-else.invalid/botTOKEN/sendMessage?chat_id=1"
+    assert telegram_bot_at(config, elsewhere) is None
+    config.notify.telegram.enabled = False
+    assert telegram_bot_at(config, "http://127.0.0.1:64112/botTOKEN/sendMessage?chat_id=1") is None
 
 
 async def test_moving_the_telegram_host_moves_the_destination(

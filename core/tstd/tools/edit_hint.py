@@ -15,6 +15,8 @@ from collections.abc import Callable
 from difflib import SequenceMatcher
 from itertools import pairwise
 
+from ..clip_text import keep_start
+
 NOTHING_CLOSE = "Nothing in the file is close to it."
 
 #: Lines of the file one hint shows, and characters of each.
@@ -201,6 +203,8 @@ class TextIndex:
         """The file's own text, so it can be copied as it is."""
         lines = self._lines[first : min(last + 1, first + _SHOWN_LINES)]
         return "\n".join(
-            line if len(line) <= _SHOWN_CHARS else f"{line[:_SHOWN_CHARS]}… (line cut here)"
+            line
+            if len(line) <= _SHOWN_CHARS
+            else f"{keep_start(line, _SHOWN_CHARS, '')}… (line cut here)"
             for line in lines
         )

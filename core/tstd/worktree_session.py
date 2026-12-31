@@ -25,7 +25,7 @@ and what closing one does to the session. The git calls are in
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Container
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,11 +33,14 @@ from typing import Any
 from pydantic import ValidationError
 
 from .boundary_config import WorktreeSection
+from .clip_text import one_line
 from .config import ConfigError, WorktreeConfig
 from .data_writes import write_off_loop
 from .git_raw import GitRawError
+from .kept_edits import after_a_kill
 from .logging import get_logger
 from .protocol import SessionWorktreeInfo, WorktreeState
+from .repo_checks import CheckLacksSomething
 from .session import Session
 from .tools.shell import sanitized_env
 from .workspace_trust import TrustStore, read_view
@@ -54,6 +57,7 @@ from .worktree import (
     check_out,
     check_out_part,
     copy_included,
+    copy_notes,
     find_repo,
     folder_for,
     main_dirty_count,
@@ -62,11 +66,16 @@ from .worktree import (
     run_setup,
 )
 from .worktree_close import merge_back, name_list, park, question
+from .worktree_commits import stashes
 from .worktree_config import carry_config
 
 log = get_logger("tstd.worktree")
 
 _FAILURES = (WorktreeError, GitRawError, OSError, TimeoutError)
+
+
+class WorktreeCheckLacks(WorktreeError):
+    """The repository's own check refused for want of something the copy lacks (TD-5608)."""
 
 
 class WorktreeHasChanges(Exception):
@@ -205,7 +214,8 @@ async def open_worktree(
     )
     notes = [f"Working in a new worktree on {wt.branch}."]
     try:
-        wt.config_tracked = await write_off_loop(carry_config, project, wt.root, trust)
+        wt.config_tracked = await write_off_loop(carry_config, project, wt, trust)
+        await copy_notes(spot.top, Path(project), path, spot.prefix, env)
         copied = await copy_included(spot.top, Path(project) / INCLUDE_FILE, path, env)
         if copied:
             notes.append(
@@ -314,6 +324,24 @@ async def finish_checkout(wt: SessionWorktree) -> None:
     wt.filled = True
 
 
+async def bring_back(wt: SessionWorktree) -> None:
+    """Put back what the repository's own check had aside when the app was killed (TD-5605)."""
+    folder = Path(wt.path)
+    try:
+        if await asyncio.to_thread(folder.is_dir):
+            back = await after_a_kill(folder, sanitized_env())
+            if back:
+                log.warning(
+                    "files a cut check had aside are back",
+                    extra={"extra_fields": {"path": wt.path, "files": len(back)}},
+                )
+    except _FAILURES as e:
+        log.warning(
+            "worktree not looked through",
+            extra={"extra_fields": {"path": wt.path, "error": str(e)}},
+        )
+
+
 async def discard(wt: SessionWorktree) -> None:
     """Remove a worktree whose checkout failed, with its branch. Best effort."""
     try:
@@ -330,6 +358,7 @@ async def settle(wt: SessionWorktree) -> bool:
     Nobody is there to ask, so the log says what stayed and where.
     """
     env = sanitized_env()
+    await bring_back(wt)
     try:
         found = await changes(wt, env)
         if found.changed:
@@ -347,35 +376,63 @@ async def settle(wt: SessionWorktree) -> bool:
     return True
 
 
-async def close(wt: SessionWorktree, action: CloseAction | None, *, title: str) -> str:
+async def _put_aside(wt: SessionWorktree, found: WorktreeChanges, env: dict[str, str]) -> str:
+    """The sentence about work ``git stash`` put in the project's list, or nothing."""
+    branches = {wt.branch, *(line.branch for line in found.lines if line.branch)}
+    many = await stashes(Path(wt.repo_top), Path(wt.path), branches, env)
+    if not many:
+        return ""
+    return (
+        f" The project's `git stash list` has {many} entr{'ies' if many != 1 else 'y'} made in it."
+    )
+
+
+async def close(
+    wt: SessionWorktree,
+    action: CloseAction | None,
+    *,
+    title: str,
+    files: Container[str] | None = None,
+    unchecked: bool = False,
+) -> str:
     """Keep, merge back or remove *wt*. Returns what happened, in a sentence.
+
+    *files* are the uncommitted ones to merge back, None for all (TD-5581).
+    *unchecked* merges them without the repository's own check, which only a
+    person's own click asks for (TD-5608).
 
     Raises:
         WorktreeHasChanges: *wt* has changes and *action* is None.
+        WorktreeCheckLacks: that check refused, and seems to need something
+            the copy does not have.
         WorktreeError: git refused; nothing that matters was changed.
     """
     env = sanitized_env()
+    await bring_back(wt)
     try:
         found = await changes(wt, env)
+        aside = await _put_aside(wt, found, env)
         if not found.changed:
             await remove(wt, env, delete_branch=True)
-            return f"Removed the worktree on {wt.branch}: it had no changes."
+            return f"Removed the worktree on {wt.branch}: it had no changes.{aside}"
         if action is None:
             raise WorktreeHasChanges(wt, found)
         if action == "keep":
-            return f"Kept the worktree at {wt.path} on {wt.branch}."
+            return f"Kept the worktree at {wt.path} on {wt.branch}.{aside}"
         if action == "merge":
             message = f"{title}\n\nTST Desk session on {wt.branch}."
-            done = await merge_back(wt, found, message, env)
+            done = await merge_back(wt, found, message, env, files, unchecked)
             if not done.folder_stays:
                 await remove(wt, env, delete_branch=not done.branch_stays)
-            return done.note
+            return done.note + aside
         await remove(wt, env, delete_branch=True)
         note = f"Removed the worktree on {wt.branch} and its changes."
         others = [n.branch for n in found.lines if n.branch and n.branch != wt.branch]
         if others:
             note += f" Still in the repository: {name_list(others)}."
-        return note
+        return note + aside
+    except CheckLacksSomething as e:
+        raise WorktreeCheckLacks(str(e)) from e
     except (GitRawError, OSError, TimeoutError) as e:
         raise WorktreeError(str(e)) from e
 
@@ -410,7 +467,7 @@ async def open_child(parent: Session, child_id: str) -> SessionWorktree:
         base=spot.head,
     )
     wt.config_tracked = await write_off_loop(
-        carry_config, parent.workspace_path, wt.root, parent.trust_store
+        carry_config, parent.workspace_path, wt, parent.trust_store
     )
     return wt
 
@@ -425,9 +482,11 @@ async def settle_child(wt: SessionWorktree, task: str) -> str:
     try:
         found = await changes(wt, env)
         if not found.changed:
+            aside = await _put_aside(wt, found, env)
             await remove(wt, env, delete_branch=True)
-            return "The worker changed nothing in its worktree, so it was removed."
-        line = task.strip().splitlines()[0][:72] if task.strip() else "delegated task"
+            return f"The worker changed nothing in its worktree, so it was removed.{aside}"
+        aside = await _put_aside(wt, found, env)
+        line = one_line(task.strip().partition("\n")[0], 72, "") or "delegated task"
         message = f"{line}\n\nTST Desk delegate on {wt.branch}."
         done = await park(Path(wt.repo_top), Path(wt.path), wt.branch, found, message, env)
         if not done.only_here:
@@ -448,7 +507,7 @@ async def settle_child(wt: SessionWorktree, task: str) -> str:
             "no branch does. Copy what you need, then remove the folder with "
             f"`git worktree remove --force {wt.path}`."
         )
-    return " ".join(said)
+    return " ".join(said) + aside
 
 
 def rehome(sess: Session) -> SessionWorktree | None:
@@ -463,6 +522,7 @@ def rehome(sess: Session) -> SessionWorktree | None:
 __all__ = [
     "Opened",
     "WorkspaceWorktree",
+    "WorktreeCheckLacks",
     "WorktreeHasChanges",
     "close",
     "discard",

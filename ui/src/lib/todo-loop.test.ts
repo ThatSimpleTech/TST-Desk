@@ -14,7 +14,7 @@ import TodoNoteRow from "./components/chat/TodoNoteRow.svelte";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
 import { replyRows } from "./reply-parts";
 import { progressLabel, showTaskStrip, statusLabel } from "./task-list";
-import { goalFromEvent, goalLabel, todoFromEvent, todoLabel } from "./todo-loop";
+import { goalFromEvent, todoFromEvent, todoLabel, undoneLabel } from "./todo-loop";
 
 let seq = 1;
 
@@ -113,7 +113,7 @@ describe("wording", () => {
       "Sent back to work: 2 items still open, next “Footer”",
     );
     expect(label("sent_back", { open_items: 1 })).toBe("Sent back to work: 1 item still open");
-    expect(label("review_started", { round: 2 })).toBe("Review round 2: re-running each item's check");
+    expect(label("review_started", { round: 2 })).toBe("Review round 2: checking each item again");
     expect(label("review_clean", { round: 2 })).toBe("Review round 2 found nothing to fix");
     expect(label("review_limit", { round: 5 })).toBe(
       "Review stopped at the limit of 5 rounds; the last round still changed files",
@@ -219,7 +219,8 @@ describe("checks, notes and blocked items", () => {
     expect(rows.map((r) => r.getAttribute("data-status"))).toEqual(["done", "in_progress", "blocked"]);
     expect(rows[0].querySelector(".note")?.textContent).toBe("Matches the mockup");
     expect(rows[1].querySelector(".check")?.textContent).toBe("Check: screenshot at 375 and 1280");
-    expect(rows[2].querySelector(".note")?.textContent).toBe("Blocked: Needs the user's login");
+    expect(rows[2].querySelector(".note")?.textContent).toBe("Needs the user's login");
+    expect(rows[2].querySelector(".status")?.textContent).toBe("Blocked");
     expect(rows[2].querySelector(".mark")?.textContent).toBe("⊘");
   });
 
@@ -259,93 +260,30 @@ describe("the goal (TD-5466)", () => {
     expect(parts.map((p) => p.kind)).toEqual(["text", "goal", "text", "goal"]);
   });
 
-  it("words each answer", () => {
-    const label = (extra: Partial<GoalCheck>) => goalLabel(goalFromEvent(check(extra)));
-    expect(label({ reason: "tests pass" })).toBe("Step brought it closer to the goal: tests pass");
-    expect(label({ answer: "not_closer", undone: ["a.py", "b.py"] })).toBe(
-      "Step not closer, undone: a.py, b.py",
-    );
-    expect(label({ answer: "not_closer", kept: true, reason: "next step needs it" })).toBe(
-      "Step not closer, kept: next step needs it",
-    );
-    expect(label({ answer: "not_closer", undo_note: "checkpoints are off here" })).toBe(
-      "Step not closer; nothing undone (checkpoints are off here)",
-    );
-    expect(label({ answer: "not_sure" })).toBe("Step not checked yet; the check runs next");
-    expect(label({ answer: "unanswered" })).toBe(
-      "Step not compared with the goal: the agent did not answer",
-    );
-    expect(label({ scope: "item", item: "Footer", answer: "closer" })).toBe(
-      "“Footer” does its part of the goal",
-    );
-    expect(label({ scope: "item", item: "Footer", answer: "not_closer", reason: "misaligned" })).toBe(
-      "“Footer” falls short, reopened: misaligned",
-    );
-    expect(label({ scope: "item", item: "Footer", answer: "not_sure", reason: "only read" })).toBe(
-      "“Footer” not sure, reopened to check: only read",
+  it("says of a step taken back which files changed, and nothing of the goal (TD-5607)", () => {
+    const label = (extra: Partial<GoalCheck>) => undoneLabel(goalFromEvent(check({ answer: "not_closer", ...extra })));
+    expect(label({ undone: ["a.py", "b.py"] })).toBe("Took the last step back: a.py, b.py");
+    expect(label({ undone: ["a.py"], reason: "it rejects valid dates" })).toBe(
+      "Took the last step back: a.py (it rejects valid dates)",
     );
   });
 
-  it("tells a change that is left from one that waits for its check", () => {
-    const label = (extra: Partial<GoalCheck>) =>
-      goalLabel(goalFromEvent(check({ answer: "not_sure", reason: "only read", ...extra })));
-    expect(label({})).toBe("Step not checked yet; the check runs next: only read");
-    expect(label({ kept: true })).toBe("Step still not sure, left as it is (nothing changed since): only read");
-  });
-
-  it("tells an item that stayed done from one that was reopened", () => {
-    const label = (extra: Partial<GoalCheck>) =>
-      goalLabel(goalFromEvent(check({ scope: "item", item: "Footer", kept: true, ...extra })));
-    expect(label({ answer: "not_closer", reason: "misaligned" })).toBe(
-      "“Footer” falls short, left as done (no change seen since it was reopened): misaligned",
-    );
-    expect(label({ answer: "not_sure", reason: "only read" })).toBe(
-      "“Footer” not sure, left as done (no change seen since it was reopened): only read",
-    );
-  });
-
-  it("words the comparison of the work with the goal before the turn ends", () => {
-    const label = (extra: Partial<GoalCheck>) => goalLabel(goalFromEvent(check({ scope: "goal", ...extra })));
-    expect(label({ answer: "closer" })).toBe("Compared with the goal: met");
-    expect(label({ answer: "not_closer", reason: "the footer" })).toBe(
-      "Compared with the goal: not met, now on the list: the footer",
-    );
-    expect(label({ answer: "needs_user", reason: "the login for the server" })).toBe(
-      "Compared with the goal: needs you: the login for the server",
-    );
-    expect(label({ answer: "unanswered" })).toBe("Not compared with the goal: the agent did not answer");
-  });
-
-  it("keeps what is missing on the reply, and the other answers behind the notes line", () => {
+  it("shows no answer about a step, an item or the goal, but a step that was taken back (TD-5607)", () => {
     const { state, apply } = bound();
-    apply(
-      delta("Not done: the footer\nGoal: not met, the footer"),
-      check({ scope: "goal", answer: "not_closer", reason: "the footer" }),
-      delta("The footer needs a login."),
-      check({ scope: "goal", answer: "needs_user", reason: "the login" }),
-      delta("All there."),
-      check({ scope: "goal", answer: "closer" }),
-    );
+    const answers = ["closer", "not_closer", "not_sure", "unanswered", "needs_user"] as const;
+    for (const answer of answers) {
+      apply(delta(`${answer}.`), check({ scope: "goal", answer, reason: "the footer" }));
+      apply(check({ scope: "item", item: "Footer", answer, reason: "misaligned" }));
+      apply(check({ answer, reason: "only read", kept: answer === "not_closer" }));
+    }
+    apply(check({ answer: "not_closer", undone: ["src/dates.py"] }));
     const layout = replyRows(state.messages[1].parts ?? [], true);
-    const shown = layout.rows.map((row) =>
-      row.kind !== "part" ? row.name : row.part.kind === "goal" ? row.part.goal.answer : row.part.kind,
-    );
-    expect(shown).toEqual(["text", "not_closer", "text", "needs_user", "text"]);
-    expect(layout.notes.map((note) => note.kind === "goal" && note.goal.answer)).toEqual(["closer"]);
-    // The comparison is read off the reply itself: none of its words go.
+    const shown = layout.rows.map((row) => (row.kind === "part" ? row.part.kind : row.name));
+    expect(shown).toEqual([...answers.map(() => "text"), "goal"]);
+    expect(layout.notes).toEqual([]);
+    // An older engine's comparison is read off the reply itself: none of its words go.
     const first = layout.rows[0];
-    expect(first.kind === "part" && first.part.kind === "text" && first.part.text).toContain("Not done: the footer");
-  });
-
-  it("does not call an item reopened that stays done", () => {
-    const label = (extra: Partial<GoalCheck>) =>
-      goalLabel(goalFromEvent(check({ scope: "item", item: "Footer", kept: true, ...extra })));
-    expect(label({ answer: "not_closer", reason: "misaligned" })).toBe(
-      "“Footer” falls short, left as done (no change seen since it was reopened): misaligned",
-    );
-    expect(label({ answer: "not_sure" })).toBe(
-      "“Footer” not sure, left as done (no change seen since it was reopened)",
-    );
+    expect(first.kind === "part" && first.part.kind === "text" && first.part.text).toBe("closer.");
   });
 
   it("says when the app wrote the goal, and from whose words (TD-5524)", () => {
@@ -362,8 +300,8 @@ describe("the goal (TD-5466)", () => {
   it("shows a goal change, never silently", () => {
     const note = todoFromEvent(fixtures.todo_loop_goal_changed as TodoLoop);
     expect(todoLabel(note)).toBe("Goal changed: Dates before 1970 and after 2038 parse correctly");
-    expect(goalLabel(goalFromEvent(fixtures.goal_check as GoalCheck))).toBe(
-      "Step not closer, undone: src/dates.py: the new regex rejects valid dates",
+    expect(undoneLabel(goalFromEvent(fixtures.goal_check as GoalCheck))).toBe(
+      "Took the last step back: src/dates.py (the new regex rejects valid dates)",
     );
   });
 });

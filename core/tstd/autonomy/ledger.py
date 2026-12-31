@@ -10,13 +10,16 @@ attributed to a commit is **not** Class A.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from ..logging import redact_secrets
+from ..held_folder import open_own
+from ..logging import get_logger, redact_secrets
+from ..own_files import leave_out_of_commits
 
 # Advisory locks: flock on POSIX, an MSVCRT byte-range lock on Windows.
 # (Platform-guarded imports so mypy never sees the other OS's module.)
@@ -24,6 +27,8 @@ if sys.platform == "win32":
     import msvcrt
 else:
     import fcntl
+
+log = get_logger("tstd.autonomy.ledger")
 
 DecisionClassT = Literal["A", "B", "C"]
 
@@ -63,8 +68,8 @@ class LedgerEntry:
 def format_entry(entry: LedgerEntry) -> str:
     """Render *entry* as a §12.3 markdown block.
 
-    The ledger lives in the workspace, where a later ``git add -A`` would
-    commit it, so every field is redacted here too (SECUX-01).
+    The ledger lives in the workspace, where somebody may read or commit
+    it, so every field is redacted here too (SECUX-01).
     """
     ts = entry.timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
     commit_part = f" · commit {entry.commit}" if entry.commit else ""
@@ -82,15 +87,33 @@ def parse_ledger(text: str) -> list[LedgerEntry]:
     """Parse ledger markdown back into structured entries.
 
     Round-trips ``format_entry`` output and tolerates the spec §12.3
-    example exactly.
+    example exactly. A block nobody can read is left out (:func:`read_blocks`).
+    """
+    return read_blocks(text)[0]
+
+
+def read_blocks(text: str) -> tuple[list[LedgerEntry], int]:
+    """The entries of *text*, and how many blocks could not be read (EN-26).
+
+    The file is in the workspace, so a person or a tool can write in it. One
+    odd block hid every decision of the run from the check.
     """
     entries: list[LedgerEntry] = []
+    unread = 0
     current: dict[str, str] = {}
+
+    def keep(block: dict[str, str]) -> None:
+        nonlocal unread
+        try:
+            entries.append(_entry_from_block(block))
+        except ValueError as e:
+            unread += 1
+            log.warning("ledger block not read", extra={"extra_fields": {"error": str(e)}})
 
     for line in text.splitlines():
         if line.startswith("## "):
             if current:
-                entries.append(_entry_from_block(current))
+                keep(current)
             current = {"_header": line[3:].strip()}
         elif current and line.startswith("**Chose:** "):
             current["what"] = line[len("**Chose:** ") :]
@@ -99,8 +122,8 @@ def parse_ledger(text: str) -> list[LedgerEntry]:
         elif current and line.startswith("**Undo:** `"):
             current["undo"] = line[len("**Undo:** `") : -1]
     if current:
-        entries.append(_entry_from_block(current))
-    return entries
+        keep(current)
+    return entries, unread
 
 
 def _entry_from_block(block: dict[str, str]) -> LedgerEntry:
@@ -160,14 +183,20 @@ class DecisionLedger:
 
     def read(self) -> list[LedgerEntry]:
         """Return all entries in the ledger file (empty when absent)."""
+        return self.read_counted()[0]
+
+    def read_counted(self) -> tuple[list[LedgerEntry], int]:
+        """:meth:`read`, and how many blocks of the file could not be read."""
         if not self.path.exists():
-            return []
-        return parse_ledger(self.path.read_text(encoding="utf-8"))
+            return [], 0
+        return read_blocks(self.path.read_text(encoding="utf-8", errors="replace"))
 
     def _locked_append(self, rendered: str) -> None:
         """Append *rendered* under an advisory lock (flock / MSVCRT)."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a", encoding="utf-8") as f:
+        # The text holds words of a command, so it must not end up in a file outside.
+        opened = open_own(self.path, self.workspace, os.O_WRONLY | os.O_APPEND)
+        with open(opened, "a", encoding="utf-8") as f:
+            leave_out_of_commits(self.workspace)
             fd = f.fileno()
             if sys.platform == "win32":
                 # Windows append mode seeks to EOF before every write but

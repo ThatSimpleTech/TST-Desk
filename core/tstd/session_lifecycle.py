@@ -22,7 +22,7 @@ import hashlib
 from collections.abc import Callable
 from pathlib import Path
 
-from . import folder_trust
+from . import deletion_note, folder_trust
 from .boundary_config import (
     BoundaryConfig,
     CapsSection,
@@ -30,8 +30,10 @@ from .boundary_config import (
     boundary_source,
     configured_spend_from_mapping,
 )
-from .config import ConfigError
-from .logging import get_logger, redact_secrets, secret_spans
+from .clip_text import keep_start
+from .config import ConfigError, SandboxDefaults
+from .data_writes import write_off_loop
+from .logging import get_logger, secret_spans
 from .policy import PolicyConfig, UnknownPolicyKey, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
 from .protocol import (
@@ -45,7 +47,7 @@ from .protocol import (
 )
 from .session import Session, SessionRegistry
 from .session_persist import SessionPersist
-from .session_store import SessionStore
+from .session_store import SessionRecord, SessionStore
 from .shell_sandbox import effective as effective_sandbox
 from .workspace_trust import WorkspaceConfigView, read_view
 
@@ -138,18 +140,55 @@ async def delete_session(
     if session is not None and session.turn_in_flight:
         return _busy(session_id, "deleted")
 
-    # Stop the loop before the session leaves the registry, so no orphaned
-    # task keeps writing into a log nothing will ever read.
-    runner = registry.get_runner(session_id)
-    if runner is not None:
-        await runner.cancel()
-    release(session_id)
-    await registry.remove(session_id)
-    await store.remove(session_id)
-    if persist is not None:
-        persist.remove(session_id)
+    # A hard stop from here on: the next start finishes the deletion (TD-5606).
+    await write_off_loop(deletion_note.note, store.data_dir, session_id)
+    try:
+        # Stop the loop before the session leaves the registry, so no orphaned
+        # task keeps writing into a log nothing will ever read.
+        runner = registry.get_runner(session_id)
+        if runner is not None:
+            await runner.cancel()
+        release(session_id)
+        await registry.remove(session_id)
+        # The folder before the row: after a stop between the two the chat is still
+        # listed and can be deleted again. The other way round nobody could see
+        # that its text is still there (TD-5569).
+        if persist is not None:
+            persist.remove(session_id)
+        await store.remove(session_id)
+    except Exception:
+        # The person is told, and what is left stays the chat's: no start
+        # deletes it later without being asked again.
+        await write_off_loop(deletion_note.drop, store.data_dir, session_id)
+        raise
+    await write_off_loop(deletion_note.drop, store.data_dir, session_id)
     log.info("session deleted", extra={"extra_fields": {"session_id": session_id}})
     return None
+
+
+async def finish_deletions(store: SessionStore, persist: SessionPersist) -> list[SessionRecord]:
+    """Finish what a hard stop cut off, before a chat is listed (TD-5606).
+
+    Returns the rows that were still in the list. The chats' words in the
+    search file go later, with those of every chat it alone still knows.
+    """
+    rows = []
+    for session_id in await asyncio.to_thread(deletion_note.being_deleted, store.data_dir):
+        record = store.get(session_id)
+        try:
+            await asyncio.to_thread(persist.remove, session_id)
+        except OSError as e:
+            fields = {"session_id": session_id, "error": str(e)}
+            log.warning("deletion not finished", extra={"extra_fields": fields})
+            continue
+        if record is None:
+            await store.save()  # the row may still stand in the .bak
+        else:
+            await store.remove(session_id)
+            rows.append(record)
+        await write_off_loop(deletion_note.drop, store.data_dir, session_id)
+        log.info("deletion finished", extra={"extra_fields": {"session_id": session_id}})
+    return rows
 
 
 async def move_session(
@@ -219,7 +258,7 @@ def _card_file(
         # log redactor's version. This computer's window gets the file as it
         # is, in memory only (folder_trust_local), and only there can it be
         # trusted (audit of 0.5.12: masking the card hid readable text).
-        text=redact_secrets(text[:_CARD_TEXT_CAP]),
+        text=keep_start(text, _CARD_TEXT_CAP, ""),
         truncated=not whole,
         changed=item.path in view.changed,
         sha256=hashlib.sha256(data).hexdigest() if whole and data is not None else "",
@@ -249,10 +288,13 @@ def folder_trust_local(session_id: str, workspace: str) -> FolderTrustLocal | No
             data = (root / item.path).read_bytes()
         except OSError:
             continue
-        text = data.decode("utf-8", errors="replace")[:_CARD_TEXT_CAP]
+        whole = data.decode("utf-8", errors="replace")
+        text = whole[:_CARD_TEXT_CAP]
         # In UTF-16 code units, as the window's strings count (review of
         # TD-5414: an emoji before a mark shifted it).
-        marks = [[_utf16(text, a), _utf16(text, b)] for a, b in secret_spans(text)]
+        marks = [
+            [_utf16(text, a), _utf16(text, b)] for a, b in secret_spans(whole) if a < len(text)
+        ]
         files.append(
             FolderTrustLocalFile(
                 path=item.path,
@@ -397,7 +439,24 @@ def reload_session_boundary(
     # TD-5295: the user's sandbox defaults under the workspace's own section.
     cfg.sandbox = effective_sandbox(cfg.sandbox, session.sandbox_defaults)
     session.boundary_config = cfg
+    session.space_settings_changed()
     return error
+
+
+def follow_sandbox_defaults(
+    session: Session, defaults: SandboxDefaults, websites: tuple[str, ...]
+) -> None:
+    """An open chat takes the person's setting for the closed-off space (TD-5592).
+
+    Without reading the project's file again: what of it counts is what was judged before.
+    """
+    session.sandbox_defaults, session.space_websites = defaults, websites
+    view = session.config_view
+    own = session.boundary_config.sandbox
+    if view is not None:
+        own = boundary_from_mapping(view.path, view.effective).sandbox
+    session.boundary_config.sandbox = effective_sandbox(own, defaults)
+    session.space_settings_changed()
 
 
 def reload_session_policy(

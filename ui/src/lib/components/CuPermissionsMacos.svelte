@@ -10,6 +10,7 @@
 		resetCuGrants,
 		retryCuPermissions,
 	} from '../cu-permissions.svelte.js';
+	import { states } from '../looks/parts';
 
 	const screenOk = $derived(cuPermissions.screenRecording);
 	const accessOk = $derived(cuPermissions.accessibility);
@@ -36,7 +37,7 @@
 	}
 </script>
 
-<p class="body">
+<p class="body" data-part="settings-body">
 	Desktop computer use needs two macOS permissions, granted to this app — not the sidecar. macOS
 	ties each grant to the exact app build: a grant made for an older build still shows ON in System
 	Settings but no longer works.
@@ -47,37 +48,39 @@
 	prompt is not enough.
 </p>
 {#if hostMissing}
-	<p class="warn">
+	<p class="warn" data-part="settings-warn notice">
 		The TST Desk host actuator is not running; capture and input would be attributed to a helper
 		process, not TST Desk. Start the packaged app and retry.
 	</p>
 {/if}
 {#if cuPermissions.unbundledDevBinary}
-	<p class="warn">
+	<p class="warn" data-part="settings-warn notice">
 		This is an unbundled development binary. macOS lists it as a lowercase “tst-desk” row keyed by
 		path; those rows never apply to the installed app and can be removed with “−”.
 	</p>
 {/if}
 {#if adhoc}
-	<p class="warn">
+	<p class="warn" data-part="settings-warn notice">
 		This build is ad-hoc signed, so every rebuild invalidates its grants. Install with
 		<code>shell/scripts/install-macos.sh</code> to sign with a stable identity.
 	</p>
 {/if}
-<ul class="perms">
+<ul class="perms" data-part="settings-perms list">
 	<li>
 		<strong>Screen Recording</strong>
 		— capture the desktop (screenshots).
 		<span
 			class="status"
+			data-part="settings-status"
 			class:status--ok={screenOk}
 			class:status--stale={screenStale}
 			class:status--bad={!screenOk && !screenStale}
+			data-state={states({ ok: screenOk, stale: screenStale, bad: !screenOk && !screenStale })}
 		>
 			{status(screenOk, screenStale)}
 		</span>
 		{#if screenStale}
-			<span class="detail">Settings shows ON, but that grant belongs to an older build.</span>
+			<span class="detail" data-part="settings-detail">Settings shows ON, but that grant belongs to an older build.</span>
 		{/if}
 	</li>
 	<li>
@@ -85,20 +88,23 @@
 		— move the pointer, click, type, and scroll.
 		<span
 			class="status"
+			data-part="settings-status"
 			class:status--ok={accessOk}
 			class:status--stale={accessStale}
 			class:status--bad={!accessOk && !accessStale}
+			data-state={states({ ok: accessOk, stale: accessStale, bad: !accessOk && !accessStale })}
 		>
 			{status(accessOk, accessStale)}
 		</span>
 		{#if accessStale}
-			<span class="detail">Settings shows ON, but that grant belongs to an older build.</span>
+			<span class="detail" data-part="settings-detail">Settings shows ON, but that grant belongs to an older build.</span>
 		{/if}
 	</li>
 </ul>
-<div class="actions">
+<div class="actions" data-part="settings-actions actions">
 	<button
 		class="btn"
+		data-part="settings-button button"
 		type="button"
 		disabled={cuPermissions.screenRecordingUrl === ''}
 		onclick={() => void openSystemSettings(cuPermissions.screenRecordingUrl)}
@@ -106,6 +112,7 @@
 	>
 	<button
 		class="btn"
+		data-part="settings-button button"
 		type="button"
 		disabled={cuPermissions.accessibilityUrl === ''}
 		onclick={() => void openSystemSettings(cuPermissions.accessibilityUrl)}
@@ -113,6 +120,7 @@
 	>
 	<button
 		class="btn"
+		data-part="settings-button button"
 		class:btn--primary={!offerReset}
 		type="button"
 		disabled={cuPermissions.probing}
@@ -121,6 +129,7 @@
 	{#if offerReset}
 		<button
 			class="btn btn--primary"
+			data-part="settings-button button button-primary"
 			type="button"
 			disabled={cuPermissions.probing}
 			onclick={() => resetCuGrants()}>Reset grants &amp; re-request</button
@@ -128,24 +137,24 @@
 	{/if}
 </div>
 {#if cuPermissions.resetError !== ''}
-	<p class="warn">
+	<p class="warn" data-part="settings-warn notice">
 		TST Desk could not reset the grants itself ({cuPermissions.resetError}). Run these in
 		Terminal, then relaunch TST Desk:
 	</p>
-	<pre class="cmd">tccutil reset ScreenCapture com.thatsimpletech.tstdesk
+	<pre class="cmd" data-part="settings-cmd code">tccutil reset ScreenCapture com.thatsimpletech.tstdesk
 tccutil reset Accessibility com.thatsimpletech.tstdesk</pre>
 {/if}
 {#if cuPermissions.probing}
-	<p class="hint" aria-live="polite">Checking permissions…</p>
+	<p class="hint" data-part="settings-hint hint" aria-live="polite">Checking permissions…</p>
 {:else if cuPermissions.granted}
-	<p class="hint" aria-live="polite">Both permissions are granted. You can retry the turn.</p>
+	<p class="hint" data-part="settings-hint hint" aria-live="polite">Both permissions are granted. You can retry the turn.</p>
 {:else if offerReset}
-	<p class="hint" aria-live="polite">
+	<p class="hint" data-part="settings-hint hint" aria-live="polite">
 		Reset removes this app's Screen Recording and Accessibility rows; macOS will prompt again.
 		Allow, then Quit (Cmd+Q) and reopen once.
 	</p>
 {:else if fixText !== ''}
-	<p class="hint" aria-live="polite">{fixText}</p>
+	<p class="hint" data-part="settings-hint hint" aria-live="polite">{fixText}</p>
 {/if}
 
 <style>
@@ -218,7 +227,7 @@ tccutil reset Accessibility com.thatsimpletech.tstdesk</pre>
 	}
 
 	.btn:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.btn:disabled {
@@ -227,9 +236,9 @@ tccutil reset Accessibility com.thatsimpletech.tstdesk</pre>
 	}
 
 	.btn--primary {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
 	}
 
 	.hint {

@@ -27,9 +27,10 @@
 	const problem = $derived(problemWith(name));
 </script>
 
-<div class="row">
+<div class="row" data-part="model-row">
 	<button
 		class="item"
+		data-part="model-item menu-item"
 		type="button"
 		role="menuitemradio"
 		aria-checked={name === session.preset}
@@ -40,27 +41,28 @@
 			onpicked();
 		}}
 	>
-		<span class="text">
-			<span class="label"
+		<span class="text" data-part="model-row-text">
+			<span class="label" data-part="model-row-label"
 				>{label}{#if mark}
-					<span class="badge">{mark}</span>{/if}</span
+					<span class="badge" data-part="model-row-badge badge">{mark}</span>{/if}</span
 			>
 			{#if problem}
-				<span class="sub sub--problem">{problem}</span>
+				<span class="sub sub--problem" data-part="model-row-sub" data-state="problem">{problem}</span>
 			{:else if opensNewChat(name)}
-				<span class="sub">{NEW_CHAT}</span>
+				<span class="sub" data-part="model-row-sub">{NEW_CHAT}</span>
 			{:else if description}
-				<span class="sub">{description}</span>
+				<span class="sub" data-part="model-row-sub">{description}</span>
 			{/if}
 		</span>
 		{#if slot !== null}
-			<kbd class="slot" title={`Quick switch: ⌘⌥${slot} (Ctrl+Alt+${slot})`}>{slot}</kbd>
+			<kbd class="slot" data-part="model-row-slot kbd" title={`Quick switch: ⌘⌥${slot} (Ctrl+Alt+${slot})`}>{slot}</kbd>
 		{/if}
-		<span class="check" aria-hidden="true">{name === session.preset ? "✓" : ""}</span>
+		<span class="check" data-part="model-row-check" aria-hidden="true">{name === session.preset ? "✓" : ""}</span>
 	</button>
 	{#if offersOnlyHere(name)}
 		<button
 			class="only"
+			data-part="model-row-only button"
 			type="button"
 			aria-label={`Only this chat: ${label}`}
 			title="Use it for this chat and leave the model new chats use as it is"
@@ -104,7 +106,7 @@
 	}
 
 	.item:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: -1px;
 	}
 
@@ -137,7 +139,7 @@
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);
 		background: var(--color-sunken);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: 0 var(--space-2);
 		white-space: nowrap;
 	}

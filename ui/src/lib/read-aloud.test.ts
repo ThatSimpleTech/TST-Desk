@@ -59,6 +59,7 @@ class FakeAudio {
 	/** The store keeps one for the window's life, so the tests share it too. */
 	static last: FakeAudio | null = null;
 	currentTime = 10;
+	state = "running";
 	destination = {};
 	calls: string[] = [];
 	sources: FakeSource[] = [];
@@ -75,6 +76,10 @@ class FakeAudio {
 	}
 	suspend(): Promise<void> {
 		this.calls.push("suspend");
+		return Promise.resolve();
+	}
+	close(): Promise<void> {
+		this.calls.push("close");
 		return Promise.resolve();
 	}
 	createBuffer(_channels: number, length: number, rate: number) {
@@ -97,11 +102,12 @@ import MessageBubble from "./components/chat/MessageBubble.svelte";
 import { narrowMediaQuery } from "./layout-mode";
 import ReadAloudStop from "./components/ReadAloudStop.svelte";
 import SettingsPane from "./components/SettingsPane.svelte";
-import TitleBar from "./components/TitleBar.svelte";
+import { FACTS_BARS } from "./looks/facts-bars.test-util";
+import { setLook } from "./looks/store.svelte.js";
 import type { ChatMessage } from "./chat-message";
 import type { ReadAloudInfo } from "./protocol";
 import { focusables } from "./modal";
-import { readAloud, startReadAloud, stopReadAloud } from "./read-aloud.svelte.js";
+import { OUTPUT_MS, readAloud, startReadAloud, stopReadAloud } from "./read-aloud.svelte.js";
 import { closeSettings, openSettings } from "./settings.svelte.js";
 
 const SIZE = 130_738_574;
@@ -181,7 +187,7 @@ beforeEach(() => {
 	vi.stubGlobal("AudioContext", FakeAudio);
 	socket.connected = true;
 	socket.sent.length = 0;
-	Object.assign(FakeAudio.last ?? {}, { calls: [], sources: [], heard: [], refuses: false });
+	Object.assign(FakeAudio.last ?? {}, { calls: [], sources: [], heard: [], refuses: false, state: "running" });
 	initChat();
 	selectSession("s1", "idle");
 	stops = [startReadAloud()];
@@ -339,6 +345,44 @@ describe("playing", () => {
 		expect(target.querySelector("[role=alert]")?.textContent).toContain("would not start");
 	});
 
+	it("says so when the sound output never answers, as where there is none", () => {
+		voice("ready");
+		const target = show("m1", REPLY);
+		press(speaker(target)); // the first tap makes the output
+		press(speaker(target));
+		vi.useFakeTimers();
+		try {
+			const dead = output();
+			dead.state = "interrupted";
+			press(speaker(target));
+			vi.advanceTimersByTime(OUTPUT_MS - 1);
+			expect(readAloud.messageId).toBe("m1");
+			vi.advanceTimersByTime(1);
+			flushSync();
+			expect(readAloud.messageId).toBeNull();
+			expect(target.querySelector("[role=alert]")?.textContent).toContain("no sound output");
+			expect(types().at(-1)).toBe("stop_read_aloud");
+			expect(dead.calls.at(-1)).toBe("close");
+			// The next tap looks for an output again. Stopped by hand before
+			// the time is up, nothing is said later.
+			press(byText(target, "OK"));
+			press(speaker(target));
+			expect(output()).not.toBe(dead);
+			output().state = "suspended";
+			press(speaker(target));
+			vi.advanceTimersByTime(OUTPUT_MS);
+			flushSync();
+			expect(target.querySelector("[role=alert]")).toBeNull();
+			// One that answers in time is read, however long that takes.
+			press(speaker(target));
+			output().state = "running";
+			vi.advanceTimersByTime(OUTPUT_MS * 10);
+			expect(readAloud.messageId).toBe("m1");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("says so when there is nothing to read", () => {
 		voice("ready");
 		const target = show("m1", "```\nls\n```");
@@ -348,8 +392,8 @@ describe("playing", () => {
 	});
 });
 
-describe("Stop in the top bar (TD-5538)", () => {
-	const inBar = () => document.querySelector<HTMLButtonElement>(".titlebar button.reading");
+describe("Stop beside the facts (TD-5538)", () => {
+	const inBar = () => document.querySelector<HTMLButtonElement>("[data-part~='facts'] button.reading");
 	const overDialog = () => document.querySelector<HTMLButtonElement>("button.reading[data-modal-live]");
 
 	function add(component: Component<Record<string, never>>): void {
@@ -359,9 +403,10 @@ describe("Stop in the top bar (TD-5538)", () => {
 		flushSync();
 	}
 
-	it("is there from the tap to the last word, waiting included, and stops it", () => {
+	it.each(FACTS_BARS)("is there from the tap to the last word, waiting included, and stops it: %s", (_where, look, Bar) => {
 		voice("ready");
-		add(TitleBar);
+		setLook(look);
+		add(Bar);
 		expect(inBar()).toBeNull();
 		const button = speaker(show("m1", REPLY));
 		press(button);
@@ -375,9 +420,10 @@ describe("Stop in the top bar (TD-5538)", () => {
 		expect(button.title).toBe("Read aloud");
 	});
 
-	it("is there over Settings, which covers the top bar, and works by keyboard", async () => {
+	it.each(FACTS_BARS)("is there over Settings, which covers %s, and works by keyboard", async (_where, look, Bar) => {
 		voice("ready");
-		add(TitleBar);
+		setLook(look);
+		add(Bar);
 		add(ApprovalWaitingNotice);
 		add(SettingsPane);
 		shown.push(mount(ReadAloudStop, { target: document.body, props: { overDialog: true } }));

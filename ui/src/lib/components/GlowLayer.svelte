@@ -14,7 +14,9 @@
 {#if show}
 	<div
 		class="glow"
+		data-part="glow"
 		class:glow--static={staticGlow}
+		data-state={staticGlow ? 'static' : undefined}
 		aria-hidden="true"
 	></div>
 {/if}
@@ -24,9 +26,9 @@
 		position: absolute;
 		inset: 0;
 		pointer-events: none;
-		border: calc(var(--border-width) * 2) solid var(--color-accent);
-		box-shadow: 0 0 var(--space-3) color-mix(in srgb, var(--color-accent) 22%, transparent);
-		animation: glow-pulse 1.6s ease-in-out infinite alternate;
+		border: calc(var(--border-width) * 2) solid var(--color-live);
+		box-shadow: 0 0 var(--space-3) color-mix(in srgb, var(--color-live) 22%, transparent);
+		animation: glow-pulse 3.2s step-end infinite;
 	}
 
 	.glow--static {
@@ -34,13 +36,17 @@
 		box-shadow: none;
 	}
 
+	/* Held steps, not a curve: see dot-pulse in app.css. */
 	@keyframes glow-pulse {
-		from {
-			opacity: 0.65;
-		}
-		to {
-			opacity: 1;
-		}
+		0%, 100% { opacity: 0.65; }
+		6.25%, 93.75% { opacity: 0.661; }
+		12.5%, 87.5% { opacity: 0.695; }
+		18.75%, 81.25% { opacity: 0.752; }
+		25%, 75% { opacity: 0.825; }
+		31.25%, 68.75% { opacity: 0.898; }
+		37.5%, 62.5% { opacity: 0.955; }
+		43.75%, 56.25% { opacity: 0.989; }
+		50% { opacity: 1; }
 	}
 
 	@media (prefers-reduced-motion: reduce) {

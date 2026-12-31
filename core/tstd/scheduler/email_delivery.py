@@ -20,11 +20,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
+from ..clip_text import keep_start
 from ..data_writes import write_off_loop
 from ..logging import get_logger
 from ..notify.email import EmailNotifyError
-from ..protocol import DaemonEvent, TurnOutcome
-from ..turn_outcome import FROM_BEFORE, ending_line
+from ..protocol import CardState, DaemonEvent
+from ..turn_card import TITLES
 from ..turn_report import TurnReport
 from .history import set_run_delivery
 from .models import DeliverTo, DeliveryStatus, Job, normalize_summary
@@ -57,7 +58,11 @@ def reset_email_sender(token: Token[JobEmailSender | None]) -> None:
 
 
 def final_assistant_text(events: Iterable[DaemonEvent]) -> str:
-    """What a job sends: its report, once (``turn_report.py``), "" when it said nothing."""
+    """What a job sends: its report, once (``turn_report.py``), "" when it said nothing.
+
+    Nothing in it tells what the done-check thought of the report: the card says how the
+    job ended, and the reason stands in the Plan pane (TD-5607).
+    """
     report = TurnReport()
     for event in events:
         report.take(event)
@@ -75,15 +80,15 @@ async def deliver_job(
     body: str | None = None,
     started_at: str | None = None,
     job_id: str | None = None,
-    outcome: TurnOutcome | None = None,
+    card: CardState | None = None,
 ) -> None:
     """Deliver one receipt. Email uses the bound sender when there is one."""
-    ending = ending_line(outcome, []) if channel != "window" else None
-    if ending is not None and not summary.startswith((f"{ending}:", ending + FROM_BEFORE)):
-        # The window shows how a job ended beside the receipt; a message has
-        # only its text. One that names what is left opens with that already.
-        summary = f"{ending}\n{summary}"
-        body = f"{ending}\n\n{body.strip()}" if body and body.strip() else None
+    if card is not None and channel != "window":
+        # The window shows the card's title beside the receipt; a message has only its
+        # text. What stands below the title opens the receipt already.
+        title = TITLES[card]
+        summary = f"{title}\n{summary}"
+        body = f"{title}\n{body.strip()}" if body and body.strip() else None
     if channel != "email" or (job is None and job_id is None):
         await deliver(channel, summary)
         return
@@ -119,7 +124,7 @@ async def _send_email(
             "scheduled email delivery failed",
             extra={"extra_fields": {"job_id": job.id, "error_class": exc.error_class}},
         )
-        return "failed", f"{exc.error_class}: {exc.message}"[:300]
+        return "failed", keep_start(f"{exc.error_class}: {exc.message}", 300, "")
     except Exception as exc:
         log.warning(
             "scheduled email delivery failed",

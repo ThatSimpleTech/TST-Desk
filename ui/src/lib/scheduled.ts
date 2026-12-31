@@ -5,9 +5,10 @@
 // verb with the job's id. Run now is `run_job`; the tick still owns the
 // schedule.
 
-import type { JobEntry, JobRunEntry, SaveJob, TurnOutcome } from "./protocol";
+import { choiceFields, jobChoice, type JobChoice } from "./job-permissions";
+import type { CardState, JobEntry, JobRunEntry, SaveJob } from "./protocol";
 import { durationPhrase, maxRunDraftValue } from "./scheduled-max-run";
-import { endingTitle } from "./turn-ending";
+import { cardState, cardTitle } from "./turn-ending";
 
 export type DeliverTo = JobEntry["deliver_to"];
 
@@ -36,6 +37,8 @@ export interface JobDraftFields {
 	skip_match: string;
 	/** Phrase sent as `max_run`, or `""` for the configured limit (TD-3819). */
 	max_run: string;
+	/** Whether its runs ask before they act (TD-5586). `""` is nothing chosen. */
+	permissions: JobChoice;
 }
 
 /** If late. `seconds` is what the daemon stores; the wire value is the phrase. */
@@ -92,6 +95,7 @@ export function emptyDraft(workspace: string | null): JobDraftFields {
 		skip_calendar: "",
 		skip_match: "",
 		max_run: "",
+		permissions: "",
 	};
 }
 
@@ -197,6 +201,9 @@ export function jobMeta(job: JobEntry, timeZone?: string, jobs?: readonly JobEnt
 	parts.push(job.deliver_to);
 	if (job.preset) parts.push(job.preset);
 	if (job.engine) parts.push(job.engine);
+	// The card of a job the agent proposed has the choice itself on it.
+	if (job.permissions === "free" && job.origin !== "agent") parts.push("works freely");
+	if (job.permissions === "at_end" && job.origin !== "agent") parts.push("asks at the end");
 	// The row stores an id. The instruction is on the list the pane already has.
 	if (job.then) parts.push(`→ ${childLabel(job.then, jobs)}`);
 	return parts.join(" · ");
@@ -216,9 +223,9 @@ export function jobSpent(job: JobEntry): boolean {
 	return !job.cadence && !job.next_run && !!job.last_run;
 }
 
-/** True when the last run did its work: it did not fail, wait, or end needing the person. */
+/** True when the last run did its work: it did not fail, wait, or leave something. */
 function jobDone(job: JobEntry): boolean {
-	return (!job.last_status || job.last_status === "ok") && !jobNeedsYou(job);
+	return (!job.last_status || job.last_status === "ok") && !jobLeft(job);
 }
 
 /** A spent one-off that did its work. Any other stays in sight, among the live jobs. */
@@ -229,7 +236,7 @@ export function jobFinished(job: JobEntry): boolean {
 export function jobWhen(job: JobEntry, timeZone?: string): string {
 	if (jobSpent(job)) {
 		if (job.running) return "Once";
-		return jobDone(job) ? "Done" : outcomeWord(job.last_status, job.last_outcome);
+		return jobDone(job) ? "Done" : outcomeWord(job.last_status, jobCard(job));
 	}
 	if (job.paused) return "Paused";
 	if (job.next_run) return formatLocal(job.next_run, timeZone);
@@ -246,7 +253,7 @@ export function jobWhen(job: JobEntry, timeZone?: string): string {
 export function jobLastRun(job: JobEntry, timeZone?: string): string {
 	if (!job.last_run) return "Never run";
 	const when = formatLocal(job.last_run, timeZone);
-	return `${outcomeWord(job.last_status, job.last_outcome)} ${when}${deliverySuffix(job.last_delivery, job.last_delivery_error)}`;
+	return `${outcomeWord(job.last_status, jobCard(job))} ${when}${deliverySuffix(job.last_delivery, job.last_delivery_error)}`;
 }
 
 /** Row status. An in-flight turn replaces the previous receipt until it lands. */
@@ -271,9 +278,21 @@ export function jobWaiting(job: JobEntry): boolean {
 	return job.last_status === "waiting";
 }
 
-/** True when the last fire ended with something left that needs the person (TD-5521). */
-export function jobNeedsYou(job: JobEntry): boolean {
-	return job.last_status === "ok" && job.last_outcome === "needs_you";
+/** The title of the card the last fire ended with (TD-5607), or null when it did not end by
+ *  itself or was no job. */
+export function jobCard(job: JobEntry): CardState | null {
+	return job.last_status === "ok" ? cardState(job.last_card, job.last_outcome) : null;
+}
+
+/** The same for one run of the history. */
+export function runCard(run: JobRunEntry): CardState | null {
+	return run.status === "ok" ? cardState(run.card, run.outcome) : null;
+}
+
+/** True when the last fire ended with something left (TD-5521), whoever has to do it. */
+export function jobLeft(job: JobEntry): boolean {
+	const card = jobCard(job);
+	return card !== null && card !== "done" && card !== "unchecked";
 }
 
 /** True when the last regular slot was blocked by a local calendar. */
@@ -283,15 +302,15 @@ export function jobSkipped(job: JobEntry): boolean {
 
 function outcomeWord(
 	status: JobEntry["last_status"] | JobRunEntry["status"],
-	outcome?: TurnOutcome | null,
+	card: CardState | null,
 ): string {
 	if (status === "failed") return "Failed";
 	if (status === "missed") return "Missed";
 	if (status === "waiting") return "Waiting for approval";
 	if (status === "skipped") return "Skipped (calendar)";
 	// "Ran" is all there is to say about a turn that was no job, and about a
-	// run from before the outcome was kept.
-	return outcome ? endingTitle({ outcome }) : "Ran";
+	// run from before the ending was kept.
+	return card === null ? "Ran" : cardTitle(card);
 }
 
 /**
@@ -303,7 +322,7 @@ function outcomeWord(
  */
 export function jobRunLabel(run: JobRunEntry, timeZone?: string): string {
 	const when = formatLocal(run.started_at, timeZone);
-	const outcome = outcomeWord(run.status, run.outcome);
+	const outcome = outcomeWord(run.status, runCard(run));
 	const attempt = attemptSuffix(run);
 	let label: string;
 	if (run.trigger === "manual") label = `${outcome} ${when} · manual${attempt}`;
@@ -380,6 +399,9 @@ export function saveFromDraft(
 	// Blank is the configured limit, the same as omitting the field on create.
 	const maxRun = draft.max_run.trim();
 	if (maxRun !== "") payload.max_run = maxRun;
+	// Not said is "Ask me", so an older engine never sees a field it does not know.
+	if (draft.permissions === "free" || draft.permissions === "at_end")
+		Object.assign(payload, choiceFields(draft.permissions));
 	// Only an email job names an address. A window create must not grow a field.
 	if (draft.deliver_to === "email") payload.email_to = draft.email_to.trim();
 	return payload;
@@ -400,6 +422,8 @@ function retryCount(raw: string): number | undefined {
  * a catalog name that has since been removed would fail the save, and
  * the job could not be paused. The calendar path is omitted for the
  * same reason: Pause must not clear it or demand the file still exist.
+ * The next run is the engine's: the row may show a time that a run has
+ * used since, and sending it back ran the job twice (TD-5543).
  */
 export function saveFromJob(job: JobEntry, paused: boolean): SaveJob {
 	return {
@@ -408,7 +432,6 @@ export function saveFromJob(job: JobEntry, paused: boolean): SaveJob {
 		workspace: job.workspace,
 		instruction: job.instruction,
 		cadence: job.cadence,
-		next_run: job.next_run,
 		deliver_to: job.deliver_to,
 		paused,
 		timezone: job.timezone,
@@ -455,6 +478,7 @@ export function draftFromJob(job: JobEntry): JobDraftFields {
 		skip_calendar: job.skip_calendar ?? "",
 		skip_match: job.skip_match ?? "",
 		max_run: maxRunDraftValue(job.max_run),
+		permissions: jobChoice(job),
 	};
 }
 
@@ -535,5 +559,8 @@ export function saveFromEdit(
 	// Always sent. `""` clears an address; omitting it would keep the stored
 	// one, which is Pause, not Save. A non-email channel clears it too.
 	payload.email_to = draft.deliver_to === "email" ? draft.email_to.trim() : "";
+	// Only when the person changed it: a phone that may edit a job may still
+	// not be one that lets it work freely.
+	if (draft.permissions !== opened.permissions) Object.assign(payload, choiceFields(draft.permissions, job.origin));
 	return payload;
 }

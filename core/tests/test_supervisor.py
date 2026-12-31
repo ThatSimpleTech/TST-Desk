@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
+import time
 from pathlib import Path
 
 import pytest
 
 from tests.test_autonomy_loop import make_charter
+from tests.test_checkpoint import make_repo
 from tests.test_dispatch import make_config
+from tests.test_revert import _checkpoint as commit_checkpoint
+from tstd.autonomy import auto_branch
 from tstd.autonomy.dod import DodItemResult, DodPoll
 from tstd.autonomy.ledger import DecisionLedger, LedgerEntry
 from tstd.autonomy.supervisor import (
     DriftCheckResult,
+    _made_since,
     _test_output,
     assemble_check_prompt,
+    attach_drift_check,
     invoke_validator,
     maybe_check_drift,
     parse_drift_answer,
@@ -176,6 +184,86 @@ async def test_prompt_includes_charter_diff_ledger_tests(tmp_path: Path) -> None
     assert "## Diff" in text
     assert "## Ledger" in text
     assert "## Tests" in text
+
+
+async def test_the_check_sees_new_files_and_each_change_once(tmp_path: Path) -> None:
+    """TD-5579: it saw no file the run had made, and later called it deleted."""
+    repo = make_repo(tmp_path)
+    (repo / "before.txt").write_text("the person's own, from yesterday\n", encoding="utf-8")
+    session = _session(repo, turns=5)
+    assert session.charter is not None
+    branch = auto_branch(session.charter.slug)
+    session.autonomy_checked_at = (repo / "before.txt").stat().st_ctime + 0.03
+    await asyncio.sleep(0.05)
+    (repo / "made.py").write_text("made_by_a_tool = 1\n", encoding="utf-8")
+    (repo / "a.txt").write_text("base\nedited line\n", encoding="utf-8")
+    await commit_checkpoint(repo, branch, [repo / "made.py", repo / "a.txt"])
+    (repo / "built.py").write_text("made_by_a_command = 1\n", encoding="utf-8")
+    await asyncio.sleep(0.03)
+    prompts = await _capture(session)
+
+    await maybe_check_drift(session)
+    for once in ("made_by_a_tool", "made_by_a_command", "+edited line"):
+        assert prompts[0].count(once) == 1, once
+    for name in ("new: made.py", "new: built.py", "changed: a.txt"):
+        assert name in prompts[0]
+    assert "before.txt" not in prompts[0]
+
+    await asyncio.sleep(0.05)
+    (repo / "made.py").write_text("made_by_a_tool = 2\n", encoding="utf-8")
+    await commit_checkpoint(repo, branch, [repo / "made.py"])
+    session.autonomy_turns = 10
+    await maybe_check_drift(session)
+    assert "changed: made.py" in prompts[1] and "+made_by_a_tool = 2" in prompts[1]
+    assert "deleted" not in prompts[1] and "built.py" not in prompts[1]
+
+
+@pytest.mark.parametrize(("behind", "seen"), [(0.001, True), (1.0, False)])
+def test_made_since_allows_filesystem_clock_ticks(
+    tmp_path: Path, behind: float, seen: bool
+) -> None:
+    """As ``file_wait.py`` (e4eced7b): a file made right after the check may look a moment
+    older than the wall clock; one a second older was there before."""
+    path = tmp_path / "fresh.py"
+    path.write_text("x = 1\n", encoding="utf-8")
+    there = path.lstat()
+    checked_at = max(there.st_mtime, there.st_ctime) + behind
+    assert ("fresh.py" in _made_since(tmp_path, ["fresh.py"], checked_at)) is seen
+
+
+async def test_the_check_is_held_to_the_validators_budget(tmp_path: Path) -> None:
+    """TD-5579: the names of all changes stay, the oldest contents go first."""
+    repo = make_repo(tmp_path)
+    session = _session(repo, turns=5)
+    config = make_config()
+    config.autonomy.verify_max_prompt_tokens = 3000
+
+    async def client_for(_tier: object) -> MockProvider:
+        raise AssertionError("no call in this test")
+
+    attach_drift_check(session, config=config, client_for=client_for, tracker=CostTracker(config))
+    for n in range(6):
+        path = repo / f"part{n}.txt"
+        path.write_text(f"content of part {n}\n" + "word word word\n" * 150, encoding="utf-8")
+        os.utime(path, (time.time() + n, time.time() + n))
+    prompt = await assemble_check_prompt(session)
+
+    assert len(prompt) / 4 < 3000
+    assert all(f"new: part{n}.txt" in prompt for n in range(6))
+    assert "content of part 5" in prompt and "content of part 0" not in prompt
+    assert "Left out to fit" in prompt
+
+
+async def test_a_ledger_block_nobody_can_read_hides_no_other(tmp_path: Path) -> None:
+    session = _session(tmp_path, turns=5)
+    ledger = DecisionLedger(tmp_path)
+    await ledger.append(LedgerEntry(decision_class="B", what="first name", why="taste"))
+    with ledger.path.open("ab") as f:
+        f.write(b"## Notes of mine\nsome text \xff\n\n")
+    await ledger.append(LedgerEntry(decision_class="B", what="second name", why="taste"))
+    prompt = await assemble_check_prompt(session)
+    assert "first name" in prompt and "second name" in prompt
+    assert "1 of the ledger's entries could not be read" in prompt
 
 
 async def test_missing_dod_poll_uses_no_test_output(tmp_path: Path) -> None:

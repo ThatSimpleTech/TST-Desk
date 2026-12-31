@@ -21,9 +21,10 @@
 	}
 </script>
 
-<label class="field">
-	<span>Model preset</span>
+<label class="field" data-part="scheduled-field form-field">
+	<span data-part="field-label">Model preset</span>
 	<select
+		data-part="field"
 		{...refusedJobField('preset')}
 		value={scheduled.draft.preset}
 		onchange={(e) => setDraftField('preset', e.currentTarget.value)}
@@ -35,9 +36,10 @@
 	</select>
 </label>
 <ScheduledFieldError name="preset" />
-<label class="field">
-	<span>Engine</span>
+<label class="field" data-part="scheduled-field form-field">
+	<span data-part="field-label">Engine</span>
 	<select
+		data-part="field"
 		{...refusedJobField('engine')}
 		value={scheduled.draft.engine} onchange={(e) => onEngine(e.currentTarget.value)}>
 		<option value="">Use current</option>

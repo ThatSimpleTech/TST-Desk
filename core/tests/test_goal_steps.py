@@ -16,6 +16,7 @@ import pytest
 from tests.test_checkpoint import _git, make_repo
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import _python, make_shell_dispatcher
+from tests.undo_chat import attach_undo
 from tstd.config import GoalCheckMode, LoopConfig, LoopEnforcement, LoopReview
 from tstd.goal_steps import (
     CHECK_FIRST,
@@ -40,6 +41,7 @@ from tstd.shell_jobs import ShellJob
 from tstd.step_checks import SHOWED_NOTHING
 from tstd.task_list import carry_text, pinned_text
 from tstd.todo_loop import is_check
+from tstd.todo_notes import NOT_TWICE
 from tstd.tools.dispatch import ToolDispatcher
 from tstd.tools.results import ToolResult
 from tstd.worker_jobs import STOPPED_CODE
@@ -125,6 +127,7 @@ async def _run(
 ) -> tuple[Session, MockProvider]:
     session = Session(str(workspace))
     session.scheduled_run = scheduled
+    attach_undo(session, workspace.parent / "undo-data")  # a step goes back from there (TD-5585)
     dispatcher = dispatcher or make_shell_dispatcher(workspace)
     mock = MockProvider(sequences={"test-brain": brain})
     loop = LoopConfig(enforcement=mode, goal_check=goal_check, review=review)
@@ -505,10 +508,37 @@ async def test_not_sure_runs_the_check_before_more_edits(
     await wait_for_turn(session, 1, 6.0)
 
     assert _checks(session)[0].answer == "not_sure"
+    # The write that came with the answer ran (TD-5588), the one after it did not.
     held = [r.output for r in _results(session) if r.error_code == GATE_CODE]
-    assert held == [CHECK_FIRST.format(check=" (read it back)")] * 2
+    assert held == [CHECK_FIRST.format(check=f" ({NOT_TWICE})")]
     # After the script ran, the next write ran.
     assert (repo / "notes.py").read_text() == "hello, world\n"
+
+
+async def test_an_edit_that_came_with_not_sure_belongs_to_that_step(tmp_path: Path) -> None:
+    """TD-5588: it is asked about once, after the check, and not closer undoes both."""
+    repo = make_repo(tmp_path)
+    (repo / "notes.txt").write_text("hello\n")
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("HELLO!!\n"),
+            _write("more\n", "Not sure: I have not run it yet.", path="other.txt"),
+            _call("shell", command=RUN_IT),
+            _say("Not closer: the script shows it shouts."),
+            *FINISH,
+        ],
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    assert not [r for r in _results(session) if r.error_code == GATE_CODE]
+    assert [c.answer for c in _checks(session)[:2]] == ["not_sure", "not_closer"]
+    assert _checks(session)[1].undone == ["notes.txt", "other.txt"]
+    assert (repo / "notes.txt").read_text() == "hello\n"
+    assert not (repo / "other.txt").exists()
+    # After the first edit, and after the check.
+    assert _step_questions(session) == 2
 
 
 # ── A not sure step stays open until its check ───────────────────────────
@@ -591,11 +621,10 @@ async def test_not_sure_twice_keeps_the_step_open_for_the_next_check(tmp_path: P
 
     answers = [c.answer for c in _checks(session)[:3]]
     assert answers == ["not_sure", "not_sure", "not_closer"]
-    assert _checks(session)[2].undone == ["notes.txt"]
+    # What the shell made goes back with it (TD-5585).
+    assert _checks(session)[2].undone == ["notes.txt", "made.txt"]
     assert (repo / "notes.txt").read_text() == "hello\n"
-    # A shell command's change has no checkpoint, so it stays.
-    assert (repo / "made.txt").exists()
-    assert _UNDONE_NOTES in _notes(session)
+    assert not (repo / "made.txt").exists()
 
 
 def _with_screenshot(workspace: Path) -> ToolDispatcher:
@@ -815,7 +844,7 @@ async def test_per_item_asks_once_and_takes_yes_after_a_check(tmp_path: Path) ->
     questions = _item_questions(session)
     assert len(questions) == 1
     assert "\nYes, <the check that passed>\nNo, <what falls short>\n" in questions[0]
-    assert "or a look at what you edited: read, search or list it" in questions[0]
+    assert "A yes needs a check that passed after your last edit" in questions[0]
     assert [(c.scope, c.answer) for c in _checks(session)] == [("item", "closer")]
     assert session.task_list[0].status == "done"
     assert all(r.error_code != GATE_CODE for r in _results(session))
@@ -852,15 +881,101 @@ async def test_per_item_yes_with_no_check_after_the_edit_keeps_the_item_open(
     assert first.reason == "Yes, with no check after the last edit: I wrote it."
     assert (second.scope, second.answer) == ("item", "closer")
     reopened = next(i for i in _saved_items(session) if i.status == "in_progress" and i.note)
-    assert reopened.note == "No check ran after the last edit. Check: read it back"
+    assert reopened.note == "No check ran after the last edit"
     assert any(
-        note.startswith("[TST Desk] Reopened: Write the notes. Yes needs a check run after your")
-        and note.endswith("Run its check (read it back) now.")
+        note.startswith(
+            "[TST Desk] Reopened: Write the notes. Yes needs a check after your last edit "
+            "(notes.py), and none ran. Check the result now with something that changes nothing ("
+        )
+        and note.endswith(f"; {NOT_TWICE}.")
         for note in _notes(session)
     )
     held = [r.output for r in _results(session) if r.error_code == GATE_CODE]
-    assert held == [NO_CHECK_YET.format(check=" (read it back)")]
+    assert held == [NO_CHECK_YET.format(check=f" ({NOT_TWICE})")]
     assert (repo / "notes.py").read_text() == "hello\n"
+
+
+@pytest.mark.parametrize("answer", ["Yes: I wrote it.", "Not sure: I have not run it."])
+async def test_an_edit_that_came_with_the_answer_runs(tmp_path: Path, answer: str) -> None:
+    """TD-5588: it was written before anybody asked for a check. The next one waits."""
+    repo, run = make_repo(tmp_path), _python("print(open('other.py').read())")
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("hello\n", path="notes.py"),
+            _list(("Write the notes", "done")),
+            _write("more\n", answer, path="other.py"),
+            _write("again\n", path="other.py"),  # still no check: not run
+            _call("shell", command=run),
+            _write("and again\n", path="other.py"),
+            _call("shell", command=run),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script printed hello."),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    writes = [r for r in _results(session) if "other.py" in r.output or r.error_code == GATE_CODE]
+    assert [r.error_code == GATE_CODE for r in writes] == [False, True, False]
+    assert (repo / "other.py").read_text() == "and again\n"
+    # The step went back all the same, and was asked about again.
+    assert [c.answer for c in _checks(session)[:2]] == ["not_sure", "closer"]
+    assert any(note.startswith("[TST Desk] Reopened: Write the notes.") for note in _notes(session))
+
+
+async def test_only_the_reply_that_begins_the_wait_may_still_edit(tmp_path: Path) -> None:
+    """TD-5588: marked done again and answered again with no check in between, an edit waits,
+    or a yes with each reply would let it write for as long as it likes."""
+    repo = make_repo(tmp_path)
+    done = _list(("Write the notes", "done"))
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("one\n"),
+            done,
+            _write("two\n", "Yes: I wrote it."),
+            done,
+            _write("three\n", "Yes: I wrote it."),
+            _call("shell", command=RUN_IT),
+            done,
+            _say("Yes: the script printed it."),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    assert (repo / "notes.txt").read_text() == "two\n"
+    held = [r.output for r in _results(session) if r.error_code == GATE_CODE]
+    assert held == [NO_CHECK_YET.format(check=f" ({NOT_TWICE})")]
+
+
+async def test_an_answer_in_a_reply_of_its_own_begins_the_wait(tmp_path: Path) -> None:
+    """TD-5588: nothing came with it, so the first edit after it waits."""
+    repo = make_repo(tmp_path)
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("one\n"),
+            _list(("Write the notes", "done")),
+            _say("Yes: I wrote it."),
+            _write("two\n"),
+            _call("shell", command=RUN_IT),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script printed it."),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    assert (repo / "notes.txt").read_text() == "one\n"
+    assert len([r for r in _results(session) if r.error_code == GATE_CODE]) == 1
 
 
 async def test_per_item_no_reopens_and_undoes_nothing(tmp_path: Path) -> None:
@@ -1394,7 +1509,7 @@ async def test_a_check_in_words_is_taken_as_run_when_it_looked_again(
     """Nothing says which command was meant: such an edit came back for as long as it was
     tried."""
     session = await _told_to_run(tmp_path, IN_WORDS, _reply(look), _reply(NOTES), _reply(look))
-    assert _held(session) == [NO_CHECK_YET.format(check=f" ({IN_WORDS})")]
+    assert _held(session) == [NO_CHECK_YET.format(check=f" ({NOT_TWICE})")]
 
 
 @pytest.mark.parametrize(
@@ -1491,7 +1606,7 @@ async def test_not_sure_of_a_change_waits_for_the_check_it_named(tmp_path: Path)
         ],
     )
     await wait_for_turn(session, 1, 9.0)
-    assert any(f"Run the check now ({check}), before" in note for note in _notes(session))
+    assert any(f"Check the result now ({check}), before" in note for note in _notes(session))
     assert _held(session) == []
     assert (repo / "notes.txt").exists()
 
@@ -1645,7 +1760,7 @@ async def test_the_same_answer_with_nothing_changed_leaves_the_item_done(tmp_pat
     [item] = session.task_list
     assert item.status == "done"
     # Its note says once what fell short.
-    assert item.note == "The last check showed nothing of the change. Check: read it back"
+    assert item.note == "The last check showed nothing of the change"
     told = [note for note in _notes(session) if "Reopened" in note]
     assert len(told) == 1
     assert "the last one showed nothing of the change. Look at what you changed" in told[0]
@@ -2001,7 +2116,7 @@ async def test_per_item_yes_after_a_failing_check_reopens_with_the_exit_code(
     assert first.reason == "Yes, but the last check exited with code 3: I ran the check."
     assert (second.scope, second.answer) == ("item", "closer")
     reopened = next(i for i in _saved_items(session) if i.status == "in_progress" and i.note)
-    assert reopened.note == "The last check exited with code 3. Check: read it back"
+    assert reopened.note == "The last check exited with code 3"
     held = next(n for n in _notes(session) if n.startswith("[TST Desk] Reopened: Write the notes."))
     assert "the last one exited with code 3" in held
     assert "none ran" not in held

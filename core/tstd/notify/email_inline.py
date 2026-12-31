@@ -7,8 +7,7 @@ href. Text is escaped before it is wrapped in a tag.
 
 from __future__ import annotations
 
-import html
-
+from ..late import html
 from .email_markdown import FONT, PALETTE, _code_style, css
 
 _ESCAPABLE = set("\\`*_{}[]()#+-.!")

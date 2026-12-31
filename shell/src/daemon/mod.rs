@@ -2,15 +2,16 @@
 //!
 //! The Tauri host spawns the `tstd` Python daemon on launch, discovers it
 //! through its port file (`{port, token, pid}`), completes a WebSocket
-//! `hello` handshake, watches for crash, and restarts it with a bounded
-//! backoff. The matching side of each contract lives in `core/tstd`:
+//! `hello` handshake, watches for crash, and starts it again ([`again`]).
+//! The matching side of each contract lives in `core/tstd`:
 //!
 //! - port file: `core/tstd/ws.py` (`create_port_file_path`, `write_port_file`)
 //! - handshake + shutdown messages: `core/tstd/protocol.py`
 //! - orphan watchdog: `core/tstd/daemon.py` (`--parent-pid`)
 //! - coworker flag: `{data_dir}/coworker.yaml` (TD-2902)
 //!
-//! Quit sends `shutdown`, holds that socket until the daemon closes it or
+//! Quit does not touch an engine that another window started (TD-5583). Its own
+//! gets `shutdown`: the host holds that socket until the daemon closes it or
 //! the grace expires, and waits until the process-group leader is reaped.
 //! SIGKILL is only that grace fallback. An in-app quit's `RunEvent::Exit`
 //! does not kill a leader that has already exited, and waits out the
@@ -20,24 +21,35 @@
 //! embeddings sidecar.
 //! Close hides the window and leaves the host (and `tstd`) running when
 //! coworker mode is on. Spawn always passes `--parent-pid`: close does
-//! not kill the host, so the watchdog stays quiet; SIGKILL of the host
-//! is what reaps an orphan.
+//! not kill the host, so the watchdog stays quiet. When the host crashed, an
+//! engine started with `--outlive` ends its open turns first; the next window
+//! finds it and takes over ([`keeper`], TD-5603), or puts its own engine in
+//! the place of one of another version ([`replace`]).
 //!
 //! PyInstaller's `--onefile` sidecar (TD-1301) is a bootloader that spawns
 //! the real daemon as a child. Port-file matching and group-kill live in
 //! [`daemon_pid`] (TD-1304).
 
+pub(crate) mod again;
 pub mod close_hint;
 pub mod coworker;
 mod daemon_pid;
 pub mod embeddings;
+mod engine_copy;
 #[cfg(all(test, unix))]
 pub(crate) mod fake_sidecar;
+mod keeper;
 pub(crate) mod log_files;
+mod replace;
 mod shutdown;
+#[cfg(all(test, unix))]
+pub(crate) mod stand_in;
 mod start;
 mod system_exit;
+mod working;
+pub(crate) use working::AtStake;
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -46,9 +58,11 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tokio::sync::{watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
+
+use keeper::Keeper;
 
 pub use close_hint::{take_first_close_hint, CLOSE_HINT_BODY, CLOSE_HINT_EVENT, CLOSE_HINT_TITLE};
 pub use coworker::{
@@ -62,7 +76,7 @@ pub(crate) use system_exit::on_host_exit;
 
 /// Protocol version advertised in the `hello` handshake.
 pub const PROTOCOL_VERSION: u32 = 1;
-/// Hard cap on automatic restarts after crashes before giving up.
+/// Quick restarts after a crash; from then on with a growing pause ([`again`]).
 pub const MAX_RESTARTS: u32 = 3;
 /// How long the host waits for a port file from a daemon that never beats.
 const PORT_FILE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -88,6 +102,9 @@ type ClientWs =
 pub struct ConnInfo {
     pub port: u16,
     pub token: String,
+    /// What `hello_ack` said. `None`: an engine from before TD-5603, which
+    /// can't stop a turn between two steps and go on with it later.
+    pub engine_version: Option<String>,
 }
 
 /// High-level lifecycle state, surfaced to the UI as `daemon-status`.
@@ -118,18 +135,39 @@ pub struct PortFile {
     pub token: String,
     #[serde(default)]
     pub pid: u32,
+    /// The engine goes on when its window is gone (`--outlive`, TD-5603).
+    #[serde(default)]
+    pub outlive: bool,
+    /// Not in the file: what the engine's `hello_ack` said.
+    #[serde(skip)]
+    pub engine_version: Option<String>,
 }
+
+/// Hands a status to the windows; the tests keep a list instead.
+type Tell = Arc<dyn Fn(&serde_json::Value) + Send + Sync>;
+type Spawn = Arc<dyn Fn(&Path) -> Result<tokio::process::Child, String> + Send + Sync>;
 
 /// Handle the rest of the app uses to read status and request shutdown.
 /// Every field is copyable/`Clone`, and the supervision task is the owner.
 #[derive(Clone)]
 pub struct DaemonHandle {
-    app: AppHandle,
+    tell: Tell,
+    /// The last thing told ([`again::daemon_status`]).
+    said: Arc<Mutex<serde_json::Value>>,
+    spawn: Spawn,
     data_dir: PathBuf,
     status_tx: watch::Sender<DaemonStatus>,
     status_rx: watch::Receiver<DaemonStatus>,
     shutdown: Arc<AtomicBool>,
     shutdown_notify: Arc<Notify>,
+    /// The person asked for a new start ([`DaemonHandle::start_again`]).
+    again: Arc<Notify>,
+    /// The engine did not know `--outlive`: it is started without from then on.
+    outlive_refused: Arc<AtomicBool>,
+    /// The person ends everything ([`Self::stop_everything`]).
+    stop_work: Arc<AtomicBool>,
+    /// A starting engine can't be told to give up, as on Windows.
+    starts_cannot_be_dropped: bool,
     /// Set on the first [`Self::request_shutdown`]. Distinguishes an
     /// in-app quit (wait out [`SHUTDOWN_GRACE`]) from a system quit.
     shutdown_started: Arc<Mutex<Option<Instant>>>,
@@ -137,6 +175,9 @@ pub struct DaemonHandle {
     /// send a second frame on the same socket.
     system_exit: Arc<AtomicBool>,
     conn: Arc<Mutex<Option<ConnInfo>>>,
+    /// The engine this host started or took over. Empty for one it only
+    /// attached to: that belongs to another window, and leaving must not end it
+    /// (TD-5583).
     child_pid: Arc<AtomicI32>,
     exit_socket: Arc<system_exit::ExitSocketSlot>,
     finished: Arc<AtomicBool>,
@@ -172,6 +213,27 @@ impl DaemonHandle {
         self.set_status(DaemonStatus::Stopping);
     }
 
+    /// The same, and the open turns end for good: without it they go on after
+    /// the next start (TD-5603).
+    pub fn stop_everything(&self) {
+        self.stop_work.store(true, Ordering::SeqCst);
+        self.request_shutdown();
+    }
+
+    /// Whether a quit lets an engine finish its start, and only then stops it.
+    ///
+    /// "Stop everything" does: the turns that were open when the last engine
+    /// ended are on the disk, and the next engine goes on with them unless one
+    /// is told not to. With none there, one is started for it.
+    fn quit_finishes_a_start(&self) -> bool {
+        self.stop_work.load(Ordering::SeqCst) || self.starts_cannot_be_dropped
+    }
+
+    /// Whether a quit now takes as long as a start of the engine.
+    pub(crate) fn quit_waits_for_a_start(&self) -> bool {
+        self.conn_info().is_none() && self.quit_finishes_a_start()
+    }
+
     /// System quit, which never called [`Self::request_shutdown`].
     ///
     /// Does not set [`Self::shutdown_started`]: that timestamp is how
@@ -186,7 +248,7 @@ impl DaemonHandle {
     }
 
     /// PID of the live daemon child, if known (for the `Exit` backstop).
-    fn child_pid(&self) -> Option<u32> {
+    pub(crate) fn child_pid(&self) -> Option<u32> {
         let pid = self.child_pid.load(Ordering::Relaxed);
         (pid > 0).then_some(pid as u32)
     }
@@ -223,14 +285,53 @@ fn mark_done(h: &DaemonHandle) {
 /// Spawn the supervision loop for the given app handle and data dir.
 pub fn start(app: AppHandle, data_dir: PathBuf) -> DaemonHandle {
     coworker::ensure_coworker_file(&data_dir);
+    let handle = outliving_handle(again::tell_windows(app), data_dir, spawn_engine);
+    let loop_handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        run_supervision(loop_handle).await;
+    });
+    handle
+}
+
+/// A handle whose engine is started with `--outlive`, until one turns out not
+/// to know it. *spawn* is told which.
+fn outliving_handle(
+    tell: Tell,
+    data_dir: PathBuf,
+    spawn: impl Fn(&Path, bool) -> Result<tokio::process::Child, String> + Send + Sync + 'static,
+) -> DaemonHandle {
+    let refused = Arc::new(AtomicBool::new(false));
+    let seen = refused.clone();
+    let spawn = move |dir: &Path| spawn(dir, !seen.load(Ordering::SeqCst));
+    DaemonHandle {
+        outlive_refused: refused,
+        ..new_handle(tell, Arc::new(spawn), data_dir)
+    }
+}
+
+fn new_handle(tell: Tell, spawn: Spawn, data_dir: PathBuf) -> DaemonHandle {
     let (status_tx, status_rx) = watch::channel(DaemonStatus::Starting);
-    let handle = DaemonHandle {
-        app,
+    DaemonHandle {
+        tell,
+        said: Arc::new(Mutex::new(status_of(
+            "starting",
+            None,
+            0,
+            DaemonStatus::Starting,
+        ))),
+        spawn,
         data_dir,
         status_tx,
         status_rx,
         shutdown: Arc::new(AtomicBool::new(false)),
         shutdown_notify: Arc::new(Notify::new()),
+        again: Arc::new(Notify::new()),
+        outlive_refused: Arc::new(AtomicBool::new(false)),
+        stop_work: Arc::new(AtomicBool::new(false)),
+        // It has no signal that a starting engine hears, and killing it leaves
+        // what it unpacked. Left alone it would go on without a window, with
+        // the turns that were open when it last ended (TD-5603).
+        starts_cannot_be_dropped: cfg!(windows),
         shutdown_started: Arc::new(Mutex::new(None)),
         system_exit: Arc::new(AtomicBool::new(false)),
         conn: Arc::new(Mutex::new(None)),
@@ -238,12 +339,7 @@ pub fn start(app: AppHandle, data_dir: PathBuf) -> DaemonHandle {
         exit_socket: Arc::new(system_exit::ExitSocketSlot::new()),
         finished: Arc::new(AtomicBool::new(false)),
         done: Arc::new(Notify::new()),
-    };
-    let loop_handle = handle.clone();
-    tauri::async_runtime::spawn(async move {
-        run_supervision(loop_handle).await;
-    });
-    handle
+    }
 }
 
 /// Default platform data directory, matching `core/tstd/logging.user_data_dir`.
@@ -328,58 +424,98 @@ async fn run_supervision(h: DaemonHandle) {
     // After MAX_RESTARTS stalls in a row the host stops judging the start
     // and leaves the daemon running rather than kill it for ever.
     let mut stalls: u32 = 0;
+    // Taken from a window that is gone, for the engine it left (TD-5603).
+    let mut inherited: Option<Keeper> = None;
     loop {
-        // Ask to stop may already be set before this loop body runs.
-        if h.shutdown.load(Ordering::SeqCst) {
+        // Ask to stop may already be set before this loop body runs. One that
+        // a crashed window left is stopped all the same, and with "Stop
+        // everything" an engine has to hear that nothing goes on later.
+        if h.shutdown.load(Ordering::SeqCst)
+            && !h.stop_work.load(Ordering::SeqCst)
+            && live_port_file(&h.data_dir).is_none()
+        {
             break;
         }
 
-        emit(&h, "starting", None, 0);
+        if inherited.is_none() {
+            emit(&h, "starting", None, restart);
+        }
 
-        let (mut watch, mut ws, port_file, pid) = match acquire_daemon(&h.data_dir).await {
+        let asked = h.clone();
+        let spawn = move |dir: &Path| match asked.shutdown.load(Ordering::SeqCst) {
+            true if !asked.stop_work.load(Ordering::SeqCst) => Err(QUIT_WHILE_STARTING.into()),
+            _ => (asked.spawn)(dir),
+        };
+        let acquired = acquire_daemon_with(&h.data_dir, spawn, h.asked_to_drop_a_start()).await;
+        let (mut watch, mut ws, port_file, mut pid) = match acquired {
             Ok(acquired) => acquired,
+            Err(why)
+                if why == start::REFUSED_AN_OPTION
+                    && !h.outlive_refused.swap(true, Ordering::SeqCst) =>
+            {
+                log::info!("{why}; starting it without --outlive");
+                continue;
+            }
+            Err(why) if h.shutdown.load(Ordering::SeqCst) => {
+                log::info!("{why}");
+                break;
+            }
             Err(e) => {
                 log::error!("{e}");
-                if !bump_restart(&h, &mut restart).await {
-                    break;
-                }
+                again::pause(&h, &mut restart).await;
                 continue;
             }
         };
-        h.child_pid.store(pid as i32, Ordering::Relaxed);
-        log::info!("connected to tstd (pid {pid}, port {})", port_file.port);
+        let engine = ConnInfo {
+            port: port_file.port,
+            token: port_file.token,
+            engine_version: port_file.engine_version,
+        };
+        let version = engine.engine_version.as_deref();
+        log::info!(
+            "connected to tstd (pid {pid}, port {}, version {})",
+            engine.port,
+            version.unwrap_or("not named")
+        );
+        let spawned = matches!(watch, ChildWatch::Spawned { .. });
+        let other_version = !spawned && version != Some(replace::VERSION);
+        let left_behind =
+            (port_file.outlive || other_version) && !spawned && replace::nobody_has_it(pid).await;
+        let mut keeper = inherited.take().filter(|_| spawned || port_file.outlive);
+        if keeper.is_none() && (spawned || (port_file.outlive && left_behind)) {
+            keeper = Keeper::take(&h.data_dir);
+        }
+        if keeper.is_some() && !spawned {
+            pid = daemon_pid::leader_of(pid);
+            log::info!("tstd (pid {pid}) outlived its window; looking after it from here");
+            watch = ChildWatch::TakenOver;
+        }
+        let ours = !matches!(watch, ChildWatch::Attached);
+        // An engine of another version makes room for this app's own, unless
+        // a living window has it: that one would start it again.
+        let gives_way = other_version && (ours || (left_behind && !port_file.outlive));
+        h.child_pid
+            .store(if ours { pid as i32 } else { -1 }, Ordering::Relaxed);
         // Dup of the live socket. System quit writes the shutdown frame
         // on it from the main thread; this task keeps `ws`.
-        h.exit_socket
-            .store(system_exit::duplicate_client_socket(&ws));
+        let dup = ours.then(|| system_exit::duplicate_client_socket(&ws));
+        h.exit_socket.store(dup.flatten());
 
         // Success: the daemon is up and we are connected.
-        restart = 0;
+        let connected = tokio::time::Instant::now();
         if !h.data_dir.join("starting.json").exists() {
             stalls = 0;
         }
-        h.set_conn(Some(ConnInfo {
-            port: port_file.port,
-            token: port_file.token,
-        }));
-        h.set_status(DaemonStatus::Connected {
-            port: port_file.port,
-        });
-        emit(&h, "connected", Some(port_file.port), 0);
+        h.set_conn(Some(engine.clone()));
+        h.set_status(DaemonStatus::Connected { port: engine.port });
+        emit(&h, "connected", Some(engine.port), restart);
         // Cleared when the daemon closes the socket while still running.
         // Quit then asks with SIGTERM instead of a frame nobody reads.
         let mut socket_open = true;
 
         // Supervise: the listener exits, or a shutdown request from the host.
-        let shutdown_req = h.shutdown_notify.clone();
-        let shutdown_wait = async {
-            while !h.shutdown.load(Ordering::SeqCst) {
-                shutdown_req.notified().await;
-            }
-        };
-        tokio::pin!(shutdown_wait);
         // Judged only for a daemon this host spawned (TD-5383 review).
-        let judge_start = matches!(watch, ChildWatch::Spawned { .. }) && stalls < MAX_RESTARTS;
+        let judge_start = spawned && stalls < MAX_RESTARTS;
         // Set once this start completes: the stall budget is then fresh again.
         let started = AtomicBool::new(false);
         tokio::select! {
@@ -394,20 +530,28 @@ async fn run_supervision(h: DaemonHandle) {
                 }
                 // Bootloader may have exited while the grandchild still
                 // listens — reap the group before we spawn another.
-                if matches!(watch, ChildWatch::Spawned { .. }) {
+                if ours {
                     daemon_pid::kill_spawned_group(pid);
                 }
             }
-            _ = &mut shutdown_wait => {
+            () = h.asked_to_stop() => {
+                // "Stop everything" also ends one that nobody else looks after.
+                let everything = h.stop_work.load(Ordering::SeqCst);
+                if !ours && everything && replace::nobody_has_it(pid).await {
+                    pid = daemon_pid::leader_of(pid);
+                    watch = ChildWatch::TakenOver;
+                }
+                if matches!(watch, ChildWatch::Attached) {
+                    // Another window's engine, and maybe its agents at work.
+                    log::info!("leaving tstd (pid {pid}) to the window that started it");
+                    let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                    finish_stopped(&h);
+                    return;
+                }
                 if h.system_exit.load(Ordering::SeqCst) {
                     // The main thread is writing the shutdown frame on the
                     // duplicated fd. A second write here interleaves masks.
-                    match &mut watch {
-                        ChildWatch::Spawned { child } => {
-                            let _ = child.wait().await;
-                        }
-                        ChildWatch::Attached => wait_pid_gone(pid).await,
-                    }
+                    watch.wait_exit(pid).await;
                     finish_stopped(&h);
                     return;
                 }
@@ -417,6 +561,46 @@ async fn run_supervision(h: DaemonHandle) {
                 finish_stopped(&h);
                 return;
             }
+            // Not another window's engine: its agents may be at work, and that
+            // window has the button too (TD-5605).
+            () = h.again.notified(), if ours => {
+                // The window heard nothing from it for a while and the person
+                // pressed the button (EN-88). It gets the usual time to stop.
+                emit(&h, "starting", None, 0);
+                h.set_conn(None);
+                graceful_shutdown(&h, socket_open.then_some(ws), &mut watch, pid).await;
+                h.exit_socket.store(None);
+                restart = 0;
+                stalls = 0;
+                continue;
+            }
+            () = replace::gives_way(engine.clone()), if gives_way => {
+                log::info!(
+                    "tstd (pid {pid}) is of version {}, this app of {}; replacing it",
+                    version.unwrap_or("not named"),
+                    replace::VERSION
+                );
+                emit(&h, "starting", None, 0);
+                h.set_conn(None);
+                pid = daemon_pid::leader_of(pid);
+                watch = ChildWatch::TakenOver;
+                graceful_shutdown(&h, socket_open.then_some(ws), &mut watch, pid).await;
+                h.exit_socket.store(None);
+                restart = 0;
+                stalls = 0;
+                continue;
+            }
+            // The window that had this engine crashed. The same way as at the
+            // start of this one, so the windows here notice nothing of it.
+            keeper = Keeper::inherit(&h.data_dir), if !ours && port_file.outlive => {
+                inherited = Some(keeper);
+                continue;
+            }
+            never = async {
+                // For the moment in which another window still holds it.
+                keeper = Some(Keeper::insist(&h.data_dir).await);
+                std::future::pending::<std::convert::Infallible>().await
+            }, if spawned && keeper.is_none() => match never {},
             count = async {
                 // Only a daemon this host spawned is judged; one it attached
                 // to is never stopped by it.
@@ -440,7 +624,7 @@ async fn run_supervision(h: DaemonHandle) {
                     log::error!("tstd stalled {stalls} times while starting; it is left to run unjudged next time");
                 }
                 emit(&h, "crashed", None, stalls);
-                tokio::time::sleep(crash_backoff(stalls)).await;
+                tokio::time::sleep(again::crash_backoff(stalls)).await;
                 continue;
             }
             never = async {
@@ -453,14 +637,18 @@ async fn run_supervision(h: DaemonHandle) {
             } => match never {},
         }
 
+        // Another window may start an engine while this one pauses.
+        drop(keeper);
         if started.load(Ordering::SeqCst) {
             stalls = 0;
         }
         // The child exited. If the host is quitting we are done already;
-        // otherwise it crashed and we restart, up to MAX_RESTARTS times.
-        if !bump_restart(&h, &mut restart).await {
-            break;
+        // otherwise it crashed and we start it again.
+        h.child_pid.store(-1, Ordering::Relaxed);
+        if connected.elapsed() >= again::LIVED {
+            restart = 0;
         }
+        again::pause(&h, &mut restart).await;
     }
 
     h.exit_socket.store(None);
@@ -477,28 +665,6 @@ fn finish_stopped(h: &DaemonHandle) {
     h.set_status(DaemonStatus::Stopped);
     emit(h, "stopped", None, 0);
     mark_done(h);
-}
-
-/// Run one backoff step after a crash. Returns false when retries are spent.
-async fn bump_restart(h: &DaemonHandle, restart: &mut u32) -> bool {
-    *restart += 1;
-    h.set_conn(None);
-    if *restart > MAX_RESTARTS {
-        log::error!("tstd kept crashing; giving up after {MAX_RESTARTS} restarts");
-        h.set_status(DaemonStatus::Stopped);
-        emit(h, "stopped", None, *restart);
-        return false;
-    }
-    log::warn!("restarting tstd ({} of {MAX_RESTARTS})", *restart);
-    h.set_status(DaemonStatus::Crashed { restart: *restart });
-    emit(h, "crashed", None, *restart);
-    // 500 ms · attempt → 500 ms, 1 s, 1.5 s before the first three restarts.
-    tokio::time::sleep(crash_backoff(*restart)).await;
-    true
-}
-
-fn crash_backoff(restart: u32) -> Duration {
-    Duration::from_millis(500 * restart as u64)
 }
 
 /// Resolve the `tstd` command.
@@ -574,11 +740,13 @@ fn resolve_with(
     Err("tstd not found; the bundled daemon is missing and nothing named tstd is on PATH".into())
 }
 
-/// How the host is watching a live `tstd`: a child it spawned, or a
-/// leftover listener it attached to (TD-2902).
+/// How the host is watching a live `tstd`: a child it spawned, a
+/// leftover listener it attached to (TD-2902), or one that it looks after
+/// since the window that had it is gone (TD-5603).
 enum ChildWatch {
     Spawned { child: Box<tokio::process::Child> },
     Attached,
+    TakenOver,
 }
 
 impl ChildWatch {
@@ -587,29 +755,34 @@ impl ChildWatch {
             Self::Spawned { child } => {
                 let _ = child.wait().await;
             }
-            Self::Attached => wait_pid_gone(pid).await,
+            Self::Attached | Self::TakenOver => wait_pid_gone(pid).await,
         }
     }
 }
 
-/// Attach when `port.json` names a live listener; otherwise spawn.
-async fn acquire_daemon(data_dir: &Path) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
-    acquire_daemon_with(data_dir, spawn_daemon).await
-}
+const QUIT_WHILE_STARTING: &str = "the app was quit while tstd was starting";
 
+/// Attach when `port.json` names a live listener; otherwise spawn. *stop*
+/// resolves when the person quits, and ends the start (TD-5605). It does not
+/// end the greeting: that engine may be one that a crashed window left at its
+/// work, and only an engine that answered can be stopped (TD-5603).
 async fn acquire_daemon_with(
     data_dir: &Path,
     spawn: impl FnOnce(&Path) -> Result<tokio::process::Child, String>,
+    stop: impl Future<Output = ()>,
 ) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
-    if let Some(pf) = live_port_file(data_dir) {
+    if let Some(mut pf) = live_port_file(data_dir) {
         log::info!(
             "tstd already running at port {} (pid {}); attaching",
             pf.port,
             pf.pid
         );
         let pid = pf.pid;
-        match connect_handshake(pf.port, &pf.token).await {
-            Ok(ws) => return Ok((ChildWatch::Attached, ws, pf, pid)),
+        match greet(pf.port, &pf.token).await {
+            Ok((ws, version)) => {
+                pf.engine_version = version;
+                return Ok((ChildWatch::Attached, ws, pf, pid));
+            }
             // A crash leaves the file, and its pid can belong to some other
             // program by now. If it is a daemon after all, ours cannot have
             // the folder, and start_or_join keeps trying that one (TD-5510).
@@ -617,7 +790,7 @@ async fn acquire_daemon_with(
         }
     }
 
-    start_or_join(data_dir, spawn(data_dir)?).await
+    start_or_join(data_dir, spawn(data_dir)?, stop).await
 }
 
 /// Connect to *child* once it listens, or to another window's daemon when
@@ -625,6 +798,7 @@ async fn acquire_daemon_with(
 async fn start_or_join(
     data_dir: &Path,
     mut child: tokio::process::Child,
+    stop: impl Future<Output = ()>,
 ) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
     let Some(pid) = child.id() else {
         log::warn!("daemon exited before handing over its pid");
@@ -632,10 +806,16 @@ async fn start_or_join(
         return Err("daemon exited before handing over its pid".into());
     };
     log::info!("spawned tstd (pid {pid})");
-    let connect = |pf: PortFile| async move { connect_handshake(pf.port, &pf.token).await };
-    let port_file = match start::wait_for_daemon(data_dir, pid, PORT_FILE_TIMEOUT, connect).await {
+    tokio::pin!(stop);
+    let connect = |pf: PortFile| async move { greet(pf.port, &pf.token).await };
+    let start = tokio::select! {
+        start = start::wait_for_daemon(data_dir, pid, PORT_FILE_TIMEOUT, connect) => start,
+        why = start::ended(data_dir, &mut child) => Err(why),
+        () = &mut stop => Err(QUIT_WHILE_STARTING.into()),
+    };
+    let mut port_file = match start {
         Ok(start::Start::Ours(pf)) => pf,
-        Ok(start::Start::Another(pf, ws)) => {
+        Ok(start::Start::Another(mut pf, (ws, version))) => {
             log::info!(
                 "another window's tstd (pid {}) has the data folder; attached",
                 pf.pid
@@ -648,6 +828,7 @@ async fn start_or_join(
                 log::info!("the tstd that did not get the data folder has quit (pid {pid})");
             });
             let pid = pf.pid;
+            pf.engine_version = version;
             return Ok((ChildWatch::Attached, ws, pf, pid));
         }
         Err(e) => {
@@ -655,8 +836,11 @@ async fn start_or_join(
             return Err(e);
         }
     };
-    let ws = match connect_handshake(port_file.port, &port_file.token).await {
-        Ok(ws) => ws,
+    let ws = match greet(port_file.port, &port_file.token).await {
+        Ok((ws, version)) => {
+            port_file.engine_version = version;
+            ws
+        }
         Err(e) => {
             reap_tree(&mut child, pid).await;
             return Err(e);
@@ -684,12 +868,12 @@ pub fn live_port_file(dir: &Path) -> Option<PortFile> {
     }
 }
 
+/// Looks for as long as the window is open. Windows can only be asked with a
+/// program that lists its processes, so it is asked less often.
 async fn wait_pid_gone(pid: u32) {
-    loop {
-        if !pid_is_alive(pid) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+    let every = Duration::from_millis(if cfg!(windows) { 2000 } else { 250 });
+    while pid_may_be_alive(pid) {
+        tokio::time::sleep(every).await;
     }
 }
 
@@ -698,6 +882,24 @@ async fn wait_pid_gone(pid: u32) {
 /// backstop. stderr goes to `logs/tstd.stderr.log` (TD-5021).
 pub fn spawn_daemon(data_dir: &Path) -> Result<tokio::process::Child, String> {
     spawn_daemon_with(data_dir, &resolve_command()?)
+}
+
+fn path_text(path: &Path) -> String {
+    path.display().to_string()
+}
+
+/// The engine of this window. With *outlive* it finishes its open turns when
+/// the window is gone, and `port.json` says so (TD-5603).
+fn spawn_engine(data_dir: &Path, outlive: bool) -> Result<tokio::process::Child, String> {
+    let mut argv = resolve_command()?;
+    if let Some(bundled) = bundled_sidecar().filter(|b| cfg!(windows) && argv == [path_text(b)]) {
+        let copy = engine_copy::place(&bundled, data_dir, replace::VERSION);
+        argv = vec![path_text(&copy)];
+    }
+    if outlive {
+        argv.push("--outlive".into());
+    }
+    spawn_daemon_with(data_dir, &argv)
 }
 
 /// Same spawn with the command chosen by the caller instead of resolved
@@ -862,6 +1064,11 @@ pub async fn heartbeat_fresh(dir: &Path, pid: u32, stale: Duration) -> bool {
 
 /// Open a WebSocket to the daemon and complete the token handshake.
 pub async fn connect_handshake(port: u16, token: &str) -> Result<ClientWs, String> {
+    greet(port, token).await.map(|(ws, _)| ws)
+}
+
+/// The same, with the version that the engine names, if it does (TD-5603).
+pub(crate) async fn greet(port: u16, token: &str) -> Result<(ClientWs, Option<String>), String> {
     let url = format!("ws://127.0.0.1:{port}");
     let (mut ws, _) = tokio_tungstenite::connect_async(url)
         .await
@@ -887,7 +1094,7 @@ pub async fn connect_handshake(port: u16, token: &str) -> Result<ClientWs, Strin
             let v: serde_json::Value = serde_json::from_str(text.as_str())
                 .map_err(|e| format!("bad hello_ack json: {e}"))?;
             if v["type"] == "hello_ack" {
-                Ok(ws)
+                Ok((ws, v["engine_version"].as_str().map(String::from)))
             } else {
                 Err(format!("expected hello_ack, got {}", v["type"]))
             }
@@ -905,11 +1112,30 @@ async fn graceful_shutdown(
     spawned_pid: u32,
 ) {
     h.set_status(DaemonStatus::Stopping);
+    let stop_work = h.stop_work.load(Ordering::SeqCst);
+    let frame = if stop_work {
+        shutdown::STOP_WORK_FRAME
+    } else {
+        shutdown::SHUTDOWN_FRAME
+    };
+    let ws = match (ws, h.conn_info()) {
+        // A signal can't say that nothing goes on later.
+        (None, Some(engine)) if stop_work => {
+            let again = greet(engine.port, &engine.token);
+            let again = tokio::time::timeout(Duration::from_secs(1), again).await;
+            again.ok().and_then(Result::ok).map(|(ws, _)| ws)
+        }
+        (ws, _) => ws,
+    };
     let reap = match watch {
         ChildWatch::Spawned { child } => {
-            shutdown::shutdown_and_reap(ws, child, spawned_pid, SHUTDOWN_GRACE).await
+            shutdown::stop_and_reap(ws, frame, child, spawned_pid, SHUTDOWN_GRACE).await
         }
-        ChildWatch::Attached => shutdown::shutdown_attached(ws, spawned_pid, SHUTDOWN_GRACE).await,
+        ChildWatch::TakenOver => {
+            shutdown::stop_and_see_gone(ws, frame, spawned_pid, SHUTDOWN_GRACE).await
+        }
+        // Another window's: never stopped from here (TD-5583, TD-5605).
+        ChildWatch::Attached => return,
     };
     match reap {
         shutdown::Reap::Exited { code } => {
@@ -921,10 +1147,11 @@ async fn graceful_shutdown(
     }
 }
 
-/// SIGKILL the spawned process group, then wait on the leader.
+/// End an engine whose start came to nothing. Asked with a signal first: a
+/// killed one leaves the files that a packaged engine unpacked, about 90 MB,
+/// and starts are now tried for as long as the app is open (TD-5583).
 async fn reap_tree(child: &mut tokio::process::Child, spawned_pid: u32) {
-    daemon_pid::kill_spawned_group(spawned_pid);
-    let _ = child.wait().await;
+    shutdown::shutdown_and_reap(None, child, spawned_pid, SHUTDOWN_GRACE).await;
 }
 
 /// In-app quit's `RunEvent::Exit` backstop. [`DaemonHandle::request_shutdown`]
@@ -950,27 +1177,30 @@ pub fn best_effort_kill(handle: &DaemonHandle) {
 }
 
 fn emit(h: &DaemonHandle, state: &str, port: Option<u16>, restart: u32) {
-    let _ = h.app.emit(
-        "daemon-status",
-        serde_json::json!({
-            "state": state,
-            "port": port,
-            "restart": restart,
-            "status": h.status().state_str(),
-        }),
-    );
+    let mut status = status_of(state, port, restart, h.status());
+    // The window then has no button to start it again (TD-5605).
+    status["shared"] = (state == "connected" && h.child_pid().is_none()).into();
+    *h.said.lock().unwrap() = status.clone();
+    (h.tell)(&status);
+}
+
+fn status_of(
+    state: &str,
+    port: Option<u16>,
+    restart: u32,
+    status: DaemonStatus,
+) -> serde_json::Value {
+    serde_json::json!({
+        "state": state,
+        "port": port,
+        "restart": restart,
+        "status": status.state_str(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn backoff_scales_linearly() {
-        assert_eq!(crash_backoff(1), Duration::from_millis(500));
-        assert_eq!(crash_backoff(2), Duration::from_millis(1000));
-        assert_eq!(crash_backoff(3), Duration::from_millis(1500));
-    }
 
     #[test]
     fn parses_port_file_with_pid() {
@@ -1289,3 +1519,11 @@ mod heartbeat_tests {
         assert!(waited < Duration::from_secs(40), "waited {waited:?}");
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "supervision_tests.rs"]
+mod supervision_tests;
+
+#[cfg(all(test, unix))]
+#[path = "outlive_tests.rs"]
+mod outlive_tests;

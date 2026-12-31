@@ -8,13 +8,14 @@ spawn a nested process. Caps and the classifier stay on that session.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, NamedTuple, Protocol
 
 from .. import folder_trust
 from ..approval_record import TST_DESK, Approver
@@ -22,11 +23,12 @@ from ..config import ModelConfig
 from ..data_writes import write_off_loop
 from ..local_time import sent_now
 from ..logging import get_logger
-from ..protocol import TurnComplete, TurnOutcome, UserTurn
+from ..protocol import CardState, ChatPermissions, TurnComplete, TurnOutcome, UserTurn
 from ..reply_retry import shown_deltas
 from ..server_wait import FirstToWait
 from ..session import QueuedUserMessage, Session
-from ..turn_outcome import CHECKS, NAMED_ONLY, ending_of
+from ..turn_card import below_title
+from ..turn_outcome import CHECKS, NAMED_ONLY
 from .calendar import begin_tick, consider_calendar, note_unreadable, skip_for_calendar
 from .email_delivery import deliver_job, final_assistant_text
 from .history import JobRun, append_run
@@ -39,7 +41,7 @@ from .limit import (
     stop_summary,
 )
 from .line import JobLine, JobTurn
-from .models import DeliverTo, Job
+from .models import CutRun, DeliverTo, Job
 from .park import (
     ParkHook,
     await_turn_or_approval,
@@ -49,6 +51,7 @@ from .park import (
     skip_if_parked,
 )
 from .pin import (
+    ScheduledPin,
     bind_scheduled_pin,
     current_scheduled_pin,
     reset_scheduled_pin,
@@ -56,12 +59,13 @@ from .pin import (
 )
 from .retry import ScheduledSettle, failure_reason, settle_scheduled
 from .schedule import arm_cadence_job, as_utc, due_jobs, record_run, same_schedule
+from .slot import began, give_back, marks_run, take_slot
 from .store import get_job, list_jobs, save_job, transform_job
 
 log = get_logger("tstd.scheduler.runner")
 
 #: The due job's place in the line. None for Run now, which stands in none.
-_TURN: ContextVar[JobTurn | None] = ContextVar("tstd_scheduler_turn", default=None)
+JOB_TURN: ContextVar[JobTurn | None] = ContextVar("tstd_scheduler_turn", default=None)
 
 
 #: The one line a run's result carries when the folder was not trusted.
@@ -95,6 +99,8 @@ class TurnResult:
     # How the job ended, as its ``turn_complete`` says (TD-5521). None when
     # the turn was no job.
     outcome: TurnOutcome | None = None
+    # The title of the card it ended with (TD-5607).
+    card: CardState | None = None
     # It stopped with items of its list still open, where the loop has it
     # work them off (TD-5521). In the other modes an open item says nothing.
     left_open: bool = False
@@ -140,6 +146,8 @@ class InFlight:
     def __init__(self, on_change: Callable[[], Awaitable[None]] | None = None) -> None:
         self.line = JobLine()
         self._runs: dict[str, _Run] = {}
+        #: Slots whose person heard that the engine cannot save (slot.py).
+        self.told: set[tuple[str, str | None]] = set()
         self._on_change = on_change
 
     def __contains__(self, job_id: object) -> bool:
@@ -154,6 +162,11 @@ class InFlight:
 
     def release(self, job_id: str) -> None:
         self._runs.pop(job_id, None)
+
+    @property
+    def busy(self) -> bool:
+        """Some job's turn runs, or what follows it, as the sending of its report."""
+        return bool(self._runs)
 
     async def changed(self) -> None:
         if self._on_change is not None:
@@ -172,6 +185,10 @@ class InFlight:
     def stopping(self, job_id: str) -> bool:
         """Whether Stop was asked for and the turn has not ended yet."""
         return self.running(job_id) and self._runs[job_id].stop_asked.is_set()
+
+    def stop_all(self, by: Approver = TST_DESK) -> None:
+        for job_id in list(self._runs):
+            self.stop(job_id, by)
 
     def stop(self, job_id: str, by: Approver = TST_DESK) -> None:
         """Ask for the run's turn to end. Nothing running is nothing to stop."""
@@ -211,7 +228,10 @@ class SessionHost(Protocol):
         *,
         preset: str | None = None,
         engine: Literal["native", "grok"] | None = None,
+        permissions: ChatPermissions = "ask",
     ) -> str | None: ...
+
+    async def name_chat(self, session_id: str, words: str) -> None: ...
 
     @property
     def session_registry(self) -> object: ...
@@ -223,15 +243,22 @@ async def channel_notify(config: ModelConfig, channel: DeliverTo, summary: str) 
     ``Daemon`` uses this when no test injects ``notify_send``. Operational
     failures stay inside ``notify.*.send`` (logged, never raised, URL redacted).
     """
+    if await _post(config, channel, summary) is False:
+        # TD-5579: it was to say the ending too, so no alert did. One line of it
+        # may still get through where the report does not.
+        await _post(config, channel, summary.partition("\n")[0])
+
+
+async def _post(config: ModelConfig, channel: DeliverTo, text: str) -> bool:
     if channel == "slack":
         from ..notify.slack import send as slack_send
 
-        await slack_send(config, summary)
-        return
+        return await slack_send(config, text)
     if channel == "ntfy":
         from ..notify.ntfy import send as ntfy_send
 
-        await ntfy_send(config, summary)
+        return await ntfy_send(config, text)
+    return True
 
 
 class RecordingDeliver:
@@ -301,7 +328,7 @@ async def run_due_jobs(
 
     async def fire(job: Job) -> str | None:
         async with JobTurn(guard.line, first) as turn:
-            _TURN.set(turn)  # this task's own
+            JOB_TURN.set(turn)  # this task's own
             if not guard.claim(job.id):
                 return None
             try:
@@ -317,6 +344,7 @@ async def run_due_jobs(
                     deliver,
                     on_parked=on_parked,
                     in_flight=in_flight,
+                    told=guard.told,
                 )
             finally:
                 guard.release(job.id)
@@ -355,6 +383,7 @@ async def run_manual_job(
     deliver: Deliver,
     on_parked: ParkHook | None = None,
     in_flight: InFlight | None = None,
+    joins: CutRun | None = None,
 ) -> None:
     """One explicit fire. Receipt and delivery, without touching the schedule.
 
@@ -363,9 +392,10 @@ async def run_manual_job(
     turn, so a pause or an edit made while it ran stays, and a job deleted
     in that window is not written back into existence. A park is the same
     shape: the schedule stays, and the watch is armed only after the row
-    is on disk.
+    is on disk. *joins* is such a fire that a restart cut (cut.py).
     """
-    result = await _turn_result(job, run_turn, in_flight)
+    opened = marks_run(data_dir, job.id, now, trigger="manual")
+    result = await _turn_result(job, run_turn, in_flight, opened=opened, joins=joins)
     if result.waiting and result.session_id:
         await _park_and_arm(
             data_dir,
@@ -399,7 +429,7 @@ async def run_manual_job(
         result.summary,
         now,
         body=result.report,
-        outcome=result.outcome,
+        card=result.card,
         started_at=remembered.started_at,
     )
     if stamped is not None and result.starts_next:
@@ -428,16 +458,20 @@ async def stamp_run(
     the job meanwhile. Saving the row read before the turn undid all of
     that. *settle* is the slot's own change. None when the job is gone.
     """
+    over: dict[str, object] = {"running": None}
 
     def mutate(current: Job) -> Job:
         settled = None if settle is None else settle(current)
         return record_run(
-            current if settled is None else current.model_copy(update=settled.updates),
+            current.model_copy(
+                update=over if settled is None else {**settled.updates, **over, "run_open": False}
+            ),
             now,
             status="ok" if result.ok else "failed",
             summary=result.summary if settled is None else settled.receipt,
             session_id=result.session_id,
             outcome=result.outcome,
+            card=result.card,
         )
 
     return await write_off_loop(transform_job, data_dir, job_id, mutate)
@@ -452,6 +486,7 @@ async def _run_one(
     *,
     on_parked: ParkHook | None = None,
     in_flight: InFlight | None = None,
+    told: set[tuple[str, str | None]],
 ) -> None:
     # A parked approval still owns the previous session. The next slot
     # is missed before grace, which would otherwise describe the same
@@ -461,7 +496,8 @@ async def _run_one(
     # Grace is the regular slot only. A retry is already that slot's
     # second chance; skipping it would drop the try the user asked for.
     # Run now never enters this function, so asking for a run cannot skip.
-    if job.attempt == 0 and await skip_if_late(data_dir, job, now, deliver):
+    # A slot a run already began is not late: ``take_slot`` closes it.
+    if job.attempt == 0 and not began(job) and await skip_if_late(data_dir, job, now, deliver):
         return
     # The calendar is the regular slot only. A retry is that slot's later
     # try, and Run now never enters this function. A blocked day is not an
@@ -471,8 +507,42 @@ async def _run_one(
     if job.attempt == 0 and verdict == "skip":
         await skip_for_calendar(data_dir, job, now)
         return
-    result = await _turn_result(job, run_turn, in_flight)
-    if verdict == "unreadable":
+    if not await take_slot(data_dir, job, now, deliver, told):
+        return
+    await use_slot(
+        data_dir,
+        job,
+        now,
+        run_turn,
+        deliver,
+        on_parked=on_parked,
+        in_flight=in_flight,
+        calendar_unread=verdict == "unreadable",
+    )
+
+
+async def use_slot(
+    data_dir: Path,
+    job: Job,
+    now: datetime,
+    run_turn: TurnFn,
+    deliver: Deliver,
+    *,
+    on_parked: ParkHook | None = None,
+    in_flight: InFlight | None = None,
+    calendar_unread: bool = False,
+    joins: CutRun | None = None,
+) -> None:
+    """The run of the slot that *job* has taken, to its receipt. *joins*: a restart cut
+    it, and its turn goes on (cut.py)."""
+    opened = marks_run(data_dir, job.id, now, slot=job.next_run)
+    try:
+        result = await _turn_result(job, run_turn, in_flight, opened=opened, joins=joins)
+    except asyncio.CancelledError:
+        with contextlib.suppress(OSError):
+            await give_back(data_dir, job)
+        raise
+    if calendar_unread:
         result = replace(result, summary=note_unreadable(result.summary))
     if result.waiting and result.session_id:
         # Not settle_scheduled: a waiting card is not a failure, so it
@@ -544,7 +614,7 @@ async def _run_one(
         settled.receipt,
         now,
         body=result.report,
-        outcome=result.outcome,
+        card=result.card,
         started_at=remembered.started_at,
     )
     if stamped is not None and result.starts_next:
@@ -642,6 +712,7 @@ async def _remember_run(
         trigger=trigger,
         status=status,
         outcome=result.outcome,
+        card=result.card,
         summary=result.summary,
         session_id=result.session_id,
         attempt=attempt,
@@ -650,13 +721,22 @@ async def _remember_run(
     )
 
 
-async def _turn_result(job: Job, run_turn: TurnFn, in_flight: InFlight | None) -> TurnResult:
+async def _turn_result(
+    job: Job,
+    run_turn: TurnFn,
+    in_flight: InFlight | None,
+    *,
+    opened: Callable[[str], Awaitable[None]] | None = None,
+    joins: CutRun | None = None,
+) -> TurnResult:
     if in_flight is not None:
         await in_flight.changed()
     # The callback stays (workspace, instruction). The pin is task-local so
     # the session opens on the job's model, and the next job on this task
     # does not inherit it. Widening TurnFn would break every test fake.
-    token = bind_scheduled_pin(job)
+    token = bind_scheduled_pin(
+        job, joins=None if joins is None else joins.session_id, opened=opened
+    )
     try:
         try:
             outcome = await run_turn(Path(job.workspace), job.instruction)
@@ -685,10 +765,8 @@ async def _turn_result(job: Job, run_turn: TurnFn, in_flight: InFlight | None) -
         reset_scheduled_pin(token)
 
 
-async def run_turn_on_daemon(
-    host: SessionHost, workspace: Path, message: str, in_flight: InFlight | None = None
-) -> TurnResult:
-    """In-process ``tst run``: start a session, one user message, wait.
+async def _new_chat(host: SessionHost, workspace: Path, pin: ScheduledPin) -> str | TurnResult:
+    """The chat a run begins in, or why it cannot begin.
 
     Every early return is a failure the user needs to see on the job row —
     a workspace that has been moved or deleted is the common one. A pinned
@@ -704,14 +782,29 @@ async def run_turn_on_daemon(
             ok=False,
             error_code="workspace_missing",
         )
-    pin = current_scheduled_pin()
-    raw = await host._start_session(str(workspace), preset=pin.preset, engine=pin.engine)
+    raw = await host._start_session(
+        str(workspace), preset=pin.preset, engine=pin.engine, permissions=pin.permissions
+    )
     if raw is None:
         return TurnResult("open_workspace did not return a session", ok=False)
     opened = json.loads(raw)
     session_id = opened.get("session_id")
     if not isinstance(session_id, str) or not session_id:
         return TurnResult("open_workspace did not return a session", ok=False)
+    return session_id
+
+
+async def run_turn_on_daemon(
+    host: SessionHost, workspace: Path, message: str, in_flight: InFlight | None = None
+) -> TurnResult:
+    """In-process ``tst run``: start a session, one user message, wait.
+
+    A run that a restart cut goes on in the session it has (``pin.joins``).
+    """
+    pin = current_scheduled_pin()
+    session_id = pin.joins or await _new_chat(host, workspace, pin)
+    if isinstance(session_id, TurnResult):
+        return session_id
     getter = getattr(host.session_registry, "get", None)
     if getter is None:
         return TurnResult("daemon has no session registry", ok=False, session_id=session_id)
@@ -722,17 +815,20 @@ async def run_turn_on_daemon(
         )
     stop: asyncio.Task[None] | None = None
     if in_flight is not None and pin.job_id is not None and pin.job_id in in_flight:
-        if in_flight.stopping(pin.job_id):
+        if in_flight.stopping(pin.job_id) and pin.joins is None:
             return TurnResult(
                 STOPPED_SUMMARY, ok=False, session_id=session_id, error_code=STOPPED_ERROR_CODE
             )
         stop = asyncio.create_task(in_flight.carry_stop(pin.job_id, session))
-    # TD-5137: nobody watches this turn, so it cannot start background
-    # shell jobs that would outlive the run. Cleared on return.
+    if pin.opened is not None and pin.joins is None:
+        await pin.opened(session_id)
+    # TD-5602: nobody watches this turn, so what it leaves running is
+    # stopped with it (``ends_with_the_turn``). Cleared on return.
     session.scheduled_run = True
+    session.reports_to = pin.deliver_to  # the alerts take it back at the turn's end
     # TD-5263: read by the daemon's skip-all hooks for this session.
     session.ignores_skip_all = pin.ignore_skip_all
-    if (place := _TURN.get()) is not None:
+    if (place := JOB_TURN.get()) is not None:
         session.job_turn, session.waits_for = place, place.first.rule(session_id)
     try:
         result = await _await_scheduled_turn(host, session_id, session, message)
@@ -741,6 +837,8 @@ async def run_turn_on_daemon(
         session.job_turn = session.waits_for = None
         if stop is not None:
             stop.cancel()
+    if not result.waiting and _finished_turn(session) is None:
+        session.reports_to = None  # cut off before its end: the next turn is a person's
     # SECUX2-01: a run nobody watches never waits on the trust card; it ran
     # without the project's own files, and its receipt says so in one line.
     if folder_trust.withheld(session.workspace_path):
@@ -760,8 +858,17 @@ async def _await_scheduled_turn(
 ) -> TurnResult:
     """Send the job's message and wait for the turn, a park or the limit."""
     pin = current_scheduled_pin()
-    sent = await asyncio.to_thread(sent_now, pin.timezone)
-    await session.add_user_message(QueuedUserMessage(display=message, provider=message, sent=sent))
+    used = 0.0
+    if pin.joins is not None and _has_begun(session):
+        # TD-5587: the time that TST Desk was off does not count.
+        spent = session.turn_place.file.spent if session.turn_place is not None else {}
+        used = float(spent.get("lasted", 0))
+    else:
+        # In the list like a chat somebody typed in, not one more "New chat" (TD-5582).
+        await host.name_chat(session_id, message)
+        sent = await asyncio.to_thread(sent_now, pin.timezone)
+        queued = QueuedUserMessage(display=message, provider=message, sent=sent)
+        await session.add_user_message(queued)
     # The job's own limit wins. Otherwise the config. An approval returns
     # before the budget; hitting it cancels the turn instead of leaving
     # the loop running after the waiter has given up.
@@ -770,7 +877,7 @@ async def _await_scheduled_turn(
         float(host.config.scheduler.max_run_seconds),
     )
     try:
-        parked = await await_turn_or_approval(session, budget)
+        parked = await await_turn_or_approval(session, max(budget - used, 0.0))
     except TimeoutError:
         wait = session.server_down
         server_code = wait.code if wait is not None else None
@@ -811,15 +918,23 @@ async def _await_scheduled_turn(
     stopped = code == STOPPED_ERROR_CODE
     text = final_assistant_text(session.event_log.all_events)
     report = None if stopped else _with_reason(session, text) or None
-    outcome, left = job_ending(session)
+    ending = job_ending(session)
     return TurnResult(
         summary,
         ok=not failed,
         session_id=session_id,
         error_code=code,
-        report=f"{left}\n\n{report}" if left and report else report,
-        outcome=outcome,
+        report=f"{ending.head}\n\n{report}" if ending.head and report else report,
+        outcome=ending.outcome,
+        card=ending.card,
         left_open=host.config.loop.enforcement == "enforce" and _left_open(session),
+    )
+
+
+def _has_begun(session: Session) -> bool:
+    """Whether the run's message is in its chat."""
+    return session.turn_in_flight or any(
+        isinstance(event, UserTurn | TurnComplete) for event in session.event_log.all_events
     )
 
 
@@ -846,21 +961,29 @@ def turn_summary(session: Session) -> str:
     return turn_outcome(session)[0]
 
 
-def job_ending(session: Session) -> tuple[TurnOutcome | None, str | None]:
-    """How the job of the turn just finished ended, and what it left (TD-5521).
+class JobEnding(NamedTuple):
+    """How the job of a turn ended (TD-5521), each None when it failed or was no job."""
 
-    What it left is one line, and None unless the job ended as "Needs you", a
-    check that failed never passed again, its own or an earlier job's, files changed
-    after the last check that passed, or a step stayed done though it fell short.
-    Nobody watched it, so its receipt has to open with that line. The outcome is None
-    too when the turn failed or was no job.
+    outcome: TurnOutcome | None = None
+    #: The title of its card (TD-5607), and what stands below it.
+    card: CardState | None = None
+    head: str | None = None
+    #: It names something of the work itself, so it is a receipt also with no reply at all.
+    left: bool = False
+
+
+def job_ending(session: Session) -> JobEnding:
+    """How the job of the turn just finished ended.
+
+    Nobody watched it, so its receipt opens with the sentence of its card. The title stands
+    beside the receipt in the window, and above it in a message (``deliver_job``).
     """
     event = _finished_turn(session)
-    if event is None:
-        return None, None
+    if event is None or event.card is None:
+        return JobEnding(event.outcome if event is not None else None)
     left = any(need.kind in CHECKS for need in event.before)
     left = left or any(need.kind not in NAMED_ONLY for need in event.needs)
-    return event.outcome, ending_of(event) if left else None
+    return JobEnding(event.outcome, event.card.state, below_title(event) or None, left)
 
 
 def _left_open(session: Session) -> bool:
@@ -907,8 +1030,9 @@ def turn_outcome(session: Session) -> tuple[str, bool, str | None]:
     if failed_code is None and chat_ended(session):
         return STOPPED_SUMMARY, True, STOPPED_ERROR_CODE
     text = final_assistant_text(session.event_log.all_events)
-    if failed_code is None and (left := job_ending(session)[1]):
-        return f"{left}\n{text}".rstrip(), False, None
+    ending = job_ending(session)
+    if failed_code is None and ending.head and (ending.left or text):
+        return f"{ending.head}\n{text}".rstrip(), False, None
     text = _with_reason(session, text)
     if text:
         return text, failed_code is not None, failed_code

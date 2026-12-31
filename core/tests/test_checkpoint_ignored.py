@@ -14,7 +14,13 @@ from pathlib import Path
 import pytest
 
 from tests.test_checkpoint import _checkpoint_file, _git, _tree_files, make_checkpointer, make_repo
-from tstd.autonomy.checkpoint import DIRTY_BASELINE, DecisionClass, Notice, session_branch
+from tstd.autonomy.checkpoint import (
+    DIRTY_BASELINE,
+    GIT_ERROR,
+    DecisionClass,
+    Notice,
+    session_branch,
+)
 
 _BRANCH = session_branch("test-session")
 
@@ -144,3 +150,63 @@ async def test_a_real_git_failure_is_still_an_error(tmp_path: Path) -> None:
     assert outcome.status == "error"
     assert outcome.notice is not None
     assert "Checkpoint failed" in outcome.notice.message
+
+
+# ── The one-time notice about the person's own changes (TD-5573) ─────────
+
+
+async def test_a_skipped_write_leaves_the_notice_for_the_first_real_one(tmp_path: Path) -> None:
+    repo = _ignoring_repo(tmp_path)
+    (repo / "a.txt").write_text("the person's edit\n")
+    (repo / "run").mkdir()
+    (repo / "run" / "shot.mjs").write_text("x\n")
+    (repo / "b.txt").write_text("the agent's\n")
+    cp = make_checkpointer(repo)
+
+    skipped = [await _checkpoint_file(cp, repo / "run" / "shot.mjs") for _ in range(2)]
+    first = await _checkpoint_file(cp, repo / "b.txt")
+    second = await _checkpoint_file(cp, repo / "b.txt")
+
+    assert [(o.status, o.notice) for o in skipped] == [("skipped", None)] * 2
+    assert first.status == "committed"
+    assert first.notice is not None and first.notice.code == DIRTY_BASELINE
+    assert second.notice is None
+
+
+async def test_a_failed_checkpoint_leaves_the_notice_for_the_next(tmp_path: Path) -> None:
+    repo = _ignoring_repo(tmp_path)
+    (repo / "a.txt").write_text("the person's edit\n")
+    (repo / "b.txt").write_text("the agent's\n")
+    outside = tmp_path / "elsewhere.txt"
+    outside.write_text("not in the repo\n")
+    cp = make_checkpointer(repo)
+
+    failed = await _checkpoint_file(cp, outside)
+    committed = await _checkpoint_file(cp, repo / "b.txt")
+
+    assert failed.notice is not None and failed.notice.code == GIT_ERROR
+    assert committed.notice is not None and committed.notice.code == DIRTY_BASELINE
+
+
+async def test_a_checkpoint_stands_when_git_cannot_say_what_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _ignoring_repo(tmp_path)
+    (repo / "a.txt").write_text("the person's edit\n")
+    (repo / "b.txt").write_text("the agent's\n")
+    cp = make_checkpointer(repo)
+    real = cp._git
+
+    async def slow_status(*args: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
+        if "status" in args:
+            raise TimeoutError("git status")
+        return await real(*args, env=env)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(cp, "_git", slow_status)
+        first = await _checkpoint_file(cp, repo / "b.txt")
+    (repo / "b.txt").write_text("more\n")
+    second = await _checkpoint_file(cp, repo / "b.txt")
+
+    assert (first.status, first.notice) == ("committed", None)
+    assert second.notice is not None and second.notice.code == DIRTY_BASELINE

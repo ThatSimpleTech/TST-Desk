@@ -108,7 +108,7 @@ def read_charter_document(workspace: Path) -> tuple[bool, Charter | None, str]:
                 "that is not a charter; refusing to parse it"
             )
         text = path.read_text(encoding="utf-8-sig")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         raise CharterError(f"Failed to read {path}: {e}") from e
     return True, parse_charter(text, source=path), charter_notes(text)
 

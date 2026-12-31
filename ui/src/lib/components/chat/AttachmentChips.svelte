@@ -21,16 +21,17 @@
 </script>
 
 {#if chips.length > 0}
-	<ul class="chips" aria-label={label}>
+	<ul class="chips" data-part="attachments list" aria-label={label}>
 		{#each chips as chip, i (`${i}-${chip.name}`)}
-			<li class="chip">
+			<li class="chip" data-part="attachment chip">
 				<Icon name="file" size={12} />
-				<span class="name" title={`${chip.name} — ${formatBytes(chip.size)}`}>{chip.name}</span>
-				<span class="size">{chipDetail(chip)}</span>
+				<span class="name" data-part="attachment-name" title={`${chip.name} — ${formatBytes(chip.size)}`}>{chip.name}</span>
+				<span class="size" data-part="attachment-size">{chipDetail(chip)}</span>
 				{#if onremove}
 					<button
 						type="button"
 						class="remove"
+						data-part="attachment-remove icon-button"
 						title="Remove {chip.name}"
 						aria-label="Remove {chip.name}"
 						onclick={() => onremove(i)}
@@ -63,7 +64,7 @@
 		color: var(--color-ink-secondary);
 		background: var(--color-sunken);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 	}
 
 	/* The name is the identity, so it takes the truncation rather than
@@ -97,7 +98,7 @@
 	}
 
 	.remove:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 		border-radius: var(--radius-sm);
 	}

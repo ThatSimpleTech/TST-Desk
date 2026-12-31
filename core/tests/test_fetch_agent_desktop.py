@@ -287,15 +287,23 @@ def test_if_missing_still_fetches_where_the_package_carries_it(
     """``tauri dev`` (``--if-missing``) gets the CLI the same way a package build does."""
     built = tmp_path / f"tstd-{triple}"
     built.write_bytes(b"sidecar")
+    engine = tmp_path / "engine"  # on Linux the launcher alone is not the engine (TD-5572)
+    engine.mkdir()
+    (engine / "tstd").write_bytes(b"engine")
     calls: list[str] = []
 
     def ensure(triple: str) -> list[Path]:
         calls.append(triple)
         return []
 
+    def no_build(triple: str) -> Path:
+        raise AssertionError("built anyway")
+
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(sidecar, "host_triple", lambda: triple)
     monkeypatch.setattr(sidecar, "target_path", lambda triple: built)
+    monkeypatch.setattr(sidecar, "ENGINE", engine)
+    monkeypatch.setattr(sidecar, "build", no_build)
     monkeypatch.setattr(fad, "ensure", ensure)
     monkeypatch.setattr(sys, "argv", ["build_sidecar.py", "--if-missing"])
     assert sidecar.main() == 0

@@ -9,6 +9,7 @@
 // through would ship as a blank square rather than an error.
 
 import type { IconName } from "./icons";
+import { LOOKS, type LookId } from "./looks/looks";
 
 /** What running an entry does. The store owns the dispatch; this is the name. */
 export type PaletteCommand =
@@ -23,6 +24,7 @@ export type PaletteCommand =
 	| { kind: "open-in-terminal" }
 	| { kind: "open-settings" }
 	| { kind: "toggle-theme" }
+	| { kind: "set-look"; look: LookId }
 	| { kind: "toggle-background" }
 	| { kind: "end-session" }
 	| { kind: "stop-computer-use" }
@@ -117,7 +119,7 @@ export const ACTION_ENTRIES: readonly PaletteEntry[] = [
 		title: "Open settings",
 		subtitle: "Appearance, model, policy, API key",
 		icon: "settings",
-		keywords: "preferences config theme",
+		keywords: "preferences config theme look style",
 		command: { kind: "open-settings" },
 	},
 	{
@@ -128,6 +130,16 @@ export const ACTION_ENTRIES: readonly PaletteEntry[] = [
 		keywords: "appearance dark light",
 		command: { kind: "toggle-theme" },
 	},
+	...LOOKS.map(
+		(look): PaletteEntry => ({
+			id: `action:look-${look.id}`,
+			title: `${look.label} look`,
+			subtitle: look.blurb,
+			icon: "panel-left",
+			keywords: "appearance look theme style skin design",
+			command: { kind: "set-look", look: look.id },
+		}),
+	),
 	{
 		id: "action:toggle-background",
 		title: "Toggle background",

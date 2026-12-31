@@ -31,9 +31,11 @@ vi.mock("./connection-status.svelte.js", async (importOriginal) => {
   };
 });
 
+import { chat } from "./chat-store.svelte.js";
 import ChatPane from "./components/chat/ChatPane.svelte";
 import { ws } from "./connection-status.svelte.js";
 import { draftKey } from "./draft-store";
+import { resetSession, session } from "./session-status.svelte.js";
 
 let app: ReturnType<typeof mount> | null = null;
 let data: Map<string, string>;
@@ -96,6 +98,7 @@ afterEach(() => {
     unmount(app);
     app = null;
   }
+  resetSession();
   ws.state = "disconnected";
 });
 
@@ -157,6 +160,39 @@ describe("chat pane after a restart", () => {
     expect(userSends()).toEqual(["Continue"]);
     expect(status?.textContent).not.toContain("Cut off by a restart");
   });
+
+  it("tells the user plainly that a cut Grok turn cannot go on by itself (TD-5604)", () => {
+    app = mount(ChatPane, { target: document.body });
+    flushSync();
+    emit(sessionList());
+    session.engine = "grok";
+    flushSync();
+    emit({ type: "user_turn", session_id: "s1", turn_id: "t1", content: "refactor the parser", seq: 2 });
+    emit({ type: "assistant_delta", session_id: "s1", delta: "Reading parser.py", seq: 3 });
+    emit({ type: "session_state", session_id: "s1", state: "running", engine: "grok", seq: 4 });
+
+    emit({
+      type: "turn_complete",
+      session_id: "s1",
+      tokens: 0,
+      cost: 0,
+      tier: "brain",
+      duration: 0,
+      failed: true,
+      error_code: "interrupted_by_restart",
+      seq: 5,
+    });
+
+    const status = document.querySelector(".turn-status");
+    expect(status?.textContent).toContain("Cut off by a restart");
+    expect(status?.textContent?.toLowerCase()).toContain("can't go on by itself");
+    const button = [...(status?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.trim() === "Continue");
+    expect(button).toBeDefined();
+    button?.click();
+    flushSync();
+    expect(userSends()).toEqual(["Continue"]);
+    expect(status?.textContent?.toLowerCase()).not.toContain("can't go on by itself");
+  });
 });
 
 describe("held messages after a restart (TD-5155)", () => {
@@ -200,6 +236,41 @@ describe("held messages after a restart (TD-5155)", () => {
 
     emit(heldList([]));
     expect(strip()).toBeNull();
+  });
+
+  it("shows what follows the turn as sent, until its own begins (TD-5587)", () => {
+    app = mount(ChatPane, { target: document.body });
+    flushSync();
+    emit(sessionList());
+    emit({ type: "user_turn", session_id: "s1", turn_id: "t1", content: "write one.txt", seq: 2 });
+    const following = [
+      { queued_id: "q1", content: "write two.txt", images_dropped: 0 },
+      { queued_id: "q2", content: "like this picture", images_dropped: 1 },
+    ];
+    emit({ type: "queued_messages", session_id: "s1", seq: 6, messages: [], following });
+    const rows = () => [...document.querySelectorAll<HTMLElement>("[aria-label='Queued messages'] [role='listitem']")];
+    const said = () => chat.messages.filter((m) => m.role === "user").map((m) => m.text);
+    expect(strip()).toBeNull();
+    expect(rows().map((row) => row.querySelector("[role='status']")?.textContent)).toEqual([
+      "Sent, waiting for its turn",
+      "Sent, waiting for its turn. 1 attached image was not kept and will not be sent",
+    ]);
+    expect(rows()[0].textContent).toContain("write two.txt");
+    // It is on its way: nothing to send, nothing to edit.
+    expect(rows()[0].querySelectorAll("button, textarea")).toHaveLength(1);
+
+    rows()[1].querySelector<HTMLButtonElement>("[aria-label='Remove from queue']")?.click();
+    flushSync();
+    expect(mocks.sent.at(-1)).toEqual({ type: "remove_queued", session_id: "s1", queued_id: "q2" });
+    expect(rows()[1].querySelector("button")?.disabled).toBe(true);
+    emit({ type: "queued_messages", session_id: "s1", seq: 7, messages: [], following: following.slice(0, 1) });
+    expect(rows()).toHaveLength(1);
+
+    expect(said()).toEqual(["write one.txt"]);
+    emit({ type: "user_turn", session_id: "s1", turn_id: "q1", content: "write two.txt", seq: 8 });
+    expect(rows()).toHaveLength(0);
+    expect(said()).toEqual(["write one.txt", "write two.txt"]);
+    expect(userSends()).toEqual([]);
   });
 });
 

@@ -9,8 +9,9 @@ from __future__ import annotations
 import base64
 import json
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from ..asked_about import About
 from ..cu_indicators import hide_real_display_for_screenshot
 from ..desktop import DesktopDriver, DesktopError
 from ..desktop.denied import refuse_if_denied
@@ -21,6 +22,7 @@ from ..desktop.settle import (
     SETTLE_MS_SCHEMA,
     bound_ms,
     pause,
+    window_name,
     with_foreground,
 )
 from ..screen.frames import persist_screen_frame, save_for_model
@@ -454,6 +456,16 @@ def _with_grounding(raw: str, result: GroundingResult) -> str:
     return json.dumps(payload)
 
 
+_ACTS = ("desktop_move", "desktop_click", "desktop_type", "desktop_press_keys", "desktop_scroll")
+
+
+async def _lands_on(driver: DesktopDriver, arguments: dict[str, Any], session: object) -> About:
+    """The window that a click or a key is for (TD-5593): the one in front."""
+    if arguments.get("expect_window"):  # the driver refuses in any other
+        return About()
+    return About(place=window_name(await driver.foreground_window()), in_front=True)
+
+
 def register_desktop_handlers(
     dispatcher: ToolDispatcher,
     driver: DesktopDriver,
@@ -477,3 +489,5 @@ def register_desktop_handlers(
     dispatcher.register_handler("desktop_type", partial(desktop_type, driver=driver))
     dispatcher.register_handler("desktop_press_keys", partial(desktop_press_keys, driver=driver))
     dispatcher.register_handler("desktop_scroll", partial(desktop_scroll, driver=driver))
+    lands_on = partial(_lands_on, driver)
+    dispatcher.lands_on.update(dict.fromkeys(_ACTS, lands_on))

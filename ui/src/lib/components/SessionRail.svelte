@@ -67,6 +67,22 @@
 		resolveRailDrag,
 		writePersistedRailPx
 	} from '../rail-width';
+	import { states } from '../looks/parts';
+	// Modern lays the window out as a grid, where only a width counts (TD-5567).
+	import { look } from '../looks/store.svelte.js';
+
+	interface Props {
+		/** Only where the list is a panel over the chat, as on a phone: puts the
+		 *  panel away, once a chat was picked or by its own button. */
+		onclose?: () => void;
+	}
+	let { onclose }: Props = $props();
+
+	function pick(id: string): void {
+		selectRow(id);
+		// The chat that is open already changes nothing else.
+		onclose?.();
+	}
 
 	onMount(() => startSessions());
 
@@ -225,16 +241,19 @@
 
 <aside
 	class="rail"
+	data-part="rail"
 	class:collapsed={sessions.collapsed}
 	class:dragging
+	data-state={states({ collapsed: sessions.collapsed, dragging })}
 	aria-label="Sessions"
 	bind:this={railRoot}
-	style={!sessions.collapsed ? `flex-basis: ${effectivePx}px` : undefined}
+	style={!sessions.collapsed ? `flex-basis: ${effectivePx}px${look.current === 'modern' ? `; width: ${effectivePx}px` : ''}` : undefined}
 >
 	{#if sessions.collapsed}
 		<!-- Icon strip: expand, New, then one dot per session. -->
 		<button
 			class="icon-btn"
+			data-part="rail-icon-button icon-button"
 			type="button"
 			title="Show sessions"
 			aria-label="Show sessions"
@@ -242,6 +261,7 @@
 		>
 		<button
 			class="icon-btn"
+			data-part="rail-icon-button icon-button"
 			type="button"
 			title="New session (⌘N / Ctrl+N)"
 			aria-label="New session"
@@ -253,6 +273,7 @@
 			<span role="status">
 				<button
 					class="mini-attention"
+					data-part="rail-mini-attention"
 					type="button"
 					title={attentionHint(attention)}
 					aria-label={attentionHint(attention)}
@@ -260,11 +281,13 @@
 				>
 			</span>
 		{/if}
-		<div class="mini-list">
+		<div class="mini-list" data-part="rail-mini-list">
 			{#each strip as row (row.sessionId)}
 				<button
 					class="mini"
+					data-part="rail-mini"
 					class:mini-active={row.sessionId === chat.sessionId}
+					data-state={row.sessionId === chat.sessionId ? 'active' : undefined}
 					type="button"
 					title={activeTitle(row)}
 					aria-label={`Attach to session ${rowTitleFull(row)} (${liveWord(row)})`}
@@ -273,7 +296,9 @@
 				>
 					<span
 						class="dot dot-{activityTone(liveActivity(row))}"
+						data-part="rail-dot dot"
 						class:dot-live={liveActivity(row) === 'working'}
+						data-state={liveActivity(row)}
 						aria-hidden="true"
 					></span>
 				</button>
@@ -281,10 +306,11 @@
 		</div>
 		<RailAccount compact />
 	{:else}
-		<div class="head">
-			<div class="filter">
-				<span class="filter-icon" aria-hidden="true"><Icon name="search" size={13} /></span>
+		<div class="head" data-part="rail-head">
+			<div class="filter" data-part="rail-filter field">
+				<span class="filter-icon" data-part="rail-filter-icon" aria-hidden="true"><Icon name="search" size={13} /></span>
 				<input
+					data-part="field-bare"
 					type="text"
 					placeholder="Search sessions"
 					aria-label="Filter sessions"
@@ -301,6 +327,7 @@
 			</div>
 			<button
 				class="icon-btn"
+				data-part="rail-icon-button icon-button"
 				type="button"
 				title="New session (⌘N / Ctrl+N)"
 				aria-label="New session"
@@ -309,22 +336,24 @@
 			>
 			<button
 				class="icon-btn"
+				data-part="rail-icon-button icon-button"
 				type="button"
 				title="Hide sessions"
 				aria-label="Hide sessions"
-				onclick={toggleCollapsed}><Icon name="panel-left" size={16} /></button
+				onclick={onclose ?? toggleCollapsed}><Icon name="panel-left" size={16} /></button
 			>
 		</div>
 		<RailFunctions />
-		<div class="section-head">
-			<span class="section-label">{history.label}</span>
+		<div class="section-head" data-part="rail-section-head">
+			<span class="section-label" data-part="rail-section-label section-label">{history.label}</span>
 			{#if history.badge !== null}
-				<span class="badge">{history.badge}</span>
+				<span class="badge" data-part="rail-badge badge">{history.badge}</span>
 			{/if}
 			{#if attention > 0}
 				<span role="status">
 					<button
 						class="badge badge--attention"
+						data-part="rail-badge badge"
 						type="button"
 						title={attentionHint(attention)}
 						aria-label={attentionHint(attention)}
@@ -334,9 +363,10 @@
 					</button>
 				</span>
 			{/if}
-			<div class="shelf-group">
+			<div class="shelf-group" data-part="rail-shelf-group">
 				<button
 					class="shelf"
+					data-part="rail-shelf link-button"
 					type="button"
 					title={starToggle.hint}
 					aria-label={starToggle.hint}
@@ -347,6 +377,7 @@
 				</button>
 				<button
 					class="shelf"
+					data-part="rail-shelf link-button"
 					type="button"
 					title={shelfToggle.hint}
 					aria-label={shelfToggle.hint}
@@ -358,7 +389,7 @@
 			</div>
 		</div>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="list" onkeydown={onListKeydown}>
+		<div class="list" data-part="rail-list" onkeydown={onListKeydown}>
 			{#if paired}
 				{#each computers as section (section.id)}
 					<RailMachineSection
@@ -368,18 +399,18 @@
 						{filtering}
 						archivedView={sessions.showArchived}
 						starredOnly={sessions.showStarredOnly}
-						onselect={(id) => selectRow(id)}
+						onselect={pick}
 					/>
 				{/each}
 			{:else}
 				{#each groups as group (group.id)}
-					<div class="group" role="group" aria-label={group.label}>
-						<span class="group-label">{group.label}</span>
+					<div class="group" data-part="rail-group" role="group" aria-label={group.label}>
+						<span class="group-label" data-part="rail-group-label section-label">{group.label}</span>
 						{#each group.rows as row (row.sessionId)}
 							<RailSessionRow
 								{row}
 								active={row.sessionId === chat.sessionId}
-								onselect={() => selectRow(row.sessionId)}
+								onselect={() => pick(row.sessionId)}
 							/>
 						{/each}
 					</div>
@@ -389,6 +420,7 @@
 				{#if display.hiddenCount > 0}
 					<button
 						class="show-all"
+						data-part="rail-show-all link-button"
 						type="button"
 						onclick={() => (showAll = true)}
 					>
@@ -397,6 +429,7 @@
 				{:else if showAll && display.canCollapse}
 					<button
 						class="show-all"
+						data-part="rail-show-all link-button"
 						type="button"
 						onclick={() => (showAll = false)}
 					>
@@ -412,6 +445,7 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		class="resize-handle"
+		data-part="rail-resize"
 		role="separator"
 		tabindex="0"
 		aria-orientation="vertical"
@@ -481,7 +515,7 @@
 	.resize-handle:hover::after,
 	.resize-handle:focus-visible::after,
 	.rail.dragging .resize-handle::after {
-		background: var(--color-accent);
+		background: var(--color-active-mark);
 	}
 
 	/* ── Section heading + count badge (TD-1712) ───────────────────── */
@@ -502,8 +536,8 @@
 		font-size: var(--text-xs);
 		font-weight: var(--weight-semibold);
 		/* Matches the timeline's uppercase kind label. */
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
+		letter-spacing: var(--label-tracking);
+		text-transform: var(--label-case);
 		color: var(--color-ink-muted);
 		white-space: nowrap;
 		overflow: hidden;
@@ -516,7 +550,7 @@
 		color: var(--color-ink-secondary);
 		background: var(--color-lifted);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: 0 var(--space-2);
 		line-height: var(--leading-relaxed);
 	}
@@ -591,7 +625,7 @@
 
 	/* The input drops its own ring (below); the field's border carries focus. */
 	.filter:focus-within {
-		border-color: var(--color-accent);
+		border-color: var(--color-field-focus);
 	}
 
 	.filter input {
@@ -700,7 +734,7 @@
 		height: 1.25rem;
 		padding: 0 var(--space-1);
 		border: var(--border-width) solid var(--color-warn);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		background: color-mix(in srgb, var(--color-warn) 22%, var(--color-lifted));
 		color: var(--color-ink);
 		font-family: var(--font-sans);
@@ -739,21 +773,21 @@
 	}
 
 	.mini-active {
-		border-color: var(--color-accent);
+		border-color: var(--color-active-mark);
 		background: var(--color-lifted);
 	}
 
 	/* ── State dot (both modes) ────────────────────────────────────── */
 
 	.dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		flex-shrink: 0;
 	}
 
 	.dot-info {
-		background: var(--color-accent);
+		background: var(--color-live);
 	}
 	.dot-warning {
 		background: var(--color-warn);
@@ -769,41 +803,12 @@
 	}
 
 	.dot-live {
-		animation: dot-pulse 1.4s ease-in-out infinite;
-	}
-
-	@keyframes dot-pulse {
-		0%,
-		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0.4;
-		}
+		animation: dot-pulse 1.4s step-end infinite; /* keyframes in app.css */
 	}
 
 	@media (prefers-reduced-motion: reduce) {
 		.dot-live {
 			animation: none;
-		}
-	}
-
-	/* A waiting session's dot breathes. The strip has no words, so the
-	   motion is what says "this one needs you"; without motion the amber
-	   and the count above carry it. */
-	@media (prefers-reduced-motion: no-preference) {
-		.dot--attention {
-			animation: attention-pulse 1.8s var(--ease-out) infinite;
-		}
-	}
-
-	@keyframes attention-pulse {
-		0%,
-		100% {
-			box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-warn) 45%, transparent);
-		}
-		60% {
-			box-shadow: 0 0 0 5px transparent;
 		}
 	}
 </style>

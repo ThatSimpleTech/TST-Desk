@@ -13,10 +13,15 @@ would drop.
 from __future__ import annotations
 
 import re
+import sys
 import typing
 from pathlib import Path
 
 from tstd import protocol
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+from generate_protocol import read_wire
 
 CLIENT = Path(__file__).resolve().parents[2] / "ui" / "src" / "lib" / "client.ts"
 
@@ -38,6 +43,12 @@ def _fixed_seq_events() -> dict[str, bool]:
             continue
         found[str(fields["type"].default)] = "session_id" in fields
     return found
+
+
+def _never_sent_to_a_window() -> set[str]:
+    """Marked ``@window no`` in ``protocol.py``, such as what a phone's alert line carries."""
+    left_out = [entry.cls for entry in read_wire().daemon if entry.tags.get("window") == "no"]
+    return {str(cls.model_fields["type"].default) for cls in left_out}
 
 
 def _connection_scoped() -> set[str]:
@@ -62,6 +73,8 @@ def test_every_fixed_seq_event_that_names_a_chat_reaches_the_window() -> None:
         for kind, names_a_chat in _fixed_seq_events().items()
         if names_a_chat and kind not in scoped and kind not in HANDLED_APART
     )
+    assert _never_sent_to_a_window() == {"alert", "alert_over", "alerts", "drain_result", "ping"}
+    dropped = [kind for kind in dropped if kind not in _never_sent_to_a_window()]
     assert dropped == [], f"the window would drop these as seq duplicates: {dropped}"
 
 

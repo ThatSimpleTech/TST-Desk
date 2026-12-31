@@ -35,6 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..instruction_text import read_instructions
 from ..logging import get_logger
 from .discover import Precedence, SteeringFileResolver, SteeringSource
 from .frontmatter import parse_frontmatter
@@ -57,6 +58,10 @@ NESTED_DUPLICATE_WARNING = "same text as a steering file already loaded; not loa
 NESTED_BUDGET_WARNING = (
     f"nested steering budget of {NESTED_TOKEN_BUDGET:,} tokens used up; not loaded"
 )
+
+
+#: On a steering file that is there but could not be read (TD-5581).
+UNREAD_WARNING = "could not be read as text, so its rules are not in force; save it as UTF-8"
 
 
 def nested_budget_notice(left_out: list[str]) -> str:
@@ -225,6 +230,9 @@ class ContextAssembler:
                 continue  # not part of this tier's context (TD-508)
             content = self._read(source.path)
             if content is None:
+                if source.path.is_file():
+                    resolved.append(self._unread(source))
+                    notices = (*notices, f"{source.path.name} {UNREAD_WARNING}")
                 continue  # missing or unreadable → not an error
 
             # Parsed at every level so the delimiters and YAML never reach
@@ -346,14 +354,28 @@ class ContextAssembler:
         return TokenCount(count=total, method=method)
 
     @staticmethod
+    def _unread(source: SteeringSource) -> ResolvedSource:
+        """A file that is there and not in force, for the context list (TD-5581)."""
+        return ResolvedSource(
+            path=source.path,
+            precedence=source.precedence,
+            content="",
+            subtree=source.subtree,
+            is_fallback=source.is_fallback,
+            shadowed_path=source.shadowed_path,
+            active=False,
+            warnings=(UNREAD_WARNING,),
+        )
+
+    @staticmethod
     def _read(path: Path) -> str | None:
         """Read a steering file, or return None on failure.
 
-        Missing files, permission errors, and non-UTF-8 content all
+        Missing files, permission errors, and content that is no text all
         return None — they are not errors (acceptance criterion).
         """
         try:
-            return path.read_text(encoding="utf-8")
+            return read_instructions(path)
         except OSError:
             log.warning(
                 "steering file unreadable, skipped",
@@ -362,7 +384,7 @@ class ContextAssembler:
             return None
         except UnicodeDecodeError:
             log.warning(
-                "steering file not valid UTF-8, skipped",
+                "steering file is not text, skipped",
                 extra={"extra_fields": {"path": str(path)}},
             )
             return None

@@ -71,7 +71,8 @@ def _is_gone(part: Part, folder: Path, reason: str, output: str) -> bool:
         return False
     if not folder.is_dir():
         return True
-    started_as, module, (program, *args) = part.words[0], "-m" in part.words, bare(part.words)
+    started_as, (program, *args) = part.words[0], bare(part.words)
+    module = any(re.match(r"-[a-zA-Z]*m", word) for word in part.words)
     starters = map(program_name, (*part.led, started_as))
     here = not any(map(_ELSEWHERE.match, (*part.led, *part.words)))
     here = here and not any(map(_CONTAINERS.match, starters))
@@ -146,6 +147,8 @@ def _test_files(program: str, args: Sequence[str]) -> list[str]:
     if program not in ("pytest", "unittest") and not node:
         return []
     files = (arg.partition("::")[0] for arg in _named(args))
+    if program == "unittest":  # `shop.tests` is a module
+        return [file for file in files if "/" in file or file.endswith(".py")]
     return [file for file in files if "/" in file or _ENDING.search(file)]
 
 
@@ -178,6 +181,6 @@ def _no_module(name: str, folder: Path) -> bool:
 
 def _no_file(path: str, folder: Path) -> bool:
     """False too for a path that only the shell can read."""
-    if any(sign in path for sign in "$`*?["):
+    if any(sign in path for sign in "$`*?[{"):
         return False
     return not (folder / Path(path).expanduser()).exists()

@@ -7,6 +7,7 @@
 	import { setDeviceTrust } from '../settings.svelte.js';
 	import { FULL_TRUST_ACTS, fullTrustCopy } from '../device-trust';
 	import type { RemoteDeviceSummary } from '../protocol';
+	import { look } from '../looks/store.svelte.js';
 
 	let { device, onclose }: { device: RemoteDeviceSummary; onclose: () => void } = $props();
 
@@ -26,6 +27,7 @@
 
 <div
 	class="overlay"
+	data-part="device-trust-overlay overlay"
 	role="dialog"
 	tabindex="-1"
 	aria-modal="true"
@@ -33,27 +35,29 @@
 	onkeydown={onKeydown}
 	use:modal={{ onclose }}
 >
-	<div class="card">
-		<h2 class="title">{copy.title}</h2>
-		<p class="body">{copy.lead}</p>
-		<ul class="points notes">
+	<div class="card" data-part="device-trust dialog">
+		<h2 class="title" data-part="device-trust-title dialog-title title">{copy.title}</h2>
+		<p class="body" data-part="device-trust-body">{copy.lead}</p>
+		<ul class="points notes" data-part="device-trust-points list">
 			{#each copy.points as point (point)}
 				<li>{point}</li>
 			{/each}
 		</ul>
-		<details class="acts-fold">
-			<summary class="acts-summary">All permitted actions ({FULL_TRUST_ACTS.length})</summary>
-			<ul class="points" aria-label="What full trust allows">
+		<details class="acts-fold" data-part="device-trust-acts-fold fold">
+			<summary class="acts-summary" data-part="device-trust-acts-summary fold-summary">All permitted actions ({FULL_TRUST_ACTS.length})</summary>
+			<!-- In Retro the list scrolls in a box of its own, so the keys must reach it. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<ul class="points" data-part="device-trust-points list" aria-label="What full trust allows" tabindex={look.current === 'retro' ? 0 : undefined}>
 				{#each FULL_TRUST_ACTS as act (act.key)}
 					<li>{act.words}</li>
 				{/each}
 			</ul>
 		</details>
-		<p class="body">{copy.advice}</p>
-		<div class="actions">
+		<p class="body" data-part="device-trust-body">{copy.advice}</p>
+		<div class="actions" data-part="device-trust-actions actions dialog-actions">
 			<!-- svelte-ignore a11y_autofocus -->
-			<button class="btn btn--primary" type="button" autofocus onclick={onclose}>Keep as is</button>
-			<button class="btn btn--danger" type="button" onclick={give}>Give full trust</button>
+			<button class="btn btn--primary" data-part="device-trust-button button button-primary" type="button" autofocus onclick={onclose}>Keep as is</button>
+			<button class="btn btn--danger" data-part="device-trust-button button button-danger" type="button" onclick={give}>Give full trust</button>
 		</div>
 	</div>
 </div>
@@ -65,7 +69,7 @@
 		z-index: var(--z-modal);
 		display: grid;
 		place-items: center;
-		background: rgb(0 0 0 / 0.28);
+		background: var(--color-scrim);
 	}
 
 	.card {
@@ -128,13 +132,13 @@
 	}
 
 	.btn--primary {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--primary:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.btn--danger {

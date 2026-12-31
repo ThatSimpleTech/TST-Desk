@@ -48,8 +48,9 @@ SECTION_TITLES: dict[str, str] = {
     "model_refresh": "Model refresh",
     "vision_models": "Models that take images",
     "prompt_caching": "Prompt caching",
+    "keep_prompt_warm": "Keeping the prompt while a turn waits",
     "shell": "Shell",
-    "sandbox": "Shell sandbox",
+    "sandbox": "Commands in a closed-off space",
     "provider_retry": "Provider retries",
     "scheduler": "Scheduler",
     "worktree": "Worktrees",
@@ -66,6 +67,8 @@ SECTION_TITLES: dict[str, str] = {
     "engine": "Engine",
     "voice": "Voice",
     "read_aloud": "Read aloud",
+    "power": "Power",
+    "closed_space": "Closed-off space",
     "mcp": "MCP",
     "hooks": "Hooks",
     "lsp": "Language servers",
@@ -104,9 +107,10 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.tools": "Which tools go in every request to the model.",
     "ToolsConfig.core_set": (
         "On: each request carries the core tools (files, shell, web, todo list, ask_user, "
-        "load_skill) and, while the app's browser is there, the browser tools; the others "
-        "are listed by name and load when the agent asks for them. Off: every tool goes in "
-        "every request."
+        "send_file) and, while the agent has a browser, the browser tools; the others are "
+        "listed by name and load when the agent asks for them. A model with a window of 32,768 "
+        "tokens or less starts with files, shell, todo list and ask_user only. Off: every tool "
+        "goes in every request."
     ),
     "LoopConfig.goal_check": (
         "With enforce: per_item asks once per todo item, when it is marked done, and takes "
@@ -148,22 +152,28 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.prompt_caching": "Models that keep a prompt for the next request only when "
     "asked to, by the host they are on. Most servers do it by themselves and need no rule. "
     "The first rule that fits counts.",
+    "ModelConfig.keep_prompt_warm": "Models whose server is asked again for one word every "
+    "few minutes while a command, an approval or a question takes long, so that it does not "
+    "forget the chat and read it again at the full price. Only models it was measured with, "
+    "by the host they are on. Empty: never.",
     "ModelConfig.shell": "The read-only shell list: commands that run without asking.",
-    "ModelConfig.sandbox": "The shell sandbox for every workspace on this computer (Linux).",
+    "ModelConfig.sandbox": "Commands in a closed-off space, for every workspace on this "
+    "computer (Linux).",
     "SandboxDefaults.default": (
-        "off: only a workspace that turns it on is sandboxed. on: every shell command is. "
-        "require: the same, and a partial sandbox refuses instead of asking."
+        "off: only in a workspace that turns it on do commands run in it. on: every shell "
+        "command does. require: the same, and one that only partly holds refuses instead of "
+        "asking."
     ),
     "SandboxDefaults.on_partial": (
-        "Where the sandbox only partly holds: ask before each command, or refuse it."
+        "Where the closed-off space only partly holds: ask before each command, or refuse it."
     ),
     "SandboxDefaults.auto_allow": (
-        "Inside a full sandbox, a command that would ask runs without asking."
+        "In a closed-off space that holds in full, a command that would ask runs without asking."
     ),
-    "SandboxDefaults.hidden_paths": "More paths no sandboxed command may read.",
+    "SandboxDefaults.hidden_paths": "More paths that no command in the closed-off space may read.",
     "SandboxDefaults.network": (
-        "deny: no network in the sandbox. allowlist: only a workspace's boundary.network "
-        "hosts, through the sandbox proxy."
+        "deny: no network in the closed-off space. allowlist: only its websites and a "
+        "workspace's boundary.network hosts, through a proxy."
     ),
     "ModelConfig.provider_retry": "How long to keep retrying a provider failure that can be "
     "retried (429, 5xx, a dropped connection).",
@@ -189,6 +199,12 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.voice": "An optional speech-to-text endpoint for hold-to-talk dictation.",
     "ModelConfig.read_aloud": "Where the read-aloud voice is downloaded from, the first time "
     "it is used.",
+    "ModelConfig.closed_space": "What commands reach from the closed-off space (Linux).",
+    "ClosedSpaceConfig.websites": (
+        "Websites that commands in the closed-off space may reach when sandbox.network is "
+        "allowlist, as in pypi.org. A listed website can also receive data."
+    ),
+    "ModelConfig.power": "When the computer stays awake while an agent works.",
     "ModelConfig.mcp": "MCP servers you list, and when their tool schemas wait behind tool_search.",
     "ModelConfig.network": "How this computer reaches the network: a CA file to trust as "
     "well as the OS store, and a proxy.",
@@ -232,7 +248,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "what a prompt_caching rule names, else chat, until the server refuses it and names "
     "responses.",
     "TierConfig.prompt_cache": "Ask the server to keep the chat so far, so the next step "
-    "reads it at the cache price. Only for a model a prompt_caching rule fits.",
+    "reads it at the cache price. Only for a model a prompt_caching rule fits. Off also "
+    "stops the calls of keep_prompt_warm.",
     "TierConfig.input_price": ("Dollars per million prompt tokens not served from cache.", USD),
     "TierConfig.output_price": ("Dollars per million completion tokens.", USD),
     "TierConfig.cache_read_price": ("Dollars per million prompt tokens served from cache.", USD),
@@ -314,6 +331,11 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "input price. For a host whose model list has no cache prices.",
     "PromptCachingRule.cache_write_share": "Price of storing a prompt token as a share of "
     "the input price. For a host whose model list has no cache prices.",
+    "KeepPromptWarmRule.host": "The endpoint's host name.",
+    "KeepPromptWarmRule.models": "Model names on it, with wildcards * and ?. The provider/ "
+    "prefix and case are ignored.",
+    "KeepPromptWarmRule.seconds": "How long after one call the next goes out. Shorter than "
+    "what the server remembers a prompt for; most forget after 300 seconds.",
     "LocalServerConfig.name": "The server's name in the list.",
     "LocalServerConfig.base_url": "Its OpenAI-compatible root on this computer (loopback only).",
 }

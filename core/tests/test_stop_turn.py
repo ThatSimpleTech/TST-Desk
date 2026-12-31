@@ -33,7 +33,7 @@ async def test_stop_releases_a_paused_session() -> None:
     session = Session("/tmp/ws")
     await session.set_state("running")
     await session.add_user_message("go")
-    await session.pause_at_cap("progress guard: still reading")
+    await session.pause_at_cap("iteration cap exceeded")
     assert session.state == "paused"
     await session.stop_turn()
     assert session.state == "running"

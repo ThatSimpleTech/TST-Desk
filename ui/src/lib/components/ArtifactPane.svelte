@@ -8,7 +8,9 @@
 	//
 	// A file the agent sent (TD-5144) is a compact file card with its own
 	// buttons: it never asks for open_artifact or a text preview.
+	import { tick } from 'svelte';
 	import EmptyState from './EmptyState.svelte';
+	import Icon from './Icon.svelte';
 	import FileCard from './chat/FileCard.svelte';
 	import Markdown from './chat/Markdown.svelte';
 	import {
@@ -20,7 +22,7 @@
 		workspaceOpenPath,
 	} from '../artifacts';
 	import { artifactPreviewSrcdoc, STATIC_PREVIEW_NOTE } from '../artifact-html';
-	import { artifacts, selectArtifact } from '../artifacts.svelte.js';
+	import { artifacts, closeArtifact, selectArtifact } from '../artifacts.svelte.js';
 	import { machineNameFor } from '../machines.svelte.js';
 	import { staysOnCopy } from '../machines';
 	import { sentFileFromEvent, type SentFileRef } from '../sent-files';
@@ -41,6 +43,25 @@
 			workspaceOpenPath(artifacts.workspacePath, preview.path, preview.artifactId) !== null,
 	);
 
+	// The list and the preview need room to stand beside each other. Where there
+	// is none, one of them shows at a time (TD-5567, in Classic too since
+	// TD-5575): the list first, the preview with a way back. The size decides, in
+	// the styles.
+	let page = $derived(artifacts.selectedId === null ? 'list' : 'preview');
+	let pane = $state<HTMLElement | null>(null);
+	async function openRow(id: string): Promise<void> {
+		selectArtifact(id);
+		await tick();
+		const back = pane?.querySelector<HTMLElement>('[data-page-turn]');
+		if (back != null && back.getClientRects().length > 0) back.focus();
+	}
+	async function backToList(): Promise<void> {
+		const at = artifacts.items.findIndex((row) => row.artifact_id === artifacts.selectedId);
+		closeArtifact();
+		await tick();
+		pane?.querySelector<HTMLElement>(`[data-row="${at}"]`)?.focus();
+	}
+
 	function sandboxFrame(node: HTMLIFrameElement): void {
 		// Empty sandbox must stay on the element. Svelte can drop an empty
 		// string attribute; a missing sandbox is an unsandboxed iframe.
@@ -58,15 +79,15 @@
 	}
 </script>
 
-<div class="pane">
-	<section class="list-col" aria-label="Artifacts">
-		<h1 class="title">Artifacts</h1>
-		<p class="lede">Files and outputs produced in this chat.</p>
+<div class="pane" data-part="artifacts-pane" data-page={page} bind:this={pane}>
+	<section class="list-col" data-part="artifacts-list-col" aria-label="Artifacts">
+		<h1 class="title" data-part="artifacts-title title">Artifacts</h1>
+		<p class="lede" data-part="artifacts-lede hint">Files and outputs produced in this chat.</p>
 		{#if artifacts.items.length === 0}
 			<EmptyState align="start" body={empty} />
 		{:else}
-			<ul class="list">
-				{#each artifacts.items as row (row.artifact_id)}
+			<ul class="list" data-part="artifacts-list list">
+				{#each artifacts.items as row, at (row.artifact_id)}
 					{@const file = sentFile(row)}
 					<li>
 						{#if file !== null}
@@ -74,12 +95,15 @@
 						{:else}
 							<button
 								class="card"
+								data-part="artifacts-card row-button"
 								class:card-current={artifacts.selectedId === row.artifact_id}
+								data-state={artifacts.selectedId === row.artifact_id ? 'active' : undefined}
 								type="button"
-								onclick={() => selectArtifact(row.artifact_id)}
+								data-row={at}
+								onclick={() => void openRow(row.artifact_id)}
 							>
-								<span class="card-name">{row.title}</span>
-								<span class="card-meta">{row.mime}</span>
+								<span class="card-name" data-part="artifacts-card-name">{row.title}</span>
+								<span class="card-meta" data-part="artifacts-card-meta">{row.mime}</span>
 							</button>
 						{/if}
 					</li>
@@ -87,7 +111,11 @@
 			</ul>
 		{/if}
 	</section>
-	<section class="preview-col" aria-label="Artifact preview">
+	<section class="preview-col" data-part="artifacts-preview-col" aria-label="Artifact preview">
+		<button class="action turn" data-part="artifacts-action page-back button" data-page-turn type="button" onclick={() => void backToList()}>
+			<Icon name="chevron-left" size={14} />
+			All artifacts
+		</button>
 		{#if preview === null}
 			<EmptyState
 				compact
@@ -95,11 +123,12 @@
 				body={artifacts.loading ? 'Opening…' : 'Select an artifact to preview.'}
 			/>
 		{:else}
-			<header class="preview-head">
-				<h2 class="preview-title">{preview.title}</h2>
-				<div class="actions">
+			<header class="preview-head" data-part="artifacts-preview-head">
+				<h2 class="preview-title" data-part="artifacts-preview-title">{preview.title}</h2>
+				<div class="actions" data-part="artifacts-actions actions">
 					<button
 						class="action"
+						data-part="artifacts-action button"
 						type="button"
 						disabled={preview.source === null}
 						onclick={() => void copySource()}
@@ -107,32 +136,33 @@
 						Copy source
 					</button>
 					{#if canOpen}
-						<button class="action" type="button" onclick={() => void openInOs()}>
+						<button class="action" data-part="artifacts-action button" type="button" onclick={() => void openInOs()}>
 							Open in editor
 						</button>
 					{/if}
 				</div>
 			</header>
 			{#if preview.caption}
-				<p class="caption">{preview.caption}</p>
+				<p class="caption" data-part="artifacts-caption hint">{preview.caption}</p>
 			{/if}
 			{#if artifacts.error !== null}
-				<p class="error">{artifacts.error}</p>
+				<p class="error" data-part="artifacts-error error">{artifacts.error}</p>
 			{:else if preview.source === null}
 				<EmptyState compact align="start" body="Opening…" />
 			{:else if preview.kind === 'html'}
-				<p class="static-note">{STATIC_PREVIEW_NOTE}</p>
+				<p class="static-note" data-part="artifacts-static-note">{STATIC_PREVIEW_NOTE}</p>
 				<iframe
 					class="html-frame"
+					data-part="artifacts-html-frame"
 					title={preview.title}
 					sandbox={HTML_PREVIEW_SANDBOX}
 					srcdoc={artifactPreviewSrcdoc(preview.source)}
 					use:sandboxFrame
 				></iframe>
 			{:else if preview.kind === 'markdown'}
-				<div class="md"><Markdown text={preview.source} /></div>
+				<div class="md" data-part="artifacts-md"><Markdown text={preview.source} /></div>
 			{:else}
-				<div class="md"><Markdown text={asFencedMarkdown(preview.source, preview.name ?? preview.path)} /></div>
+				<div class="md" data-part="artifacts-md"><Markdown text={asFencedMarkdown(preview.source, preview.name ?? preview.path)} /></div>
 			{/if}
 		{/if}
 	</section>
@@ -153,6 +183,36 @@
 		overflow: auto;
 	}
 
+	.turn {
+		display: none;
+	}
+
+	/* One column at a time where two do not fit. */
+	.pane {
+		container: columns / inline-size;
+	}
+
+	@container columns (max-width: 559px) {
+		.turn {
+			display: inline-flex;
+			align-items: center;
+			align-self: flex-start;
+			gap: var(--space-1);
+			margin-bottom: var(--space-4);
+		}
+
+		[data-page='list'] > .preview-col,
+		[data-page='preview'] > .list-col {
+			display: none;
+		}
+
+		[data-page] > .list-col,
+		[data-page] > .preview-col {
+			flex: 1 1 auto;
+			border: 0;
+		}
+	}
+
 	.list-col {
 		flex: 0 0 18rem;
 		padding: var(--space-8) var(--space-6);
@@ -170,7 +230,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-3xl);
-		font-weight: var(--weight-normal);
+		font-weight: var(--weight-title);
 		letter-spacing: var(--tracking-display);
 		line-height: var(--leading-tight);
 		color: var(--color-ink);
@@ -244,7 +304,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-xl);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
 	}

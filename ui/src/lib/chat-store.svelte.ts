@@ -24,6 +24,7 @@ import { OUTBOX_KEY_PREFIX } from "./message-outbox";
 import { notify } from "./notifications.svelte.js";
 import { bindApprovals } from "./approval-store.svelte.js";
 import { bindDecisions } from "./decisions.svelte.js";
+import { bindHeldAsks } from "./held-asks-store.svelte.js";
 import { bindMemoryProposal } from "./memory-proposal-store.svelte.js";
 import { bindPlanReviews } from "./plan-review-store.svelte.js";
 import { bindReviewComments } from "./review-comments.svelte.js";
@@ -53,6 +54,7 @@ const store = createChatStore(
       bindApprovals(sessionId);
       bindQuestions(sessionId);
       bindPlanReviews(sessionId);
+      bindHeldAsks(sessionId);
       bindReviewComments(sessionId);
       bindMemoryProposal(sessionId);
       bindSteeringProposal(sessionId);
@@ -120,9 +122,13 @@ export const sendUserMessage: (
 export const retryLastUserMessage: () => boolean = store.retryLastUserMessage;
 /** Continue a turn a restart cut off (TD-5019). */
 export const continueTurn: () => boolean = store.continueTurn;
+/** What the chat waited for is finished: it goes on (TD-5602). */
+export const sayFinished: () => boolean = store.sayFinished;
 /** Save the draft and queue once typing settles (TD-5019). Call it from an
  *  effect: it reads both, so the effect re-runs on every edit. */
 export const keepDraft: () => void = store.keepDraft;
+/** Put *words* behind the unsent ones of a chat that may not be in view. */
+export const addToDraft: (sessionId: string, words: string) => void = store.addToDraft;
 export const forkFrom: (userIndex: number, content: string) => boolean = store.forkFrom;
 export const setBranch: (userIndex: number, siblingIndex: number) => boolean = store.setBranch;
 export const compactContext: (guidance?: string, userIndex?: number) => boolean =
@@ -135,8 +141,11 @@ export function requestCompact(guidance = "", userIndex?: number): boolean {
   return false;
 }
 export const cancelTurn: () => boolean = store.cancelTurn;
+/** "Good enough, stop here": the first version is taken as it is (TD-5601). */
+export const goodEnough: () => boolean = store.goodEnough;
 /** Ask the model server again now, while the turn waits for it. */
 export const tryServerNow: () => boolean = store.tryServerNow;
+export const goOnNow: () => boolean = store.goOnNow;
 /** Queue actions (TD-1704), bound for the queued-row controls. */
 export const sendQueuedNow: (id: string) => boolean = store.sendQueuedNow;
 export const editQueuedMessage: (id: string, text: string) => void = store.editQueuedMessage;
@@ -144,6 +153,7 @@ export const removeQueuedMessage: (id: string) => void = store.removeQueuedMessa
 /** Held-message actions (TD-5155): the daemon sends or drops the row. */
 export const sendHeldMessage: (id: string) => boolean = store.sendHeldMessage;
 export const removeHeldMessage: (id: string) => boolean = store.removeHeldMessage;
+export const loadPart: (id: string, then?: () => void) => boolean = store.loadPart;
 /** Rail click target (TD-1701): attach the pane to a session from the list. */
 export const selectSession: (
   sessionId: string,

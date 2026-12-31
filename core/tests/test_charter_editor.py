@@ -259,3 +259,26 @@ class TestDaemon:
         )
         assert result.status == "error"
         assert result.error_code == "unknown_tool"
+
+    async def test_save_charter_refuses_managed_forbidden_folder(self, tmp_path: Path) -> None:
+        """W3A-13: _handle_save_charter enforces folder_refusal like start_autonomy."""
+        from tstd.managed_policy import AllowLists, ManagedPolicy
+
+        allowed = tmp_path / "allowed"
+        forbidden = tmp_path / "forbidden"
+        allowed.mkdir()
+        forbidden.mkdir()
+        daemon = Daemon(data_dir=tmp_path / "data")
+        daemon.config._managed = ManagedPolicy(
+            path=tmp_path / "managed.yaml",
+            state="active",
+            allow=AllowLists(workspace_roots=[str(allowed)]),
+        )
+        try:
+            raw = await daemon._handle_message(_save(forbidden), None)
+            assert raw is not None
+            payload = json.loads(raw)
+            assert payload["type"] == "error" and payload["code"] == "managed_by_policy"
+            assert not (forbidden / ".tst" / "autonomy" / "CHARTER.md").exists()
+        finally:
+            await daemon._shutdown()

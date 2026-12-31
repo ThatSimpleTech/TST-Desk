@@ -9,18 +9,21 @@
 	import { railFunctions, entryHint } from '../rail';
 	import { activateRailFunction } from '../sessions.svelte.js';
 	import { projects } from '../projects.svelte.js';
+	import { states } from '../looks/parts';
 
 	// `compact` is the rail's collapsed 48px strip: icon only, no labels.
 	let { compact = false }: { compact?: boolean } = $props();
 	let entries = $derived(railFunctions(projects.surface));
 </script>
 
-<nav class="fns" class:fns-compact={compact} aria-label="Surfaces">
+<nav class="fns" data-part="rail-fns" class:fns-compact={compact} data-state={compact ? 'compact' : undefined} aria-label="Surfaces">
 	{#each entries as entry (entry.id)}
 		<button
 			class="fn"
+			data-part="rail-fn row-button"
 			class:fn-compact={compact}
 			class:fn-current={entry.state === 'current'}
+			data-state={states({ compact, active: entry.state === 'current' })}
 			type="button"
 			disabled={entry.state !== 'ready'}
 			aria-current={entry.state === 'current' ? 'page' : undefined}
@@ -30,9 +33,9 @@
 		>
 			<Icon name={entry.icon} size={16} />
 			{#if !compact}
-				<span class="fn-label">{entry.label}</span>
+				<span class="fn-label" data-part="rail-fn-label">{entry.label}</span>
 				{#if entry.note !== null}
-					<span class="fn-note">{entry.note}</span>
+					<span class="fn-note" data-part="rail-fn-note badge">{entry.note}</span>
 				{/if}
 			{/if}
 		</button>
@@ -94,7 +97,7 @@
 	.fn-current:disabled {
 		color: var(--color-ink);
 		background: var(--color-lifted);
-		box-shadow: inset 2px 0 0 var(--color-accent);
+		box-shadow: inset var(--row-mark) 0 0 var(--color-active-mark);
 	}
 
 	.fn-label {
@@ -109,7 +112,7 @@
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: 0 var(--space-2);
 		line-height: var(--leading-relaxed);
 	}

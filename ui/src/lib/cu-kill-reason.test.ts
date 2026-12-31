@@ -3,7 +3,7 @@
 // Why computer use is stopped. When the person takes over (their own mouse
 // or keys while an agent drives the screen, or Escape twice), the daemon's
 // `cu_kill_state` carries a reason code and the title bar shows one short
-// line beside "CU stopped". A plain stop looks exactly as before.
+// line beside "Computer use stopped". A plain stop looks exactly as before.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
@@ -67,11 +67,11 @@ function reasonLine(): string | null {
 	return target.querySelector(".kill-reason")?.textContent ?? null;
 }
 
-describe("stop reason beside CU stopped", () => {
+describe("stop reason beside Computer use stopped", () => {
 	it("says the person used the mouse or keyboard", () => {
 		state(true, { reason: "paused" });
 		expect(reasonLine()).toBe(PAUSED);
-		expect(button().textContent).toContain("CU stopped");
+		expect(button().textContent).toContain("Computer use stopped");
 		expect(button().getAttribute("aria-label")).toBe("Resume computer use");
 	});
 
@@ -84,7 +84,7 @@ describe("stop reason beside CU stopped", () => {
 		state(true);
 		const before = target.innerHTML;
 		expect(reasonLine()).toBeNull();
-		expect(button().textContent).toContain("CU stopped");
+		expect(button().textContent).toContain("Computer use stopped");
 		state(true, { reason: null });
 		expect(target.innerHTML).toBe(before);
 	});
@@ -102,7 +102,7 @@ describe("stop reason beside CU stopped", () => {
 		expect(mocks.sent).toEqual([{ type: "set_cu_kill", killed: false }]);
 		state(false);
 		expect(reasonLine()).toBeNull();
-		expect(button().textContent).toContain("Stop CU");
+		expect(button().textContent).toContain("Stop computer use");
 		state(true);
 		expect(reasonLine()).toBeNull();
 	});

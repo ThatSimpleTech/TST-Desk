@@ -36,15 +36,19 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal
+from weakref import WeakSet
 
 import websockets.exceptions
 from websockets.asyncio.server import Server, ServerConnection, serve
 
+from . import __version__
 from .attachments import WS_MAX_FRAME_BYTES
+from .data_version import read_only
 from .identity import load_or_mint_machine_id
+from .in_time import in_time
 from .logging import get_logger
 from .net_log import host_class
-from .peer_policy import LOOPBACK_PLAIN, PeerView, classify
+from .peer_policy import ALERTS_FEATURE, LOOPBACK_PLAIN, PeerView, classify
 from .port_file import PORT_FILE_NAME as _PORT_FILE
 from .port_file import release_port_file, write_port_file
 from .protocol import (
@@ -79,6 +83,7 @@ from .remote_devices import (
     RemoteDeviceRegistry,
     desktop_name,
 )
+from .store_recovery import keep_damaged
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 
 log = get_logger("tstd.ws")
@@ -110,6 +115,12 @@ _TOKEN_BYTES = 32
 # enough that a client can call a 30s silence a zombie after two missed
 # frames; slow enough to cost nothing.
 PING_INTERVAL_SECONDS = 15.0
+
+# A phone's alert connection (TD-5599) gets no application ping, and the
+# library's own at this pace: often enough that a router keeps the line open,
+# seldom enough for a phone that lies asleep. A phone that answers slowly is
+# waited for as long, so it is not cut off for being asleep.
+ALERT_PING_SECONDS = 240.0
 
 # Host grace is 5s. The library's close handshake defaults to 10s, so
 # one peer that never acks used to be killed with the port file still
@@ -165,7 +176,7 @@ async def _close_client(
         OSError,
     ):
         try:
-            await asyncio.wait_for(conn.close(code, reason), _SHUTDOWN_CLOSE_SECONDS)
+            await in_time(conn.close(code, reason), _SHUTDOWN_CLOSE_SECONDS)
         except TimeoutError:
             transport = getattr(conn, "transport", None)
             if transport is not None:
@@ -237,6 +248,8 @@ class WebSocketServer:
         machine_id: str | None = None,
     ) -> None:
         self.data_dir = data_dir
+        #: The port file says that this engine outlives its app (TD-5603).
+        self.outlive = False
         # 0 is a random port. A fixed one keeps a saved phone working
         # across restarts (TD-5005); if it is taken, start() falls back.
         self._preferred_port = port
@@ -246,6 +259,9 @@ class WebSocketServer:
         self._remote_token: str = ""
         self._port: int = 0
         self._connections: set[ServerConnection] = set()
+        # Those whose key counts no more. A closing connection is still read for up to a
+        # second, and what comes in then is nobody's.
+        self._cut: WeakSet[ServerConnection] = WeakSet()
         # Connections past the handshake — the only ones a ping is meaningful
         # to, and the only ones that ever receive one.
         self._handshaken: set[ServerConnection] = set()
@@ -336,22 +352,39 @@ class WebSocketServer:
     def viewer_connections(self) -> list[ServerConnection]:
         return [conn for conn, peer in self._peers.items() if peer.viewer]
 
+    def used_here(self) -> bool:
+        """Someone on this computer is connected: the app, or a ``tst`` command."""
+        return any(
+            not (peer.remote or peer.machine or peer.alerts) for peer in self._peers.values()
+        )
+
     def everyone_elsewhere(self) -> bool:
-        """Someone is connected, and every connection is a phone or another computer."""
-        peers = list(self._peers.values())
+        """Someone is connected, and every connection is a phone or another computer.
+
+        A phone's alert connection is nobody: the phone lies somewhere (TD-5599).
+        """
+        peers = [peer for peer in self._peers.values() if not peer.alerts]
         return bool(peers) and all(peer.remote or peer.machine for peer in peers)
 
     def connected_device_ids(self) -> set[str]:
-        """Paired devices with at least one live, handshaken connection."""
-        return set(self._device_of.values())
+        """Paired devices with at least one live, handshaken connection.
+
+        One for alerts alone does not count (TD-5599): it says that the phone
+        can be reached, not that somebody uses it.
+        """
+        return {dev for conn, dev in self._device_of.items() if not self.peer_view(conn).alerts}
 
     def device_of(self, websocket: ServerConnection) -> str | None:
         """The paired device this connection authenticated as, if any."""
         return self._device_of.get(websocket)
 
     def connections_of(self, device_id: str) -> list[ServerConnection]:
-        """Every live connection of one paired device, on either listener."""
-        return [conn for conn, dev in self._device_of.items() if dev == device_id]
+        """Every live connection of one paired device, on either listener, but its alerts'."""
+        return [
+            conn
+            for conn, dev in self._device_of.items()
+            if dev == device_id and not self.peer_view(conn).alerts
+        ]
 
     # ── frame order per connection (TD-5446) ─────────────────────────
     #
@@ -568,9 +601,15 @@ class WebSocketServer:
         """
         return self._device_kind.get(websocket)
 
+    def cut_off(self, device_id: str) -> list[ServerConnection]:
+        """Its connections, on which nothing counts from now on. :meth:`close_device` ends them."""
+        conns = [conn for conn, dev in self._device_of.items() if dev == device_id]
+        self._cut.update(conns)
+        return conns
+
     async def close_device(self, device_id: str) -> int:
         """Close every connection of one device (TD-5014). Returns how many."""
-        conns = [conn for conn, dev in self._device_of.items() if dev == device_id]
+        conns = self.cut_off(device_id)
         # Untracked now, so the next setup_state already reads disconnected.
         for conn in conns:
             self._device_of.pop(conn, None)
@@ -630,18 +669,21 @@ class WebSocketServer:
         if extra is not None:
             try:
                 self._extra_server = await self._listen(extra, self._port)
-            except OSError:
-                loopback.close()
-                await loopback.wait_closed()
-                self._server = None
-                raise
-            self._extra_host = extra
+                self._extra_host = extra
+            except OSError as e:
+                # TD-5568: the network may not be up yet at login. The app
+                # starts without the address, as it does when the interface
+                # is not there; switching remote attach on tries it again.
+                log.warning(
+                    "remote attach is on but its address could not be opened",
+                    extra={"extra_fields": {"bind": extra, "error": e.strerror or str(e)}},
+                )
 
-        write_port_file(self.data_dir, self._port, self._token)
+        write_port_file(self.data_dir, self._port, self._token, outlive=self.outlive)
         # A 127.0.0.1 extra is still loopback — no remote token. Tests may
         # inject is_remote_connection without binding a second host.
         if (
-            extra is not None and not is_loopback_host(extra)
+            self._extra_host is not None and not is_loopback_host(self._extra_host)
         ) or self._is_remote_connection is not None:
             self._issue_remote_token()
 
@@ -889,6 +931,8 @@ class WebSocketServer:
             self._remote_token = saved
             (self.data_dir / REMOTE_TOKEN_FILE).chmod(0o600)
             return
+        if saved is None and (self.data_dir / REMOTE_TOKEN_FILE).is_file():
+            keep_damaged(self.data_dir / REMOTE_TOKEN_FILE, "phone_key")
         self._mint_remote_token()
 
     def _mint_remote_token(self) -> None:
@@ -896,7 +940,8 @@ class WebSocketServer:
         while token == self._token:
             token = generate_token()
         self._remote_token = token
-        write_remote_token_file(self.data_dir, token)
+        if read_only() is None:  # UPGRADE-02: a newer version's folder
+            write_remote_token_file(self.data_dir, token)
 
     async def rotate_remote_token(self) -> bool:
         """Replace the remote token and drop its remote clients (TD-5005).
@@ -911,6 +956,7 @@ class WebSocketServer:
         remote = [
             c for c in self._connections if self.peer_is_remote(c) and c not in self._device_of
         ]
+        self._cut.update(remote)
         if remote:
             await asyncio.gather(*(_close_client(conn) for conn in remote))
         log.info("remote token rotated", extra={"extra_fields": {"dropped": len(remote)}})
@@ -954,7 +1000,7 @@ class WebSocketServer:
         # `pair` from a remote peer redeeming a code (TD-5014).
         device_id: str | None = None
         try:
-            raw = await asyncio.wait_for(websocket.recv(), timeout=self._handshake_timeout)
+            raw = await in_time(websocket.recv(), timeout=self._handshake_timeout)
             if not isinstance(raw, str):
                 raise HandshakeError("bad_request", "Handshake must be text")
             if handshake_type(raw) == "pair":
@@ -964,14 +1010,24 @@ class WebSocketServer:
             hello = parse_hello(raw)
             validate_hello(hello)
             device_id = self._authenticate(websocket, hello.token)
-            await websocket.send(
-                build_hello_ack(machine_id=self._machine_id, desktop_name=desktop_name())
-            )
-            self._handshaken.add(websocket)
             kind = self._devices.kind_of(device_id) if device_id is not None else None
             # A device key is that device on either listener (TD-5441).
             remote = device_id is not None or self._socket_is_remote(websocket)
-            self._peers[websocket] = classify(remote, kind, hello.features)
+            peer = classify(remote, kind, hello.features)
+            await websocket.send(
+                build_hello_ack(
+                    machine_id=self._machine_id,
+                    desktop_name=desktop_name(),
+                    alerts=peer.alerts or ALERTS_FEATURE not in hello.features,
+                    engine_version=__version__,
+                )
+            )
+            if peer.alerts:
+                # The library reads both again before each of its pings.
+                websocket.ping_interval = websocket.ping_timeout = ALERT_PING_SECONDS
+            else:
+                self._handshaken.add(websocket)
+            self._peers[websocket] = peer
             if device_id is not None:
                 self._device_of[websocket] = device_id
                 if kind is not None:
@@ -997,11 +1053,13 @@ class WebSocketServer:
 
         # Post-handshake: route messages to the daemon's message handler.
         try:
-            if device_id is not None:
+            if device_id is not None and not peer.alerts:
                 await self._announce_presence(device_id)
             if self._on_handshake is not None:
                 await self._on_handshake(websocket)
             async for raw in websocket:
+                if websocket in self._cut:
+                    break
                 current = self._device_of.get(websocket)
                 if current is not None:
                     self._devices.touch_last_seen(current)
@@ -1028,7 +1086,8 @@ class WebSocketServer:
             # a removed device first, and its going is still news.
             if device_id is not None:
                 self._devices.touch_last_seen(device_id)
-                await self._announce_presence(device_id)
+                if not peer.alerts:
+                    await self._announce_presence(device_id)
             log.info("client disconnected")
 
     async def _announce_presence(self, device_id: str) -> None:
@@ -1159,7 +1218,7 @@ def read_port_file(data_dir: Path) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict):
         return None
@@ -1170,7 +1229,7 @@ def _message_type(raw: str) -> str | None:
     """The request's ``type``, when it is a JSON object that names one."""
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     kind = data.get("type") if isinstance(data, dict) else None
     return kind if isinstance(kind, str) else None

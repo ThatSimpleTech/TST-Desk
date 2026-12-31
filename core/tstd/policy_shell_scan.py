@@ -30,6 +30,11 @@ _MAX_NEST = 16  # $( and ${ inside one another, within one scanner
 # arguments), and at braces too (`${ cmd; }` puts `cmd` first in a piece).
 _ROUGH_SEPARATORS = (re.compile(r"[^;&|\n()`]+"), re.compile(r"[^;&|\n(){}`]+"))
 _WORD = re.compile(r"[^\s\"']+")
+# The same with each quote whole, as every shell reads those: what `bash -c '…'` is given
+# is all that stands in them (TD-5608).
+QUOTED = r"""\$'[^'\\]*(?:\\.[^'\\]*)*'|'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|\\."""
+_WHOLE_PIECE = re.compile(rf"""(?:{QUOTED}|[^;&|\n()`"'\\])+""", re.S)
+_WHOLE_WORD = re.compile(rf"""(?:{QUOTED}|[^\s"'\\])+""", re.S)
 # An operator split by `\`-newline: the shell joins the halves (`&` + `&`).
 _JOINS = {"<": "<>&|(", ">": "<>&|(", "&": "&>|", "|": "|&", ";": ";&", "(": "("}
 
@@ -74,6 +79,12 @@ class Scanner:
         self.dialect: Dialect = dialect
         self.depth = depth
         self.segs: list[Seg] = []
+        #: The commands in the order they end, with the signs between them (``|``, ``(``, ``;``):
+        #: one list for this text and one for each script in it. What feeds a command can only
+        #: be told from that (:mod:`tstd.policy_shell_inline`).
+        self.lines: list[list[Seg | str]] = [[]]
+        #: The texts that could only be cut roughly, for the same.
+        self.odd: list[str] = []
         self.complete = True
         #: Each `$( … )`, `<( … )` and backtick outside all others: its span, and
         #: the commands in it. Only read by :mod:`tstd.shell_parts`.
@@ -103,8 +114,13 @@ class Scanner:
                 self._rough(self.text.replace("\\\n", ""))
 
     def _rough(self, text: str) -> None:
-        for piece in (p for cut in _ROUGH_SEPARATORS for p in cut.finditer(text)):
-            words = [(m.start(), m.end()) for m in _WORD.finditer(text, *piece.span())]
+        self.odd += [text] if self.posix else []
+        pieces = [(p, _WORD) for cut in _ROUGH_SEPARATORS for p in cut.finditer(text)]
+        if self.posix:
+            whole = _WHOLE_PIECE.finditer(text)
+            pieces += [(p, _WHOLE_WORD) for p in whole if "'" in p.group() or '"' in p.group()]
+        for piece, a_word in pieces:
+            words = [(m.start(), m.end()) for m in a_word.finditer(text, *piece.span())]
             if not words:
                 continue
             seg = Seg(text, piece.start(), piece.end(), words, [])
@@ -127,7 +143,7 @@ class Scanner:
                 self._close_word(frame, i)
                 self.i += 1
             elif c == "\n":
-                self._close_seg(frame, i)
+                self._close_seg(frame, i, c)
                 self.i += 1
                 if self._heredocs:
                     self._read_bodies()
@@ -179,12 +195,12 @@ class Scanner:
                     raise Incomplete  # bash arithmetic or two subshells: shells disagree
                 if posix and frame.word_start is not None:
                     bash.glued_paren(text, frame.word_start, i)
-                self._close_seg(frame, i)
+                self._close_seg(frame, i, c)
                 self.i += 1
                 paren_depth += 1
                 frame = self._new_frame()
             elif c == ")":
-                self._close_seg(frame, i)
+                self._close_seg(frame, i, c)
                 self.i += 1
                 if closer == ")" and paren_depth == 0:
                     return
@@ -192,7 +208,7 @@ class Scanner:
                 frame = self._new_frame()
             elif c in ";|" or (c == "&" and redirect_end != i):
                 # `&` right after `>` or `<` is a dup (`2>&1`), not a separator.
-                self._close_seg(frame, i)
+                self._close_seg(frame, i, c)
                 self.i += 1
                 frame = self._new_frame()
             else:
@@ -237,11 +253,14 @@ class Scanner:
         frame.words.append((frame.word_start, i))
         frame.word_start = None
 
-    def _close_seg(self, frame: _Frame, i: int) -> None:
+    def _close_seg(self, frame: _Frame, i: int, sign: str = "") -> None:
         self._close_word(frame, i)
         if frame.words:
             end = i if frame.comment_at is None else frame.comment_at
             self.segs.append(Seg(self.text, frame.start, end, frame.words, frame.bodies))
+            self.lines[0].append(self.segs[-1])
+        if sign:
+            self.lines[0].append(sign)
 
     def _enter(self) -> None:
         self._nest += 1
@@ -252,6 +271,7 @@ class Scanner:
         self._enter()
         self._subs += 1
         start = self.i
+        self.lines[0].append("(")
         # A heredoc opened before the `$(` has its body after the line, not
         # after a newline inside the substitution.
         outside, self._heredocs = self._heredocs, []
@@ -389,6 +409,8 @@ class Scanner:
         for seg in inner.segs:
             seg.foreign = True
         self.segs.extend(inner.segs)
+        self.lines.extend(inner.lines)
+        self.odd.extend(inner.odd)
         if not inner.complete:
             raise Incomplete
         return [[unquote(w, dialect == "posix") for w in seg.raw_words()] for seg in inner.segs]

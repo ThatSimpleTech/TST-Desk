@@ -7,9 +7,9 @@ import contextlib
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
-import httpx
-from httpx_sse import EventSource
-
+from ..asked_about import mark_of
+from ..in_time import in_time
+from ..late import httpx, httpx_sse
 from ..logging import get_logger
 from .answers import (
     OnMessage,
@@ -46,6 +46,7 @@ log = get_logger("tstd.mcp.http")
 
 #: Seconds between attempts to reopen a notification stream that dropped.
 LISTEN_RETRY_SECONDS = 2.0
+LISTENED_TO = "notifications/subscriptions/acknowledged"
 
 
 class HttpMcpClient:
@@ -73,6 +74,7 @@ class HttpMcpClient:
     ) -> None:
         assert_http_url(url, allow_remote=allow_remote)
         self._url = url
+        self.server_mark = mark_of(url)
         self._use_proxy = use_proxy
         self._user_headers = dict(headers or {})
         self._timeout = timeout
@@ -114,11 +116,14 @@ class HttpMcpClient:
             # TD-5424: a hosted server takes network.proxy unless it says
             # use_proxy: false; a loopback one never does.
             from ..net import is_loopback_url
+            from ..steady_connect import steady
 
             proxied = self._use_proxy and not is_loopback_url(self._url)
-            self._http = httpx.AsyncClient(
-                timeout=self._timeout + 5.0,
-                transport=None if proxied else httpx.AsyncHTTPTransport(),
+            self._http = steady(
+                httpx.AsyncClient(
+                    timeout=self._timeout + 5.0,
+                    transport=None if proxied else httpx.AsyncHTTPTransport(),
+                )
             )
 
     async def start(self) -> None:
@@ -178,7 +183,7 @@ class HttpMcpClient:
             assert self.negotiated is not None
             wait = wait_seconds or self._timeout
             payload = self._payload(self._take_id(), method, self.negotiated.stamp(params))
-            answer = await asyncio.wait_for(self._post(payload, wait), timeout=wait)
+            answer = await in_time(self._post(payload, wait), timeout=wait)
         return checked_result(answer)
 
     async def list_tools(self) -> list[McpRemoteTool]:
@@ -275,9 +280,7 @@ class HttpMcpClient:
 
         async def post() -> None:
             with contextlib.suppress(McpError, TimeoutError):
-                await asyncio.wait_for(
-                    self._post(cancelled_notification(req_id, reason), 5.0), timeout=5.0
-                )
+                await in_time(self._post(cancelled_notification(req_id, reason), 5.0), timeout=5.0)
 
         task = asyncio.get_running_loop().create_task(post())
         self._pending.add(task)
@@ -341,7 +344,7 @@ class HttpMcpClient:
         """
         payload = self._payload(self._take_id(), method, params)
         try:
-            return await asyncio.wait_for(self._post(payload, wait), timeout=wait)
+            return await in_time(self._post(payload, wait), timeout=wait)
         except McpRpcError:
             raise
         except McpError as e:
@@ -384,7 +387,7 @@ class HttpMcpClient:
         if req_id is None or response.status_code == 202 or "method" not in payload:
             return None  # a notification, or our reply to the server
         if "text/event-stream" in response.headers.get("content-type", ""):
-            events = (event.data async for event in EventSource(response).aiter_sse())
+            events = (event.data async for event in httpx_sse.EventSource(response).aiter_sse())
             return await sse_answer(events, req_id, on_message)
         return json_answer(await response.aread(), req_id)
 
@@ -400,7 +403,13 @@ class HttpMcpClient:
             with contextlib.suppress(McpError):
                 await self._post(reply_to_server_request(message), 5.0)
             return
-        if is_tools_changed(message) and self.on_tools_changed is not None:
+        # The answer to ``subscriptions/listen`` counts too: what changed before it was
+        # announced to nobody (TD-5602). A legacy server says it with the open stream.
+        if is_tools_changed(message) or message["method"] == LISTENED_TO:
+            self._ask_again()
+
+    def _ask_again(self) -> None:
+        if self.on_tools_changed is not None:
             self.on_tools_changed()
 
     # ── change notifications ────────────────────────────────────────────
@@ -421,7 +430,8 @@ class HttpMcpClient:
                     kind = response.headers.get("content-type", "")
                     if response.status_code >= 400 or not kind.startswith("text/event-stream"):
                         return  # 405 or not a stream: this server offers none
-                    async for event in EventSource(response).aiter_sse():
+                    self._ask_again()
+                    async for event in httpx_sse.EventSource(response).aiter_sse():
                         message = parse_message(event.data)
                         if message is not None:
                             await self._on_server_message(message)

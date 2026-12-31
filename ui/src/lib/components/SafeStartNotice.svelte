@@ -15,9 +15,9 @@
 </script>
 
 {#if safeStart.active && !dismissed && chat.sessionId === null}
-	<div class="safe" role="status">
+	<div class="safe" data-part="safe-start notice" role="status">
 		<span>Safe start: your last chat was not reopened. Pick a chat to open it.</span>
-		<button type="button" class="dismiss" onclick={() => (dismissed = true)}>Dismiss</button>
+		<button type="button" class="dismiss" data-part="safe-start-dismiss icon-button" onclick={() => (dismissed = true)}>Dismiss</button>
 	</div>
 {/if}
 

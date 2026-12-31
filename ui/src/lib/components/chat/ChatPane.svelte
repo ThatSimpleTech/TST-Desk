@@ -27,7 +27,7 @@
 		teardownChat,
 	} from "../../chat-store.svelte.js";
 	import { undeliveredLine } from "../../chat-delivery";
-	import { isChatOpening } from "../../chat-opening.svelte.js";
+	import { isChatOpening, isChatUnheard } from "../../chat-opening.svelte.js";
 	import { boxText, isNewChatBox, sendOnceOpen, setBoxText } from "../../new-chat-box.svelte.js";
 	import { loadCommands, startCommands } from "../../commands.svelte.js";
 	import { ws } from "../../connection-status.svelte.js";
@@ -40,9 +40,9 @@
 	import type { AttachmentDraft } from "../../attachments";
 	import { parseCompactCommand } from "../../context-gauge";
 	import { parsePlanCommand, type PlanCommand } from "../../plan-review";
-	import { greetingForHour, SUGGESTIONS } from "../../greeting";
+	import { greetingForHour, SUGGESTIONS, withSuggestion } from "../../greeting";
 	import { workingVerb } from "../../working-flavor";
-	import { createAnnouncer } from "../../reply-announce";
+	import { createAnnouncer, cutTurnLine } from "../../reply-announce";
 	import Composer from "./Composer.svelte";
 	import MessageList from "./MessageList.svelte";
 	import BackgroundHost from "../backgrounds/BackgroundHost.svelte";
@@ -52,15 +52,20 @@
 	import FolderTrustCard from "../FolderTrustCard.svelte";
 	import TaskStrip from "./TaskStrip.svelte";
 	import WorktreeNotice from "./WorktreeNotice.svelte";
-	import { sessions } from "../../sessions.svelte.js";
+	import { needsFolder, sessions } from "../../sessions.svelte.js";
+	import { firstFolderCopy } from "../../projects";
+	import { isTauri } from "../../open-file";
+	import OpenFolderButton from "../OpenFolderButton.svelte";
 	import { taskListFor } from "../../task-list-store.svelte.js";
 	import { showTaskStrip } from "../../task-list";
+	import { jobEnded } from "../../turn-ending";
 	import { chatStatus } from "../../work-status.svelte.js";
 	import GoalStrip from "./GoalStrip.svelte";
 	import { goalFor } from "../../goal-store.svelte.js";
 	import WakeupCard from "../WakeupCard.svelte";
 	import Mascot from "../Mascot.svelte";
 	import { bindWakeup, startWakeup } from "../../wakeup.svelte.js";
+	import { look } from "../../looks/store.svelte.js";
 
 	onMount(() => {
 		initChat();
@@ -133,6 +138,10 @@
 	});
 	const waitElapsedMs = $derived(chat.awaitingSince === null ? 0 : Math.max(0, now - chat.awaitingSince));
 
+	// A chat picked from the list says which engine it runs on with its first
+	// event. Until then nobody knows whose command a "/plan" is (TD-5553).
+	const engineUnknown = $derived(session.engine === null && isChatUnheard(chat.sessionId) && !isNewChatBox());
+
 	// `/compact [what to keep]` compacts instead of reaching the model
 	// (TD-5109), and `/plan` turns read-only plan mode on or off (TD-5123).
 	// Grok sessions keep their own slash commands.
@@ -178,9 +187,13 @@
 	// says it with the to-do list; without a list, the line above it does.
 	const status = $derived(chatStatus());
 	const tasks = $derived(taskListFor(session.sessionId));
+	/** A line of the status that is too long ends in dots in Modern and Retro;
+	 *  its title says all of it (TD-5567). Classic lets it wrap. */
+	const whole = (line: string): string | undefined => (look.current === "classic" ? undefined : line);
+	const NO_ANSWER_YET = "No response yet — the model may be slow or unreachable.";
 	const stepLine = $derived(
-		// A turn that waits for its server has a card, which says it better.
-		status !== null && status.live && chat.serverWait === null && !showTaskStrip(tasks, true)
+		// A turn that waits has a card, which says it better.
+		status !== null && status.live && chat.serverWait === null && chat.agentWait === null && !showTaskStrip(tasks, true)
 			? status.line
 			: null,
 	);
@@ -195,8 +208,10 @@
 			live: showCancel(chat.turnState),
 			stalled: chat.turnStalled,
 			serverWait: chat.serverWait !== null,
+			agentWait: chat.agentWait,
 			error: chat.lastTurnError,
-			outcome: chat.lastTurnOutcome,
+			card: chat.lastTurnCard,
+			engine: session.engine,
 			undelivered,
 			caughtUp: chat.caughtUp && ws.state === "connected",
 		});
@@ -208,37 +223,42 @@
 	});
 </script>
 
-<div class="chat-pane">
+<div class="chat-pane" data-part="chat">
 	<!-- The picked background's chat-pane layer (TD-5202): Classic's header
 	     light and dust (TD-1750), click ripples. -->
 	<BackgroundHost layer="chat" />
-	<div class="column">
+	<div class="column" data-part="chat-column">
 		{#if isChatOpening(chat.sessionId)}
 			<!-- TD-5511: the chat's log is still arriving. It is drawn once, at
 			     its latest message; the words are for a wait long enough to
 			     notice. -->
-			<div class="opening" aria-busy="true"><p>Opening this chat…</p></div>
+			<div class="opening" data-part="chat-opening" aria-busy="true"><p>Opening this chat…</p></div>
 		{:else if chat.messages.length === 0}
-			<div class="empty" aria-label="Getting started">
-				<div class="hello">
+			<div class="empty" data-part="chat-empty" aria-label="Getting started">
+				<div class="hello" data-part="chat-hello">
 					<!-- TD-5190: keyed on the session so every new chat gets the
 					     entrance; asleep while nothing is live to answer. -->
 					{#key chat.sessionId}
 						<Mascot asleep={chat.sessionId === null} />
 					{/key}
-					<p class="greeting">{greeting}.</p>
+					<p class="greeting" data-part="chat-greeting title">{greeting}.</p>
 				</div>
 				{#if chat.sessionId === null}
 					<!-- TD-1711: auto-bind refuses dead sessions, so a restart can
 					     leave nothing live to bind. Point at the escape. -->
-					<p class="pointer">Start a new session to begin.</p>
+					{#if look.current !== 'classic' && needsFolder()}
+						<p class="pointer" data-part="chat-pointer">{firstFolderCopy('home', isTauri())}</p>
+						{#if isTauri()}<div data-part="chat-open-folder"><OpenFolderButton /></div>{/if}
+					{:else}
+						<p class="pointer" data-part="chat-pointer">Start a new session to begin.</p>
+					{/if}
 				{:else}
 					{#if boundWorktree !== null}
 						<WorktreeNotice sessionId={chat.sessionId} worktree={boundWorktree} />
 					{/if}
-					<div class="chips" role="group" aria-label="Suggestions">
+					<div class="chips" data-part="chat-suggestions" role="group" aria-label="Suggestions">
 						{#each SUGGESTIONS as suggestion (suggestion)}
-							<button class="chip" type="button" onclick={() => (chat.draft = suggestion)}>
+							<button class="chip" data-part="chat-suggestion chip" type="button" onclick={() => setBoxText(withSuggestion(boxText(), suggestion))}>
 								{suggestion}
 							</button>
 						{/each}
@@ -250,6 +270,7 @@
 				messages={chat.messages}
 				turnLive={showCancel(chat.turnState)}
 				serverWait={chat.serverWait}
+				agentWait={chat.agentWait}
 				onretry={retryLastUserMessage}
 			/>
 		{/if}
@@ -258,57 +279,67 @@
 		     swap without ever nudging the composer. -->
 		<!-- Not a live region: the working verb rotates. The status below says
 		     what a reader needs, once per turn (TD-5411). -->
-		<p class="sr-only" role="status">{announcement}</p>
-		<div class="turn-status">
+		<p class="sr-only" data-part="chat-sr-only" role="status">{announcement}</p>
+		<!-- TD-5567: Modern keeps notices off this line and all below it, the
+		     message box among it. On the start screen the box is in the middle. -->
+		<div
+			class="turn-status"
+			data-part="chat-status"
+			data-toasts-above={look.current === "modern" && chat.messages.length > 0 ? "" : undefined}
+		>
 			{#if undelivered !== null}
 				<!-- TD-5508: the engine does not have the message, so nothing is
 				     working on it. It goes out again on the reconnect. -->
-				<span class="stalled">{undelivered}</span>
+				<span class="stalled" data-part="chat-status-stalled" title={whole(undelivered)}>{undelivered}</span>
 			{:else if ws.state !== "connected" && sendHeld !== null}
-				<span class="stalled">{sendHeld}</span>
+				<span class="stalled" data-part="chat-status-stalled" title={whole(sendHeld)}>{sendHeld}</span>
 			{:else if chat.turnStalled}
 				<!-- TD-1713: 25s with no first token — stop shimmering, say what
 				     we know. Cancel stays live below; the first delta recovers this. -->
-				<span class="stalled">No response yet — the model may be slow or unreachable.</span>
+				<span class="stalled" data-part="chat-status-stalled" title={whole(NO_ANSWER_YET)}>{NO_ANSWER_YET}</span>
 			{:else if chat.awaitingFirstToken}
 				<!-- TD-5159/TD-5183/TD-5233: the provider went quiet or cut the
 				     reply off partway, or thinking used the output limit; the
 				     daemon withdrew it and is asking again. -->
 				<!-- TD-5530: the call failed and the engine waits before the next try. -->
-				<span class="shimmer"
-					>{chat.tryingAgain
+				{@const doing = `${
+					chat.tryingAgain
 						? `Trying again (${chat.tryingAgain.attempt} of ${chat.tryingAgain.of})`
 						: chat.retryingReply
 							? retryLine(chat.retryReason)
-							: workingVerb(waitElapsedMs)}…</span
-				>
+							: workingVerb(waitElapsedMs)
+				}…`}
+				<span class="shimmer" data-part="chat-status-working" title={whole(doing)}>{doing}</span>
 				{#if waitElapsedMs >= 2000}
-					<span class="elapsed">for {formatTurnDuration(waitElapsedMs / 1000)}</span>
+					<span class="elapsed" data-part="chat-status-time">for {formatTurnDuration(waitElapsedMs / 1000)}</span>
 				{/if}
 			{:else if chat.lastTurnError === "interrupted_by_restart"}
-				<!-- TD-5019: the daemon sealed a turn a restart cut off. Continue
-				     is an ordinary message the user sends; nothing resumes alone. -->
-				<span class="cut">Cut off by a restart</span>
-				<button class="chip continue" type="button" disabled={!sendable} onclick={continueTurn}>
+				<!-- TD-5019 / TD-5604: the daemon sealed a turn a restart cut off.
+				     Continue is an ordinary message the user sends; Grok chats say
+				     plainly that Grok can't go on by itself. -->
+				{@const cutLine = cutTurnLine(session.engine)}
+				<span class="cut" data-part="chat-status-cut" title={whole(cutLine)}>{cutLine}</span>
+				<button class="chip continue" data-part="chat-continue button" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
-			{:else if chat.lastTurnError === "stopped"}
+			{:else if chat.lastTurnError === "stopped" && chat.lastTurnCard === null}
 				<!-- TD-5417 (A11Y-03's Fix): a stopped turn, from Stop or Escape in
 				     the message box, can be picked up again in one press. Continue
-				     is an ordinary message, as after a restart. -->
-				<span class="cut">Turn stopped</span>
-				<button class="chip continue" type="button" disabled={!sendable} onclick={continueTurn}>
+				     is an ordinary message, as after a restart. With a card the
+				     person took the first version as it is (TD-5601). -->
+				<span class="cut" data-part="chat-status-cut">Turn stopped</span>
+				<button class="chip continue" data-part="chat-continue button" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
 			{:else if stepLine !== null}
-				<span class="step" title={stepLine}>{stepLine}</span>
+				<span class="step" data-part="chat-status-step" title={stepLine}>{stepLine}</span>
 			{/if}
 		</div>
 		<!-- TD-5122: the agent's task list, the phone's view of the plan.
 		     Renders nothing while there is no unfinished list. -->
 		<!-- TD-5124: the goal /goal set; gone once a done-check meets it. -->
 		<GoalStrip goal={goalFor(session.sessionId)} />
-		<TaskStrip items={tasks} {status} />
+		<TaskStrip items={tasks} {status} ended={jobEnded(chat.messages)} />
 		<!-- TD-5155: what a restart left held, above the pane's own queue.
 		     Renders nothing while nothing is held. -->
 		<HeldMessages
@@ -322,13 +353,16 @@
 		     at all while the queue is empty. -->
 		<QueuedMessages
 			queued={chat.queued}
+			following={chat.following}
+			disabled={!sendable}
 			engine={session.engine}
 			onsendnow={sendQueuedNow}
 			onedit={editQueuedMessage}
 			onremove={removeQueuedMessage}
+			ontakeout={removeHeldMessage}
 		/>
 		{#if !machineUp && machineName !== null}
-			<p class="machine-notice" role="status">{unreachableNotice(machineName)}</p>
+			<p class="machine-notice" data-part="chat-machine-notice" role="status">{unreachableNotice(machineName)}</p>
 		{/if}
 		<!-- TD-5529: one line, only while the project's own files wait. -->
 		<FolderTrustCard />
@@ -341,6 +375,7 @@
 			limits={session.attachmentLimits}
 			allowImages={session.vision}
 			imagesSource={session.visionSource}
+			commandsWait={engineUnknown}
 			onsubmit={submitDraft}
 			oncancel={cancelTurn}
 		/>
@@ -368,8 +403,16 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		width: min(760px, 100%);
+		/* Cards that wait can leave less than the message box needs: what does not
+		   fit is cut at the top, and Stop is the last to go. */
+		justify-content: flex-end;
+		width: min(var(--chat-width), 100%);
 		margin-inline: auto;
+	}
+
+	/* It has no place in the column: at its end it would add a line to scroll to. */
+	.column > .sr-only {
+		top: 0;
 	}
 
 	.empty {
@@ -413,7 +456,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-3xl);
-		font-weight: var(--weight-normal);
+		font-weight: var(--weight-title);
 		letter-spacing: var(--tracking-display);
 		line-height: var(--leading-tight);
 		color: var(--color-ink);
@@ -437,7 +480,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		cursor: pointer;
 		transition:
 			color var(--transition-fast),
@@ -452,6 +495,7 @@
 	/* Continue sits in the fixed-height turn-status slot, so it is a chip
 	   with less vertical padding. */
 	.continue {
+		flex-shrink: 0;
 		margin-left: var(--space-3);
 		padding: var(--space-1) var(--space-3);
 	}
@@ -462,6 +506,10 @@
 	}
 
 	.cut {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		color: var(--color-ink-secondary);
 	}
 
@@ -515,7 +563,7 @@
 		-webkit-background-clip: text;
 		background-clip: text;
 		color: transparent;
-		animation: shimmer-sweep 1.6s linear infinite;
+		animation: shimmer-sweep 1.6s steps(24) infinite; /* 15 a second, not 60: WebKit sleeps between steps */
 	}
 
 	@keyframes shimmer-sweep {

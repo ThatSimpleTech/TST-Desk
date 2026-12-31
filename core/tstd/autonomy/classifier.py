@@ -11,6 +11,8 @@ the *obvious* cases — the ones that must never reach the model:
 
 - any path outside the workspace → C, always
 - a network call to a host outside the allowlist → C
+- a GitHub or browser call of an unattended run whose charter keeps the
+  network off → refused, and the run goes on (TD-5579)
 - a write to a steering file (``AGENTS.md`` / ``CLAUDE.md`` /
   ``.tst/rules/**``, slash-command trees ``.tst/commands/**`` /
   ``.claude/commands/**`` — TD-4501, any ``SKILL.md`` — TD-4502, named
@@ -43,9 +45,9 @@ the *obvious* cases — the ones that must never reach the model:
 - the builtin ``tool_search``, which only reads the registry → A (TD-5127)
 - the builtin ``session_search``, which only reads the local session
   index → A (TD-5129)
-- the builtin ``shell_job_output`` and ``shell_job_stop``, which read and end only
-  the session's own background jobs → A (TD-5137); starting a job is a
-  ``shell`` call and is judged like one
+- the builtin ``shell_job_output``, ``wait_for`` and ``shell_job_stop``, which read,
+  wait for and end only the session's own background jobs → A (TD-5137, TD-5602);
+  starting a job is a ``shell`` call and is judged like one
 
 Anything the table cannot decide is left unclassified so the worker-tier
 classifier (TD-703) can handle it, defaulting to **B** — fail toward
@@ -57,13 +59,16 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import os
+import re
 import shlex
-from collections.abc import Callable, Sequence
+import tempfile
+from collections.abc import Callable, Iterable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..connectors.github_classify import GITHUB_READ_TOOLS
 from ..policy_shell import host_dialects
@@ -72,7 +77,10 @@ from ..shell_read_only import probe_repo_config
 from .charter import CHARTER_RELATIVE_PARTS
 from .cmd_targets import cmd_write_targets
 from .container_paths import host_path
-from .destructive import read_danger, unplaceable
+from .destructive import Danger, at_home, read_danger, unplaceable
+
+if TYPE_CHECKING:
+    from ..browser.served import ServedPage
 
 # ── Decision classes (spec §12.2) ─────────────────────────────────────
 
@@ -100,7 +108,8 @@ _STEERING_RULES_DIR_PARTS = (".tst", "rules")
 _MEMORY_DIR_PARTS = (".tst", "memory")
 # The shipped read tools (TD-5141). The rule also requires no provenance,
 # so a plugin or MCP tool that borrows one of these names is not covered.
-_BUILTIN_READ_TOOLS = frozenset({"fs_read", "fs_list", "fs_grep"})
+# ``wait_for`` reads only when it waits for a file: it looks whether it is there (TD-5602).
+_BUILTIN_READ_TOOLS = frozenset({"fs_read", "fs_list", "fs_grep", "wait_for"})
 # The language-server tools (TD-5139): each reads one in-workspace file and
 # asks the user's own configured server, a local child process, about it.
 LSP_READ_TOOLS = frozenset({"lsp_definition", "lsp_references", "lsp_symbols"})
@@ -192,11 +201,13 @@ def _in_git_global_dir(folded: Sequence[str], path: Path) -> bool:
     if any(_names_config_home(a) and b == _GIT_GLOBAL_DIR for a, b in pairwise(folded)):
         return True
     where = _fold(canonical_path(path).parts)
-    for folder in _git_global_dirs():
-        base = _fold(canonical_path(folder).parts)
-        if where[: len(base)] == base:
-            return True
-    return False
+    seen = _SEEN.get()
+    bases = seen.git_folders if seen is not None else None
+    if bases is None:
+        bases = [_fold(canonical_path(folder).parts) for folder in _git_global_dirs()]
+        if seen is not None:
+            seen.git_folders = bases
+    return any(where[: len(base)] == base for base in bases)
 
 
 def _fold(parts: Sequence[str]) -> tuple[str, ...]:
@@ -297,6 +308,12 @@ class DecisionRequest:
         signed_in_site: A browser action's site, set by the dispatcher
             only when the person is signed in there and has not allowed it
             for this chat or always (TD-5471). It asks once.
+        page: The page from the disk a browser tool opens, set by the
+            dispatcher with the folder it is served from, which is among
+            the ``reads`` then (TD-5591).
+        in_space: The shell command runs in the chat's closed-off space without
+            asking, set by the dispatcher (TD-5592). What its walls hold is no
+            reason to ask then: a yes would not let it out.
     """
 
     tool_name: str
@@ -311,6 +328,8 @@ class DecisionRequest:
     has_path_host_metadata: bool = False
     read_only: bool = False
     signed_in_site: str | None = None
+    page: ServedPage | None = None
+    in_space: bool = False
 
 
 # ── Rule table ─────────────────────────────────────────────────────────
@@ -375,7 +394,50 @@ def canonical_path(path: Path) -> Path:
     that points outside is correctly detected as outside (mirrors the
     boundary enforcement in TD-602).
     """
-    return Path(os.path.abspath(os.path.realpath(path)))
+    seen = _SEEN.get()
+    if seen is None:
+        return Path(os.path.abspath(os.path.realpath(path)))
+    known = seen.places.get(path)
+    if known is None:
+        known = seen.places[path] = Path(seen.resolved(os.fspath(path)))
+    return known
+
+
+class _Seen:
+    """What the rules have read for one call (TD-5605). ``cp cache/* out/`` names every file
+    in ``cache``, and each rule asks for each of them where it really is."""
+
+    def __init__(self) -> None:
+        self.places: dict[Path, Path] = {}
+        self.git_folders: list[tuple[str, ...]] | None = None
+        self._folders: dict[str, str] = {}
+        self._danger: dict[tuple[str, Path | None], Danger] = {}
+
+    def resolved(self, path: str) -> str:
+        """``realpath``, with the folder that many files stand in resolved once."""
+        folder, name = os.path.split(path)
+        if os.name != "posix" or not folder or name in ("", ".", ".."):
+            return os.path.abspath(os.path.realpath(path))
+        real = self._folders.get(folder)
+        if real is None:
+            real = self._folders[folder] = os.path.abspath(os.path.realpath(folder))
+        file = os.path.join(real, name)
+        return os.path.abspath(os.path.realpath(file)) if os.path.islink(file) else file
+
+    def danger(self, command: str, root: Path | None) -> Danger:
+        read = self._danger.get((command, root))
+        if read is None:
+            read = self._danger[command, root] = read_danger(command, root)
+        return read
+
+
+#: Set while one call is classified, and only then: the next one looks again.
+_SEEN: ContextVar[_Seen | None] = ContextVar("seen_by_the_rules", default=None)
+
+
+def _read_danger(command: str, root: Path | None) -> Danger:
+    seen = _SEEN.get()
+    return read_danger(command, root) if seen is None else seen.danger(command, root)
 
 
 def is_in_workspace(boundary: Boundary, path: Path) -> bool:
@@ -461,6 +523,16 @@ def is_steering_write(boundary: Boundary, path: Path) -> bool:
     if _fold(relative) == _CHARTER_FILE_PARTS:
         return True
     return _fold(relative[:2]) == _STEERING_RULES_DIR_PARTS
+
+
+def _takes_steering_away(boundary: Boundary, path: Path) -> bool:
+    """Whether removing *path* removes a steering file: ``AGENTS.md``, all of ``.tst`` (TD-5579)."""
+    if is_steering_write(boundary, path):
+        return True
+    root = boundary.workspace_root
+    folded = _fold(relative_parts(path, root)) if root is not None else ()
+    held = (_STEERING_RULES_DIR_PARTS, _POLICY_FILE_PARTS, _CHARTER_FILE_PARTS)
+    return bool(folded) and any(folded == parts[: len(folded)] for parts in held)
 
 
 def is_exec_later_write(boundary: Boundary, path: Path) -> bool:
@@ -555,6 +627,40 @@ def _rule_network_new_host(req: DecisionRequest, boundary: Boundary) -> bool:
     return any(host not in boundary.allowed_hosts for host in req.hosts)
 
 
+#: What an unattended call is told when its tool needs the network (TD-5579).
+NETWORK_OFF = (
+    "Refused: this run's charter keeps the network off (`network: deny`), and that covers "
+    "GitHub, the browser and the web tools. Go on without {name}. If the work cannot be done "
+    "without it, say so in your report."
+)
+#: And what still goes with ``browser_check`` (TD-5592).
+PAGE_WITH_NET_OFF = (
+    " browser_check can open a page of the project by its file or folder, with everything else "
+    "blocked; a page that needs a server can't be looked at in this run."
+)
+
+
+def _rule_network_off(req: DecisionRequest, boundary: Boundary) -> bool:
+    """An unattended call to a built-in tool that works over the network, with it off (TD-5579).
+
+    The container has no network then, but GitHub and the agent's browser run
+    beside it. ``web_search`` and ``web_fetch`` name their hosts, so
+    ``network-new-host`` has them. Controlling the desktop is no network, and
+    neither is a look at a page from the disk: ``browser_check`` opens it in a
+    browser that reaches nothing then (TD-5592).
+    """
+    if req.tool_name == "browser_check" and req.provenance is None:
+        opens = str(req.arguments.get("open") or "").strip()
+        if req.reads or not opens:
+            return False
+    return (
+        boundary.container
+        and not boundary.allowed_hosts
+        and req.provenance is None
+        and req.tool_name.startswith(("github_", "browser_"))
+    )
+
+
 def _rule_steering_write(req: DecisionRequest, boundary: Boundary) -> bool:
     """The call writes a steering file, regardless of writable_paths."""
     return req.is_mutation and any(is_steering_write(boundary, p) for p in req.writes)
@@ -574,8 +680,9 @@ def _rule_exec_later_write(req: DecisionRequest, boundary: Boundary) -> bool:
 #
 # The fs tools declare their paths; the shell's targets live inside an
 # opaque command string.  The static table extracts the common scripted
-# write forms — redirection and ``tee`` — and judges them against the
-# steering set and the paths that run code later (TD-5108).  Everything
+# write forms — redirection, ``tee``, ``cp``, ``mv``, ``sed -i`` and what
+# else :mod:`tstd.autonomy.destructive` reads (TD-5579) — and judges them
+# against the steering set and the paths that run code later (TD-5108).  Everything
 # else about a shell command stays invisible to the table, which is why
 # the shell also gets a Class B floor: a model's reading of an opaque
 # string is never the sole gate on running it.
@@ -658,59 +765,146 @@ def _shell_write_targets(command: str) -> list[str]:
 
 def _shell_path(token: str, boundary: Boundary, root: Path) -> Path | None:
     """The file a shell word names, or None for the container's own scratch."""
-    target = Path(token)
+    target = Path(token if boundary.container else at_home(token))
     if boundary.container and not (target.is_absolute() and is_in_workspace(boundary, target)):
         return host_path(token, root)
     return target if target.is_absolute() else root / target
 
 
-def _shell_target_paths(req: DecisionRequest, boundary: Boundary) -> list[Path]:
-    """The shell call's redirect and ``tee`` targets, workspace-joined."""
-    if req.tool_name != "shell" or boundary.workspace_root is None:
-        return []
+def _shell_command(req: DecisionRequest) -> str | None:
     command = req.arguments.get("command")
-    if not isinstance(command, str):
-        return []
-    root = boundary.workspace_root
-    tokens = _shell_write_targets(command)
-    if "cmd" in host_dialects():
-        # Windows runs it through cmd /c, where \ separates folders (TD-5157).
-        tokens += cmd_write_targets(command)
-    places = (_shell_path(token, boundary, root) for token in dict.fromkeys(tokens))
+    return command if req.tool_name == "shell" and isinstance(command, str) else None
+
+
+def _shell_places(names: Iterable[str], boundary: Boundary, root: Path) -> list[Path]:
+    """The files that shell words name, workspace-joined."""
+    places = (_shell_path(name, boundary, root) for name in dict.fromkeys(names))
     return [place for place in places if place is not None]
 
 
+#: ``>! file`` writes ``file`` in zsh, and in bash one that is called ``!``.
+_ZSH_CLOBBER = re.compile(r">&?!")
+
+
+def _shell_target_paths(command: str, danger: Danger, boundary: Boundary) -> list[Path]:
+    """The files the shell call writes, as far as its words say."""
+    if boundary.workspace_root is None:
+        return []
+    tokens = list(danger.written)
+    if not danger.cut or _ZSH_CLOBBER.search(command):
+        tokens += _shell_write_targets(command)
+    if "cmd" in host_dialects():
+        # Windows runs it through cmd /c, where \ separates folders (TD-5157).
+        tokens += [*_shell_write_targets(command), *cmd_write_targets(command)]
+    return _shell_places(tokens, boundary, boundary.workspace_root)
+
+
+def _walled(boundary: Boundary, path: Path, root: Path | None) -> bool:
+    """Whether the chat's closed-off space holds *path* itself (TD-5592): all outside the project,
+    and in it what is guarded by name at the top. The same names further down are not held."""
+    from ..shell_sandbox import GUARDED_NAMES  # local import: no cycle
+
+    if root is None or not is_in_workspace(boundary, path):
+        return True
+    return next(iter(relative_parts(path, root)), None) in GUARDED_NAMES
+
+
 def _rule_shell_steering_write(req: DecisionRequest, boundary: Boundary) -> bool:
-    """A shell command redirects or tees into a steering path (TD-4805)."""
-    return any(is_steering_write(boundary, t) for t in _shell_target_paths(req, boundary))
+    """A shell command writes or removes a steering file (TD-4805, TD-5579)."""
+    command, root = _shell_command(req), boundary.workspace_root
+    if command is None or root is None:
+        return False
+    danger = _read_danger(command, root)
+    written = _shell_target_paths(command, danger, boundary)
+    removed = _shell_places(danger.removed, boundary, root)
+    if req.in_space:
+        written = [t for t in written if not _walled(boundary, t, root)]
+        removed = [t for t in removed if not _walled(boundary, t, root)]
+    return any(is_steering_write(boundary, t) for t in written) or any(
+        _takes_steering_away(boundary, t) for t in removed
+    )
 
 
 def _rule_shell_exec_later_write(req: DecisionRequest, boundary: Boundary) -> bool:
-    """A shell command redirects or tees into a path that runs code later (TD-5108)."""
-    return any(is_exec_later_write(boundary, t) for t in _shell_target_paths(req, boundary))
+    """A shell command writes a path that runs code later (TD-5108)."""
+    command = _shell_command(req)
+    if command is None:
+        return False
+    danger = _read_danger(command, boundary.workspace_root)
+    places = _shell_target_paths(command, danger, boundary)
+    if req.in_space:
+        places = [t for t in places if not _walled(boundary, t, boundary.workspace_root)]
+    return any(is_exec_later_write(boundary, t) for t in places)
+
+
+#: Where a file is nobody's: it goes with the next start, or it is no file.
+_TEMP_DIRS = ("/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp", "/var/folders")
+_NO_FILE = re.compile(r"/dev/(?:null|tty|full|std(?:in|out|err)|(?:fd|shm|tcp|udp|pts)/.*)")
+
+
+def _is_temporary(place: Path) -> bool:
+    folders = {*_TEMP_DIRS, tempfile.gettempdir(), os.environ.get("TMPDIR") or "/tmp"}
+    path = os.path.normpath(place)
+    return _NO_FILE.fullmatch(path) is not None or any(
+        path.startswith(os.path.join(folder, "")) for folder in folders
+    )
+
+
+def _is_stored_key(place: Path) -> bool:
+    """Whether *place* is, or is in, a store of keys: those the shell sandbox hides.
+
+    What ``~/.ssh`` holds besides keys (its settings, the known hosts, public keys) is none.
+    """
+    from ..shell_sandbox import DEFAULT_HIDDEN_HOME  # local import: no cycle
+
+    parts = Path(os.path.normpath(place)).parts
+    for store in DEFAULT_HIDDEN_HOME:
+        names = tuple(store.split("/"))
+        for at in range(len(parts) - len(names) + 1):
+            if parts[at : at + len(names)] == names:
+                return store != ".ssh" or not _NO_KEY.fullmatch(parts[-1])
+    return False
+
+
+_NO_KEY = re.compile(r"config|known_hosts.*|authorized_keys|.*\.pub")
 
 
 def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
-    """A shell command deletes or overwrites outside the workspace, or sudo (APPROVE-02).
+    """A shell command that spec §12.2 names as a boundary action (APPROVE-02, TD-5579).
 
-    It still asks, as every shell command does; Class C makes the card
-    show it as dangerous and withholds Always allow. Deleting the
-    workspace itself counts, and a target only the shell can place
-    (``~``, ``$VAR``) counts as outside. In the unattended container the
-    container's own ``/tmp`` and home are not outside (TD-5506).
+    It deletes or overwrites something outside the workspace, runs as root,
+    force-pushes, deletes files git does not know, installs a system package,
+    or shows or copies a stored key. It still asks, as every shell command
+    does; Class C makes the card show it as dangerous and withholds Always
+    allow. Deleting the workspace itself counts, and so does the home folder,
+    however it is written (``~``, ``$HOME``). In the unattended container the
+    container's own ``/tmp``, home and packages are not outside (TD-5506).
+    A temporary file outside counts where the words alone show that it is
+    deleted, moved or copied over (``rm -rf /tmp/x``), and nowhere else: the
+    more a line is read, the more of an agent's own scratch work it shows.
+
+    In the chat's closed-off space (TD-5592) nothing outside can be written, no key read and no
+    right raised, and ``/tmp`` is its own. There it counts when all of the project would go, what
+    git doesn't know, or the original's git, which a chat's own copy shares; and a forced push.
     """
-    command = req.arguments.get("command")
-    if req.tool_name != "shell" or not isinstance(command, str):
+    command = _shell_command(req)
+    if command is None:
         return False
-    danger = read_danger(command)
-    if danger.privileged or danger.disk_tool:
-        return True
     root = boundary.workspace_root
+    danger = _read_danger(command, root)
+    if req.in_space:
+        if danger.cleans or danger.force_push:
+            return True
+        return root is not None and _reaches_past_walls(danger, boundary, root)
+    if danger.privileged or danger.disk_tool or danger.force_push or danger.cleans:
+        return True
+    if danger.installs and not boundary.container:
+        return True
     if root is None:
         return bool(danger.targets or danger.search_roots)
 
     def outside(token: str) -> bool:
-        if unplaceable(token) and not boundary.container:
+        if not boundary.container and unplaceable(at_home(token)):
             return True
         place = _shell_path(token, boundary, root)
         return place is not None and not is_in_workspace(boundary, place)
@@ -719,9 +913,34 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
         place = _shell_path(token, boundary, root)
         return place is not None and canonical_path(place) == canonical_path(root)
 
-    if any(outside(t) for t in danger.search_roots):
+    if any(whole_workspace(t) for t in danger.targets):
         return True
-    return any(outside(t) or whole_workspace(t) for t in danger.targets)
+    named = {t for t in (*danger.search_roots, *danger.targets, *danger.written) if outside(t)}
+    if any(t in danger.plain or not _is_temporary(Path(at_home(t))) for t in named):
+        return True
+    shown = [] if boundary.container else filter(outside, danger.shown)
+    return any(_is_stored_key(place) for place in _shell_places(shown, boundary, root))
+
+
+def _reaches_past_walls(danger: Danger, boundary: Boundary, root: Path) -> bool:
+    """Whether a command in the closed-off space deletes or overwrites what is open there though
+    it isn't work in the project: all of the project, or git's folders outside it (TD-5592)."""
+    from ..sandbox.git_walls import git_walls  # local import: only a command in there needs it
+
+    whole = canonical_path(root)
+
+    def places(names: Iterable[str]) -> list[Path]:
+        return [canonical_path(p) for p in _shell_places(names, boundary, root)]
+
+    if any(whole.is_relative_to(p) for p in places(danger.targets)):
+        return True
+    named = places([*danger.targets, *danger.search_roots, *danger.written])
+    outside = [p for p in named if not p.is_relative_to(whole)]
+    if any(whole.is_relative_to(p) for p in outside):
+        return True
+    walls = git_walls(root) if outside else None
+    shared = [p for p in walls.open if not p.is_relative_to(whole)] if walls else []
+    return any(p.is_relative_to(s) or s.is_relative_to(p) for p in outside for s in shared)
 
 
 def _read_only_entries(req: DecisionRequest, boundary: Boundary) -> tuple[str, ...]:
@@ -810,6 +1029,7 @@ PLAN_READ_ONLY_BUILTINS: frozenset[str] = frozenset(
         # TD-5137: reads a background job's buffer. ``shell_job_stop`` is not
         # here: it kills a process, and planning changes nothing.
         "shell_job_output",
+        "wait_for",
         # TD-5299: a background worker's record; stopping one ends work, too.
         "delegate_output",
         "delegate_stop",
@@ -1155,15 +1375,17 @@ def _rule_delegate_research(req: DecisionRequest, boundary: Boundary) -> bool:
 
 
 def _rule_shell_job(req: DecisionRequest, _boundary: Boundary) -> bool:
-    """``shell_job_output`` / ``shell_job_stop`` on the session's own jobs (TD-5137).
+    """``shell_job_output``, ``wait_for`` and ``shell_job_stop`` on the session's own jobs
+    (TD-5137, TD-5602).
 
     The job was started by a ``shell`` call that was classified like any
-    other: reading it reads the daemon's buffer, and stopping it kills only
-    the process group that call started. No path, host or write. Only the
-    builtins match: an MCP or plugin tool of either name carries provenance.
+    other: reading it reads the daemon's buffer, waiting does nothing, and
+    stopping it kills only the process group that call started. No path, host or
+    write: a wait for a file is a read (:func:`_rule_builtin_read`). Only the builtins
+    match: an MCP or plugin tool of the name carries provenance.
     """
     return (
-        req.tool_name in ("shell_job_output", "shell_job_stop")
+        req.tool_name in ("shell_job_output", "wait_for", "shell_job_stop")
         and req.provenance is None
         and req.side_effect_class == "auto"
         and req.actuates is None
@@ -1332,6 +1554,14 @@ RULE_TABLE: tuple[Rule, ...] = (
         match=_rule_plan_mode,
         refuses=True,
     ),
+    # Refused, not a stop: the run can go on without the tool.
+    Rule(
+        id="network-off",
+        description="the charter keeps the network off: GitHub and the browser need it",
+        decision_class=DecisionClass.C,
+        match=_rule_network_off,
+        refuses=True,
+    ),
     Rule(
         id="boundary-unsafe-path",
         description="action touches a path with a Windows-unsafe form",
@@ -1358,7 +1588,7 @@ RULE_TABLE: tuple[Rule, ...] = (
     ),
     Rule(
         id="shell-steering-write",
-        description="shell command redirects or tees into a steering path",
+        description="shell command writes or removes a steering file",
         decision_class=DecisionClass.C,
         match=_rule_shell_steering_write,
     ),
@@ -1370,7 +1600,7 @@ RULE_TABLE: tuple[Rule, ...] = (
     ),
     Rule(
         id="shell-exec-later-write",
-        description="shell command redirects or tees into a path that runs code later",
+        description="shell command writes a path that runs code later",
         decision_class=DecisionClass.C,
         match=_rule_shell_exec_later_write,
     ),
@@ -1378,7 +1608,8 @@ RULE_TABLE: tuple[Rule, ...] = (
         id="shell-dangerous",
         description=(
             "shell command deletes or overwrites something outside the workspace,"
-            " or runs with raised privileges"
+            " runs with raised privileges, force-pushes, deletes untracked files,"
+            " installs a system package, or reads a stored key"
         ),
         decision_class=DecisionClass.C,
         match=_rule_shell_dangerous,
@@ -1558,7 +1789,8 @@ RULE_TABLE: tuple[Rule, ...] = (
     ),
     Rule(
         id="shell-job",
-        description="shell_job_output and shell_job_stop touch only this session's own jobs",
+        description="shell_job_output, wait_for and shell_job_stop touch only this session's "
+        "own jobs",
         decision_class=DecisionClass.A,
         match=_rule_shell_job,
     ),
@@ -1629,6 +1861,13 @@ class DecisionClassifier:
             A :class:`Classification` naming the first firing rule, or one
             with ``decision_class``/``rule`` as ``None`` if no rule fired.
         """
+        token = _SEEN.set(_Seen())
+        try:
+            return self._classify(request)
+        finally:
+            _SEEN.reset(token)
+
+    def _classify(self, request: DecisionRequest) -> Classification:
         for rule in RULE_TABLE:
             if rule.match(request, self.boundary):
                 allowed = rule.allowed_by(request, self.boundary) if rule.allowed_by else ()

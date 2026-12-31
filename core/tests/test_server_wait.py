@@ -46,6 +46,7 @@ from tstd.protocol import (
 )
 from tstd.provider import content_as_text
 from tstd.router import TierRouter
+from tstd.scheduler import runner as scheduled_runs
 from tstd.scheduler.store import get_job, save_job
 from tstd.session import QueuedUserMessage, Session, SessionRunner
 
@@ -419,12 +420,12 @@ async def test_a_background_helper_waits_for_its_server_and_rings_nobody(tmp_pat
         _call("delegate", task="read a.txt", kind="research", background=True),
         *[_say("The helper is at work.")] * 3,
     ]
-    worker = [DOWN, DOWN, _say("It lists one file.")]
+    worker = [DOWN, DOWN, _say("It lists one file."), _say("Goal: met")]
     config = _helper_config("helper.local", "test-worker")
     async with _with_helpers(tmp_path, config, brain, worker) as (session, mock):
         await session.add_user_message("look")
         assert not (await _ended(session, 1)).failed
-        assert mock.asked.count("helper") == 3
+        assert mock.asked.count("helper") == 4
         assert any(
             "It lists one file." in (content_as_text(m.content) or "") for m in session.conversation
         )
@@ -434,11 +435,11 @@ async def test_a_background_helper_waits_for_its_server_and_rings_nobody(tmp_pat
 async def test_helpers_that_wait_together_ring_once(tmp_path: Path) -> None:
     tasks = [{"task": f"read {name}", "kind": "research"} for name in ("a.txt", "b.txt", "c.txt")]
     brain = [_call("workflow", tasks=tasks), _say("Done.")]
-    worker = [DOWN] * 5 + [_say("It lists one file.")] * 3
+    worker = [DOWN] * 5 + [_say("It lists one file.")] * 3 + [_say("Goal: met")] * 3
     async with _with_helpers(tmp_path, _helper_config(), brain, worker) as (session, mock):
         await session.add_user_message("look")
         assert not (await _ended(session, 1)).failed
-        assert mock.asked.count("helper") == 8
+        assert mock.asked.count("helper") == 11
         assert [e.waiting.tries for e in _waits(session)] == [1, 2, 3, 4, 5]
         assert len({e.waiting.since for e in _waits(session)}) == 1
         assert len(_alerts(session)) == 1
@@ -871,13 +872,32 @@ def _asked_by(mock: MockProvider, name: str) -> int:
     )
 
 
+@pytest.fixture
+def ends_at_the_second_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The limit of a run runs out when its chat waits for the server after a second try,
+    however long the computer took to come there (TD-5608)."""
+    real = scheduled_runs.await_turn_or_approval
+
+    async def until_it_waits(session: Session, budget: float) -> bool:
+        before = len(_waits(session))
+        ends = asyncio.ensure_future(real(session, budget))
+        while not ends.done():
+            if session.server_down is not None and len(_waits(session)) > before + 1:
+                ends.cancel()
+                raise TimeoutError
+            await asyncio.sleep(0.01)
+        return await ends
+
+    monkeypatch.setattr(scheduled_runs, "await_turn_or_approval", until_it_waits)
+
+
+@pytest.mark.usefixtures("ends_at_the_second_wait")
 async def test_only_the_first_job_of_a_pass_waits_for_a_server(tmp_path: Path) -> None:
     """The later ones make their normal tries, and their own retries apply."""
     data = _due(tmp_path, one=None, two=None, three=None)
     mock = MockProvider(default=DOWN)
     daemon = Daemon(data_dir=data, provider=mock)
     daemon.config = make_config()
-    daemon.config.scheduler.max_run_seconds = 0.6
     try:
         await daemon.run_due_jobs(_NOW)
         assert _asked_by(mock, "one") > 1
@@ -898,6 +918,7 @@ async def test_only_the_first_job_of_a_pass_waits_for_a_server(tmp_path: Path) -
         await daemon._shutdown()
 
 
+@pytest.mark.usefixtures("ends_at_the_second_wait")
 @pytest.mark.parametrize("other_by", ["address", "model"])
 async def test_a_job_for_another_server_waits_for_it(tmp_path: Path, other_by: str) -> None:
     """One address may serve many models, each up or down by itself."""
@@ -913,7 +934,6 @@ async def test_a_job_for_another_server_waits_for_it(tmp_path: Path, other_by: s
     mock = MockProvider(default=DOWN)
     daemon = Daemon(data_dir=data, provider=mock)
     daemon.config = config
-    daemon.config.scheduler.max_run_seconds = 0.6
     try:
         await daemon.run_due_jobs(_NOW)
         assert _asked_by(mock, "one") > 1

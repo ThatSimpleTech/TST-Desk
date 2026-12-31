@@ -75,6 +75,7 @@ def build_instruction_stack(
     seq: int = 1,
     *,
     last_cached_tokens: int | None = None,
+    last_prompt_tokens: int | None = None,
     cache_observed: bool = False,
     memory: MemoryLoad | None = None,
     skills: tuple[Skill, ...] | list[Skill] | None = None,
@@ -86,9 +87,10 @@ def build_instruction_stack(
     its path, precedence label, token count with method, warnings, and
     activity.  The event's totals cover active sources only — inactive
     rules are not in the prompt and cost nothing.  ``last_cached_tokens``
-    is the most recent provider-reported cache figure and
+    is the most recent provider-reported cache figure, ``last_prompt_tokens``
+    the whole prompt of that call, and
     ``cache_observed`` says whether any call has come back to report one;
-    the caller supplies both, this module never derives either.  Deriving
+    the caller supplies them, this module never derives any.  Deriving
     a cache figure from the stack it is describing is precisely the
     circular claim TD-1811 exists to prevent — a stable prefix is not
     evidence a provider reused it.
@@ -116,6 +118,7 @@ def build_instruction_stack(
         total_tokens=steering.total_tokens.count,
         token_method=steering.total_tokens.method,
         last_cached_tokens=last_cached_tokens,
+        last_prompt_tokens=last_prompt_tokens,
         cache_observed=cache_observed,
         memory=_memory_entries(memory.files) if memory is not None else [],
         memory_dropped=_memory_entries(memory.dropped) if memory is not None else [],

@@ -22,14 +22,16 @@ import asyncio
 import base64
 import contextlib
 import re
-import smtplib
 import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import TYPE_CHECKING
 
+from ..clip_text import one_line
+from ..late import smtplib
 from ..logging import get_logger
+from ..named_secrets import without_named_secrets
 from .email_html import local_when, render_report_html
 
 if TYPE_CHECKING:
@@ -69,8 +71,7 @@ class ReportChrome:
 
 def job_title(instruction: str) -> str:
     """First 60 characters of the instruction. Jobs have no display name."""
-    label = " ".join(instruction.split())
-    return label[:60] if label else "Scheduled job"
+    return one_line(instruction, 60, "") or "Scheduled job"
 
 
 def email_subject(instruction: str, when: datetime, timezone_name: str | None) -> str:
@@ -132,9 +133,11 @@ async def send(
     three send the same plain text and the same HTML.
     """
     domain = _domain(to)
+    message, subject = without_named_secrets(message), without_named_secrets(subject)
+    title = without_named_secrets(title or "").strip()
     html_body = render_report_html(
         message,
-        title=title.strip() if title and title.strip() else "Scheduled job",
+        title=title or "Scheduled job",
         when=when if when is not None else datetime.now(UTC),
         timezone_name=timezone_name,
         preset=preset.strip() if preset and preset.strip() else config.active_preset,

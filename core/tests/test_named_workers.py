@@ -247,6 +247,7 @@ async def test_delegate_runs_the_named_worker_with_its_prompt_tools_and_tier(
                     kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "notes.md"}'
                 ),
                 Script(kind="text", content="notes.md says hello."),
+                Script(kind="text", content="Goal: met"),
             ]
         }
     )
@@ -258,7 +259,7 @@ async def test_delegate_runs_the_named_worker_with_its_prompt_tools_and_tier(
     # The brain tier ran it, never the worker tier.
     assert {c.model for c in mock.calls} == {"test-brain"}
     # Its allow list exactly: no write, no shell, no consult.
-    assert _offered(mock, "test-brain") == [{"fs_read", "fs_list"}] * 2
+    assert _offered(mock, "test-brain") == [{"fs_read", "fs_list"}] * 3
     system = mock.calls[0].messages[0].content
     assert isinstance(system, str) and PROMPT_MARKER in system
     user = mock.calls[0].messages[1].content
@@ -402,7 +403,10 @@ async def test_at_name_in_the_message_targets_that_worker(tmp_path: Path) -> Non
                 ),
                 Script(kind="text", content="The reader says hello."),
             ],
-            "test-worker": [Script(kind="text", content="notes.md says hello.")],
+            "test-worker": [
+                Script(kind="text", content="notes.md says hello."),
+                Script(kind="text", content="Goal: met"),
+            ],
         }
     )
     runner = await start_loop(

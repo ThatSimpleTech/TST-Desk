@@ -132,18 +132,18 @@ async def test_a_run_parked_on_a_question_says_so() -> None:
 
 
 async def test_tst_run_returns_when_the_turn_pauses() -> None:
-    """Note 19: a paused turn (the progress guard) left `tst run` waiting out its budget."""
+    """Note 19: a paused turn left `tst run` waiting out its budget."""
     reader = _TurnReader(session_id="s", output="json", ours=True, content=None)
     paused = {
         "type": "session_state",
         "session_id": "s",
         "state": "paused",
-        "reason": "progress guard: the same tool batch three times in a row",
+        "reason": "iteration cap exceeded: 7 iterations >= 6 limit",
     }
     outcome = await reader.feed(None, paused)
     assert outcome is not None
     assert (outcome.status, outcome.exit_code) == ("approval_needed", 4)
-    assert "progress guard" in (outcome.error_message or "")
+    assert "iteration cap" in (outcome.error_message or "")
     running = {"type": "session_state", "session_id": "s", "state": "running"}
     assert (
         await _TurnReader(session_id="s", output="json", ours=True, content=None).feed(
@@ -557,9 +557,9 @@ def test_a_new_worker_definition_counts_as_a_worktree_change() -> None:
     """Note 70: .tst/agents was missing from the shared folders, unlike .tst/commands."""
     from tstd.worktree_results import own_tst
 
-    assert not own_tst(".tst/agents/reviewer.md")
-    assert not own_tst(".tst/commands/ship.md")
-    assert own_tst(".tst/memory/notes.md")
+    assert not own_tst(Path(), ".tst/agents/reviewer.md")
+    assert not own_tst(Path(), ".tst/commands/ship.md")
+    assert own_tst(Path(), ".tst/autonomy/DECISIONS.md")
 
 
 async def test_a_childs_hooks_run_in_its_own_worktree(tmp_path: Path) -> None:

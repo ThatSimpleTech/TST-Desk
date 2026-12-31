@@ -40,7 +40,7 @@ export const PHONE_PERMISSIONS: PhonePermissionCopy[] = [
 		capability: "approval_switches",
 		title: "Skip approvals",
 		lead:
-			"Allows a paired phone to disable approval prompts for all sessions on this computer.",
+			"Allows a paired phone to disable approval prompts: for all sessions on this computer, for one chat or scheduled job, or for one outside tool.",
 		points: [
 			"Stays on until turned back off, even if the phone is removed.",
 			"Phones can always re-enable approvals without this permission.",
@@ -82,6 +82,9 @@ export const PHONE_PERMISSIONS: PhonePermissionCopy[] = [
 			"Allows a paired phone to start autonomous runs and create or trigger scheduled jobs.",
 		points: [
 			"Scheduled jobs keep running after the phone is removed.",
+			'A job set to "Work freely" asks nothing, also when a phone starts it.',
+			'A phone that changes such a job\'s text or folder puts it back to asking, unless "Skip approvals" is on for phones.',
+			'A job that the agent proposed asks until you let it run without approval prompts. A phone can\'t, and one whose text or folder it changes asks again, unless "Skip approvals" is on for phones.',
 			"Phones can always pause or delete jobs without this permission.",
 		],
 		advice: "Leave off unless scheduling work remotely.",

@@ -6,6 +6,8 @@ pytest``, the same copy made before every run, a ``sed`` that finds nothing. Wha
 call writes is read before the batch and after it, and so is every file the turn has
 edited, or that a call which came back unrun was to write: a script may write to it
 without saying so on its command line. A file whose stamp is as it was is not read again.
+Which files git keeps is asked before and after a line that may take some away without
+naming them: a script, ``find -delete``, ``xargs rm`` (TD-5605).
 
 What a command says it writes is :mod:`tstd.shell_edits`'s to read. Where its words do
 not say which files (``git checkout``, ``tar``, ``cp -r``, ``> "$out"``), or nobody
@@ -18,13 +20,18 @@ import asyncio
 import hashlib
 import os
 import stat
+import subprocess
 import time
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from .git_safe import git_command
 from .shell_edits import UNREAD, FileWrite, LineWrites, ShellEdits, line_writes, shell_edits
-from .step_undo import MAX_COPY_BYTES
+
+#: A bigger file isn't read to see whether it changed: its size and time tell.
+MAX_READ_BYTES = 5_000_000
 
 #: The file tools that write, by ``path``.
 WRITES = frozenset({"fs_write", "fs_edit"})
@@ -49,17 +56,27 @@ class FileChanges:
         self._lines: dict[str, LineWrites] = {}
         self._before: dict[Path, _State | None] = {}
         self._after: dict[Path, _State | None] = {}
+        # What the batch was to take away and git keeps: files of the work.
+        self._kept: frozenset[Path] = frozenset()
         # What changed and no call says that it writes it, by the call that did.
         self._unsaid: dict[str, tuple[str, ...]] = {}
+        # The files that git keeps and that were there before a batch that may take some
+        # away without saying which, None for any other; and those that then were gone.
+        self._there: frozenset[bytes] | None = None
+        self._taken: dict[str, tuple[str, ...]] = {}
         # What each file held when it was last read, its stamp then, and whether that
         # stamp was old enough to tell the next change.
         self._read: dict[Path, tuple[str, tuple[int, ...], bool]] = {}
+        # Where the files of ``_unsaid``, and those the batch says it writes, lie:
+        # :func:`placed`, and :func:`resolved` of that.
+        self._places: dict[str, tuple[Path | None, Path | None]] = {}
 
     async def before(self, calls: Sequence[Call], root: Path, also: Sequence[str] = ()) -> None:
         """Read what *calls* are about to change; *also* are files to look out for besides."""
         self._root, self._lines, self._before = root, {}, {}
         self._known = self.edited | {f for f in (resolved(file, root) for file in also) if f}
-        self._after, self._unsaid = {}, {}
+        self._after, self._unsaid, self._places, self._kept = {}, {}, {}, frozenset()
+        self._there, self._taken = None, {}
         if any(name in WRITES or name.startswith("shell") for name, _ in calls):
             await asyncio.to_thread(self._look, list(calls), root)
 
@@ -68,20 +85,54 @@ class FileChanges:
             if name == "shell":
                 command = str(arguments.get("command") or "")
                 self._lines[command] = line_writes(command, root)
+        gone = [w.file for line in self._lines.values() for w in line.writes if w.gone]
+        places = {place for file in gone if (place := placed(file, root)) is not None}
+        self._kept = _kept_by_git(places, root) if places else frozenset()
+        self._there = _there(root) if any(self._may_take(*call) for call in calls) else None
         self._before = self._states(self._known.union(*(self._said(*call) for call in calls)))
+
+    def forget(self, calls: Sequence[Call]) -> None:
+        """Nobody read what these calls were to change: their words decide."""
+        for name, arguments in calls:
+            places = {resolved(str(arguments.get("path") or ""), self._root)}
+            if name == "shell":
+                line = line_writes(str(arguments.get("command") or ""), self._root)
+                places = {placed(write.file, self._root) for write in line.writes}
+            for place in places:
+                if place is not None:
+                    self._before.pop(place, None)
 
     async def after(self, calls: Sequence[Call]) -> None:
         """Read the same files again, once *calls* have run: those of the batch that took
         effect and may have changed files."""
-        if not self._before:
-            return
-        self._after = await asyncio.to_thread(self._states, self._before)
+        if self._before or self._there:
+            await asyncio.to_thread(self._look_again, list(calls))
+
+    def _look_again(self, calls: Sequence[Call]) -> None:
+        self._after = self._states(self._before)
         said = set[Path]().union(*(self._said(*call) for call in calls))
         unsaid = sorted(str(path) for path in self._known - said if self.changed(path))
+        # Here and not on the thread that serves all chats: a command may change
+        # thousands of files (TD-5574), and name them all with a `*` (TD-5605).
+        named = {w.file for line in self._lines.values() for w in line.writes}
+        self._places = {file: _where(file, self._root) for file in named}
         if calls and unsaid:
             scripts = [call for call in calls if self._may_write_more(*call)]
             _, arguments = scripts[-1] if scripts else calls[0]
             self._unsaid[_key(arguments)] = tuple(unsaid)
+            self._places |= {file: _where(file, self._root) for file in unsaid}
+        takers = [call for call in calls if self._may_take(*call)] if self._there else []
+        if takers and self._root is not None and self._there:
+            top = self._root.resolve()
+            paths = [top / os.fsdecode(name) for name in self._there - _there(self._root)]
+            gone = [path for path in paths if not os.path.lexists(path)]
+            taken = tuple(sorted(str(p) for p in gone if said.isdisjoint((p, *p.parents))))
+            self._taken[_key(takers[-1][1])] = taken
+            self._places |= {file: _where(file, self._root) for file in taken}
+
+    def where(self, file: str, root: Path | None) -> tuple[Path | None, Path | None]:
+        """Where *file* lies, the name as it stands and with every link followed."""
+        return self._places.get(file) or _where(file, root)
 
     def _states(self, paths: Collection[Path]) -> dict[Path, _State | None]:
         return {path: self._state(path) for path in paths}
@@ -96,7 +147,7 @@ class FileChanges:
             found = path.stat()
             if not stat.S_ISREG(found.st_mode):
                 return link, "folder"
-            if found.st_size > MAX_COPY_BYTES:
+            if found.st_size > MAX_READ_BYTES:
                 return link, found.st_size, found.st_mtime_ns
             return link, self._digest(path, found)
         except (OSError, ValueError) as e:
@@ -141,9 +192,19 @@ class FileChanges:
         line = self._lines.get(_key(arguments))
         return line.script >= 0 if line is not None else name not in WRITES
 
+    def _may_take(self, name: str, arguments: Mapping[str, Any]) -> bool:
+        """Whether the call may take files away that it does not name."""
+        line = self._lines.get(_key(arguments)) if name == "shell" else None
+        return line is not None and line.takes >= 0
+
     def changed(self, path: Path) -> bool:
         """Whether the latest batch is known to have changed *path*."""
         return path in self._after and self._after[path] != self._before[path]
+
+    def made(self, file: str, root: Path | None) -> bool:
+        """Whether nothing was at *file* before the latest batch, as somebody read."""
+        places = [place for place in self.where(file, root) if place in self._before]
+        return bool(places) and all(self._before[place] is None for place in places)
 
     def by_tool(self, path: str, root: Path | None) -> bool:
         """Whether a file tool's write to *path* changed it."""
@@ -159,8 +220,14 @@ class FileChanges:
         line = self._lines.get(command)
         if line is None:
             return shell_edits(command, root)
-        edits = line.edits(self._happened, self._unsaid.get(command, ()))
-        places = [placed(file, root) for file in (*edits.before, *edits.after)]
+        # A file of the work that is gone is a change like any other (TD-5580): `rm out.txt`
+        # after the tests is none.
+        writes = [replace(w, gone=w.gone and not self._was_work(w)) for w in line.writes]
+        line = replace(line, writes=tuple(writes))
+        edits = line.edits(
+            self._happened, self._unsaid.get(command, ()), self._taken.get(command, ())
+        )
+        places = [self.where(file, root)[0] for file in (*edits.before, *edits.after)]
         self.edited |= {path for path in places if path and not _is_folder(self._after.get(path))}
         return edits
 
@@ -170,12 +237,16 @@ class FileChanges:
         return (self._lines.get(command) or line_writes(command, root)).edits()
 
     def _happened(self, write: FileWrite) -> bool:
-        place = placed(write.file, self._root)
+        place, _ = self.where(write.file, self._root)
         if place is None or place not in self._after:
             return True
         if write.gone:  # one that a later command made again is no change
             return self._before[place] is not None and self._after[place] is None
         return self._after[place] != self._before[place]
+
+    def _was_work(self, write: FileWrite) -> bool:
+        place, _ = self.where(write.file, self._root)
+        return place in self._kept and self._after.get(place) is None
 
     def by_job(self, arguments: Mapping[str, Any], command: str, root: Path | None) -> ShellEdits:
         """What reading the background job of *command* adds to what its start said: what it
@@ -239,6 +310,46 @@ def placed(file: str, root: Path | None) -> Path | None:
         return Path(os.path.realpath(folder), name)
     except (OSError, ValueError):
         return None
+
+
+def _where(file: str, root: Path | None) -> tuple[Path | None, Path | None]:
+    place = placed(file, root)
+    return place, resolved(str(place), root) if place is not None else None
+
+
+def _kept_by_git(places: Collection[Path], root: Path) -> frozenset[Path]:
+    """Those of *places* that git keeps, or that are folders with such a file in them."""
+    from .tools.shell import sanitized_env
+
+    top = root.resolve()
+    inside = [place.relative_to(top).as_posix() for place in places if place.is_relative_to(top)]
+    if not inside:
+        return frozenset()
+    spec = [f":(literal){name}" for name in inside]
+    command = git_command("-C", str(top), "ls-files", "-z", "--", *spec)
+    try:
+        done = subprocess.run(command, capture_output=True, env=sanitized_env(), timeout=30)
+    except (OSError, subprocess.SubprocessError):  # no git
+        return frozenset()
+    kept = [top / os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
+    return frozenset(places) & {path for file in kept for path in (file, *file.parents)}
+
+
+def _there(root: Path) -> frozenset[bytes]:
+    """The files below *root* that git keeps and that are there, by their names in it."""
+    from .tools.shell import sanitized_env
+
+    command = git_command(
+        "-C", str(root.resolve()), "ls-files", "-z", "-t", "--cached", "--deleted"
+    )
+    try:
+        done = subprocess.run(command, capture_output=True, env=sanitized_env(), timeout=30)
+    except (OSError, subprocess.SubprocessError):  # no git
+        return frozenset()
+    # "H" is a file that git keeps, "R" one of these that is gone.
+    entries = done.stdout.split(b"\0")
+    kept = {entry[2:] for entry in entries if entry[:1] == b"H"}
+    return frozenset(kept.difference(entry[2:] for entry in entries if entry[:1] == b"R"))
 
 
 def _stamp(found: os.stat_result) -> tuple[int, ...]:

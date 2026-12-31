@@ -29,11 +29,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx
-
 from .config import ReadAloudConfig
 from .data_version import read_only
 from .desktop.stdio_mcp import spawn_env
+from .late import httpx
 from .logging import get_logger
 from .net import direct_transport
 from .protocol import ReadAloudInfo

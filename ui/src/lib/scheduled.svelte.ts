@@ -12,6 +12,7 @@
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { refusedAttrs, type RefusedAttrs } from "./field-error";
 import { claimInline } from "./inline-errors";
+import { choiceFields, type JobChoice } from "./job-permissions";
 import { newMessageId } from "./message-outbox";
 import { showScheduled } from "./projects.svelte.js";
 import type {
@@ -57,6 +58,8 @@ export const scheduled = $state({
 	fieldErrors: {} as Record<string, string>,
 	/** Goes up when `fieldErrors` is set, so the pane moves the cursor once. */
 	refusals: 0,
+	/** Which of the two columns shows where only one fits (TD-5567). */
+	page: "list" as "list" | "form",
 	draft: emptyDraft(null),
 	parseText: "",
 	editingId: null as string | null,
@@ -122,6 +125,7 @@ export function resetScheduled(): void {
 	draftId = newMessageId();
 	scheduled.restorable = [];
 	scheduled.deleted = [];
+	scheduled.page = "list";
 	templateFlags.templateSavePending = false;
 	templateFlags.awaitingSource = false;
 	stopEvents?.();
@@ -239,6 +243,7 @@ export function editJob(jobId: string): boolean {
 	scheduled.templateId = "";
 	scheduled.draft = draftFromJob(job);
 	opened = draftFromJob(job);
+	scheduled.page = "form";
 	return true;
 }
 
@@ -247,6 +252,7 @@ export function cancelEdit(): void {
 	if (scheduled.editingId === null) return;
 	savePending = false;
 	formSent = false;
+	scheduled.page = "list";
 	scheduled.editingId = null;
 	scheduled.templateId = "";
 	clearErrors();
@@ -268,7 +274,10 @@ export function saveEdit(): boolean {
 export function pauseJob(jobId: string): boolean {
 	const job = scheduled.items.find((row) => row.id === jobId);
 	if (job === undefined) return false;
-	return request(saveFromJob(job, !job.paused));
+	if (!job.paused) {
+		return request({ type: "save_job", id: job.id, paused: true });
+	}
+	return request(saveFromJob(job, false));
 }
 
 /** TD-5263: let an agent-proposed job run under skip-all, or not. Keeps its pause. */
@@ -276,6 +285,13 @@ export function setAllowSkipAll(jobId: string, allowed: boolean): boolean {
 	const job = scheduled.items.find((row) => row.id === jobId);
 	if (job === undefined) return false;
 	return request({ ...saveFromJob(job, job.paused), allow_skip_all: allowed });
+}
+
+/** TD-5586: let a listed job work freely, or have it ask. Keeps its pause. */
+export function setJobChoice(jobId: string, choice: JobChoice): boolean {
+	const job = scheduled.items.find((row) => row.id === jobId);
+	if (job === undefined) return false;
+	return request({ ...saveFromJob(job, job.paused), ...choiceFields(choice, job.origin) });
 }
 
 export function deleteScheduledJob(jobId: string): boolean {
@@ -394,6 +410,7 @@ export function openScheduledFromSession(sessionId: string): boolean {
 	scheduled.editingId = null;
 	scheduled.templateId = "";
 	clearErrors();
+	scheduled.page = "form";
 	showScheduled();
 	return true;
 }
@@ -425,6 +442,7 @@ function reduce(event: DaemonEventUnion): void {
 			// under way: that form and its answer are the row's.
 			if (scheduled.editingId === null) {
 				formSent = false;
+				scheduled.page = "list";
 				scheduled.templateId = "";
 				scheduled.draft = freshDraft();
 			}
@@ -435,6 +453,7 @@ function reduce(event: DaemonEventUnion): void {
 		if (savePending && (event.saved === undefined ? !created : event.saved === scheduled.editingId)) {
 			savePending = false;
 			formSent = false;
+			scheduled.page = "list";
 			scheduled.editingId = null;
 			scheduled.templateId = "";
 			scheduled.draft = freshDraft();
@@ -448,6 +467,7 @@ function reduce(event: DaemonEventUnion): void {
 		) {
 			savePending = false;
 			formSent = false;
+			scheduled.page = "list";
 			scheduled.editingId = null;
 			scheduled.draft = freshDraft();
 		}
@@ -474,7 +494,7 @@ function reduce(event: DaemonEventUnion): void {
 			email_to: event.email_to ?? scheduled.draft.email_to,
 			paused: event.paused ?? scheduled.draft.paused,
 			// A sentence does not name a model, a lateness window, retries, a
-			// follow-on, a calendar file, or a max run time.
+			// follow-on, a calendar file, a max run time, or whether it asks.
 			preset: scheduled.draft.preset,
 			engine: scheduled.draft.engine,
 			grace: scheduled.draft.grace,
@@ -483,6 +503,7 @@ function reduce(event: DaemonEventUnion): void {
 			skip_calendar: scheduled.draft.skip_calendar,
 			skip_match: scheduled.draft.skip_match,
 			max_run: scheduled.draft.max_run,
+			permissions: scheduled.draft.permissions,
 		};
 		return;
 	}

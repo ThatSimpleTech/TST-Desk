@@ -9,6 +9,9 @@
 // harmless. Pure module, no runes. It also cleans OS notification banners
 // (os-notify.ts), which a person reads, so the sk- rule is core's (TD-5161).
 
+/** What stands where a secret was, here and in the daemon's own texts (tstd/logging.py). */
+export const REDACTED = "[REDACTED]";
+
 // A run after "sk-" that reads as words, not a key (core's _SK_WORDS,
 // TD-5160): short lowercase or Title-case words with up to four digits,
 // short acronyms or short numbers, split by "-" or "_".
@@ -89,7 +92,7 @@ function redactSkKeys(text: string): string {
 	let out = "";
 	let last = 0;
 	for (const [start, end] of spans) {
-		out += text.slice(last, start) + "[REDACTED]";
+		out += text.slice(last, start) + REDACTED;
 		last = end;
 	}
 	return out + text.slice(last);
@@ -111,6 +114,6 @@ const SECRET_PATTERNS: RegExp[] = [
 /** Replace known credential patterns with ``[REDACTED]``. */
 export function redact(text: string): string {
 	let out = redactSkKeys(text);
-	for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, "[REDACTED]");
+	for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, REDACTED);
 	return out;
 }

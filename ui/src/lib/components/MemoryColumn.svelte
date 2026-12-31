@@ -35,11 +35,11 @@
 	let proposals = $derived(pendingForWorkspace(workspacePath, sessions.rows));
 </script>
 
-<section class="col" aria-label="Memory">
-	<h2 class="section">Memory</h2>
-	<p class="lede">{memoryLocalCopy()}</p>
+<section class="col" data-part="memory-column" aria-label="Memory">
+	<h2 class="section" data-part="memory-section section-label">Memory</h2>
+	<p class="lede" data-part="memory-lede hint">{memoryLocalCopy()}</p>
 	{#if proposals.length > 0}
-		<div class="proposals" aria-label="Memory proposal">
+		<div class="proposals" data-part="memory-proposals" aria-label="Memory proposal">
 			{#each proposals as proposal (proposal.proposalId)}
 				<MemoryProposalCard {proposal} />
 			{/each}
@@ -48,45 +48,49 @@
 	{#if empty}
 		<EmptyState align="start" body={memoryEmptyCopy()} />
 	{:else}
-		<ul class="list">
+		<ul class="list" data-part="memory-list list">
 			{#each memoryFiles.files as file (file.path)}
 				<li>
 					<button
 						class="file"
+						data-part="memory-file row-button"
 						class:file--open={memoryFiles.selectedPath === file.path}
+						data-state={memoryFiles.selectedPath === file.path ? 'open' : undefined}
 						type="button"
 						onclick={() => selectMemoryFile(file.path)}
 					>
-						<span class="name">{file.name}</span>
+						<span class="name" data-part="memory-name">{file.name}</span>
 					</button>
 				</li>
 			{/each}
 		</ul>
 		{#if selected !== null}
-			<div class="preview" aria-label={`Markdown for ${selected.name}`}>
+			<div class="preview" data-part="memory-preview" aria-label={`Markdown for ${selected.name}`}>
 				{#if memoryFiles.editing}
 					<textarea
 						class="editor"
+						data-part="memory-editor field"
 						aria-label={`Edit ${selected.name}`}
 						value={memoryFiles.draft}
 						oninput={(e) => setMemoryDraft(e.currentTarget.value)}
 					></textarea>
-					<div class="actions">
+					<div class="actions" data-part="memory-actions actions">
 						<button
 							class="text-btn"
+							data-part="memory-link link-button"
 							type="button"
 							disabled={!dirty || memoryFiles.saving}
 							onclick={() => saveMemoryFile()}
 						>Save</button>
-						<button class="text-btn" type="button" onclick={() => cancelEdit()}>Cancel</button>
+						<button class="text-btn" data-part="memory-link link-button" type="button" onclick={() => cancelEdit()}>Cancel</button>
 					</div>
 					{#if memoryFiles.error !== null}
-						<p class="err">{memoryFiles.error}</p>
+						<p class="err" data-part="memory-error error">{memoryFiles.error}</p>
 					{/if}
 				{:else}
 					<Markdown text={selected.content} />
-					<div class="actions">
-						<button class="text-btn" type="button" onclick={() => beginEdit()}>Edit</button>
+					<div class="actions" data-part="memory-actions actions">
+						<button class="text-btn" data-part="memory-link link-button" type="button" onclick={() => beginEdit()}>Edit</button>
 					</div>
 				{/if}
 			</div>
@@ -104,8 +108,8 @@
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
 		font-weight: var(--weight-semibold);
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
+		letter-spacing: var(--label-tracking);
+		text-transform: var(--label-case);
 		color: var(--color-ink-muted);
 	}
 
@@ -185,7 +189,7 @@
 	.text-btn {
 		border: none;
 		background: transparent;
-		color: var(--color-accent);
+		color: var(--color-link);
 		font-family: var(--font-sans);
 		font-size: var(--text-sm);
 		cursor: pointer;

@@ -128,15 +128,16 @@ export function tokenReader(el: Element): (name: string) => string {
 	return (name) => getComputedStyle(el).getPropertyValue(name).trim();
 }
 
-/** Call back when the theme changes: an explicit choice stamps data-theme
- *  on <html>, and "system" follows the OS colour scheme. */
+/** Call back when the colours change: an explicit theme stamps data-theme
+ *  on <html>, a look stamps data-look (TD-5567), and "system" follows the
+ *  OS colour scheme. */
 export function watchTheme(win: Window, run: () => void): () => void {
 	const root = win.document.documentElement;
 	const observer =
 		typeof MutationObserver === "function"
 			? new MutationObserver(() => run())
 			: null;
-	observer?.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+	observer?.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-look"] });
 	let scheme: MediaQueryList | null = null;
 	try {
 		scheme = typeof win.matchMedia === "function" ? win.matchMedia("(prefers-color-scheme: dark)") : null;

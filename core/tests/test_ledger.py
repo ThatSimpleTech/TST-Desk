@@ -114,6 +114,16 @@ class TestAppend:
         assert entries[0].commit == "c1"
         assert (tmp_path / ".tst" / "autonomy" / "DECISIONS.md").exists()
 
+    async def test_an_odd_block_is_left_out_and_counted(self, tmp_path: Path) -> None:
+        """EN-26: one line written by hand hid the whole ledger."""
+        ledger = DecisionLedger(tmp_path)
+        await ledger.append(LedgerEntry(decision_class="B", what="one", why="w"))
+        with ledger.path.open("ab") as f:
+            f.write(b"## yesterday \xff\n\n## 2026-08-07T14:32:00Z \xc2\xb7 Class Q\n\n")
+        await ledger.append(LedgerEntry(decision_class="B", what="two", why="w"))
+        assert [entry.what for entry in ledger.read()] == ["one", "two"]
+        assert ledger.read_counted()[1] == 2
+
     async def test_concurrent_appends_all_survive(self, tmp_path: Path) -> None:
         ledger = DecisionLedger(tmp_path)
         await asyncio.gather(

@@ -2,7 +2,7 @@
 	// Settings → Appearance → Background (TD-5202): pick the background, or
 	// turn it off, how strongly the veil behind the panes quiets it, and the
 	// Also behind chats, Motion and Click ripples switches. Saved per device,
-	// like the theme.
+	// like the theme, and for the look the window wears (TD-5567).
 	//
 	// Each tile shows the real background in miniature — the same component
 	// the window uses, drawn into the tile — held still until the pointer or
@@ -19,9 +19,10 @@
 	//
 	// Strength is a second radio group of two, Subtle and Vivid, in the
 	// theme's pill style. It only thins a veil, so it stands down for Off and
-	// Classic, which have none, and says so.
+	// Halo, which have none, and says so.
 	import { BACKGROUNDS, backgroundInfo, type BackgroundId } from '../backgrounds/catalog';
 	import { STRENGTHS, type BackgroundStrength } from '../backgrounds/prefs';
+	import { moveTo } from '../radio-keys';
 	import { markPreviews } from '../backgrounds/preview';
 	import {
 		background,
@@ -61,19 +62,6 @@
 		}
 	}
 
-	const STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
-
-	/** Where a key moves the choice in a radio group of `count`: the arrows
-	 *  step and wrap, Home and End jump. Null for any other key. */
-	function moveTo(event: KeyboardEvent, index: number, count: number): number | null {
-		let next: number | null = null;
-		if (event.key in STEPS) next = (index + STEPS[event.key] + count) % count;
-		else if (event.key === 'Home') next = 0;
-		else if (event.key === 'End') next = count - 1;
-		if (next !== null) event.preventDefault();
-		return next;
-	}
-
 	function onKey(event: KeyboardEvent, index: number): void {
 		const next = moveTo(event, index, BACKGROUNDS.length);
 		if (next === null) return;
@@ -89,16 +77,18 @@
 	}
 </script>
 
-<div class="group">
-	<p class="title" id="background-title">Background</p>
-	<div class="tiles" role="radiogroup" aria-labelledby="background-title">
+<div class="group" data-part="settings-group group-rows">
+	<p class="title" data-part="settings-title title group-title" id="background-title">Background</p>
+	<div class="tiles" data-part="settings-tiles choices" role="radiogroup" aria-labelledby="background-title">
 		{#each BACKGROUNDS as option, index (option.id)}
 			{@const Layer = WINDOW_LAYERS[option.id]}
 			{@const chosen = background.id === option.id}
 			<button
 				bind:this={tiles[index]}
 				class="tile"
+				data-part="settings-tile tile"
 				class:tile--active={chosen}
+				data-state={chosen ? 'active' : undefined}
 				type="button"
 				role="radio"
 				aria-checked={chosen}
@@ -111,33 +101,35 @@
 				onfocus={(event) => (focused = keyboardFocus(event.currentTarget) ? option.id : null)}
 				onblur={() => (focused = null)}
 			>
-				<span class="preview">
+				<span class="preview" data-part="settings-preview">
 					{#if option.id === 'classic'}
-						<span class="preview-band" aria-hidden="true"></span>
+						<span class="preview-band" data-part="settings-preview-band" aria-hidden="true"></span>
 						<BackgroundOrbit animate={live(option.id)} fill="parent" />
 					{:else if Layer}
 						<Layer animate={live(option.id)} fill="parent" />
 					{:else}
-						<span class="off-mark" aria-hidden="true"></span>
+						<span class="off-mark" data-part="settings-off-mark" aria-hidden="true"></span>
 					{/if}
 				</span>
-				<span class="name">{option.label}</span>
+				<span class="name" data-part="settings-name">{option.label}</span>
 			</button>
 		{/each}
 	</div>
 	{#if !isOff}
-		<p class="hint">{backgroundInfo(background.id).blurb}</p>
+		<p class="hint" data-part="settings-hint hint">{backgroundInfo(background.id).blurb}</p>
 	{/if}
 
-	<div class="row">
-		<p class="title" id="background-strength-title">Strength</p>
-		<div class="seg" role="radiogroup" aria-labelledby="background-strength-title">
+	<div class="row" data-part="settings-row">
+		<p class="title" data-part="settings-title title" id="background-strength-title">Strength</p>
+		<div class="seg" data-part="settings-seg choices" role="radiogroup" aria-labelledby="background-strength-title">
 			{#each STRENGTHS as option, index (option)}
 				{@const chosen = background.strength === option}
 				<button
 					bind:this={strengths[index]}
 					class="choice"
+					data-part="settings-choice choice"
 					class:choice--active={chosen && veiled}
+					data-state={(chosen && veiled) ? 'active' : undefined}
 					type="button"
 					role="radio"
 					aria-checked={chosen}
@@ -150,14 +142,16 @@
 		</div>
 	</div>
 	{#if !isOff && veiled && background.strength === 'vivid'}
-		<p class="hint">Vivid increases background contrast; subtle text may be harder to read.</p>
+		<p class="hint" data-part="settings-hint hint">Vivid increases background contrast; subtle text may be harder to read.</p>
 	{/if}
 
-	<div class="row">
-		<p class="title" id="background-chats-title">Also behind chats</p>
+	<div class="row" data-part="settings-row settings-tick">
+		<p class="title" data-part="settings-title title" id="background-chats-title">Also behind chats</p>
 		<button
 			class="choice"
+			data-part="settings-switch switch"
 			class:choice--active={background.behindChats && !isOff}
+			data-state={background.behindChats && !isOff ? 'on' : 'off'}
 			type="button"
 			role="switch"
 			aria-labelledby="background-chats-title"
@@ -168,14 +162,16 @@
 		>
 	</div>
 	{#if !isOff && !background.behindChats}
-		<p class="hint">Shown on the start screen and other screens without a chat.</p>
+		<p class="hint" data-part="settings-hint hint">Shown on the start screen and other screens without a chat.</p>
 	{/if}
 
-	<div class="row">
-		<p class="title" id="background-motion-title">Motion</p>
+	<div class="row" data-part="settings-row settings-tick">
+		<p class="title" data-part="settings-title title" id="background-motion-title">Motion</p>
 		<button
 			class="choice"
+			data-part="settings-switch switch"
 			class:choice--active={background.motion && !isOff}
+			data-state={background.motion && !isOff ? 'on' : 'off'}
 			type="button"
 			role="switch"
 			aria-labelledby="background-motion-title"
@@ -184,11 +180,13 @@
 			onclick={() => setBackgroundMotion(!background.motion)}>{background.motion ? 'On' : 'Off'}</button
 		>
 	</div>
-	<div class="row">
-		<p class="title" id="background-ripples-title">Click ripples</p>
+	<div class="row" data-part="settings-row settings-tick">
+		<p class="title" data-part="settings-title title" id="background-ripples-title">Click ripples</p>
 		<button
 			class="choice"
+			data-part="settings-switch switch"
 			class:choice--active={background.ripples && !isOff}
+			data-state={background.ripples && !isOff ? 'on' : 'off'}
 			type="button"
 			role="switch"
 			aria-labelledby="background-ripples-title"
@@ -198,7 +196,7 @@
 		>
 	</div>
 	{#if background.reducedMotion}
-		<p class="hint" id="background-motion-help">System reduced-motion is enabled.</p>
+		<p class="hint" data-part="settings-hint hint" id="background-motion-help">System reduced-motion is enabled.</p>
 	{/if}
 </div>
 
@@ -247,8 +245,8 @@
 
 	.tile--active,
 	.tile--active:hover {
-		border-color: var(--color-accent);
-		box-shadow: 0 0 0 var(--border-width) var(--color-accent);
+		border-color: var(--color-selected);
+		box-shadow: 0 0 0 var(--border-width) var(--color-selected);
 		color: var(--color-ink);
 	}
 
@@ -264,7 +262,7 @@
 		background: var(--color-ground);
 	}
 
-	/* Classic's light under the header, in miniature. */
+	/* Halo's light under the header, in miniature. */
 	.preview-band {
 		position: absolute;
 		inset: 0;
@@ -326,15 +324,15 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
 
 	.choice--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.choice:disabled {

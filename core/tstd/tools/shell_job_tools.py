@@ -1,4 +1,5 @@
 """``shell_job_output`` and ``shell_job_stop``: read and end background jobs (TD-5137).
+``wait_for.py`` waits for one.
 
 Both reach only the calling session's own jobs, which ``shell`` started
 under an approval (or the read-only list). Reading touches nothing but the
@@ -10,8 +11,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..clip_text import keep_end
 from ..full_output import FullOutput
-from ..shell_jobs import READ_MAX_CHARS, JobOutput, ShellJob
+from ..shell_jobs import NEW_OUTPUT, READ_MAX_CHARS, JobOutput, ShellJob
+from ..turn_wait import LOST
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal, call_result_chars
 from .shell_output import cut_marker, split_room
@@ -65,9 +68,6 @@ SHELL_JOB_STOP_TOOL = Tool(
 #: Room for the lines a page of output has around it when there is no file.
 _PAGE_LINES_CHARS = 200
 
-#: The tools only the builtin jobs answer, for the classifier and plan mode.
-SHELL_JOB_TOOLS = frozenset({SHELL_JOB_OUTPUT_TOOL.name, SHELL_JOB_STOP_TOOL.name})
-
 
 def register_shell_job_tools(registry: ToolRegistry) -> None:
     """Register ``shell_job_output`` and ``shell_job_stop``. Call from ``create_registry``."""
@@ -75,7 +75,8 @@ def register_shell_job_tools(registry: ToolRegistry) -> None:
     registry.register(SHELL_JOB_STOP_TOOL)
 
 
-def _owner(session: object) -> Session:
+def owner_of(session: object) -> Session:
+    """The session whose jobs these are."""
     # Imported here: session -> tools would cycle.
     from ..session import Session
 
@@ -84,7 +85,8 @@ def _owner(session: object) -> Session:
     return session
 
 
-def _job(owner: Session, job_id: str) -> ShellJob:
+def job_of(owner: Session, job_id: str) -> ShellJob:
+    """*owner*'s job of that name, or the refusal that names those it has."""
     job = owner.shell_jobs.get(job_id)
     if job is None:
         known = ", ".join(j.job_id for j in owner.shell_jobs.list()) or "none"
@@ -94,14 +96,13 @@ def _job(owner: Session, job_id: str) -> ShellJob:
     return job
 
 
-def _status_line(job: ShellJob) -> str:
-    if job.status == "exited":
-        return f"{job.job_id}: exited with code {job.exit_code}"
-    return f"{job.job_id}: {job.status}"
-
-
-async def _read_text(job: ShellJob) -> str:
-    lines = [_status_line(job), "── new output ──"]
+async def read_text(job: ShellJob) -> str:
+    """How *job* stands, and what it printed that the agent has not read."""
+    if job.status != "running":
+        job.untold = False
+    if job.status == "lost" and job.full is None:
+        return f"{job.how}\n{LOST}"
+    lines = [job.how, *job.said.splitlines(), NEW_OUTPUT]
     cap = call_result_chars() or READ_MAX_CHARS
     room = min(READ_MAX_CHARS, cap - sum(len(line) + 1 for line in lines))
     if (job.output.dropped or job.output.unread > room) and job.full is not None:
@@ -131,7 +132,7 @@ def _both_ends(output: JobOutput, full: FullOutput, room: int) -> list[str]:
     head, left_out, tail = output.ends(*split_room(room))
     after: list[str] = []
     for stream, end in output.buried(tail):
-        end = end[-(room // 4) :]
+        end = keep_end(end, room // 4)
         if end not in head:
             after += [f"── the end of {stream}, from before that ──", end]
     if after:
@@ -146,25 +147,27 @@ async def shell_job_output(
     *, session: object, tool_call_id: str = "", job_id: str | None = None, wait_secs: int = 0
 ) -> str:
     """New output of *job_id*, or the session's job list when it is omitted."""
-    owner = _owner(session)
+    owner = owner_of(session)
     if job_id is None:
         jobs = owner.shell_jobs.list()
         if not jobs:
             return "No background jobs in this session."
-        return "\n".join(f"{_status_line(j)} — {j.command}" for j in jobs)
-    job = _job(owner, job_id)
+        for job in jobs:
+            job.untold = False
+        return "\n".join(f"{j.how} — {j.command}" for j in jobs)
+    job = job_of(owner, job_id)
     wait = max(0, min(int(wait_secs), MAX_WAIT_SECS))
     if wait:
         await job.wait_for_change(float(wait))
-    return await _read_text(job)
+    return await read_text(job)
 
 
 async def shell_job_stop(*, session: object, tool_call_id: str = "", job_id: str) -> str:
     """Kill *job_id*'s process group and return its unread output."""
-    owner = _owner(session)
-    job = _job(owner, job_id)
+    owner = owner_of(session)
+    job = job_of(owner, job_id)
     if job.status != "running":
-        return await _read_text(job)
+        return await read_text(job)
     note = await owner.shell_jobs.stop(job)
-    text = await _read_text(job)
+    text = await read_text(job)
     return f"{note}\n{text}" if note else text

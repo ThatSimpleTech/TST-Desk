@@ -5,8 +5,8 @@ use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 
-use super::daemon_pid::port_file_is_unrelated;
-use super::{live_port_file, wait_for_port_file, PortFile};
+use super::daemon_pid::{pid_is_alive, port_file_is_unrelated};
+use super::{live_port_file, read_beat, wait_for_port_file, PortFile};
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
@@ -35,6 +35,30 @@ where
             Ok(Start::Another(theirs, joined))
         }
     }
+}
+
+/// An engine from before `--outlive` ends with this status and says so in its
+/// log: it knows no such option (TD-5603).
+const USAGE: i32 = 2;
+pub(super) const REFUSED_AN_OPTION: &str = "tstd does not know an option it was started with";
+
+/// Resolves once the daemon this window spawned has ended without listening.
+/// The host waited half a minute for it all the same (TD-5583). While another
+/// daemon is at work in the folder, ours only gave way to it.
+pub(super) async fn ended(dir: &Path, child: &mut tokio::process::Child) -> String {
+    let status = match child.wait().await {
+        Ok(status) if status.code() == Some(USAGE) => return REFUSED_AN_OPTION.into(),
+        Ok(status) => status.to_string(),
+        Err(e) => e.to_string(),
+    };
+    while live_port_file(dir).is_some()
+        || read_beat(dir)
+            .await
+            .is_some_and(|(pid, _)| pid_is_alive(pid))
+    {
+        tokio::time::sleep(LOOK_EVERY).await;
+    }
+    format!("tstd ended while it was starting ({status})")
 }
 
 /// The daemon in the port file, once it answers, when it is not *spawned*
@@ -68,6 +92,7 @@ mod tests {
     };
     use super::*;
     use futures_util::{SinkExt, StreamExt};
+    use std::future::pending;
     use std::process::{Child, Command};
 
     /// A process to stand for a daemon, and a data folder.
@@ -143,6 +168,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// EN-89: an engine that ends at once was waited for as long as a slow one.
+    #[tokio::test]
+    async fn a_daemon_that_ended_is_not_waited_for() {
+        let dir = data_dir("ended");
+        let ends = || {
+            let argv = ["/bin/sh", "-c", "exit 3"].map(String::from);
+            spawn_daemon_with(&dir, &argv).unwrap()
+        };
+        let began = std::time::Instant::now();
+        let Err(why) = start_or_join(&dir, ends(), pending()).await else {
+            panic!("nobody listens");
+        };
+        assert!(why.contains("exit status: 3"), "{why}");
+        assert!(
+            began.elapsed() < Duration::from_secs(15),
+            "{:?}",
+            began.elapsed()
+        );
+
+        // It gave way to another window's daemon that does not listen yet.
+        let other = daemon();
+        let beat = format!(r#"{{"pid": {}, "progress": 1}}"#, other.id());
+        std::fs::write(dir.join("starting.json"), beat).unwrap();
+        let wait = start_or_join(&dir, ends(), pending());
+        assert!(tokio::time::timeout(Duration::from_secs(3), wait)
+            .await
+            .is_err());
+        end(other);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The port of a daemon that answers the first window.
     async fn answers_once() -> (u16, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -173,7 +229,7 @@ mod tests {
         );
         let argv = ["/bin/sh", "-c", &listens].map(String::from);
         let spawn = |dir: &Path| spawn_daemon_with(dir, &argv);
-        let started = acquire_daemon_with(&dir, spawn).await;
+        let started = acquire_daemon_with(&dir, spawn, pending()).await;
         end(other);
         let Ok((ChildWatch::Spawned { .. }, _, _, pid)) = &started else {
             panic!("our daemon did not start");
@@ -195,7 +251,7 @@ mod tests {
         let gives_up = r#"sleep 1; : > "$1/quit-by-itself""#;
         let argv = ["/bin/sh", "-c", gives_up].map(String::from);
         let ours = spawn_daemon_with(&dir, &argv).unwrap();
-        let joined = start_or_join(&dir, ours).await;
+        let joined = start_or_join(&dir, ours, pending()).await;
         let quit = dir.join("quit-by-itself");
         assert!(!quit.exists(), "it waited for ours before joining");
         for _ in 0..100 {

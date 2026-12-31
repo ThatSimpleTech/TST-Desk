@@ -19,7 +19,12 @@ from tstd.autonomy.revert import (
     apply_drift_result,
     restore_auto_branch,
 )
-from tstd.autonomy.runner import CONTINUE_PREFIX, advance_autonomy, should_notify
+from tstd.autonomy.runner import (
+    CONTINUE_PREFIX,
+    PRIVATE_NOTE_PREFIX,
+    advance_autonomy,
+    should_notify,
+)
 from tstd.autonomy.supervisor import parse_drift_answer
 from tstd.autonomy.verify import maybe_verify_after_turn, note_tool_result
 from tstd.cost import CostTracker
@@ -128,6 +133,38 @@ async def test_single_drift_reverts_to_last_good_and_continues(tmp_path: Path) -
     assert session.router.active_tier == "brain"
 
 
+async def test_the_next_step_is_told_what_went_back(tmp_path: Path) -> None:
+    """TD-5579: the agent built on files that were gone, for nobody told it."""
+    repo = make_repo(tmp_path)
+    branch, _seed = await _seed_good(repo)
+    session = _session(repo)
+    _bind_validator(session, CLEAN_JSON)
+    assert await advance_autonomy(session) is True
+    assert session.autonomy_last_good_sha is not None
+    clean = session._user_message_queue.get_nowait().provider
+    assert "put the files back" not in clean
+    undone = await _write_drift(repo, branch)
+    _bind_validator(session, DRIFT_JSON)
+
+    assert await advance_autonomy(session) is True
+    step = session._user_message_queue.get_nowait()
+    told = step.provider
+    assert told.startswith(CONTINUE_PREFIX)
+    # TD-5593: the chat shows what went back, and only the agent reads what the check thought.
+    assert "put the files back" in step.display and "judged" not in step.display
+    assert told[len(step.display) :].startswith(f"\n\n{PRIVATE_NOTE_PREFIX} ")
+    assert "does not serve the objective" in told
+    assert "does not serve the objective" not in step.display
+    assert f"commit {session.autonomy_last_good_sha[:12]}" in told
+    assert "older state: feature.txt." in told and "made since: extra.txt." in told
+    assert undone[:12] in told and _git(repo, "cat-file", "-t", undone) == "commit"
+
+    # Once: the step after it is the usual one.
+    _bind_validator(session, CLEAN_JSON)
+    assert await advance_autonomy(session) is True
+    assert "put the files back" not in session._user_message_queue.get_nowait().provider
+
+
 # ── Twice in a row stops ─────────────────────────────────────────────────
 
 
@@ -154,8 +191,10 @@ async def test_drift_twice_in_a_row_stops_and_notifies(tmp_path: Path) -> None:
     assert session.autonomy_stop_reason == DRIFT_STOP
     assert should_notify(session.autonomy_stop_reason)
     assert _queued(session) == 2
-    assert notified
-    assert any(DRIFT_STOP in item or "breaker:" in item for item in notified)
+    # The message says that the run waits, as the window's card does, and names no breaker.
+    (text,) = notified
+    assert text.startswith("Autonomy stopped: The run is waiting for you\n")
+    assert "breaker" not in text
 
 
 # ── Clean check resets the streak ────────────────────────────────────────
@@ -306,8 +345,9 @@ async def test_skipped_check_does_not_touch_streak(tmp_path: Path) -> None:
     assert session.autonomy_stop_reason is None
 
 
-async def test_a_check_nobody_answered_approves_nothing_and_says_so(tmp_path: Path) -> None:
-    """TD-5520: the streak and the last good point stay, and the window hears of it."""
+async def test_a_check_nobody_answered_approves_nothing(tmp_path: Path) -> None:
+    """TD-5520: the streak and the last good point stay. TD-5593: the chat shows nothing of
+    the check, not that it gave no answer either."""
     session = Session(str(tmp_path))
     session.autonomy_drift_streak = 1
     session.autonomy_last_good_sha = "abc"
@@ -316,6 +356,4 @@ async def test_a_check_nobody_answered_approves_nothing_and_says_so(tmp_path: Pa
         assert session.autonomy_drift_streak == 1
         assert session.autonomy_last_good_sha == "abc"
         assert session.autonomy_stop_reason is None
-    said = [e for e in session.event_log.all_events if isinstance(e, VerifyResult)]
-    assert [e.verdict for e in said] == ["error", "error"]
-    assert "not checked" in said[0].summary
+    assert list(session.event_log.all_events) == []

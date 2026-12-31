@@ -42,6 +42,8 @@ export interface ShortcutContext {
 	moreOpen?: boolean;
 	/** Focus is in the composer: the one place Escape cancels a turn (TD-5406). */
 	composerFocused?: boolean;
+	/** A reply is being read aloud. */
+	readingAloud?: boolean;
 }
 
 export type ShortcutAction =
@@ -51,6 +53,7 @@ export type ShortcutAction =
 	| "close-row-menu"
 	| "close-more"
 	| "cancel-turn"
+	| "stop-reading"
 	| "open-settings"
 	| "open-palette"
 	| "toggle-design"
@@ -107,6 +110,9 @@ export function resolveShortcut(
 		if (context.modalOpen) return "close-modal";
 		if (context.rowMenuOpen === true) return "close-row-menu";
 		if (context.moreOpen === true) return "close-more";
+		// The voice first, wherever the cursor is: from the message box Escape stopped
+		// the running turn, and the voice read on (TD-5605). The next one stops the turn.
+		if (context.readingAloud === true) return "stop-reading";
 		// Escape cancels a turn only from the composer (TD-5406, A11Y-03).
 		// Pressed anywhere else it is a dismissal key: assistive technology
 		// users press it to close a tooltip or a popover, and it used to

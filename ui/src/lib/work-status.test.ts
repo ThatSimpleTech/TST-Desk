@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
-import type { DaemonEventUnion, TaskListItem } from "./protocol";
+import type { CardState, DaemonEventUnion, TaskListItem, TurnCard } from "./protocol";
 
 vi.mock("./connection-status.svelte.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./connection-status.svelte.js")>()),
@@ -24,7 +24,8 @@ import { chat } from "./chat-store.svelte.js";
 import { createChatState, createChatStore, type ChatState } from "./chat-store";
 import MessageBubble from "./components/chat/MessageBubble.svelte";
 import TaskStrip from "./components/chat/TaskStrip.svelte";
-import TitleBar from "./components/TitleBar.svelte";
+import { FACTS_BARS } from "./looks/facts-bars.test-util";
+import { setLook } from "./looks/store.svelte.js";
 import { ingestEvent, resetSession } from "./session-status.svelte.js";
 import { workStatus } from "./work-status";
 
@@ -51,6 +52,8 @@ function session(): { state: ChatState; apply: (...events: DaemonEventUnion[]) =
 	return { state, apply: (...events) => events.forEach((e) => store.applyEvent(e)) };
 }
 
+const card = (state: CardState): TurnCard => ({ state, line: null, more: 0 });
+
 describe("the status of a chat", () => {
 	it("says nothing while nothing has run, however alive the engine is", () => {
 		const { state, apply } = session();
@@ -73,18 +76,18 @@ describe("the status of a chat", () => {
 		apply(running, turn(), call("c1", "fs_edit", { path: "a.py" }), result("c1"));
 		expect(workStatus(state)?.label).toBe("Working");
 		apply(loop("review_started", 1));
-		expect(workStatus(state)).toMatchObject({ label: "Checking", step: "round 1 of up to 5" });
+		expect(workStatus(state)).toMatchObject({ label: "Checking", step: "Thinking" });
 		// A repair inside the round is still the review's.
 		apply(call("c2", "shell", { command: "pytest" }));
 		expect(workStatus(state)?.line).toBe(
-			"Checking the work, round 1 of up to 5 · Running pytest",
+			"Checking the work · Running pytest",
 		);
 		apply(result("c2"), loop("review_started", 2));
-		expect(workStatus(state)?.step).toBe("round 2 of up to 5");
+		expect(workStatus(state)?.line).toBe("Checking the work · Thinking");
 		apply(loop("review_clean", 2), end({ outcome: "checked", needs: [] }));
 		expect(workStatus(state)).toMatchObject({
 			label: "Done",
-			line: "Done and checked",
+			line: "Done",
 			live: false,
 		});
 	});
@@ -118,16 +121,20 @@ describe("the status of a chat", () => {
 
 	it.each([
 		["a plain answer", {}, "Done", "Done"],
-		["a job not checked", { outcome: "unchecked" }, "Done", "Done, not checked"],
-		["a job that needs the person", { outcome: "needs_you" }, "Waiting for you", "Waiting for you"],
+		["a job not checked", { outcome: "unchecked", card: card("unchecked") }, "Done, not checked", "Done, not checked"],
+		["a job that needs the person", { outcome: "needs_you", card: card("needs_you") }, "Needs you", "Needs you"],
+		["a job that is not finished", { outcome: "needs_you", card: card("not_finished") }, "Not finished", "Not finished"],
+		["a job that waits for something else", { outcome: "needs_you", card: card("waiting") }, "Waiting", "Waiting"],
+		["a job of an older engine", { outcome: "needs_you" }, "Needs you", "Needs you"],
 		[
 			"a job whose own check fails",
-			{ outcome: "needs_you", failed: true, error_code: "stop_check_failed" },
-			"Waiting for you",
-			"Waiting for you",
+			{ outcome: "needs_you", card: card("not_finished"), failed: true, error_code: "stop_check_failed" },
+			"Not finished",
+			"Not finished",
 		],
 		["a model error", { failed: true, error_code: "auth_failed" }, "Failed", "Failed"],
 		["Stop", { error_code: "stopped" }, "Stopped", "Stopped"],
+		["a first version that is enough", { error_code: "stopped", card: card("unchecked") }, "Done, not checked", "Done, not checked"],
 		["a restart", { failed: true, error_code: "interrupted_by_restart" }, "Cut off", "Cut off"],
 	])("at the end of %s", (_name, fields, label, line) => {
 		const { state, apply } = session();
@@ -136,6 +143,18 @@ describe("the status of a chat", () => {
 		// The engine goes on living; the status does not go back to running.
 		apply(running);
 		expect(workStatus(state)?.label).toBe(label);
+	});
+
+	it.each([
+		["needs_you", "warning"],
+		["not_finished", "danger"],
+		["waiting", "muted"],
+		["unchecked", "success"],
+		["done", "success"],
+	] as const)("draws %s in its colour (TD-5607)", (state, tone) => {
+		const { state: chat, apply } = session();
+		apply(running, turn(), end({ outcome: "needs_you", card: card(state) }));
+		expect(workStatus(chat)?.tone).toBe(tone);
 	});
 
 	it("says it checks while the review after the turn reads the changes", () => {
@@ -168,11 +187,12 @@ afterEach(() => {
 	target.remove();
 });
 
-describe("in the title bar", () => {
+describe.each(FACTS_BARS)("in %s", (_where, look, Bar) => {
 	it("is the turn's status, and nothing at rest in a new chat", () => {
+		setLook(look);
 		ingestEvent({ type: "session_state", session_id: "s1", state: "running", seq: 1 } as DaemonEventUnion);
 		chat.sessionId = "s1";
-		app = mount(TitleBar, { target, props: { pickDirectory: async () => null } });
+		app = mount(Bar, { target, props: { pickDirectory: async () => null } });
 		flushSync();
 		expect(target.querySelector(".indicator")).toBeNull();
 		expect(target.textContent).not.toContain("Running");
@@ -180,7 +200,7 @@ describe("in the title bar", () => {
 		chat.review = { round: 1, limit: 5 };
 		flushSync();
 		expect(target.querySelector(".indicator")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
-			"Checking round 1 of up to 5",
+			"Checking Thinking",
 		);
 		chat.turnState = null;
 		chat.review = null;
@@ -198,7 +218,7 @@ describe("above the message box", () => {
 		app = mount(TaskStrip, { target, props: { items, status: workStatus(state) } });
 		flushSync();
 		expect(target.querySelector(".now")?.textContent).toBe(
-			"Checking the work, round 1 of up to 5 · Thinking",
+			"Checking the work · Thinking",
 		);
 		expect(target.querySelector(".progress")?.textContent).toBe("Tasks · All 1 done");
 		void unmount(app);

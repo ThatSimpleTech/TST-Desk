@@ -1,9 +1,13 @@
-"""End session and graceful quit run distill (TD-2302)."""
+"""End session and a quiet chat run distill (TD-2302); a quit asks for nothing (TD-5581)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+
+import pytest
 
 from tests.test_loop import make_config
 from tests.test_usage_recording import ScriptedProvider
@@ -11,7 +15,7 @@ from tstd.daemon import Daemon
 from tstd.memory_store import memory_dir
 from tstd.mock import MockProvider, Script
 from tstd.protocol import MemoryProposal, TurnComplete
-from tstd.provider import ChatMessage
+from tstd.provider import ChatCompletionRequest, ChatMessage, ProviderError, StreamChunk
 
 
 def _write(path: Path, content: str) -> None:
@@ -67,26 +71,6 @@ def _daemon(tmp_path: Path, workspace: Path) -> Daemon:
     return daemon
 
 
-def test_only_graceful_shutdown_reaches_distill() -> None:
-    """A crash / SIGKILL / force-quit never calls distill, so it writes nothing."""
-    src = Path(__file__).resolve().parents[1] / "tstd" / "daemon.py"
-    text = src.read_text(encoding="utf-8")
-    # The call is wrapped so shutdown can time it and drop a provider
-    # read that is still open (TD-4844). The flight argument is how that
-    # wait tells a memory read from the network (TD-4851). The call still
-    # has to live in ``_shutdown`` and nowhere else: a crash never reaches
-    # this method.
-    assert text.count("self._distill_live_sessions(") == 1
-    shutdown_at = text.index("async def _shutdown")
-    call_at = text.index("self._distill_live_sessions(")
-    assert shutdown_at < call_at
-    next_def = text.find("\n    async def ", shutdown_at + 1)
-    body = text[shutdown_at : next_def if next_def != -1 else len(text)]
-    assert "self._distill_live_sessions(" in body
-    main_at = text.index("def main(")
-    assert "_distill_live_sessions" not in text[main_at:]
-
-
 class TestEndSession:
     async def test_end_session_emits_proposal_and_does_not_write(self, tmp_path: Path) -> None:
         ws = tmp_path / "ws"
@@ -123,47 +107,105 @@ class TestEndSession:
         await daemon._shutdown()
 
 
-class TestGracefulQuit:
-    async def test_shutdown_distills_a_ready_provider(self, tmp_path: Path) -> None:
-        """A provider that can answer without I/O still proposes on quit."""
+def _proposals(daemon: Daemon, sid: str) -> list[MemoryProposal]:
+    session = daemon.session_registry.get(sid)
+    assert session is not None
+    return [e for e in session.event_log.all_events if isinstance(e, MemoryProposal)]
+
+
+async def _until(done: Callable[[], object]) -> None:
+    for _ in range(500):
+        if done():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("it did not come")
+
+
+class TestQuietChat:
+    async def test_a_quit_asks_no_model(self, tmp_path: Path) -> None:
         ws = tmp_path / "ws"
         daemon = _daemon(tmp_path, ws)
         sid = await _open(daemon, ws)
         await _seed_turn(daemon, sid)
         await daemon._shutdown()
-        session = daemon.session_registry.get(sid)
-        assert session is not None
-        assert any(isinstance(event, MemoryProposal) for event in session.event_log.all_events)
-        assert memory_dir(ws).joinpath("MEMORY.md").read_text(encoding="utf-8") == "old\n"
+        assert _proposals(daemon, sid) == []
+        provider = daemon._provider
+        assert isinstance(provider, MockProvider) and provider.calls == []
 
-    async def test_shutdown_distills_live_sessions_without_writing(self, tmp_path: Path) -> None:
+    async def test_a_quiet_chat_gets_its_proposal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("tstd.daemon.MEMORY_QUIET_SECONDS", 0.05)
         ws = tmp_path / "ws"
         daemon = _daemon(tmp_path, ws)
         sid = await _open(daemon, ws)
         await _seed_turn(daemon, sid)
-        await daemon._distill_live_sessions()
-        session = daemon.session_registry.get(sid)
-        assert session is not None
-        assert any(isinstance(e, MemoryProposal) for e in session.event_log.all_events)
+        await _until(lambda: _proposals(daemon, sid))
         assert memory_dir(ws).joinpath("MEMORY.md").read_text(encoding="utf-8") == "old\n"
-        runner = daemon.session_registry.get_runner(sid)
-        if runner is not None:
-            await runner.cancel()
+        await asyncio.sleep(0.2)  # nothing new in the chat: nothing is asked again
+        assert len(_proposals(daemon, sid)) == 1
         await daemon._shutdown()
 
-    async def test_shutdown_skips_when_provider_cannot_distill(self, tmp_path: Path) -> None:
-        """Quit distill is best-effort: a streaming-only mock must not crash it."""
+    async def test_a_new_turn_starts_the_wait_anew(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("tstd.daemon.MEMORY_QUIET_SECONDS", 60)
+        ws = tmp_path / "ws"
+        daemon = _daemon(tmp_path, ws)
+        sid = await _open(daemon, ws)
+        await _seed_turn(daemon, sid)
+        first = daemon._quiet_chats[sid]
+        await _seed_turn(daemon, sid)
+        assert first.cancelled() and not daemon._quiet_chats[sid].cancelled()
+        session = daemon.session_registry.get(sid)
+        assert session is not None
+        # A scheduled job's turn: nobody is there to be offered notes.
+        daemon._quiet_chats.clear()
+        session.scheduled_run = True
+        await _seed_turn(daemon, sid)
+        assert daemon._quiet_chats == {}
+        await daemon._shutdown()
+
+    async def test_a_summary_still_open_at_a_quit_is_dropped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A provider read may sit for minutes; it used to burn the shutdown budget (TD-4844)."""
+        monkeypatch.setattr("tstd.daemon.MEMORY_QUIET_SECONDS", 0.0)
+        asked = asyncio.Event()
+        closed = asyncio.Event()
+
+        class _Hang(MockProvider):
+            async def chat_completion_stream(
+                self, request: ChatCompletionRequest
+            ) -> AsyncIterator[StreamChunk | ProviderError]:
+                del request
+                asked.set()
+                try:
+                    await asyncio.Event().wait()
+                    yield ProviderError(code="unused", message="unused", retryable=False)
+                finally:
+                    closed.set()
+
+        ws = tmp_path / "ws"
+        _write(memory_dir(ws) / "MEMORY.md", "old\n")
+        daemon = Daemon(data_dir=tmp_path / "data", provider=_Hang())
+        daemon.config = make_config()
+        sid = await _open(daemon, ws)
+        await _seed_turn(daemon, sid)
+        await asyncio.wait_for(asked.wait(), 5)
+        await asyncio.wait_for(daemon._shutdown(), 5)
+        assert closed.is_set()  # which hangs up on the server
+        assert _proposals(daemon, sid) == []
+
+    async def test_a_provider_that_cannot_distill_is_no_crash(self, tmp_path: Path) -> None:
         ws = tmp_path / "ws"
         _write(memory_dir(ws) / "MEMORY.md", "old\n")
         daemon = Daemon(data_dir=tmp_path / "data", provider=ScriptedProvider())
         daemon.config = make_config()
         sid = await _open(daemon, ws)
         await _seed_turn(daemon, sid)
-        await daemon._distill_live_sessions()
         session = daemon.session_registry.get(sid)
         assert session is not None
-        assert [e for e in session.event_log.all_events if isinstance(e, MemoryProposal)] == []
-        runner = daemon.session_registry.get_runner(sid)
-        if runner is not None:
-            await runner.cancel()
+        await daemon._run_distill(session)
+        assert _proposals(daemon, sid) == []
         await daemon._shutdown()

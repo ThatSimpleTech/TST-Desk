@@ -9,12 +9,12 @@ workspace as the working directory.  These rails surround it:
   environment by design (see ``keychain.py``); the filter covers the
   inherited-environment vector.
 - **Process-group kill.**  The child starts a new session
-  (``start_new_session``), so it leads its own process group.  On timeout
-  or cancel the whole group is SIGKILLed — backgrounded children cannot
-  outlive the command.  Windows has no ``killpg``: the child is spawned
-  with ``CREATE_NEW_PROCESS_GROUP`` (and ``CREATE_NO_WINDOW``, so a
-  console does not flash per command) and ``taskkill /T /F`` walks the
-  tree (TD-1406).
+  (``start_new_session``), so it leads its own process group.  On cancel,
+  and at its time with ``on_timeout: "kill"``, the whole group is
+  SIGKILLed — backgrounded children cannot outlive the command.  Windows
+  has no ``killpg``: the child is spawned with
+  ``CREATE_NEW_PROCESS_GROUP`` (and ``CREATE_NO_WINDOW``, so a console does
+  not flash per command) and ``taskkill /T /F`` walks the tree (TD-1406).
 - **No input.**  Nobody can answer a command, so it gets end of file
   rather than the daemon's own input, which would leave a question waiting
   until the timeout (TD-5503).
@@ -44,9 +44,8 @@ workspace as the working directory.  These rails surround it:
 Output streams to the timeline as ``shell_output`` events while the
 command runs, and the final result carries the exit code plus capped
 stdout/stderr sections.  ``background: true`` instead returns a job id at
-once, and ``on_timeout: "background"`` hands a command that outlives its
-timeout to the session's jobs rather than killing it (TD-5137,
-``shell_background.py``).  A non-zero exit is a normal result the model can
+once, and a command that outlives its time goes on as one of the session's
+jobs (TD-5137, TD-5602, ``shell_background.py``).  A non-zero exit is a normal result the model can
 reason about, not an error.
 
 Subprocess work uses the event loop's native subprocess support rather
@@ -73,15 +72,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from .. import shell_sandbox
+from ..autonomy import containers
 from ..autonomy.sandbox import WORKSPACE_DEST as _AUTONOMY_WORKSPACE
 from ..full_output import FullOutput
+from ..host_shell import host_shell
+from ..in_time import in_time
+from ..policy_shell_parts import past_start
 from ..proc_lifecycle import (
     kill_left_leader_running,
     reap_subprocess,
     retain_subprocess_transport,
 )
 from ..protocol import ShellOutput
-from ..sandbox import Enforcement, current_status, egress, reprobe
+from ..sandbox import Enforcement, current_status, git_outside, reprobe
 from ..scratch import ensure_scratch
 from ..session import Session
 from ..shell_read_only import run_env
@@ -91,7 +94,9 @@ from .shell_output import StreamCapture, format_result
 from .shell_writes import SHELL_WRITE_NOTE, writes_workspace_files
 
 if TYPE_CHECKING:
+    from ..closed_space import ClosedSpace
     from ..shell_jobs import ShellJob
+    from ..shell_watch import ShellWatch
 
 OnTimeout = Literal["kill", "background"]
 
@@ -415,6 +420,9 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> str | None:
     running (TD-1406, Windows CI).  ``proc.kill()`` still runs after, so
     the direct child dies even if the helper cannot.
 
+    A command of an unattended run has a container, which outlives the
+    process that is killed here, so that is removed too (TD-5602).
+
     Returns None when the kill was delivered (or the processes were
     already gone).  macOS occasionally vetoes same-uid kills with EPERM —
     the refusal attaches to the process group, no userspace retry or
@@ -429,6 +437,8 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> str | None:
             pass
         except OSError:
             return note or "process kill refused by the OS; it may still be running"
+        finally:
+            containers.end(proc)
         return note
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -436,6 +446,8 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> str | None:
         return None  # already gone
     except PermissionError:
         return "group kill refused by the OS (EPERM); processes may still be running"
+    finally:
+        containers.end(proc)
     return None
 
 
@@ -451,8 +463,10 @@ async def _kill_process_group_offloaded(proc: asyncio.subprocess.Process) -> str
     more than it saves.
     """
     if sys.platform != "win32":
-        return _kill_process_group(proc)
-    return await asyncio.to_thread(_kill_process_group, proc)
+        note = _kill_process_group(proc)
+    else:
+        note = await asyncio.to_thread(_kill_process_group, proc)
+    return note or await containers.ended(proc)
 
 
 @dataclass
@@ -515,8 +529,9 @@ async def _drain(
         )
 
 
-def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
-    """Whether *command* runs in the interactive sandbox (TD-5138).
+def _sandbox_for(session: Session, command: str, tool_call_id: str, outside: bool = False) -> bool:
+    """Whether *command* runs in the interactive sandbox (TD-5138). *outside*: the agent asked
+    for it to run on the computer (TD-5592).
 
     Raises:
         ValueError: The sandbox applies but this host cannot run it, or
@@ -526,13 +541,18 @@ def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
     """
     promised = tool_call_id in session.bwrap_promised
     session.bwrap_promised.discard(tool_call_id)
-    sandboxed = shell_sandbox.applies(
-        session.boundary_config.sandbox, command, autonomy=session.contained
-    )
+    section, defaults = session.boundary_config.sandbox, session.sandbox_defaults
+    sandboxed = shell_sandbox.applies(section, command, autonomy=session.contained)
+    if sandboxed and outside and not shell_sandbox.may_leave(section, defaults):
+        raise ValueError(
+            "refused: this computer's settings let no command run outside the closed-off space"
+        )
+    asked = {"command": command, "outside": outside}
+    sandboxed = sandboxed and not shell_sandbox.leaves(section, defaults, asked)
     if promised and not sandboxed:
         raise ValueError(
             "refused: this command was allowed to run without asking because it would run "
-            "in the shell sandbox, and the sandbox no longer applies; run it again to be asked"
+            "in the closed-off space, and it no longer applies; run it again to be asked"
         )
     reason = shell_sandbox.unavailable_reason() if sandboxed else None
     if reason is not None:
@@ -540,8 +560,8 @@ def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
     # TD-5294: a run promised to a full sandbox does not go ahead in a weaker one.
     if promised and current_status().enforcement is not Enforcement.FULL:
         raise ValueError(
-            "refused: this command was allowed to run without asking because the sandbox "
-            "held every promise, and it no longer does; run it again to be asked"
+            "refused: this command was allowed to run without asking because the closed-off "
+            "space held every promise, and it no longer does; run it again to be asked"
         )
     return sandboxed
 
@@ -552,12 +572,14 @@ def _open_shell_process(
     cap: ShellMemoryCap | None = None,
     sandboxed: bool = False,
     tool_call_id: str = "",
+    watch: ShellWatch | None = None,
 ) -> Awaitable[asyncio.subprocess.Process]:
     """Host shell for interactive sessions; container argv for an unattended
     run and its helpers (TD-5506).
 
     *cap* is the memory cap the command runs under (TD-5116). *sandboxed*
-    wraps the interactive command in bubblewrap (TD-5138).
+    starts the interactive command in the chat's closed-off space (TD-5592). *watch*
+    has bash write down how each check of the command ends (TD-5590).
     """
     env = shell_env(session)
     if not session.contained:
@@ -566,47 +588,21 @@ def _open_shell_process(
         ro_entries = (
             session.config.shell.read_only.entries() if session.config is not None else None
         )
-        env.update(run_env(command, env, Path(session.workspace_path), entries=ro_entries))
-        text = command
-        channel: egress.Channel | None = None
-        pass_fds: tuple[int, ...] = ()
+        reads = past_start(command, session.workspace_path)
+        env.update(run_env(reads, env, Path(session.workspace_path), entries=ro_entries))
+        if watch is not None:
+            env["BASH_ENV"] = watch.at
         if sandboxed:
-            section = session.boundary_config.sandbox
-            if shell_sandbox.network_allowed(section):
-                # TD-5306: the one way out, to boundary.network's hosts.
-                channel = egress.open_channel(
-                    session.id, tool_call_id, session.boundary_config.allowed_hosts
-                )
-            if channel is not None:
-                env.update(channel.env)
-                pass_fds = (channel.child_fd,)
-            # Session state lives at <data dir>/sessions/<id>: hide that root.
-            persist = session.persist_dir
-            plan = shell_sandbox.build_plan(
-                session.workspace_path,
-                command,
-                section,
-                extra_hidden=[persist.parent.parent] if persist is not None else [],
-                writable=[session.scratch_path],
-                bridge=channel.bridge if channel is not None else (),
-                pass_fds=pass_fds,
-            )
-            text = plan.shell_text()
-        spawn = asyncio.create_subprocess_shell(
-            shell_memory.host_command(cap, text),
-            cwd=session.workspace_path,
-            env=env,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-            pass_fds=pass_fds,
-            # OR is a no-op off Windows: both flags are 0 there.
-            # CREATE_NO_WINDOW stops cmd.exe flashing a console per call.
-            creationflags=_CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
-        )
-        return spawn if channel is None else _with_channel(spawn, channel)
-    from ..autonomy.sandbox import SandboxError, autonomy_shell_argv
+            return session.space.start(command, env, cap, tool_call_id)
+        return _start_outside(session, shell_memory.host_command(cap, command), env)
+    return _in_container(session, command, cap, env)
+
+
+async def _in_container(
+    session: Session, command: str, cap: ShellMemoryCap | None, env: dict[str, str]
+) -> asyncio.subprocess.Process:
+    """Start *command* in a container, as one of the run's (``autonomy/containers.py``)."""
+    from ..autonomy.sandbox import SandboxError
 
     cfg = session.config
     if cfg is None:
@@ -615,49 +611,53 @@ def _open_shell_process(
     if session.charter is not None:
         network = session.charter.boundary.network
     try:
-        argv = autonomy_shell_argv(
+        return await session.containers.run(
             Path(session.workspace_path),
             command,
-            runtime=cfg.autonomy.runtime,
-            image=cfg.autonomy.image,
+            cfg.autonomy,
             network=network,
             memory_mb=cap.mb if cap is not None else None,
+            env=env,
+            creationflags=_CREATE_NEW_PROCESS_GROUP,
         )
     except SandboxError as e:
         raise ValueError(str(e)) from e
-    return asyncio.create_subprocess_exec(
-        *argv,
+
+
+async def _start_outside(
+    session: Session, command: str, env: dict[str, str]
+) -> asyncio.subprocess.Process:
+    """Start *command* on the computer itself.
+
+    Where a chat's closed-off space is or was, it finds a ``git`` that keeps to the project
+    (TD-5592).
+    """
+    workspace = session.workspace_path
+    if git_outside.has_walls(workspace):
+        folder = await asyncio.to_thread(session.space.git, workspace)
+        if folder is not None:
+            env["PATH"] = os.pathsep.join([str(folder), env.get("PATH", os.defpath)])
+    return await asyncio.create_subprocess_shell(
+        command,
+        cwd=workspace,
         env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
-        creationflags=_CREATE_NEW_PROCESS_GROUP,
+        executable=None if sys.platform == "win32" else host_shell(),
+        # OR is a no-op off Windows: both flags are 0 there.
+        # CREATE_NO_WINDOW stops cmd.exe flashing a console per call.
+        creationflags=_CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
     )
 
 
 def sandbox_note(session: Session) -> str:
-    """The sandbox line for this session's result: with the network or without."""
+    """The sandbox lines for this session's result: what it ran in, and what came of it."""
     boundary = session.boundary_config
-    network = shell_sandbox.network_allowed(boundary.sandbox) and bool(boundary.allowed_hosts)
-    return shell_sandbox.note(network=network)
-
-
-async def _with_channel(
-    spawn: Awaitable[asyncio.subprocess.Process], channel: egress.Channel
-) -> asyncio.subprocess.Process:
-    """Start the command, then drop the daemon's copy of its channel end.
-
-    The grant then lasts exactly as long as something inside the sandbox
-    holds the other end (TD-5306).
-    """
-    try:
-        proc = await spawn
-    except BaseException:
-        channel.close()
-        raise
-    channel.started()
-    return proc
+    network = shell_sandbox.network_allowed(boundary.sandbox)
+    websites = network and bool(boundary.allowed_hosts or session.space_websites)
+    return "\n".join([shell_sandbox.note(network=websites), *session.space.news()])
 
 
 async def run_shell(
@@ -668,15 +668,18 @@ async def run_shell(
     *,
     policy: ShellPolicy | None = None,
     background: bool = False,
-    on_timeout: OnTimeout = "kill",
+    on_timeout: OnTimeout = "background",
+    outside: bool = False,
 ) -> str:
     """Run *command* in the session's workspace and return its result.
 
     Streams stdout/stderr to the timeline while the command runs, kills
-    the process group on timeout or cancel, and returns the exit code with
+    the process group on cancel, and returns the exit code with
     capped output.  Non-zero exits are normal results, not errors.
-    *background* starts a job instead and returns its id; *on_timeout*
-    ``"background"`` turns a timeout into that job (TD-5137).
+    *background* starts a job instead and returns its id.  A command that
+    outlives *timeout_secs* becomes such a job and goes on; *on_timeout*
+    ``"kill"`` ends it there (TD-5602). *outside* runs it on the
+    computer where commands run in the chat's closed-off space (TD-5592).
 
     Raises:
         ValueError: Refusals — no session, invalid timeout, allowlist
@@ -697,7 +700,7 @@ async def run_shell(
         return "stopped — command not started"
 
     # A background job runs in the sandbox too: it is the same call.
-    sandboxed = _sandbox_for(session, command, tool_call_id)
+    sandboxed = _sandbox_for(session, command, tool_call_id, outside)
     # TD-5479: the chat's scratch folder exists before the guard looks at
     # ``.tst`` and before the sandbox binds the folder writable.
     await asyncio.to_thread(ensure_scratch, session.scratch_path)
@@ -707,23 +710,58 @@ async def run_shell(
         return await start_job(session, command, sandboxed=sandboxed, tool_call_id=tool_call_id)
 
     # Guarded names a bind cannot pin (missing, symlinked) are checked after.
-    guard = shell_sandbox.guard_snapshot(session.workspace_path) if sandboxed else None
+    guard = session.space if sandboxed else None
     cap = await shell_memory.plan_cap(session, shell_env(session))
-    proc = await spawn_shell(
-        session, command, cap, sandboxed=sandboxed, guard=guard, tool_call_id=tool_call_id
-    )
-    return await _run_foreground(
-        session,
-        command,
-        timeout_secs,
-        tool_call_id,
-        pol,
-        proc,
-        cap,
-        on_timeout,
-        sandboxed=sandboxed,
-        guard=guard,
-    )
+    watch = watched(session, command, await space_tmp(session, sandboxed))
+    try:
+        proc = await spawn_shell(
+            session,
+            command,
+            cap,
+            sandboxed=sandboxed,
+            guard=guard,
+            tool_call_id=tool_call_id,
+            watch=watch,
+        )
+        return await _run_foreground(
+            session,
+            command,
+            timeout_secs,
+            tool_call_id,
+            pol,
+            proc,
+            cap,
+            on_timeout,
+            sandboxed=sandboxed,
+            guard=guard,
+            watch=watch,
+        )
+    finally:
+        if watch is not None and not watch.kept:
+            watch.close()
+
+
+async def space_tmp(session: Session, sandboxed: bool) -> Path | None:
+    """The ``/tmp`` of the chat's closed-off space, for a command that runs in there."""
+    if not sandboxed:
+        return None
+    try:
+        return (await asyncio.to_thread(session.space.folders)).tmp
+    except OSError as e:
+        raise ValueError(f"could not make the folders of the closed-off space: {e}") from e
+
+
+def watched(session: Session, command: str, folder: Path | None = None) -> ShellWatch | None:
+    """*command* made ready for bash to say how each of its checks ended (TD-5590).
+
+    Bash writes that into *folder*, the ``/tmp`` of the closed-off space the command runs in.
+    """
+    # Imported here: what reads the checks of a line is above the tools.
+    from ..shell_watch import watch_line
+
+    if session.contained:
+        return None  # its container has a shell of its own
+    return watch_line(command, Path(session.workspace_path), shell_env(session), folder)
 
 
 async def spawn_shell(
@@ -732,24 +770,27 @@ async def spawn_shell(
     cap: ShellMemoryCap | None,
     *,
     sandboxed: bool = False,
-    guard: shell_sandbox.GuardSnapshot | None = None,
+    guard: ClosedSpace | None = None,
     tool_call_id: str = "",
+    watch: ShellWatch | None = None,
 ) -> asyncio.subprocess.Process:
     """Start *command*, killing it again if this task is cancelled mid-spawn.
 
-    *sandboxed* runs it in bubblewrap; *guard* is the snapshot checked
-    again if the spawn is cancelled (TD-5138).
+    *sandboxed* runs it in the chat's closed-off space; *guard* is that space, which looks
+    at the guarded names again if the spawn is cancelled (TD-5138, TD-5592).
 
     Raises:
         ValueError: The shell could not be started.
     """
+    if session.contained:
+        await session.containers.ready()
     # Spawn under a shield so a cancellation landing mid-spawn does not
     # cancel the spawn coroutine itself — the OS child may already exist,
     # and losing the handle would orphan the whole process group (TD-605
     # AC2; the TestCancel flake family).  On cancellation, wait for the
     # spawn to settle, kill the group, and let cancellation propagate.
     spawn = asyncio.ensure_future(
-        _open_shell_process(session, command, cap, sandboxed, tool_call_id)
+        _open_shell_process(session, command, cap, sandboxed, tool_call_id, watch)
     )
     try:
         proc = await asyncio.shield(spawn)
@@ -767,7 +808,7 @@ async def spawn_shell(
             if not kill_left_leader_running(spawned, kill_note):
                 await reap_subprocess(spawned, timeout=_KILL_GRACE_SECS)
         if guard is not None:
-            for note in shell_sandbox.guard_restore(session.workspace_path, guard):
+            for note in guard.look():
                 _log.warning("%s", note)
         # The outer ``finally`` does not cover this raise. Same close
         # rule: a dead transport is closed, a live leader is watched.
@@ -789,7 +830,8 @@ async def _run_foreground(
     on_timeout: OnTimeout,
     *,
     sandboxed: bool = False,
-    guard: shell_sandbox.GuardSnapshot | None = None,
+    guard: ClosedSpace | None = None,
+    watch: ShellWatch | None = None,
 ) -> str:
     """Wait for a started command, streaming it, until it ends or times out."""
     guard_notes: list[str] = []
@@ -831,7 +873,7 @@ async def _run_foreground(
             from .shell_background import adopt_job
 
             header = await adopt_job(
-                session, command, proc, work_task, route, timeout_secs, guard=guard
+                session, command, proc, work_task, route, timeout_secs, guard=guard, watch=watch
             )
             adopted = route.job is not None
         if not work_task.done() and not adopted:
@@ -847,12 +889,12 @@ async def _run_foreground(
             else:
                 header = f"timed out after {timeout_secs}s — {detail}"
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(work_task, timeout=_KILL_GRACE_SECS)
+                await in_time(work_task, timeout=_KILL_GRACE_SECS)
             # Reap the direct child even if drains are stuck on a pipe
             # held open by an escaped grandchild.
             if proc.returncode is None:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(proc.wait(), timeout=_KILL_GRACE_SECS)
+                    await in_time(proc.wait(), timeout=_KILL_GRACE_SECS)
     except asyncio.CancelledError:
         # SessionRunner.cancel() cancels the loop task; the group must
         # die with it. The ``finally`` below cancels the work task, and
@@ -877,7 +919,7 @@ async def _run_foreground(
         # Before any await: a cancelled run is checked too. An adopted
         # command is checked by its job watcher when it ends (TD-5138).
         if guard is not None and not adopted:
-            guard_notes = shell_sandbox.guard_restore(session.workspace_path, guard)
+            guard_notes = guard.look()
             for note in guard_notes:
                 _log.warning("%s", note)
         for task in (cancel_task,) if adopted else (work_task, cancel_task):
@@ -899,12 +941,16 @@ async def _run_foreground(
     wrote = writes_workspace_files(command, session.workspace_path, mount=mount)
     # A command this tool killed (timeout, cancel, stop) already says why.
     memory = "" if header else await shell_memory.cap_note(cap, exit_code, err.tail)
-    sandbox = sandbox_note(session) if sandboxed else ""
+    if sandboxed:
+        sandbox = sandbox_note(session)
+    else:
+        sandbox = git_outside.note(command, session.workspace_path, f"{out.tail}\n{err.tail}")
     if sandboxed and exit_code != 0 and err.tail.lstrip().startswith("bwrap:"):
         # bubblewrap itself failed, not the command: what it can do here may
         # have changed, so the next card and Doctor say so (TD-5294).
         await asyncio.to_thread(reprobe)
+    said = await asyncio.to_thread(watch.says, exit_code) if watch is not None else ""
     notes = "\n".join(
-        n for n in (sandbox, *guard_notes, memory, SHELL_WRITE_NOTE if wrote else "") if n
+        n for n in (said, sandbox, *guard_notes, memory, SHELL_WRITE_NOTE if wrote else "") if n
     )
     return await format_result(header, exit_code, out, err, notes)

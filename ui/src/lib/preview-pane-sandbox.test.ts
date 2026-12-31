@@ -4,8 +4,10 @@
 // component is on the page. A source check is not enough: Svelte can drop
 // an empty attribute when it is written as an expression.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
+
+vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => `asset://localhost/${encodeURIComponent(path)}` }));
 
 import PreviewPane from "./components/PreviewPane.svelte";
 import { grok } from "./grok.svelte.js";
@@ -37,5 +39,24 @@ describe("the Grok preview frame", () => {
 		expect(tokens).toContain("allow-forms");
 		expect(tokens).toContain("allow-same-origin");
 		expect(tokens).not.toContain("allow-top-navigation");
+	});
+
+	// A page the agent wrote, with the origin its file is served from, could
+	// read other files served from there; the Artifacts pane leaves it out too.
+	it.each([
+		["html", "/work/app/page.html", false],
+		["pdf", "/work/app/report.pdf", true],
+	] as const)("gives a %s file of the project an origin only where it is needed", async (kind, path, origin) => {
+		vi.stubGlobal("__TAURI_INTERNALS__", {});
+		grok.preview = { kind, title: "Page", url: null, path } as unknown as typeof grok.preview;
+		app = mount(PreviewPane, { target: document.body });
+		await vi.waitFor(() => {
+			flushSync();
+			expect(document.querySelector("iframe")).not.toBeNull();
+		});
+		const tokens = document.querySelector("iframe")!.getAttribute("sandbox")!.split(" ");
+		expect(tokens).toContain("allow-scripts");
+		expect(tokens.includes("allow-same-origin")).toBe(origin);
+		vi.unstubAllGlobals();
 	});
 });

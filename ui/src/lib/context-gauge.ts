@@ -63,8 +63,13 @@ function trimZero(s: string): string {
 /** "12k / 64k" for the title bar, and "12k / 32k · backup" while the tier's
  *  own endpoint is down and a backup's window is the one shown (TD-5120). */
 export function gaugeLabel(reading: ContextReading): string {
-	const label = `${formatTokens(reading.used_tokens)} / ${formatTokens(reading.context_window)}`;
-	return reading.fallback > 0 ? `${label} · backup` : label;
+	return `${formatTokens(reading.used_tokens)}${gaugeWindow(reading)}`;
+}
+
+/** What stands after the number in use: " / 64k", " / 32k · backup". */
+export function gaugeWindow(reading: ContextReading): string {
+	const size = ` / ${formatTokens(reading.context_window)}`;
+	return reading.fallback > 0 ? `${size} · backup` : size;
 }
 
 /**

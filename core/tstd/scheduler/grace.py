@@ -74,6 +74,15 @@ def parse_grace(value: object) -> int | None:
     return _bounded(count * _UNIT_SECONDS[stem])
 
 
+def grace_words(seconds: int) -> str:
+    """A grace as a person would type it: "2 hours", "90 minutes"."""
+    for stem in ("day", "hour", "minute"):
+        count, rest = divmod(seconds, _UNIT_SECONDS[stem])
+        if count and not rest:
+            return f"{count} {stem}{'s' if count > 1 else ''}"
+    return f"{seconds} seconds"
+
+
 def past_grace(slot: datetime | None, grace_seconds: int | None, now: datetime) -> bool:
     """True when ``slot`` is strictly older than ``now - grace``.
 

@@ -15,14 +15,29 @@
 	// Escape twice), one short line beside the button says so.
 	import { cuKill, setCuKill, stopReasonText } from '../cu-kill.svelte.js';
 	import { followingRemoteSession } from '../session-status.svelte.js';
+	import { onePane } from '../layout-mode';
 	import { settings } from '../settings.svelte.js';
 	import Icon from './Icon.svelte';
+
+	interface Props {
+		/** In the line at the foot. A phone has no room there for the sentence, so
+		 *  the word itself says that the app paused by itself (TD-5567). */
+		foot?: boolean;
+	}
+	let { foot = false }: Props = $props();
 
 	let remote = $derived(followingRemoteSession());
 	let off = $derived(!remote && !cuKill.killed && (!settings.cuEnabled || !!settings.cuPolicyDamaged));
 	let reasonText = $derived(cuKill.killed ? stopReasonText(cuKill.reason) : null);
 	let label = $derived(
 		off ? 'Computer use is off' : cuKill.killed ? 'Resume computer use' : 'Stop computer use',
+	);
+	let word = $derived(
+		!cuKill.killed
+			? 'Stop computer use'
+			: foot && cuKill.reason === 'paused' && onePane()
+				? 'Computer use paused'
+				: 'Computer use stopped',
 	);
 	let title = $derived(
 		remote
@@ -38,7 +53,9 @@
 {#if !off}
 	<button
 		class="kill"
+		data-part="screen-stop button"
 		class:kill--engaged={cuKill.killed}
+		data-state={cuKill.killed ? 'engaged' : undefined}
 		type="button"
 		aria-pressed={cuKill.killed}
 		aria-label={label}
@@ -47,10 +64,10 @@
 		onclick={() => setCuKill(!cuKill.killed)}
 	>
 		<Icon name="stop" size={12} />
-		{cuKill.killed ? 'CU stopped' : 'Stop CU'}
+		<span data-part="screen-stop-word">{word}</span>
 	</button>
 	{#if reasonText}
-		<span class="kill-reason" role="status" title={reasonText}>{reasonText}</span>
+		<span class="kill-reason" data-part="screen-stop-reason" role="status" title={reasonText}>{reasonText}</span>
 	{/if}
 {/if}
 
@@ -64,7 +81,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-2);
 		cursor: pointer;
 		white-space: nowrap;

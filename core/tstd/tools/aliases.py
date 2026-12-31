@@ -87,6 +87,13 @@ _ARGUMENTS: dict[str, dict[str, str]] = {
         **dict.fromkeys(("timeout", "timeout_seconds", "timeout_sec"), "timeout_secs"),
         **dict.fromkeys(("run_in_background", "is_background"), "background"),
     },
+    "browser_check": {
+        **dict.fromkeys((*_PATHS, "path", "url", "page", "address"), "open"),
+        **dict.fromkeys(("root", "directory", "dir"), "folder"),
+        **dict.fromkeys(("viewports", "viewport_sizes"), "sizes"),
+        "actions": "steps",
+        **dict.fromkeys(("timeout", "timeout_seconds", "timeout_sec"), "timeout_secs"),
+    },
     "task_list": {"todos": "tasks", "items": "tasks"},
     "web_search": {"q": "query", "search_term": "query"},
     "web_fetch": {"prompt": "question"},
@@ -175,25 +182,41 @@ def _real_arguments(tool: Tool, arguments: Mapping[str, Any]) -> dict[str, Any]:
             widest[target] = max(arguments[n] for n in names)
     real = {renamed.get(sent, sent): value for sent, value in arguments.items()} | widest
     if tool.name == "task_list":
-        return _real_statuses(real)
+        return _real_items(real)
     if tool.name == "fs_edit":
         return _real_edits(real)
     return _line_range(real) if tool.name == "fs_read" else real
 
 
-def _real_statuses(arguments: dict[str, Any]) -> dict[str, Any]:
-    """The to-do list with each item's ``status`` under our word for it."""
+def _real_items(arguments: dict[str, Any]) -> dict[str, Any]:
+    """The to-do list with each item as we read it, and one rule as a list of one (TD-5597).
+    A lifted rule without the user's words is one all the same: the answer asks for them."""
+    for name in ("rules", "lifted"):
+        if name in arguments:
+            sent = arguments[name]
+            arguments = arguments | {name: [sent] if isinstance(sent, str | dict) else sent or []}
+    lifted = arguments.get("lifted")
+    if isinstance(lifted, list):
+        named = [{"rule": one} if isinstance(one, str) else one for one in lifted]
+        arguments = arguments | {"lifted": named}
     tasks = arguments.get("tasks")
     if not isinstance(tasks, list):
         return arguments
-    return arguments | {"tasks": [_real_status(item) for item in tasks]}
+    return arguments | {"tasks": [_real_item(item) for item in tasks]}
 
 
-def _real_status(item: object) -> object:
-    status = item.get("status") if isinstance(item, dict) else None
-    if not isinstance(item, dict) or not isinstance(status, str) or status not in _STATUSES:
+def _real_item(item: object) -> object:
+    """A to-do item with its ``status`` under our word for it, and its number as one: small
+    models send "3", or null for what they leave out (TD-5589)."""
+    if not isinstance(item, dict):
         return item
-    return item | {"status": _STATUSES[status]}
+    real = {name: value for name, value in item.items() if value is not None}
+    status, n = real.get("status"), real.get("n")
+    if isinstance(status, str):
+        real["status"] = _STATUSES.get(status, status)
+    if isinstance(n, str) and n.strip().isdecimal():
+        real["n"] = int(n)
+    return real
 
 
 def _real_edits(arguments: dict[str, Any]) -> dict[str, Any]:

@@ -23,6 +23,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from ..clip_text import keep_start, one_line
 from ..lsp import (
     LspClient,
     LspError,
@@ -210,7 +211,8 @@ def _position(lines: list[str], line: int, symbol: str, column: int, encoding: s
         if found is None:
             raise HandlerRefusal(
                 "lsp_bad_position",
-                f"{symbol!r} is not on line {line}. That line reads: {text.strip()[:120]!r}",
+                f"{symbol!r} is not on line {line}. That line reads: "
+                f"{keep_start(text.strip(), 120, '')!r}",
             )
         col = found
     else:
@@ -273,7 +275,9 @@ async def _render_locations(
             continue
         text = lines[line0]
         col = from_server_column(text, char, encoding) + 1
-        rendered.append(f"- {rel}:{line0 + 1}:{col}: {text.strip()[:_SNIPPET_CHARS]}")
+        rendered.append(
+            f"- {rel}:{line0 + 1}:{col}: {keep_start(text.strip(), _SNIPPET_CHARS, '')}"
+        )
     if len(pairs) > MAX_LOCATIONS:
         rendered.append(f"... and {len(pairs) - MAX_LOCATIONS} more")
     return rendered
@@ -360,7 +364,7 @@ def _symbol_lines(items: list[Any], depth: int, out: list[str]) -> None:
             rng = (item.get("location") or {}).get("range")
         line = int(((rng or {}).get("start") or {}).get("line", 0)) + 1
         detail = item.get("detail")
-        extra = f" {' '.join(str(detail).split())[:80]}" if detail else ""
+        extra = f" {one_line(str(detail), 80, '')}" if detail else ""
         out.append(f"{'  ' * depth}- {kind} {item.get('name', '?')}{extra} (line {line})")
         children = item.get("children")
         if isinstance(children, list):

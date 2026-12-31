@@ -146,7 +146,7 @@ class TestWithoutWorkspace:
                 "provider",
                 "policy",
                 "git",
-                "sandbox",
+                "closed_space",
                 "tls",
                 "audit",
                 "grok_cli",
@@ -163,7 +163,7 @@ class TestWithoutWorkspace:
             # TD-5420: the suite has no keychain, so the key is the file.
             audit = _row(checks, "audit")
             assert audit["status"] == "warn"
-            assert "Audit log intact" in audit["detail"]
+            assert "before the newest was changed" in audit["detail"]
             assert "integrity key not in the OS keychain" in audit["detail"]
             # No workspace opened: every workspace-scoped row skips.
             assert _row(checks, "workspace")["status"] == "skip"

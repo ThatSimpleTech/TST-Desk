@@ -63,11 +63,13 @@ def _shell(code: str) -> tuple[str, dict[str, Any]]:
 CHECK = _shell("print('ok')")
 SAVED = _batch(_shell("open('report.md', 'w').write('x')"))
 READS = [_batch(("fs_read", {"path": "a.txt"}))] * 3
+#: With two steps, so that they are asked about and a review comes.
 REPORT_DONE = [
-    _batch(_steps(Report="in_progress"), _write("report.md")),
+    _batch(_steps(Report="in_progress", Numbers="pending"), _write("report.md")),
     _batch(CHECK),
-    _batch(_steps(Report="done")),
+    _batch(_steps(Report="done", Numbers="done")),
 ]
+ONE_STEP = [_batch(_steps(Report="in_progress"), _write("report.md")), _batch(CHECK)]
 TWO_BEGUN = [_batch(_steps(Report="in_progress", Table="pending")), _batch(_write("report.md"))]
 
 #: What the model does, and the report. It says "Goal: met" to all that follows.
@@ -77,7 +79,11 @@ SHAPES: dict[str, tuple[list[Script], str]] = {
         LONG,
     ),
     "beside the last tick": (
-        [*REPORT_DONE[:2], _batch(_steps(Report="done"), beside=LONG), _say(PASSED)],
+        [
+            *REPORT_DONE[:2],
+            _batch(_steps(Report="done", Numbers="done"), beside=LONG),
+            _say(PASSED),
+        ],
         LONG,
     ),
     "then one more step": (
@@ -151,9 +157,22 @@ SHAPES: dict[str, tuple[list[Script], str]] = {
         [*REPORT_DONE, _say(f"{ADDS_UP}\n\n{OLD}"), _batch(CHECK), _say(NEW + MET)],
         f"{OLD}\n\n{NEW}",
     ),
+    "of one step, in the reply that ends it": (
+        [*ONE_STEP, _batch(_steps(Report="done")), _say(LONG + MET)],
+        LONG,
+    ),
+    "of one step, beside its tick": (
+        [*ONE_STEP, _batch(_steps(Report="done"), beside=LONG)],
+        LONG,
+    ),
+    "of one step, corrected in the reply that ends it": (
+        [*ONE_STEP, _batch(_steps(Report="done"), beside=OLD), _say(NEW + MET)],
+        f"{OLD}\n\n{NEW}",
+    ),
 }
-#: What may stand above a report for the person: one line about how the job ended.
-ENDING = re.compile(r"(?:Done and checked|Done, not checked|Needs you: [^\n]+)?")
+#: What may stand above a report for the person: the card of its job (TD-5607), which is a
+#: title, and one sentence below it unless the job is done and checked. An answer has none.
+ENDING = re.compile(r"(?:Done|(?:Done, not checked|Not finished|Needs you)\n[^\n]+)?")
 Channel = Literal["slack", "email"]
 
 
@@ -291,5 +310,5 @@ async def test_the_question_asks_for_the_whole_report_where_it_is_sent_on(
     asked = [content_as_text(m.content) or "" for m in model.calls[-1].messages if m.role == "user"]
     note = next(text for text in reversed(asked) if "compare the work as it is now" in text)
     in_a_chat = who == "a person in the chat"
-    assert ("end with the whole report as it should be read" in note) != in_a_chat
-    assert ("say what in a line or two" in note) == in_a_chat
+    assert ("below it the whole report as it should be read" in note) != in_a_chat
+    assert ("below it what the user should read instead of it" in note) == in_a_chat

@@ -2,11 +2,15 @@
 	// Memory proposal bar (TD-2402): the shell footer that hosts the
 	// distill card. Renders nothing while there is nothing to decide.
 	import { pending } from '../memory-proposal-store.svelte.js';
+	import { isFolded } from '../proposal-fold.svelte.js';
 	import MemoryProposalCard from './MemoryProposalCard.svelte';
+
+	// Lines only: the bar is no share of the window then, just as high as they are.
+	const folded = $derived(pending.every((proposal) => isFolded(proposal.proposalId)));
 </script>
 
 {#if pending.length > 0}
-	<footer class="memory-bar" aria-label="Memory proposal">
+	<footer class="memory-bar" data-part={folded ? 'memory-card-bar bar-folded' : 'memory-card-bar bar'} aria-label="Memory proposal" data-toasts-above>
 		{#each pending as proposal (proposal.proposalId)}
 			<MemoryProposalCard {proposal} />
 		{/each}

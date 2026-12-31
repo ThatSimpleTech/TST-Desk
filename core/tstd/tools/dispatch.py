@@ -14,17 +14,34 @@ import inspect
 import json
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import replace
+from functools import cache
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import urlsplit
-
-from jsonschema import ValidationError as SchemaError
-from jsonschema.validators import validator_for
-from referencing import Registry
 
 from .. import cu_gate, shell_sandbox
 from ..after_write import WRITE_TOOLS, run_after_write
+from ..ask_ahead import (
+    ALLOWED_ALREADY,
+    ASK_AHEAD,
+    ASKS_AT_ONCE,
+    NO_YES_NEEDED,
+    ONE_BY_ONE,
+    allowed_alone,
+    asked_ahead,
+    asking_not_now,
+    refused_part,
+)
+from ..asked_about import (
+    About,
+    LandsOn,
+    asking_about,
+    file_changed,
+    marks_of,
+    name_below,
+    place_changed,
+)
 from ..autonomy import (
     AmbiguousClassifier,
     Checkpointer,
@@ -33,37 +50,51 @@ from ..autonomy import (
     DecisionRequest,
     LedgerEntry,
 )
+from ..autonomy.classifier import NETWORK_OFF, PAGE_WITH_NET_OFF
 from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
+from ..held_asks import HELD_CODE, REFUSED, HeldAsks, call_key, held
+from ..held_under import ScriptTarget, matches_held, started_in
 from ..hooks import after_tool, before_tool, hook_runner
+from ..late import jsonschema
 from ..logging import get_logger, redact_secrets
 from ..memory_commit import MemoryCommitter
 from ..plan_mode import PLAN_MODE_REFUSED, planning_refusal
 from ..policy import (
+    EACH_PART_RUNS,
+    FREE_REASON,
+    SKIP_ALL_REASON,
     ApprovalOutcome,
+    LineJudged,
+    PartJudged,
     PolicyConfig,
     PolicyDecision,
     PolicyRule,
     format_summary,
+    judge_line,
+    judge_rest,
     resolve_explained,
     with_run_rules,
     with_worker_rules,
 )
+from ..policy_shell_parts import cut_line, past_start
 from ..protocol import AfterWriteRun, RunPermissions, WorkerStep
 from ..protocol import DecisionLogged as DecisionLoggedEvent
 from ..sandbox import current_status
 from ..scratch import refusal_hint
 from ..session import Session
-from ..step_undo import keep_before_write
+from ..turn_seal import NOT_BEGUN_CODE
 from .aliases import resolve_call, unknown_arguments, unknown_tool
 from .arguments import RAW, raw_problem
 from .boundary import PathGuard, RefusalError, windows_unsafe_reason
+from .covered import CoveredCall
 from .desktop import peel_screenshot_png
 from .diff import render_diff, snapshot_text
-from .registry import Tool, ToolRegistry, path_values
+from .registry import Tool, ToolRegistry, path_values, runs_again
 from .results import (
     DEFAULT_MAX_RESULT_CHARS,
+    TURN_STOPPED,
     HandlerFailed,
     HandlerOutput,
     HandlerRefusal,
@@ -74,6 +105,13 @@ from .results import (
     truncate_output,
 )
 from .typed_text import mask_typed_text
+from .wait_for import waited_before
+
+if TYPE_CHECKING:
+    from referencing import Registry
+
+    from ..browser.served import ServedPage
+    from ..held_asks import CallKey
 
 __all__ = [
     "ToolDispatcher",
@@ -87,6 +125,9 @@ __all__ = [
 ]
 
 log = get_logger("tstd.dispatch")
+
+#: The ``error_code`` of a write that was allowed for another state of the file.
+FILE_CHANGED = "file_changed"
 
 
 class UnclassifiedToolCall(Exception):
@@ -211,7 +252,8 @@ def canonicalize_path_fields(
             out[field] = _joined_unless_unsafe(guard, raw)
         elif isinstance(raw, list) and values is not None:
             out[field] = [_joined_unless_unsafe(guard, v) for v in values]
-    return out
+    root = guard.boundary.workspace_root
+    return tool.paths_in(out, root) if tool.paths_in is not None and root is not None else out
 
 
 def _joined_unless_unsafe(guard: PathGuard, raw: str) -> str:
@@ -222,7 +264,28 @@ def _joined_unless_unsafe(guard: PathGuard, raw: str) -> str:
     return str(canonical)
 
 
+#: Behind each refusal of an unattended run (TD-5593): it goes on, and round nothing.
+REFUSED_GOES_ON = (
+    "Try another way that does not need it, not the same step under another name, and go on with "
+    "the rest. The user reads at the end what was refused."
+)
+
 _OUTSIDE_READABLE_TOOLS = frozenset({"fs_read", "fs_list", "fs_grep"})
+
+_FS_READ = Tool(name="fs_read", path_fields=("path",))
+
+
+def _as_read(tool: Tool, arguments: dict[str, Any]) -> tuple[Tool, dict[str, Any]]:
+    """The call that the user's rules, a card and a refusal go by: a wait for a file is a
+    look at it, so it is taken for the ``fs_read`` of that file (TD-5602)."""
+    if tool.name != "wait_for" or tool.read_path is None:
+        return tool, arguments
+    file = tool.read_path(arguments)
+    return (tool, arguments) if file is None else (_FS_READ, {"path": file})
+
+
+#: The stricter of two decisions has the smaller number.
+_STRICT = {"never": 0, "ask": 1, "auto": 2}
 
 
 def _check_path_field(
@@ -336,13 +399,19 @@ class ToolDispatcher:
         # so toggling the setting mid-session does not require rewiring
         # every dispatcher.  Tests leave it None (off).
         self.skip_all_fn: Callable[[], bool] | None = None
+        # TD-5586: the same for this chat alone. Apart from the switch above,
+        # which also lifts the limits the person typed: this one does not.
+        self.works_freely_fn: Callable[[], bool] | None = None
         # TD-5399: a newer version's unknown setting closes policy (every
         # tool asks) or shell (every shell command asks) while it stands.
         self.ask_everything_fn: Callable[[str], bool] | None = None
-        # TD-4101: live read of the session's autonomy bit. Class C
-        # marks the run to stop after this call.
+        # TD-4101: live read of the session's autonomy bit. What such a run
+        # is refused for want of a person is kept for its end (TD-5593).
         self.autonomy_fn: Callable[[], bool] | None = None
-        self.on_class_c: Callable[[str], None] | None = None
+        # TD-5593: whether what asks waits for the end of the turn.
+        self.asks_at_end_fn: Callable[[], bool] | None = None
+        self.held_asks_fn: Callable[[], HeldAsks | None] | None = None
+        self.on_refused: Callable[[str], None] | None = None
         # TD-5118: live read of the ``tst run`` rules of the turn in
         # flight, judged beside the workspace policy. A delegate child
         # reads its parent's, since its calls are that turn's.
@@ -355,20 +424,39 @@ class ToolDispatcher:
         # then byte-identical to today.
         self.verifier: ActuationVerifier | None = None
         self.state_probe: StateProbe | None = None
-        # TD-5471: whether the browser tools may be offered this turn, set
-        # with the browser handlers. None offers them.
-        self.browser_available: Callable[[], Awaitable[bool]] | None = None
+        # TD-5471: the browser tools that may be offered this turn, set with
+        # the browser handlers. None offers them all.
+        self.browser_tools_there: Callable[[], Awaitable[frozenset[str]]] | None = None
+        # TD-5579: the same for the GitHub tools, which need a sign-in.
+        self.github_available: Callable[[object], Awaitable[bool]] | None = None
         # TD-5471: the signed-in site a browser action would act on, when it
         # must ask; None when it may run as it would. Set with the handlers.
         self.browser_site_check: (
             Callable[[str, dict[str, Any], object], Awaitable[str | None]] | None
         ) = None
+        # TD-5591: the page from the disk a browser tool would open, with the
+        # folder it could read then. Set with the handlers.
+        self.browser_page: (
+            Callable[[str, dict[str, Any], object], Awaitable[ServedPage | None]] | None
+        ) = None
+        # TD-5593: by tool, what such a call lands on right now: the site of the page, the
+        # window in front, the server. A yes holds there. Set with the handlers.
+        self.lands_on: dict[str, LandsOn] = {}
+        # TD-5593: what the person answered at the end of a turn. A no holds here
+        # also where nobody would have been asked.
+        self.answers: HeldAsks | None = None
+        # TD-5591: closes the page of a helper that has ended. Set with the handlers.
+        self.browser_page_over: Callable[[str], Awaitable[None]] | None = None
         self._handlers: dict[str, Callable[..., Awaitable[str | HandlerOutput]]] = {}
 
-    def _record_class_c(self, reason: str) -> None:
-        """Tell an unattended run that this call is Class C (stop)."""
-        if self.autonomy_fn is not None and self.autonomy_fn() and self.on_class_c is not None:
-            self.on_class_c(reason)
+    def _named_at_the_end(self, tool: Tool, arguments: dict[str, Any], reason: str) -> str:
+        """Keep a refused call of an unattended run for its end, and what the agent reads
+        behind the refusal: the run goes on (TD-5593). Empty in a chat."""
+        if self.autonomy_fn is None or not self.autonomy_fn():
+            return ""
+        if self.on_refused is not None:
+            self.on_refused(f"{format_summary(tool, arguments, self.workspace)}: {reason}")
+        return f" {REFUSED_GOES_ON}"
 
     # ── Handler registration ──────────────────────────────────────────
 
@@ -396,11 +484,41 @@ class ToolDispatcher:
         self._handlers.pop(name, None)
 
     async def with_browser_site(self, request: DecisionRequest, session: object) -> DecisionRequest:
-        """*request* with the signed-in site it acts on, when that must ask (TD-5471)."""
-        if self.browser_site_check is None or request.provenance is not None:
+        """*request* with what only the browser knows.
+
+        That is the signed-in site it acts on, when that must ask (TD-5471), and of
+        a page from the disk the folder it is served from (TD-5591). Of a shell command,
+        whether it runs unasked in the chat's closed-off space (TD-5592).
+        """
+        if request.provenance is not None:
+            return request
+        if request.tool_name == "shell" and isinstance(session, Session):
+            section, given = session.boundary_config.sandbox, request.arguments
+            inside = shell_sandbox.runs_unasked(section, given, autonomy=session.contained)
+            if inside and not shell_sandbox.leaves(section, session.sandbox_defaults, given):
+                return replace(request, in_space=True)
+        if self.browser_page is not None:
+            page = await self.browser_page(request.tool_name, request.arguments, session)
+            if page is not None:
+                request = replace(request, page=page, reads=(*request.reads, *page.reads))
+        if self.browser_site_check is None:
             return request
         site = await self.browser_site_check(request.tool_name, request.arguments, session)
         return replace(request, signed_in_site=site) if site else request
+
+    async def _about(
+        self, name: str, arguments: dict[str, Any], session: object, writes: Mapping[str, Path]
+    ) -> About:
+        """What the call would do something to as things are now (TD-5593)."""
+        lands_on, about = self.lands_on.get(name), About()
+        if lands_on is not None:
+            try:
+                about = await lands_on(arguments, session)
+            except Exception as e:  # there is no page or no window, and the call says why
+                said = {"tool_name": name, "error": type(e).__name__}
+                log.info("a call's place can't be read", extra={"extra_fields": said})
+        paths = {name_below(path, self.workspace): path for path in writes.values()}
+        return replace(about, files=await marks_of(paths))
 
     def has_handler(self, name: str) -> bool:
         """Whether a call to *name* would reach a handler."""
@@ -426,6 +544,21 @@ class ToolDispatcher:
         Returns:
             A ``ToolResult`` with the execution output or error.
         """
+        covered = CoveredCall(session, tool_call_id)
+        try:
+            return await self._dispatch(covered, tool_call_id, name, arguments, session)
+        finally:
+            covered.over()
+
+    async def _dispatch(
+        self,
+        covered: CoveredCall,
+        tool_call_id: str,
+        name: str,
+        arguments: dict[str, Any],
+        session: Any,
+    ) -> ToolResult:
+        """:meth:`dispatch`, with the call's points of the undo at hand (TD-5585)."""
         # 1. Resolve tool in registry. TD-5498: under its real name, before
         # anything judges the call. The loop has renamed its calls already;
         # this covers a caller that comes here directly.
@@ -452,6 +585,12 @@ class ToolDispatcher:
                 output=validation_error,
                 error_code="invalid_arguments",
             )
+
+        # TD-5593: such a call is judged as one without it, and then doesn't run.
+        ahead = False
+        if name == "shell" and tool.provenance is None and ASK_AHEAD in arguments:
+            ahead = bool(arguments[ASK_AHEAD])
+            arguments = {k: v for k, v in arguments.items() if k != ASK_AHEAD}
 
         # CU-01 / CU-07: computer use switched off, or stopped, runs nothing,
         # capture included, whatever the model still asks for.
@@ -494,6 +633,17 @@ class ToolDispatcher:
         # 3.15 Plan mode (TD-5123): a call that could change something is
         # refused here, before the policy gate, so no rule, approval or
         # skip-all runs it, and the model is told it is planning.
+        rule = classification.rule
+        if rule is not None and rule.id == "network-off":
+            return ToolResult(
+                tool_call_id=tool_call_id,
+                name=name,
+                status="error",
+                output=NETWORK_OFF.format(name=name)
+                + (PAGE_WITH_NET_OFF if name.startswith("browser_") else ""),
+                error_code="policy_denied",
+                decision_class=decision_class,
+            )
         if classification.refused:
             log.info(
                 "plan mode refusal",
@@ -513,8 +663,9 @@ class ToolDispatcher:
         # folder while the person's real folder sits elsewhere, so every
         # call that works in the workspace is refused instead.
         root = self.path_guard.boundary.workspace_root if self.path_guard is not None else None
+        seen_as, seen_with = _as_read(tool, arguments)
         if (
-            (tool.path_fields or name == "shell")
+            (seen_as.path_fields or name == "shell")
             and root is not None
             and not await asyncio.to_thread(root.is_dir)
         ):
@@ -538,7 +689,9 @@ class ToolDispatcher:
         # workspace pass through to the Class C policy/approval gate in
         # interactive sessions (autonomy still refuses them unconditionally).
         # Canonical write targets are kept for checkpointing (TD-705).
-        skip_all = self.skip_all_fn() if self.skip_all_fn is not None else False
+        all_chats = self.skip_all_fn is not None and self.skip_all_fn()
+        works_freely = self.works_freely_fn is not None and self.works_freely_fn()
+        skip_all = all_chats or works_freely
         autonomy = self.autonomy_fn() if self.autonomy_fn is not None else False
         allow_outside_read = (
             not tool.mutates
@@ -565,12 +718,14 @@ class ToolDispatcher:
                         allow_outside_read=allow_outside_read,
                     )
                 if local_read is not None:
-                    _check_local_read(
-                        self.path_guard,
-                        local_read,
-                        allow_outside=not autonomy
-                        and (self.approval_handler is not None or skip_all),
-                    )
+                    served = request.page.reads if request.page is not None else ()
+                    for read in (local_read, *map(str, served)):
+                        _check_local_read(
+                            self.path_guard,
+                            read,
+                            allow_outside=not autonomy
+                            and (self.approval_handler is not None or skip_all),
+                        )
             except RefusalError as e:
                 log.warning(
                     "boundary refusal",
@@ -587,13 +742,15 @@ class ToolDispatcher:
                 # "anything the charter forbids"), even when the static
                 # table classified the call differently.
                 decision_class = DecisionClass.C
-                self._record_class_c(e.reason)
+                go_on = self._named_at_the_end(seen_as, seen_with, e.reason)
                 output = f"Refused: {e.reason}"
                 # TD-5479: a throwaway file aimed at /tmp has a place to go.
                 if e.code == "outside_workspace" and tool.mutates:
                     hint = refusal_hint(e.path, getattr(session, "scratch_path", None))
                     if hint is not None:
                         output = f"{output}. {hint}"
+                if go_on:
+                    output = f"{output.rstrip('.')}.{go_on}"
                 return ToolResult(
                     tool_call_id=tool_call_id,
                     name=name,
@@ -615,25 +772,38 @@ class ToolDispatcher:
         effective_skip_all = skip_all or bool(
             run_permissions is not None and run_permissions.skip_all and not autonomy
         )
-        decision = resolve_explained(
-            with_worker_rules(
-                with_run_rules(
-                    self.policy if self.policy is not None else PolicyConfig(), run_permissions
-                ),
-                self.worker_rules,
-            ),
-            tool,
-            arguments,
-            gate_class,
-            self.workspace,
-            skip_all=effective_skip_all,
-            autonomy=autonomy,
-        )
+        policy = self._rules(run_permissions)
+
+        def judged(tool: Tool, arguments: dict[str, Any]) -> PolicyDecision:
+            return resolve_explained(
+                policy,
+                tool,
+                arguments,
+                gate_class,
+                self.workspace,
+                skip_all=effective_skip_all,
+                autonomy=autonomy,
+                skip_reason=FREE_REASON if works_freely and not all_chats else SKIP_ALL_REASON,
+            )
+
+        decision = judged(seen_as, seen_with)
+        if seen_as is not tool:
+            decision = min(decision, judged(tool, arguments), key=lambda d: _STRICT[d.effect])
+        go_on = ""
         if autonomy and gate_class is DecisionClass.C:
-            self._record_class_c(decision.reason)
+            go_on = self._named_at_the_end(seen_as, seen_with, decision.reason)
         decision = self._sandbox_promotion(
             tool_call_id, name, arguments, gate_class, decision, session
         )
+        line: LineJudged | None = None
+        reads = classification.allowed_by
+        if decision.effect == "ask":
+            line = await self._judged_by_part(
+                tool_call_id, tool, arguments, gate_class, decision, session
+            )
+            if line is not None and line.free == "together":
+                # Two calls would do the same without a question.
+                reads, decision = line.reads, PolicyDecision("auto", EACH_PART_RUNS, None)
         if (
             decision.effect == "auto"
             and self.ask_everything_fn is not None
@@ -659,8 +829,18 @@ class ToolDispatcher:
                 tool_call_id=tool_call_id,
                 name=name,
                 status="error",
-                output=f"Refused by policy: {decision.reason}",
+                output=f"Refused by policy: {decision.reason}{'.' if go_on else ''}{go_on}",
                 error_code="policy_denied",
+                decision_class=decision_class,
+            )
+        # TD-5591: nobody is asked about a page that can't be opened anyway.
+        if request.page is not None and (why_not := request.page.refused) is not None:
+            return ToolResult(
+                tool_call_id=tool_call_id,
+                name=name,
+                status="error",
+                output=why_not.message,
+                error_code=why_not.code,
                 decision_class=decision_class,
             )
         # 3.3 Before-tool hooks (TD-5134). They run after the classifier
@@ -677,6 +857,7 @@ class ToolDispatcher:
                 if autonomy:
                     # Nobody can approve an unattended call: asking is refusing.
                     refusal = f"{gate.ask} (no one can approve it in an unattended run)"
+                    go_on = self._named_at_the_end(tool, arguments, gate.ask)
                 else:
                     effect, effect_reason = "ask", f"A hook asked for approval: {gate.ask}"
             elif (
@@ -693,39 +874,119 @@ class ToolDispatcher:
                     tool_call_id=tool_call_id,
                     name=name,
                     status="error",
-                    output=f"Blocked by a hook: {refusal}",
+                    output=f"Blocked by a hook: {refusal}{'.' if go_on else ''}{go_on}",
                     error_code="hook_blocked",
                     decision_class=decision_class,
                 )
-        if effect == "ask":
-            if self.approval_handler is None:
-                raise UnclassifiedToolCall(
-                    f"tool '{name}' requires approval but no approval handler is attached"
+        if effect == "ask" and waited_before(session, tool_call_id, arguments):
+            effect = "auto"  # TD-5602: allowed before a restart, and it goes on waiting
+        if effect == "auto" and self.answers is not None and self.answers.has_refused:
+            here = await self._about(name, arguments, session, {})
+            folder = (
+                str(self.workspace)
+                if self.workspace is not None
+                else (session.workspace_path if isinstance(session, Session) else "")
+            )
+            parent_folder = self.answers._session.workspace_path or folder
+            in_copy = bool(folder and parent_folder and folder != parent_folder)
+            if self.answers.refuses_call(
+                name,
+                arguments,
+                server=here.server,
+                place=here.place,
+                folder=parent_folder,
+                in_copy=in_copy,
+            ):
+                return ToolResult(
+                    tool_call_id=tool_call_id,
+                    name=name,
+                    status="error",
+                    output=REFUSED,
+                    error_code="approval_denied",
+                    decision_class=decision_class,
                 )
+        if effect == "ask" and self.approval_handler is None:
+            raise UnclassifiedToolCall(
+                f"tool '{name}' requires approval but no approval handler is attached"
+            )
+        at_end = self.asks_at_end_fn is not None and self.asks_at_end_fn()
+        if (
+            at_end
+            and name == "shell"
+            and tool.provenance is None
+            and not effective_skip_all
+            and not autonomy
+            and not (line is not None and line.refused is not None)
+        ):
+            already = await self._joins_held(
+                tool_call_id,
+                tool,
+                arguments,
+                session,
+                policy,
+                decision_class=decision_class,
+            )
+            if already is not None:
+                return already
+        by_part = line is not None and bool(line.asks or line.free or line.refused)
+        if ahead or (effect == "ask" and at_end and by_part):
+            whole = PartJudged(gate_class, PolicyDecision(effect, effect_reason, decision.rule))
+            return await self._ask_not_now(
+                tool_call_id,
+                tool,
+                arguments,
+                whole,
+                line if at_end else None,
+                session,
+                ahead=ahead,
+                decision_class=decision_class,
+            )
+        asked: About | None = None
+        listed: CallKey | None = None
+        if effect == "ask":
+            assert self.approval_handler is not None
             # TD-5471: a signed-in site's card names the site, and its yes
             # covers the site for the rest of the chat.
             site = request.signed_in_site
-            if site is not None and effect_reason == decision.reason and decision.rule is None:
-                effect_reason = site_reason(site)
+            if site is not None:
+                why_site = site_reason(site)
+                if effect_reason == decision.reason and decision.rule is None:
+                    effect_reason = why_site
+                elif effect_reason:
+                    sep = " " if effect_reason.endswith((".", "!", "?")) else ". "
+                    effect_reason = f"{effect_reason}{sep}{why_site}"
+                else:
+                    effect_reason = why_site
+            summary = format_summary(seen_as, seen_with, self.workspace)
+            if request.page is not None:
+                # TD-5591: its scripts read the whole folder, so the question says which.
+                summary = request.page.title
+                if effect_reason == decision.reason and decision.rule is None:
+                    effect_reason = request.page.reason
+                else:
+                    effect_reason = f"{effect_reason} {request.page.reason}"
             cards = site_cards(session)
             if site is not None:
                 cards[tool_call_id] = site
+            asked = await self._about(name, arguments, session, canonical_writes)
             try:
-                approval = await self.approval_handler(
-                    tool_call_id,
-                    tool,
-                    arguments,
-                    gate_class,
-                    format_summary(tool, arguments, self.workspace),
-                    effect_reason,
-                )
+                with asking_about(asked):
+                    approval = await self.approval_handler(
+                        tool_call_id,
+                        tool,
+                        arguments,
+                        gate_class,
+                        summary,
+                        effect_reason,
+                    )
             finally:
                 cards.pop(tool_call_id, None)
+            listed = approval.listed
             if approval.approved and site is not None:
                 chat_sites(session).add(site)
             if not approval.approved:
                 log.info(
-                    "approval denied",
+                    "approval held for the end" if approval.held else "approval denied",
                     extra={
                         "extra_fields": {
                             "tool_call_id": tool_call_id,
@@ -739,7 +1000,11 @@ class ToolDispatcher:
                     name=name,
                     status="error",
                     output=approval.message,
-                    error_code="approval_denied",
+                    error_code=HELD_CODE
+                    if approval.held
+                    else FILE_CHANGED
+                    if approval.changed
+                    else "approval_denied",
                     decision_class=decision_class,
                 )
             # Plan mode turned on while the call waited: skip-all or a
@@ -755,9 +1020,16 @@ class ToolDispatcher:
                     decision_class=decision_class,
                 )
 
+        # Stop came while the call was judged, asked about or held by a hook:
+        # what would change something is not begun any more.
+        if tool.mutates or tool.actuates or tool.provenance is not None:
+            stopped = _stopped(tool_call_id, name, session, decision_class)
+            if stopped is not None:
+                return stopped
+
         # What let the call run without asking, for the audit (TD-5103):
         # the read-only list, only when no policy rule or approval decided.
-        allowed_by = classification.allowed_by if effect == "auto" and decision.rule is None else ()
+        allowed_by = reads if effect == "auto" and decision.rule is None else ()
 
         # 3.25 Diff snapshot (TD-604).  A successful mutation reports the
         # change it made: snapshot the canonical write targets before the
@@ -779,9 +1051,6 @@ class ToolDispatcher:
                         "checkpoint pre-image raised unexpectedly",
                         extra={"extra_fields": {"tool_call_id": tool_call_id, "tool": name}},
                     )
-            # TD-5478: no checkpoints here (not a git repository): the goal
-            # gate keeps its own copy of each file, so a step can be undone.
-            await keep_before_write(session, self.checkpointer, list(canonical_writes.values()))
 
         # 3.26 Actuation verification (TD-709, dev): capture the before-state
         #      so a successful actuation can be judged against the after-state.
@@ -796,9 +1065,40 @@ class ToolDispatcher:
                     extra={"extra_fields": {"tool_call_id": tool_call_id, "tool": name}},
                 )
 
+        # TD-5585: how the project is before the call. The first one of a message
+        # may wait here for the message's own point; a Stop can come meanwhile.
+        waited = await covered.begins(tool, bool(classification.allowed_by), canonical_writes)
+        if waited and (stopped := _stopped(tool_call_id, name, session)) is not None:
+            return stopped
+
+        # TD-5593: the yes was for what the person saw. Since then the file may have
+        # changed, or the page gone to another site.
+        if asked is not None and (asked.files or (asked.place and not asked.in_front)):
+            now = await self._about(name, arguments, session, canonical_writes)
+            others = [path for path, mark in asked.files.items() if now.files.get(path) != mark]
+            if others or now.place != asked.place:
+                return ToolResult(
+                    tool_call_id=tool_call_id,
+                    name=name,
+                    status="error",
+                    output=file_changed(others)
+                    if others
+                    else place_changed(asked.place, now.place),
+                    error_code=FILE_CHANGED if others else "page_changed",
+                    decision_class=decision_class,
+                )
+
+        # TD-5587: from here on the call may have done something: a restart in the
+        # middle of it does not run it again.
+        place = session.turn_place if isinstance(session, Session) else None
+        if place is not None and not runs_again(tool):
+            await place.begins(tool_call_id, name, arguments)
+            if (stopped := _stopped(tool_call_id, name, session)) is not None:
+                return stopped
+
         transcript: tuple[WorkerStep, ...] = ()
         try:
-            with result_cap(self.max_result_chars):
+            with result_cap(self.max_result_chars), covered.runs():
                 returned = await handler(session=session, tool_call_id=tool_call_id, **arguments)
         except (HandlerRefusal, DesktopError) as e:
             log.info(
@@ -845,8 +1145,10 @@ class ToolDispatcher:
         # the text reaches the model. Images (TD-5130) reach the model as
         # vision parts and nothing else.
         images: tuple[ToolImage, ...] = ()
+        check_code: int | None = None
         if isinstance(returned, HandlerOutput):
             output, transcript, images = returned.text, returned.transcript, returned.images
+            check_code = returned.check_code
         else:
             output = returned
 
@@ -865,7 +1167,7 @@ class ToolDispatcher:
                 # so it still gets its checkpoint, or rewind cannot undo it.
                 if tool.mutates and self.checkpointer is not None:
                     with contextlib.suppress(Exception):
-                        await asyncio.shield(
+                        kept = await asyncio.shield(
                             self.checkpointer.checkpoint(
                                 list(canonical_writes.values()),
                                 tool_name=name,
@@ -876,6 +1178,8 @@ class ToolDispatcher:
                                 ),
                             )
                         )
+                        # No result comes out of a stopped call to carry it.
+                        self.checkpointer.not_told(kept.notice)
                 raise
             if hook_note:
                 output = f"{output}\n\n{hook_note}"
@@ -886,6 +1190,11 @@ class ToolDispatcher:
             lsp_note = await diagnostics_after_write(session, list(canonical_writes.values()))
             if lsp_note:
                 output = f"{output}\n\n{lsp_note}"
+
+        covered.over()
+        if asked is not None and listed is not None and asked.files and self.answers is not None:
+            wrote = await self._about(name, arguments, session, canonical_writes)
+            await self.answers.wrote(listed, asked.files, wrote.files)
 
         # 3.2.1 Touch-tracking (TD-503).  The handler ran, so the call's
         #      path targets are genuinely in play: record them on the
@@ -1064,6 +1373,7 @@ class ToolDispatcher:
             allowed_by=allowed_by,
             transcript=transcript,
             hooks=hook_runs,
+            check_code=check_code,
         )
 
     # ── Batch dispatch ────────────────────────────────────────────────
@@ -1087,6 +1397,8 @@ class ToolDispatcher:
             return decision
         command = arguments.get("command")
         section = session.boundary_config.sandbox
+        if shell_sandbox.leaves(section, session.sandbox_defaults, arguments):
+            return decision  # TD-5592: it runs on the computer, so the usual rules hold
         if (
             not session.contained
             and isinstance(command, str)
@@ -1110,6 +1422,254 @@ class ToolDispatcher:
             return decision
         session.bwrap_promised.add(tool_call_id)
         return promoted
+
+    def _rules(self, run_permissions: RunPermissions | None) -> PolicyConfig:
+        """The workspace's rules, with those of this run and of this helper."""
+        own = self.policy if self.policy is not None else PolicyConfig()
+        return with_worker_rules(with_run_rules(own, run_permissions), self.worker_rules)
+
+    async def _judged_by_part(
+        self,
+        tool_call_id: str,
+        tool: Tool,
+        arguments: dict[str, Any],
+        gate_class: DecisionClass,
+        decision: PolicyDecision,
+        session: Any,
+    ) -> LineJudged | None:
+        """A shell line that asks, each part of it judged as a call of its own (TD-5593). None:
+        only the line as a whole counts. A ``cd`` at its front to where the shell starts counts
+        for nothing, except with the rules that mean the line as it is written."""
+        command, hooks = arguments.get("command"), hook_runner(session)
+        if (
+            tool.name != "shell"
+            or tool.provenance is not None
+            or not isinstance(command, str)
+            or (self.ask_everything_fn is not None and self.ask_everything_fn(tool.name))
+            # What a hook would say of a part nobody knows without running it.
+            or (hooks and any(hook.matches(tool.name) for hook in hooks.active("before_tool")))
+        ):
+            return None
+        run_permissions = self.run_permissions_fn() if self.run_permissions_fn is not None else None
+        rules = self._rules(run_permissions)
+
+        def sandboxed(text: str) -> bool:
+            if not isinstance(session, Session) or session.contained:
+                return False
+            section = session.boundary_config.sandbox
+            alone = {**arguments, "command": text}
+            return shell_sandbox.applies(
+                section, text, autonomy=False
+            ) and not shell_sandbox.leaves(section, session.sandbox_defaults, alone)
+
+        async def judge(part: str) -> PartJudged:
+            assert self.classifier is not None  # the whole line was classified
+            await asyncio.sleep(0)  # a line may have hundreds
+            alone = {**arguments, "command": part}
+            req = await self.with_browser_site(build_decision_request(tool, alone), session)
+            found = await self.classifier.classify(req)
+            part_class = found.decision_class or DecisionClass.B
+            said = resolve_explained(rules, tool, alone, part_class, self.workspace)
+            asks = said.effect == "ask"
+            said = self._sandbox_promotion(
+                tool_call_id, tool.name, alone, part_class, said, session
+            )
+            if isinstance(session, Session):  # nothing of this call runs
+                session.bwrap_promised.discard(tool_call_id)
+            if found.refused:
+                said = PolicyDecision("never", found.reason, None)
+            reads = found.allowed_by if said.effect == "auto" and said.rule is None else ()
+            promised = asks and said.effect == "auto"
+            only_reads = bool(found.allowed_by)
+            return PartJudged(part_class, said, only_reads, reads, sandboxed(part), promised)
+
+        whole = PartJudged(gate_class, decision, sandboxed=sandboxed(command))
+        rest = command
+        if isinstance(session, Session) and not session.contained:
+            rest = past_start(command, session.workspace_path)
+        if rest == command:
+            return await judge_line(command, whole, judge)
+        return await judge_rest(rest, whole, judge)
+
+    async def _joins_held(
+        self,
+        tool_call_id: str,
+        tool: Tool,
+        arguments: dict[str, Any],
+        session: Any,
+        rules: PolicyConfig,
+        *,
+        decision_class: DecisionClass | None,
+    ) -> ToolResult | None:
+        """Whether a shell line visibly starts a currently held script or program out of another
+        program: it joins that held entry and does not run, even where a rule allows the outer
+        program (TD-5593)."""
+        asks = (
+            self.held_asks_fn()
+            if self.held_asks_fn is not None
+            else (session.asks if isinstance(session, Session) else None)
+        )
+        if asks is None:
+            return None
+        waiting = [
+            ask
+            for ask in asks.waiting_calls()
+            if ask.kind == "call"
+            and ask.tool_name == "shell"
+            and isinstance(ask.arguments.get("command"), str)
+        ]
+        if not waiting:
+            return None
+        command = arguments.get("command")
+        if not isinstance(command, str):
+            return None
+        folder = (
+            str(self.workspace)
+            if self.workspace is not None
+            else (session.workspace_path if isinstance(session, Session) else "")
+        )
+        parent_folder = asks._session.workspace_path or folder
+        in_copy = bool(folder and parent_folder and folder != parent_folder)
+        key = call_key("shell", arguments, folder=parent_folder, in_copy=in_copy)
+        if asks.is_answered(key) or asks.has_waiting_key(key):
+            return None
+        candidate = started_in(command, folder)
+        if not candidate:
+            return None
+
+        free_cache: dict[str, bool] = {}
+
+        hooks = hook_runner(session)
+
+        async def is_free(text: str) -> bool:
+            if text not in free_cache:
+                if self.ask_everything_fn is not None and self.ask_everything_fn(tool.name):
+                    free_cache[text] = False
+                    return False
+                assert self.classifier is not None
+                alone = {**arguments, "command": text}
+                req = await self.with_browser_site(build_decision_request(tool, alone), session)
+                found = await self.classifier.classify(req)
+                part_class = found.decision_class or DecisionClass.B
+                said = resolve_explained(rules, tool, alone, part_class, self.workspace)
+                said = self._sandbox_promotion("", tool.name, alone, part_class, said, session)
+                if isinstance(session, Session):
+                    session.bwrap_promised.discard("")
+                free = not found.refused and said.effect == "auto"
+                if free and hooks is not None:
+                    gate = await before_tool(hooks, "", tool.name, alone, part_class, said.effect)
+                    if gate.block is not None or gate.ask is not None:
+                        free = False
+                free_cache[text] = free
+            return free_cache[text]
+
+        cand_targets = {c.target for c in candidate}
+        held_entries: list[tuple[str, list[Any]]] = []
+        for ask in waiting:
+            ask_copy = bool(ask.worker is not None and ask.worker.worktree_branch)
+            ask_cwd = folder if ask_copy == in_copy else parent_folder
+            ask_cmd = str(ask.arguments["command"])
+            for started in started_in(ask_cmd, ask_cwd):
+                if started.target not in cand_targets:
+                    continue
+                if ask_copy != in_copy and isinstance(started.target, ScriptTarget):
+                    continue
+                if not matches_held(candidate, [(started.text, [started])]):
+                    continue
+                if await is_free(started.text):
+                    continue
+                held_entries.append((started.text, [started]))
+        if not held_entries:
+            return None
+        matched = matches_held(candidate, held_entries)
+        if not matched:
+            return None
+        if isinstance(session, Session):
+            session.bwrap_promised.discard(tool_call_id)
+        rest = past_start(command, folder) if folder and not in_copy else command
+        chains = cut_line(rest)
+        others = sum(map(len, chains)) >= 2 and any(
+            not matches_held(started_in(part.text, folder), held_entries)
+            for chain in chains
+            for part in chain
+        )
+        log.info(
+            "approval held under another name",
+            extra={"extra_fields": {"tool_call_id": tool_call_id, "matched": matched}},
+        )
+        return ToolResult(
+            tool_call_id=tool_call_id,
+            name=tool.name,
+            status="error",
+            output=held(matched, others=others),
+            error_code=HELD_CODE,
+            decision_class=decision_class,
+        )
+
+    async def _ask_not_now(
+        self,
+        tool_call_id: str,
+        tool: Tool,
+        arguments: dict[str, Any],
+        whole: PartJudged,
+        line: LineJudged | None,
+        session: Any,
+        *,
+        ahead: bool,
+        decision_class: DecisionClass | None,
+    ) -> ToolResult:
+        """Ask about a call that doesn't run now, whatever the answer was: a shell line of which
+        only some parts ask, all of them as one entry, or one called to ask *ahead*."""
+
+        def unrun(text: str, code: str = NOT_BEGUN_CODE) -> ToolResult:
+            return ToolResult(
+                tool_call_id=tool_call_id,
+                name=tool.name,
+                status="error",
+                output=text,
+                error_code=code,
+                decision_class=decision_class,
+            )
+
+        if isinstance(session, Session):
+            session.bwrap_promised.discard(tool_call_id)
+        if whole.decision.effect == "auto":
+            return unrun(NO_YES_NEEDED)
+        if line is not None and line.refused is not None:
+            return unrun(f"Refused by policy: {line.refused.reason}", "policy_denied")
+        if line is not None and line.free:
+            return unrun(NO_YES_NEEDED if ahead else ONE_BY_ONE)
+        assert self.approval_handler is not None  # looked at before
+        by_part = line is not None and bool(line.asks)
+        asks = line.asks if line is not None and line.asks else {arguments["command"]: whole}
+        waits: list[str] = []
+        allowed: list[str] = []
+        with asking_not_now(ahead):
+            for part, judged in asks.items():
+                alone = {**arguments, "command": part}
+                said = await self.approval_handler(
+                    tool_call_id,
+                    tool,
+                    alone,
+                    judged.decision_class,
+                    format_summary(tool, alone, self.workspace),
+                    judged.decision.reason,
+                )
+                if said.message == ASKS_AT_ONCE:
+                    return unrun(ASKS_AT_ONCE)
+                if not (said.held or said.approved):
+                    no = by_part and said.message == REFUSED
+                    return unrun(refused_part(part) if no else said.message, "approval_denied")
+                (waits if said.held else allowed).append(part)
+        if not waits:
+            return unrun(ALLOWED_ALREADY if ahead else allowed_alone(allowed))
+        log.info(
+            "approval held for the end",
+            extra={"extra_fields": {"tool_call_id": tool_call_id, "ahead": ahead}},
+        )
+        others = bool(allowed) or (line is not None and bool(line.others))
+        shown = waits if by_part else ()
+        return unrun(asked_ahead(shown, others) if ahead else held(shown, others), HELD_CODE)
 
     async def dispatch_many(
         self,
@@ -1151,9 +1711,16 @@ class ToolDispatcher:
                 )
                 continue
             for tc_id, name, args, _ in group:
-                call = self.dispatch(tc_id, name, args, session)
+                call = self._unless_stopped(tc_id, name, args, session)
                 results.append(await _reported(call, on_result))
         return results
+
+    async def _unless_stopped(
+        self, tc_id: str, name: str, args: dict[str, Any], session: Any
+    ) -> ToolResult:
+        """One call of a batch; after a Stop only the answer that it did not run."""
+        stopped = _stopped(tc_id, name, session)
+        return stopped or await self.dispatch(tc_id, name, args, session)
 
     async def _run_together(
         self,
@@ -1172,7 +1739,8 @@ class ToolDispatcher:
             async with (
                 session.beside() if isinstance(session, Session) else contextlib.nullcontext()
             ):
-                return await _reported(self.dispatch(tc_id, name, args, session), on_result)
+                call = self._unless_stopped(tc_id, name, args, session)
+                return await _reported(call, on_result)
 
         outcomes: list[ToolResult | BaseException] = await asyncio.gather(
             *(one(*call) for call in calls), return_exceptions=True
@@ -1245,7 +1813,7 @@ class ToolDispatcher:
             _validator(tool.parameters).validate(arguments)
         except _RefusedRef as e:
             return f"Invalid schema for '{tool.name}': {e}"
-        except SchemaError as e:
+        except jsonschema.ValidationError as e:
             path = " → ".join(str(p) for p in e.path) if e.path else "(root)"
             return (
                 f"Invalid arguments for '{tool.name}': "
@@ -1253,6 +1821,34 @@ class ToolDispatcher:
                 f"Expected schema: {json.dumps(tool.parameters, indent=2)}"
             )
         return None
+
+
+def _stopped(
+    tool_call_id: str, name: str, session: object, decision_class: DecisionClass | None = None
+) -> ToolResult | None:
+    """The answer to a call that comes after Stop, or after the chat was closed (TD-5574).
+
+    A reply's calls run one after the other, and only the shell looked for
+    itself: a file change behind a long command was still written after the
+    person had pressed Stop. The shell goes on answering in its own words.
+    None: nobody stopped, the call goes on.
+    """
+    if name == "shell" or not isinstance(session, Session):
+        return None
+    if session.cancel_requested:
+        why = "Not run: the chat was closed."
+    elif session.stop_turn_requested:
+        why = "Not run: the person pressed Stop."
+    else:
+        return None
+    return ToolResult(
+        tool_call_id=tool_call_id,
+        name=name,
+        status="error",
+        output=why,
+        error_code=TURN_STOPPED,
+        decision_class=decision_class,
+    )
 
 
 async def _reported(
@@ -1291,13 +1887,17 @@ class _RefusedRef(Exception):
 # URI. Without one, jsonschema's deprecated default registry opens the URI
 # (http, https or file) with no timeout, on the event loop, before the
 # classifier sees the call.
-_NO_FETCH: Registry[Any] = Registry()
+@cache
+def _no_fetch() -> Registry[Any]:
+    from referencing import Registry
+
+    return Registry()
 
 
 def _validator(schema: dict[str, Any]) -> Any:
-    cls = validator_for(schema)
+    cls = jsonschema.validators.validator_for(schema)
     cls.check_schema(schema)
-    return _CheckedValidator(cls(schema, registry=_NO_FETCH))
+    return _CheckedValidator(cls(schema, registry=_no_fetch()))
 
 
 class _CheckedValidator:

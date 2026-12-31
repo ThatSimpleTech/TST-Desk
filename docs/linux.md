@@ -102,7 +102,9 @@ Desktop Design-mode hit-test (TD-3406) is observe-only: AT-SPI when
 the library is present, otherwise the EWMH window under the point on
 X11. Wayland still has no Design AX path.
 
-The browser computer-use path (Playwright) is not X11-specific.
+The agent's browser needs no display: it works in a Wayland session and over SSH too. It is the
+Google Chrome, Chromium, Edge or Brave of a `.deb` or `.rpm` package; one from Snap or Flatpak
+can't be used. Chrome's own sandbox has to work, so it is not started as root.
 
 ---
 
@@ -112,7 +114,21 @@ Closing the window is not quitting the app (TD-2902).
 
 - **Close** (title-bar X) hides the window. `tstd` keeps running.
 - **Quit** (menu / palette **Quit TST Desk**) sends `shutdown` and reaps the
-  process group.
+  process group. While agents work it asks first (TD-5603): **Keep working**
+  closes the windows and quits when they are done, **Stop everything and quit**
+  ends them. An unattended run counts as work until it ends, and so does a chat
+  that waits for its model server. An engine that doesn't answer within three
+  seconds may be at work, so Quit asks then too (TD-5611). An update in between
+  changes nothing of that. If the engine can't be started any more, a window opens and says so.
+- **Start with the computer** (Settings → Appearance → Options) writes
+  `~/.config/autostart/com.thatsimpletech.tstdesk.desktop`. TST Desk then
+  starts without a window (`--background`). The desktop's own settings can
+  switch the entry off, too. What else you write into it, such as a start
+  delay, stays; only the program's place follows the app.
+
+GNOME shows no tray icons without an extension. **Keep working** then
+minimises the windows instead of hiding them, as its question says, and a
+second launch shows the window of an app that was started without one.
 
 The host signals that group (SIGTERM, then SIGKILL past the grace) with the
 `kill` system call, not the `kill` command. The procps `kill` in Ubuntu 24.04
@@ -150,15 +166,14 @@ refusing new ones for `--hold` seconds (default 120) so the restart lands
 on a quiet daemon. It exits 0 when no turn is still running, 2 when one is,
 and 1 when no daemon is running; it never starts one. It prints only
 session ids, each with how it waits: `running`, `paused, waiting on the
-user` (the progress guard or a cap paused it, or it waits for its model
+user` (a cap paused it, or it waits for its model
 server) or `waiting for approval`.
 
 A paused turn or one parked on an approval never finishes by itself, so by
 default it does not hold the deploy up (TD-5155): `tst drain` lists it
-under "Waiting on the user" and still exits 0. The restart seals it as
-"Cut off by a restart" with a Continue chip (TD-5018), except a turn that
-waits for its model server, which goes on waiting. Any message the
-daemon had accepted for that session comes back held above the composer,
+under "Waiting on the user" and still exits 0. After the restart the turn is
+there again and waits on: the pause, the card or the model server (TD-5587).
+Any message the daemon had accepted for that session comes back held above the composer,
 with Send and Remove; nothing is sent by itself. Attached images do not
 survive the restart: a held message keeps its text and says how many
 images it lost. Pass `--strict` to exit 2 for paused and approval turns
@@ -167,10 +182,17 @@ too, when you would rather wait for the person.
 The hold refuses only verbs that start a turn. Continue (`resume`),
 Approve and Deny still pass, so a person who clicks one between `tst drain`
 returning 0 and the stop sets that turn running again, and the restart
-then cuts it. Nothing is lost (TD-5018 seals the cut turn and offers
-Continue), but the turn has to be picked up again. Stop the daemon promptly
+then cuts it. The turn goes on by itself afterwards (TD-5587), but a command
+that ran at that moment ends in the middle. Stop the daemon promptly
 after `tst drain` returns, or use `--strict` when someone may be at the
 window (TD-5158).
+
+`tst stop` ends everything instead, also when no window is open: each open
+turn ends as Stop ends it, commands in the background end, and then the
+daemon. Nothing goes on by itself after the next start, and a message that
+waited behind a turn waits for Send (TD-5603). It names what it stopped and
+says how many scheduled jobs won't run meanwhile. An open app starts its
+daemon again, so quit the app first.
 
 The restarted daemon starts without a hold; `tst drain --release` lifts it
 if you call the deploy off. A turn cut anyway is closed as "Not finished"

@@ -44,6 +44,9 @@ export const BRIDGED_VERBS: ReadonlySet<string> = new Set([
   "user_message",
   "send_queued", // TD-5155: send or drop a message a restart left held
   "remove_queued",
+  "edit_rule",
+  "remove_rule",
+  "load_history",
   "stop_turn",
   "cancel",
   "resume",
@@ -51,17 +54,21 @@ export const BRIDGED_VERBS: ReadonlySet<string> = new Set([
   "deny",
   "always_allow",
   "answer_question", // TD-5121: the person's answer to an ask_user question
+  "answer_held_asks", // TD-5593: what a chat held for the end, answered in one go
   "review_plan", // TD-5123: approve, edit or reject the agent's plan
   "run_verify",
   "deny_verify",
   "new_session",
   "fork_from",
   "retry_turn", // TD-5530
+  "end_wait", // TD-5602
   "set_branch",
   "compact_context", // TD-5154: /compact and "Summarize from here" on another computer
   "preview_restore_files", // TD-5125: "Restore files to here" on another computer
   "extract_attachment", // TD-5131: a staged document's chip, measured where it will be sent
   "restore_files",
+  "open_result", // TD-5601: a job's result on another computer, copied like a sent file
+  "show_turn_changes",
   "set_tier",
   "set_effort",
   "set_fast",

@@ -5,6 +5,10 @@
 
 ``--record`` rewrites ``tests/perf_baselines.json`` with fresh medians —
 a deliberate act, never something the regression test does itself.
+
+The run has a home folder of its own and the tests' models, as the regression
+test has: without a model set up it ended in an error, and with one it read and
+wrote the data folder of the person who ran it (TD-5605).
 """
 
 from __future__ import annotations
@@ -12,16 +16,41 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tests.catalog_helpers import catalog_config_yaml
 from tstd.benchmarks import PENDING, UI_MEASURED, run_all
+from tstd.config import cached_config, config_yaml_path
 
 BASELINES = Path(__file__).resolve().parent.parent / "tests" / "perf_baselines.json"
+
+
+@contextmanager
+def _own_home(home: Path) -> Iterator[None]:
+    """An empty home folder with the tests' models set up, and nothing of the person's."""
+    kept = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("XDG_", "TST_")) and name not in ("APPDATA", "LOCALAPPDATA")
+    }
+    with patch.dict(os.environ, {**kept, "HOME": str(home), "USERPROFILE": str(home)}, clear=True):
+        config = config_yaml_path()
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(catalog_config_yaml(), encoding="utf-8")
+        cached_config.cache_clear()
+        try:
+            yield
+        finally:
+            cached_config.cache_clear()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -29,8 +58,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--record", action="store_true", help="rewrite tests/perf_baselines.json")
     args = parser.parse_args(argv)
 
-    with tempfile.TemporaryDirectory(prefix="tstd-bench-") as scratch:
-        report = asyncio.run(run_all(Path(scratch)))
+    with tempfile.TemporaryDirectory(prefix="tstd-bench-") as scratch, _own_home(Path(scratch)):
+        report = asyncio.run(run_all(Path(scratch) / "runs"))
 
     print(report.render())
 

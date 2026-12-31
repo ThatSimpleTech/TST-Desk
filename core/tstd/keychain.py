@@ -22,6 +22,7 @@ import sys
 from abc import ABC, abstractmethod
 from typing import ClassVar
 
+from .logging import register_secret_value
 from .proc_lifecycle import finish_subprocess
 
 
@@ -75,6 +76,16 @@ _LOCKED_MARKERS = (
     "locked collection",
 )
 
+# What secret-tool prints where no key service answers at all: a server, a
+# minimal desktop. As good as no helper, so the audit log keeps its own key
+# file instead of going on unsigned (TD-5581).
+_NO_SERVICE_MARKERS = (
+    "cannot autolaunch d-bus",
+    "cannot spawn a message bus",
+    "could not connect:",
+    "not provided by any .service",
+)
+
 _LOCKED_GUIDANCE = (
     "The login keychain is locked — most often a macOS password change left "
     "the keychain on the old password. Open Keychain Access, unlock the login "
@@ -84,6 +95,9 @@ _LOCKED_GUIDANCE = (
 # Bound so a locked Secret Service / security prompt cannot stall the
 # daemon (or the suite) forever. Unlock-and-retry is the TD-1105 path.
 _CLI_TIMEOUT_SECS = 5.0
+# Saving a key: a person waits for it, and a very busy computer took more than
+# five seconds and then said "not stored" of a key it did store (TD-5581).
+_WRITE_TIMEOUT_SECS = 20.0
 _TIMEOUT_GUIDANCE = (
     "The login keychain did not respond in time. It is probably locked "
     "or waiting on an unlock prompt. Unlock it (Keychain Access on "
@@ -94,15 +108,15 @@ _TIMEOUT_GUIDANCE = (
 async def _await_cli(
     proc: asyncio.subprocess.Process,
     stdin: bytes | None = None,
+    writing: bool = False,
 ) -> tuple[bytes, bytes]:
     """``communicate`` with a deadline; a hung CLI is a locked keychain."""
+    limit = _WRITE_TIMEOUT_SECS if writing else _CLI_TIMEOUT_SECS
     try:
         # The post-kill wait stays at one second: a CLI that ignores
         # SIGKILL is already a locked keychain, and the suite's hung-CLI
         # stand-in must not pick up the longer default grace.
-        return await finish_subprocess(
-            proc, timeout=_CLI_TIMEOUT_SECS, stdin=stdin, reap_timeout=1.0
-        )
+        return await finish_subprocess(proc, timeout=limit, stdin=stdin, reap_timeout=1.0)
     except TimeoutError:
         raise KeychainLockedError(_TIMEOUT_GUIDANCE) from None
 
@@ -147,6 +161,8 @@ def _classify_cli_failure(stderr_text: str, fallback: str) -> KeychainError:
     low = stderr_text.lower()
     if any(marker in low for marker in _LOCKED_MARKERS):
         return KeychainLockedError(_LOCKED_GUIDANCE)
+    if any(marker in low for marker in _NO_SERVICE_MARKERS):
+        return KeychainUnavailable(f"{fallback}: {stderr_text}")
     return KeychainError(f"{fallback}: {stderr_text}")
 
 
@@ -193,6 +209,8 @@ class KeychainBackend(ABC):
         """
         try:
             await self.get_secret(account, service)
+        except KeychainLockedError:
+            raise  # as on macOS: it cannot be looked for, which is not "none" (TD-5582)
         except KeychainError:
             return False
         return True
@@ -257,7 +275,7 @@ class LinuxSecretService(KeychainBackend):
             account,
             stdin=True,
         )
-        _, stderr = await _await_cli(proc, stdin=secret.encode())
+        _, stderr = await _await_cli(proc, stdin=secret.encode(), writing=True)
         if proc.returncode != 0:
             raise _classify_cli_failure(stderr.decode().strip(), "Failed to store keychain secret")
 
@@ -398,7 +416,9 @@ async def get_api_key(provider_name: str = "openrouter") -> str:
     """Retrieve an API key from the OS keychain.
 
     The key is stored with account name ``tst-{provider_name}``
-    under the service ``com.thatsimpletech.tstdesk``.
+    under the service ``com.thatsimpletech.tstdesk``. Its exact text is
+    hidden in chats, logs and the audit trail from then on, whatever its
+    shape: a host of one's own gives keys no pattern knows (TD-5568).
 
     Args:
         provider_name: The provider name (e.g. ``openrouter``, ``openai``).
@@ -412,8 +432,9 @@ async def get_api_key(provider_name: str = "openrouter") -> str:
             is never returned as a bearer token.
     """
     backend = _get_backend()
-    value = await backend.get_secret(f"tst-{provider_name}")
-    return _require_api_key_value(value, provider_name)
+    value = _require_api_key_value(await backend.get_secret(f"tst-{provider_name}"), provider_name)
+    register_secret_value(value)
+    return value
 
 
 def check_api_key(api_key: str) -> None:
@@ -434,7 +455,8 @@ async def store_api_key(api_key: str, provider_name: str = "openrouter") -> None
     """Store an API key in the OS keychain.
 
     The key is stored with account name ``tst-{provider_name}``
-    under the service ``com.thatsimpletech.tstdesk``.
+    under the service ``com.thatsimpletech.tstdesk``, and hidden wherever
+    it is said, as one that is read is.
 
     Args:
         api_key: The API key to store.
@@ -445,6 +467,7 @@ async def store_api_key(api_key: str, provider_name: str = "openrouter") -> None
             cannot carry, or storage fails. The message does not include the secret.
     """
     check_api_key(api_key)
+    register_secret_value(api_key)
     backend = _get_backend()
     await backend.set_secret(f"tst-{provider_name}", api_key)
 

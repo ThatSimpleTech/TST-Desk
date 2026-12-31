@@ -11,11 +11,11 @@ import asyncio
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-import httpx
-
 from ..alert_text import message_for
 from ..keychain import KeychainError, get_ntfy_topic_url
+from ..late import httpx
 from ..logging import get_logger
+from ..named_secrets import without_named_secrets
 from ..net import direct_transport
 from ..protocol import DaemonEvent
 
@@ -23,6 +23,11 @@ if TYPE_CHECKING:
     from ..config import ModelConfig
 
 log = get_logger("tstd.notify.ntfy")
+
+#: TD-5599: ntfy.sh hands a message on through Google for the app from Google's
+#: store; this asks it not to. That app then fetches it itself, up to 15 minutes
+#: later. A server of one's own that has no Firebase ignores it.
+_HEADERS = {"X-Firebase": "no"}
 
 
 def _destination_url(config: ModelConfig, topic_url: str) -> str | None:
@@ -49,35 +54,39 @@ async def send(
     *,
     topic_url: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> None:
+) -> bool:
     """POST *message* to the ntfy topic URL.
 
     No-op when ntfy is off, the destination host is unset, or the
     keychain URL's host is not ``notify.ntfy.host``. Operational
-    failures are logged without the URL and never raised.
+    failures are logged without the URL and never raised. True when it was
+    posted.
     """
     if not config.notify.ntfy.enabled:
-        return
+        return False
     url = topic_url
     if url is None:
         try:
             url = await get_ntfy_topic_url()
         except KeychainError:
             log.warning("ntfy notify skipped: topic missing from keychain")
-            return
+            return False
     dest = _destination_url(config, url)
     if dest is None:
-        return
+        return False
     timeout = config.notify.ntfy.timeout_seconds
     try:
         async with httpx.AsyncClient(
             timeout=timeout, transport=transport or direct_transport(dest)
         ) as client:
-            response = await client.post(dest, content=message)
+            text = without_named_secrets(message)
+            response = await client.post(dest, content=text, headers=_HEADERS)
             response.raise_for_status()
     except httpx.HTTPError:
         # httpx error text often includes the request URL — do not log it.
         log.warning("ntfy notify failed")
+        return False
+    return True
 
 
 async def _deliver(

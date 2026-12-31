@@ -13,13 +13,17 @@ import logging
 import logging.handlers
 import os
 import re
+import string
 import sys
 import tempfile
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from .program_secrets import open_command, open_program_value, program_secret_spans
 
 # Rotating daemon log. ``--data-dir`` relocates this with the rest of that
 # tree (TD-4842); the default data dir keeps today's platform path.
@@ -423,8 +427,49 @@ _PEM_BODY_CUT_SHORT = (
     rf"(?={_PEM_HSPACE}*+(?:{_PEM_NEWLINE}|\(|\\+[\"']|{_PEM_CUT}))))*+)?"
 )
 
+
+class _KeyBlock:
+    """The pattern of a private key's block, compiled when a text has one (TD-5572).
+
+    *body* describes every way a key's lines are written and takes longer to
+    compile than the rest of the engine's patterns together. Nothing matches
+    without the BEGIN line that *begin* finds, so a text without that line is
+    read with the small pattern alone.
+    """
+
+    def __init__(self, begin: str, body: str) -> None:
+        self.pattern = begin + body
+        self._begin = re.compile(begin)
+
+    @cached_property
+    def _whole(self) -> re.Pattern[str]:
+        return re.compile(self.pattern)
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]:
+        return self._whole.finditer(text) if self._begin.search(text) else iter(())
+
+    def search(self, text: str) -> re.Match[str] | None:
+        return self._whole.search(text) if self._begin.search(text) else None
+
+    def sub(self, repl: str | Callable[[re.Match[str]], str], text: str) -> str:
+        return self._whole.sub(repl, text) if self._begin.search(text) else text
+
+
 # Patterns that must be redacted in log output (from tst-cua policy.py).
-SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys] = [
+SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys | _KeyBlock] = [
+    # SECUX-02: the whole PEM block, body and END line too. A block cut
+    # short (no END line) loses its body: every line after the BEGIN line
+    # that reads as key text (TD-5447, see _PEM_BODY_CUT_SHORT). The search
+    # for the END line stops at the next BEGIN line, so a text with many
+    # BEGIN lines and no END line is read once, not once per BEGIN line.
+    # Before the sk- keys: one that a BEGIN line follows at once took its dashes
+    # and "BEGIN" along, and the private key was no longer seen (TD-5606).
+    _KeyBlock(
+        _PEM_BEGIN, rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_PEM_END}|{_PEM_BODY_CUT_SHORT})"
+    ),
+    _KeyBlock(
+        _SSH2_BEGIN, rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_SSH2_END}|{_PEM_BODY_CUT_SHORT})"
+    ),
     # OpenAI / OpenRouter / Anthropic key. Dashed forms (sk-or-v1-…,
     # sk-proj-…, sk-ant-…) are the shapes the shipped presets actually
     # hold. Straight after a lowercase letter (TD-5160) a match is let go
@@ -444,19 +489,6 @@ SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys] = [
     re.compile(r"(gho_[A-Za-z0-9_]{20,})"),  # GitHub OAuth token
     re.compile(r"(ghs_[A-Za-z0-9_]{20,})"),  # GitHub server token
     re.compile(r"(AKIA[0-9A-Z]{16})"),  # AWS access key
-    # SECUX-02: the whole PEM block, body and END line too. A block cut
-    # short (no END line) loses its body: every line after the BEGIN line
-    # that reads as key text (TD-5447, see _PEM_BODY_CUT_SHORT). The search
-    # for the END line stops at the next BEGIN line, so a text with many
-    # BEGIN lines and no END line is read once, not once per BEGIN line.
-    re.compile(
-        rf"{_PEM_BEGIN}"
-        rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_PEM_END}|{_PEM_BODY_CUT_SHORT})"
-    ),
-    re.compile(
-        rf"{_SSH2_BEGIN}"
-        rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_SSH2_END}|{_PEM_BODY_CUT_SHORT})"
-    ),
     re.compile(r"(-----BEGIN\s+(RSA |EC |DSA |OPENSSH )?PRIVATE KEY)"),  # a header alone
     re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),  # Stripe secret / restricted
     re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),  # Slack token
@@ -539,15 +571,40 @@ _SECRET_NAME_END_ANY_CASE = re.compile(
 )
 # A value may hold a mask a pattern above already made ("AKIA…abc+/="
 # becomes "[REDACTED]abc+/="): the value still goes whole, as secret_spans says.
-# A command-line flag's value, after a space: --password X, --token X.
-_FLAG_VALUE = re.compile(rf"[ \t]++[\"']?(?![-$({{<])((?:{_ASSIGNED})++)")
+# What stands between a command-line flag and its value besides "=": blanks, with
+# the line broken there by a shell's mark for that, or the next string of a list
+# (["login", "--password", "X"]), as it is or in JSON (TD-5605).
+_FLAG_GAP = (
+    r"(?:(?:[ \t]|[\\`^]\r?\n|\\{3,}(?:r\\+)?n)++[\"']?"
+    r"|\\*+[\"'][ \t]*+,\s*+\\*+[\"'])"
+)
+_FLAG_VALUE = re.compile(rf"{_FLAG_GAP}(?![-$({{<])((?:{_ASSIGNED})++)")
+# Words that name a secret only as a flag: --pass X, --client-private-key X.
+_FLAG_WORDS = ("pass", "access-key", "private-key", "secret-key")
+_FLAG_NAME_CHARS = 64  # the most of a flag's name that is read before the word
+# A path, or the name of a place where the secret is: --private-key C:\keys\a1.pem,
+# -pass file:/run/a1.
+_FLAG_PLACE = re.compile(
+    r"(?:env|file|fd):.*|(?:~|\.\.?|[A-Za-z]:)?(?:[/\\][A-Za-z0-9._-]+)+[/\\]?"
+)
+_LONG_HEX = re.compile(r"0[xX][0-9a-fA-F]{32,}")
+_FLAG_WORD = re.compile(
+    "[-_](?:"
+    + "|".join(
+        "".join(f"[{c.upper()}{c.lower()}]" if c.isalpha() else c for c in word)
+        for word in _FLAG_WORDS
+    )
+    + ")"
+)
 # A separator and a key with its "=": ;user=, &id=.
 _NEXT_KEY = re.compile(r"[,;&][ \t]*+[A-Za-z_][A-Za-z0-9_.-]*+=")
-_ANY_CASE_VALUE = re.compile(
+_ANY_CASE_LEAD = (
     r"\\*+[\"']?\]?[ \t]*+(?:=>|:=|\?=|=(?![=>])|:(?![:=]))"  # =, :, PHP's =>, Go's :=, Make's ?=
     r"[ \t]*+(?:\\++(?=[\"'`]))?"  # an escaped quote's backslashes: {\"k\":\"…
     r"(?:[bBrRuUfF]{1,2}(?=[\"']))?(?:'''|\"\"\"|[\"'`])?"  # b'…', r"…", '''…'''
-    r"(?!\$|[({<]|\[(?!REDACTED\]))"
+)
+_ANY_CASE_VALUE = re.compile(
+    rf"{_ANY_CASE_LEAD}(?!\$|[({{<]|\[(?!REDACTED\]))"
     rf"((?:\[REDACTED\]|{_ASSIGNED})(?:\[REDACTED\]|{_ASSIGNED})*+)"
 )
 _LOOKS_LIKE_CODE = re.compile(
@@ -620,15 +677,20 @@ _EXPRESSION = re.compile(
 _NUMBER_OPERAND = re.compile(r"(?:^|[-+*/%?|^<>!])[0-9]")
 
 
-def _looks_like_code(value: str, annotation: bool = False, quoted: bool = False) -> bool:
+def _looks_like_code(
+    value: str, annotation: bool = False, quoted: bool = False, flag: bool = False
+) -> bool:
     """Does *value*, assigned to a credential name, read as code rather than a secret?
 
     *annotation*: it follows ":" after a name with no quote, where code names a
     type (``private_key: Ed25519PrivateKey``) or a field's value. *quoted*: it
     is a string, which holds no code's assignments, conditionals or module paths.
+    *flag*: it is a command-line flag's value, which is no arithmetic (TD-5581).
     """
     if not any(c.isdigit() or c in "/+=" for c in value):
         return True
+    if flag and _LONG_HEX.fullmatch(value):  # a key, not a number (TD-5605)
+        return False
     # A comparison: a===b, t!==null, n>=1. Not a key's "==" padding at its end.
     if any(op in value.rstrip("=") for op in ("==", "!=", ">=", "<=")):
         return True
@@ -661,7 +723,8 @@ def _looks_like_code(value: str, annotation: bool = False, quoted: bool = False)
     # alone counts only with a number in it, as a key's "/" joins random runs.
     # e.data.token+ (the rest is a quoted string) counts too.
     return (
-        _EXPRESSION.fullmatch(value) is not None
+        not flag
+        and _EXPRESSION.fullmatch(value) is not None
         and (
             any(c in _OPERATORS and c != "/" for c in value)
             or _NUMBER_OPERAND.search(value) is not None
@@ -830,6 +893,18 @@ _ESCAPE_ENDS = frozenset("nrt\"'\\")
 _ARN = re.compile(r"arn:aws[a-z-]*+:[^\s\"'`,;&=]++")
 
 
+def _is_flag(text: str, start: int) -> bool:
+    """Is the word at *start* the end of a command-line flag's name: ``--db-password``,
+    ``-password``? A line of a diff begins with one "-" too."""
+    at = start
+    least = max(0, start - _FLAG_NAME_CHARS)
+    while at > least and (text[at - 1] == "-" or _is_name_char(text[at - 1])):
+        at -= 1
+    if text.startswith("--", at):
+        return at < start
+    return text.startswith("-", at) and at < start and text[at - 1 : at] != "\n"
+
+
 def _any_case_assignments(text: str) -> list[tuple[int, int]]:
     """Where the values of the any-case secret assignments in *text* are, in order.
 
@@ -848,6 +923,10 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
     else:  # a few characters change length when lower-cased ("İ"); positions would drift
         for m in _SECRET_NAME_END_ANY_CASE.finditer(text):
             starts.setdefault(m.end(), m.start())
+    only_flags = {
+        m.end(): m.start() + 1 for m in _FLAG_WORD.finditer(text) if m.end() not in starts
+    }
+    starts |= only_flags
     found: list[tuple[int, int]] = []
     arns = [m.span() for m in _ARN.finditer(text)] if "arn:" in text else []
     arn_at = 0
@@ -860,9 +939,14 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
             arn_at += 1
         if arn_at < len(arns) and arns[arn_at][0] <= start:  # a word inside an ARN
             continue
+        flag = _is_flag(text, start)
+        if end in only_flags and not flag:
+            continue
         match = _ANY_CASE_VALUE.match(text, end)
-        if match is None and text.endswith("--", 0, start):  # --password X
+        if match is None and flag:  # --password X
             match = _FLAG_VALUE.match(text, end)
+        elif flag:
+            flag = text.startswith("=", end)  # --password=X
         if match is None:
             continue
         value_at, read_to = match.span(1)
@@ -894,7 +978,9 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
             continue
         lead = text[end:value_at]
         annotation = lead.lstrip(" \t").startswith(":") and not quoted
-        if not _looks_like_code(value, annotation, quoted):
+        if end in only_flags and _FLAG_PLACE.fullmatch(value):
+            continue
+        if not _looks_like_code(value, annotation, quoted, flag):
             found.append((value_at, read_to))
     return found
 
@@ -1119,7 +1205,7 @@ def _assignment_spans(text: str) -> list[tuple[int, int]]:
     upper = _upper_secret_spans(_SECRET_ASSIGNMENT, text)
     after_upper, back = _masked_with_origin(text, _merged(upper))
     main = _merged(upper + back(_v1_any_case_assignments(after_upper)))
-    found = main + _any_case_assignments(text)
+    found = main + _any_case_assignments(text) + program_secret_spans(text)
     if "\\" in text:
         found += _upper_secret_spans(_ESCAPED_SECRET_ASSIGNMENT, text)
     if "@" in text:
@@ -1152,6 +1238,12 @@ def _find_all(text: str, word: str) -> list[int]:
     return found
 
 
+# What a local server that wants no key is given for one, by its own manual. A
+# word like these protects nothing, and hidden it is missing from every chat (TD-5581).
+_NO_KEYS = frozenset(
+    {"lm-studio", "not-needed", "not-required", "no-key", "no-key-required"}
+    | {"sk-no-key-required", "empty"}
+)
 _AUTH_SCHEMES = frozenset({"bearer", "token", "basic", "apikey", "api-key", "digest"})
 
 
@@ -1175,6 +1267,7 @@ def register_secret_value(value: str) -> None:
         and tokens[1].casefold() in _AUTH_SCHEMES
     ):
         parts.add(tokens[2])
+    parts = {p for p in parts if p.split()[-1:] and p.split()[-1].casefold() not in _NO_KEYS}
     fresh = {p for p in parts if len(p) >= MIN_KNOWN_SECRET_CHARS} - set(_KNOWN_SECRETS)
     if fresh:
         _KNOWN_SECRETS = tuple(sorted({*_KNOWN_SECRETS, *fresh}, key=len, reverse=True))
@@ -1235,69 +1328,366 @@ _STREAM_HEADER_START = re.compile(
 # How far back an END line may have started in what was held.
 _STREAM_END_OVERLAP = 2048
 
+# ── The start of any other key at a stream's end (TD-5568) ─────────────
+# A model writes a key a few letters at a time, and each piece alone is just
+# text: all of it showed. So the end of a stream's text is held as well while
+# it may be the start of what redact_secrets masks: "sk-or-v1-55ee", the value
+# after "password=", the user info of a link. It goes out as soon as it can't
+# be one any more, mostly with the next word. What is masked is still the
+# whole-text scrub's to say: it reads the held text after the word before it,
+# or the name and "=" that stand before a value, and what it adds to those goes
+# out.
+_STREAM_CONTEXT = 128  # the most of that, for a name far back or a long word
+# What the tokens in SECRET_PATTERNS are written with, each in one run.
+_STREAM_RUN = string.ascii_letters + string.digits + "._~+/=-"
+
+
+def _begun(start: str, rest: str) -> str:
+    """A regex for *start* then *rest*, as far as the text goes: "s", "sk", "sk-", "sk-ab"."""
+    for char in reversed(start):
+        rest = f"{re.escape(char)}(?:{rest})?"
+    return rest
+
+
+_STREAM_JWT = _begun("eyJ", r"[A-Za-z0-9_-]++(?:\.[A-Za-z0-9_-]*+)?")
+_STREAM_TOKENS = [  # as SECRET_PATTERNS has them, in its order
+    _begun("sk-", "[a-zA-Z0-9][a-zA-Z0-9_-]*+"),
+    _begun("github_pat_", "[a-zA-Z0-9_]++"),
+    _begun("ghp_", "[a-zA-Z0-9]++"),
+    _begun("gh", "[uros](?:_[A-Za-z0-9_]*+)?"),
+    _begun("AKIA", "[0-9A-Z]{1,15}+"),
+]
+_STREAM_WORD_TOKENS = [  # those that start where a word does
+    *(_begun(f"{kind}_", "[A-Za-z0-9]++") for kind in ("sk_live", "sk_test", "rk_live", "rk_test")),
+    _begun("xox", "[abposr](?:-[A-Za-z0-9-]*+)?"),
+    _begun("xapp-", "[0-9](?:-[A-Za-z0-9-]*+)?"),
+    _begun("AIza", "[0-9A-Za-z_-]{1,34}+"),
+    _begun("glpat-", "[A-Za-z0-9_-]++"),
+    _begun("hf_", "[A-Za-z0-9]++"),
+    _begun("eyJ", rf"[A-Za-z0-9_-]++(?:\.(?:{_STREAM_JWT})?)?"),
+]
+_STREAM_TOKEN = re.compile(
+    rf"(?:{'|'.join(_STREAM_TOKENS)}|\b(?:{'|'.join(_STREAM_WORD_TOKENS)}))\Z"
+)
+_STREAM_BEARER = re.compile(r"(?i)bearer \Z")
+_STREAM_SCHEME = re.compile(r"(?i)[a-z][a-z0-9+.-]{1,20}://\Z")
+_STREAM_USERINFO = re.compile(r"[^\s/?#@\"'<>]++")
+# A credential's name and what stands between it and its value, for each of the
+# assignment rules: the upper-case one may have line breaks there.
+_STREAM_NAME = rf"(?:{_SECRET_NAME_END_ANY_CASE.pattern}|{_FLAG_WORD.pattern})"
+_STREAM_NAMED = re.compile(rf"(?:{_STREAM_NAME}|(?i:bearer))(?:[\s=:>?,\"'`^\]]|\\++[rn]?)*+\Z")
+_STREAM_LEAD = _ANY_CASE_LEAD.replace(r"[ \t]", r"\s")
+_STREAM_VALUE_LEAD = re.compile(
+    rf"{_STREAM_NAME}{_STREAM_LEAD}|(?<=-)[A-Za-z0-9_-]{{0,{_FLAG_NAME_CHARS}}}?{_STREAM_NAME}{_FLAG_GAP}"
+)
+# A value that has not ended yet; a quoted one runs to its quote.
+_STREAM_VALUE = re.compile(r"(?![$({\[<])[^\s\"'(){}\[\],;&]++")
+_STREAM_QUOTED = {q: re.compile(rf"(?![$<])[^\s(\[{{{q}]++") for q in "\"'"}
+_STREAM_QUOTED["`"] = re.compile(r"[^\s(\[{`]++")  # the upper-case rule reads it as a value's start
+# What ends a sentence or a part of one in Chinese and Japanese, which have no
+# blanks: no key and no password holds it.
+_STREAM_SENTENCE = re.compile("[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f\u300c\u300d]")
+
+
+def _is_no_key(value: str) -> bool:
+    """Whether *value*, which has not ended, can be no key any more (TD-5569).
+
+    Without a digit, "/", "+" or "=" the whole-text scrub takes it for words
+    ("token: words-with-dashes"), and a key has one of them early: of a billion
+    random keys, less than one has none in its first 128 letters.
+    """
+    if any(c.isdigit() or c in "/+=" for c in value):
+        return False
+    return len(value) >= _STREAM_CONTEXT or _STREAM_SENTENCE.search(value) is not None
+
+
+def _open_values(text: str) -> Iterator[int]:
+    """Where the values begin that a credential's name stands before and that run
+    to the end of *text*."""
+    if "=" in text or ":" in text or "-" in text:
+        for lead in _STREAM_VALUE_LEAD.finditer(text):
+            at = lead.end()
+            quote = text[at - 1]
+            value = _STREAM_QUOTED.get(quote, _STREAM_VALUE)
+            if value.fullmatch(text, at) is not None or (quote == "`" and at == len(text)):
+                yield at
+
+
+def _open_secret(text: str, scrubbed: str) -> bool:
+    """Whether a value a name or "Bearer" stands before runs to the end of *text* and
+    may still be hidden, though not all of it is in *scrubbed*, its scrub (TD-5606).
+
+    ``"password": "WinterLantern222`` reads as a word with a number after it, and one
+    more digit makes it a password: shown at a pause, most of it stood there.
+    """
+    if (run := len(text.rstrip(_STREAM_RUN))) < len(text) and _STREAM_BEARER.search(
+        text, max(0, run - 7), run
+    ):
+        values = [run]
+    else:
+        values = [at for at in _open_values(text) if not _is_no_key(text[at:])]
+    if not values:
+        return False
+    start, end = (secret_spans(text) or [(0, 0)])[-1]
+    if end < len(text) or min(values) < start:
+        return True
+    # A key in a value may be masked alone: "token=[REDACTED]@db".
+    return not scrubbed.endswith(text[max(0, start - 8) : start] + REDACTED)
+
+
+# The user info of a link that reads as its host and port: a quiet stream lets it
+# go ("http://localhost:3000"). A lone word is more often a name, and the digits
+# after it the password ("http://admin:48213", TD-5606).
+_STREAM_HOST = re.compile(
+    r"(?:\[[0-9A-Fa-f:.]*\]?|localhost|[0-9]{1,3}(?:\.[0-9]{0,3}){1,3})(?::[0-9]{0,5})?"
+    r"|[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+\.?"
+)
+_STREAM_WEB_HOST = re.compile(r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+:[0-9]{0,5}")
+# A key's fixed start, whole: no word goes on after it.
+_STREAM_KEY_PREFIX = re.compile(
+    r"gh[pousr]_|github_pat_|AKIA|AIza|xox[abposr]-|xapp-[0-9]|glpat-|eyJ|[sr]k_(?:live|test)_"
+    r"|sk-[a-z_-]*[0-9A-Z]"  # "sk-" alone begins a class of a page too: sk-spinner
+)
+
+
+def _open_userinfo(text: str) -> int | None:
+    """Where the user info of a link that runs to the end of *text* begins."""
+    host = text.rfind("://") + 3
+    if (
+        2 < host < len(text)
+        and _STREAM_USERINFO.fullmatch(text, host) is not None
+        and _STREAM_SCHEME.search(text, max(0, host - 24), host) is not None
+    ):
+        return host
+    return None
+
+
+def _open_known(text: str) -> Iterator[int]:
+    """Where the first letters of a known secret begin that run to the end of *text*."""
+    for known in _KNOWN_SECRETS:
+        at = text.find(known[0], max(0, len(text) - len(known) + 1))
+        while at != -1 and not known.startswith(text[at:]):
+            at = text.find(known[0], at + 1)
+        if at != -1:
+            yield at
+
+
+def _has_much_of_a_key(text: str) -> bool:
+    """Whether the end of *text* has so much of a key's start that a quiet stream
+    goes on holding it (TD-5569): most of it would show. A word with "sk-" in it
+    ("disk-usage-report") has no digit and no capital."""
+    token = _STREAM_TOKEN.search(text, len(text.rstrip(_STREAM_RUN)))
+    if token is not None:
+        begun, at = token.group(), token.start()
+        if _STREAM_KEY_PREFIX.match(begun) and not text[max(0, at - 1) : at].isalnum():
+            return True
+        if len(begun) >= 12 and any(c.isdigit() or c.isupper() for c in begun[4:]):
+            return True
+    if any(len(text) - at >= 4 for at in _open_known(text)):
+        return True
+    host = _open_userinfo(text)
+    if host is None or _STREAM_HOST.fullmatch(text, host) is not None:
+        return False
+    web = text[:host].lower().endswith(("http://", "https://", "ws://", "wss://"))
+    return not (web and _STREAM_WEB_HOST.fullmatch(text, host) is not None)
+
+
+def _still_read(text: str) -> str:
+    """The end of *text*, which went out, that what comes next is read after: its
+    last word, and all before it that may name a value ("password = ", "Bearer ",
+    "curl -u ")."""
+    if (command := open_command(text)) is not None:
+        return command
+    cut = max(text.rfind(" "), text.rfind("\n")) + 1
+    before = text[max(0, cut - _STREAM_CONTEXT) : cut].rstrip()
+    if before and not _STREAM_NAMED.search(before):
+        return text[cut:]
+    return text
+
+
+def _key_start(text: str, holds_key: bool) -> int:
+    """Where the end of *text* that may be the start of a key begins: its length if
+    none may. *holds_key* says whether the scrub of *text* masks anything."""
+    end = len(text)
+    starts = [end]
+    keys = secret_spans(text) if holds_key else []
+    if "-" in text and (header := _STREAM_HEADER_START.search(_line_end(text))) is not None:
+        starts.append(end - len(header.group()))
+    run = len(text.rstrip(_STREAM_RUN))
+    if run < end:
+        if (token := _STREAM_TOKEN.search(text, run)) is not None:
+            starts.append(token.start())
+        for _, after in keys:  # a key glued to one before it
+            if run < after and (token := _STREAM_TOKEN.search(text[after:])) is not None:
+                starts.append(after + token.start())
+        if _STREAM_BEARER.search(text, max(0, run - 7), run) is not None:
+            starts.append(run)
+    if (userinfo := _open_userinfo(text)) is not None:
+        starts.append(userinfo)
+    starts += _open_known(text)
+    if (value := open_program_value(text)) is not None:
+        starts.append(value)
+    for at in _open_values(text):
+        if any(a <= at < b for a, b in keys) or not _is_no_key(text[at:]):
+            # The upper-case rule masks a backtick with the value.
+            starts.append(at - 1 if text[at - 1] == "`" else at)
+            break
+    start = min(starts)
+    if start < end:
+        # A key that goes on there, or ends there, is held with it.
+        start = min([start, *(a for a, b in keys if a < start <= b)])
+    lone = start == end - 1 and start != value
+    if lone and text[start].isalnum() and text[start - 1 : start].isalnum():
+        return end  # the last letter of a word ("keys") starts nothing until more comes
+    return start
+
 
 class KeyStreams:
     """Scrub streams of chunks so a key split across chunks never shows.
 
     ``scrub(stream, chunk)`` returns what of *chunk* can go out now, scrubbed:
     while a key is open (its BEGIN line came, its END line not yet) nothing,
-    until its END line comes. ``flush(stream)`` returns what *stream* holds,
-    scrubbed as the end of its text. ``end(stream)`` forgets it.
+    until its END line comes, and otherwise all but an end that may be the
+    start of a key. ``flush(stream)`` returns what *stream* holds, scrubbed as
+    the end of its text; ``flush_quiet(stream)`` does so for a stream that may
+    go on. ``end(stream)`` forgets it.
     """
 
     def __init__(self) -> None:
         self._held: dict[object, str] = {}
         self._open: set[object] = set()
+        # The end of what went out of each stream, as it was and scrubbed.
+        self._before: dict[object, tuple[str, str]] = {}
+        # What of an open key's BEGIN line went out while its stream was quiet.
+        self._shown: dict[object, str] = {}
 
     def __len__(self) -> int:
-        return len(self._held.keys() | self._open)
+        return len(self._held.keys() | self._open | self._before.keys())
 
     def holding(self) -> list[object]:
         """The streams that hold text back."""
         return list(self._held)
 
+    def in_key(self, stream: object) -> bool:
+        """Whether *stream* holds a private key whose END line has not come."""
+        return stream in self._open
+
     def end(self, stream: object) -> None:
         self._held.pop(stream, None)
         self._open.discard(stream)
+        self._before.pop(stream, None)
+        self._shown.pop(stream, None)
 
     def end_where(self, done: Callable[[object], bool]) -> None:
         """Forget every stream *done* says is over."""
-        for stream in [s for s in self._held.keys() | self._open if done(s)]:
+        streams = self._held.keys() | self._open | self._before.keys()
+        for stream in [s for s in streams if done(s)]:
             self.end(stream)
 
     def scrub(self, stream: object, chunk: str) -> str:
         held = self._held.pop(stream, "")
         if stream in self._open:
             return self._read_key(stream, held, chunk)
+        if _STREAM_CONTEXT < len(held) < _STREAM_OPEN and chunk.isalnum():
+            # A long key or value goes on: it is read when it ends, not on every chunk.
+            self._held[stream] = held + chunk
+            return ""
         return self._read(stream, held + chunk)
 
     def flush(self, stream: object) -> str:
         """What *stream* holds, scrubbed as the end of its text."""
-        self._open.discard(stream)
         held = self._held.pop(stream, "")
-        return redact_secrets(held) if held else ""
+        if stream in self._open:
+            self._open.discard(stream)
+            return self._after_shown(stream, redact_secrets(held))
+        return self._go_out(stream, held)
+
+    def flush_quiet(self, stream: object) -> str:
+        """What *stream* holds, scrubbed as the end of its text, though more may
+        come: if it was a key's start after all, what comes is still read after
+        it. A private key, what has much of another, and a value behind a
+        credential's name that may still be hidden stay held."""
+        held = self._held.get(stream, "")
+        whole = self._before.get(stream, ("", ""))[0] + held
+        scrubbed = redact_secrets(whole)
+        if stream in self._open or _open_secret(whole, scrubbed) or _has_much_of_a_key(scrubbed):
+            return ""
+        self._held.pop(stream, None)
+        out = self._go_out(stream, held, scrubbed)
+        if (start := _key_start(whole, scrubbed != whole)) < len(whole):
+            begun = open_command(whole) or whole[max(0, start - _STREAM_CONTEXT) :]
+            self._before[stream] = (begun, redact_secrets(begun))
+        return out
 
     def _read(self, stream: object, text: str) -> str:
         """*text* with no key open before it."""
+        before = self._before.get(stream, ("", ""))[0]
+        whole = before + text
         begin = None
-        for match in _STREAM_KEY_BEGIN.finditer(text):
-            begin = match
-        if begin is not None and not _STREAM_KEY_END.search(text, begin.end()):
+        for match in _STREAM_KEY_BEGIN.finditer(whole):
+            if match.end() > len(before):
+                begin = match
+        if begin is not None and not _STREAM_KEY_END.search(whole, begin.end()):
             # A key opens: what comes before it goes out, the rest is held.
             self._open.add(stream)
-            return redact_secrets(text[: begin.start()]) + self._read_key(
-                stream, text[begin.start() :], ""
-            )
+            at = begin.start()
+            out = self._go_out(stream, whole[len(before) : at])
+            if at < len(before):
+                self._shown[stream] = before[at:]
+            self._before.pop(stream, None)
+            return out + self._read_key(stream, whole[at:], "")
         return self._let_go(stream, text)
 
+    def _after_shown(self, stream: object, out: str) -> str:
+        """*out*, the text of an open key, without what of it had gone out."""
+        return out.removeprefix(self._shown.pop(stream, ""))
+
     def _let_go(self, stream: object, text: str) -> str:
-        """*text* scrubbed, but for a line's end that may start a BEGIN line
+        """*text* scrubbed, but for an end that may be the start of a key
         (held, to be read with the next chunk)."""
-        header = _STREAM_HEADER_START.search(_line_end(text))
-        hold = len(header.group()) if header is not None else 0
-        if hold:
+        whole = self._before.get(stream, ("", ""))[0] + text
+        scrubbed = redact_secrets(whole)
+        start = _key_start(whole, scrubbed != whole)
+        hold = min(len(whole) - start, len(text))
+        if not hold:
+            return self._go_out(stream, text, scrubbed)
+        if hold <= _STREAM_OPEN:
             self._held[stream] = text[len(text) - hold :]
-        return redact_secrets(text[: len(text) - hold])
+            return self._go_out(stream, text[: len(text) - hold])
+        # Past the most it holds, all of it goes. What comes next is read
+        # after its start, where the name of a value stands.
+        out = self._go_out(stream, text, scrubbed)
+        start_of_key = (
+            open_command(whole) or (whole[: start + _STREAM_CONTEXT][-2 * _STREAM_CONTEXT :])
+        )
+        self._before[stream] = (start_of_key, redact_secrets(start_of_key))
+        return out
+
+    def _go_out(self, stream: object, text: str, scrubbed: str | None = None) -> str:
+        """What the scrub of *text*, read after what went out before it, adds to
+        that. *scrubbed* is the scrub of both, where it was made already."""
+        if not text:
+            return ""
+        before, shown = self._before.get(stream, ("", ""))
+        whole = before + text
+        if scrubbed is None:
+            scrubbed = redact_secrets(whole)
+        # Near a key all of it: the next one may stand right after it.
+        kept = _still_read(whole) if scrubbed == whole else whole
+        if len(kept) > 2 * _STREAM_CONTEXT:
+            value = next(_open_values(kept), None)
+            if value is None:
+                kept = open_command(kept) or kept[-_STREAM_CONTEXT:]
+            else:  # of a long value its start, where its name stands
+                kept = kept[: value + _STREAM_CONTEXT][-2 * _STREAM_CONTEXT :]
+        self._before[stream] = (kept, scrubbed if kept == whole else redact_secrets(kept))
+        if scrubbed.startswith(shown):
+            return scrubbed[len(shown) :]
+        # A mask now covers the end of what went out (a letter of "sk-", what a
+        # reply said before it went on thinking): the rest of it is masked.
+        out = len(before)
+        spans = [(max(a - out, 0), b - out) for a, b in _all_spans(whole) if b > out]
+        return _masked(text, spans)
 
     def _read_key(self, stream: object, held: str, chunk: str) -> str:
         """*held* (from an open key's BEGIN line on) and *chunk* after it."""
@@ -1305,7 +1695,8 @@ class KeyStreams:
         end = _STREAM_KEY_END.search(text, max(0, len(held) - _STREAM_END_OVERLAP))
         if end is not None:
             self._open.discard(stream)
-            return redact_secrets(text[: end.end()]) + self._read(stream, text[end.end() :])
+            out = self._after_shown(stream, redact_secrets(text[: end.end()]))
+            return out + self._read(stream, text[end.end() :])
         if len(text) > _STREAM_OPEN:
             # Past the most it holds: what comes before the last BEGIN line in
             # it goes out, and it holds on from that line (a grep hit's header
@@ -1316,8 +1707,9 @@ class KeyStreams:
             for match in _STREAM_KEY_BEGIN.finditer(text, 1):
                 later = match
             if later is None:
-                return self._let_go(stream, text)
-            return redact_secrets(text[: later.start()]) + self._read(stream, text[later.start() :])
+                return self._after_shown(stream, self._let_go(stream, text))
+            out = self._after_shown(stream, redact_secrets(text[: later.start()]))
+            return out + self._read(stream, text[later.start() :])
         self._held[stream] = text
         return ""
 
@@ -1347,6 +1739,18 @@ def secret_spans(text: str) -> list[tuple[int, int]]:
     found += _assignment_spans(text)
     merged = _merged(found)
     return merged
+
+
+def _all_spans(text: str) -> list[tuple[int, int]]:
+    """:func:`secret_spans`, and the keys :func:`redact_secrets` finds only once
+    the one before them is masked: "AIza…eyJ…", glued to it (TD-5569)."""
+    spans = secret_spans(text)
+    while True:
+        masked, back = _masked_with_origin(text, spans)
+        more = _merged(spans + back(secret_spans(masked)))
+        if more == spans:
+            return spans
+        spans = more
 
 
 # A URL, without the sentence punctuation that may follow it.
@@ -1712,7 +2116,7 @@ def scrub_old_logs(log_dir: Path) -> None:
     marker = log_dir / _SCRUB_MARKER
     try:
         state = marker.read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         state = ""
     if state == _SCRUB_VERSION:
         return

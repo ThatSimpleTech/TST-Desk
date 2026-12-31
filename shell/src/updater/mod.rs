@@ -14,11 +14,18 @@
 
 mod apply;
 mod drive;
+#[cfg(test)]
+mod engine_wait_test;
+#[cfg(test)]
+mod failed_update_test;
 mod fetch;
 mod managed;
 mod managed_scan;
 mod network;
 mod plan;
+mod restart;
+#[cfg(all(test, unix))]
+mod restart_test;
 mod stage;
 #[cfg(test)]
 mod two_windows_test;
@@ -31,9 +38,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::daemon::DaemonHandle;
+pub(crate) use apply::looks_like_dev_build;
 use apply::{file_sha256, spawn_helper};
 use managed::Managed;
 use plan::{load_automatic, ChosenAsset, PackageKind};
+use restart::Wait;
 
 pub struct UpdateMenu(pub tauri::menu::MenuItem<tauri::Wry>);
 
@@ -48,6 +58,9 @@ pub struct UpdateStatus {
     pub can_apply: bool,
     pub can_open_installer: bool,
     pub announce: bool,
+    /// The person chose to restart, and the agents are in the middle of a step
+    /// (TD-5603). It restarts by itself after it, or at once when asked again.
+    pub waiting: bool,
 }
 
 #[derive(Clone)]
@@ -77,24 +90,87 @@ struct Inner {
     staged: Option<Staged>,
     /// What the last check says about a release the policy kept back.
     held: Option<String>,
+    /// The install that failed just before this app opened.
+    failed: Option<stage::Failure>,
 }
 
 #[derive(Clone)]
 pub struct Updater {
     inner: Arc<Mutex<Inner>>,
+    wait: Wait,
+}
+
+/// An update that the person asked for.
+#[derive(Clone)]
+struct Update {
+    updater: Updater,
+    app: AppHandle,
+    staged: Staged,
+}
+
+impl restart::Install for Update {
+    type App = AppHandle;
+
+    fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
+    fn wait(&self) -> &Wait {
+        &self.updater.wait
+    }
+
+    fn tell(&self) {
+        let status = self.updater.snapshot();
+        let _ = self.app.emit("update-status", &status);
+    }
+
+    async fn install(&self, arguments: Vec<&'static str>) -> Result<(), String> {
+        let (app, staged) = (&self.app, self.staged.clone());
+        self.updater.install_and_quit(app, staged, &arguments).await
+    }
 }
 
 impl Updater {
+    fn new(current: String, automatic: bool) -> Self {
+        let status = UpdateStatus {
+            phase: "idle".into(),
+            current,
+            latest: None,
+            release_url: None,
+            detail: String::new(),
+            automatic,
+            can_apply: false,
+            can_open_installer: false,
+            announce: false,
+            waiting: false,
+        };
+        Self {
+            inner: Arc::new(Mutex::new(Inner {
+                busy: false,
+                status,
+                pending: None,
+                staged: None,
+                held: None,
+                failed: None,
+            })),
+            wait: Wait::default(),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// A check may run while the restart waits. It changes nothing of that.
     pub fn snapshot(&self) -> UpdateStatus {
-        self.lock().status.clone()
+        UpdateStatus {
+            waiting: self.wait.is_on(),
+            ..self.lock().status.clone()
+        }
     }
 
     fn from_app(app: &AppHandle) -> Self {
-        app.state::<Updater>().inner.clone().into()
+        app.state::<Updater>().inner().clone()
     }
 
     /// Reads the policy afresh and shows the preference as it now stands.
@@ -105,14 +181,18 @@ impl Updater {
         managed
     }
 
-    fn emit(&self, app: &AppHandle, status: UpdateStatus) {
+    /// The status as the windows get it, and the phase before it.
+    fn note(&self, status: UpdateStatus) -> (UpdateStatus, String) {
         let prev = {
             let mut guard = self.lock();
-            let prev = guard.status.phase.clone();
             guard.busy = status.phase == "checking" || status.phase == "downloading";
-            guard.status = status.clone();
-            prev
+            std::mem::replace(&mut guard.status, status).phase
         };
+        (self.snapshot(), prev)
+    }
+
+    fn emit(&self, app: &AppHandle, status: UpdateStatus) {
+        let (status, prev) = self.note(status);
         if status.phase == "ready" && prev != "ready" {
             let _ = app
                 .notification()
@@ -144,12 +224,13 @@ impl Updater {
             can_apply: false,
             can_open_installer: false,
             announce: false,
+            waiting: false,
         }
     }
 
     /// False when a check or download is already running.
     fn begin(&self, app: &AppHandle, interactive: bool) -> bool {
-        let status = {
+        {
             let mut guard = self.lock();
             if guard.busy {
                 return false;
@@ -160,9 +241,8 @@ impl Updater {
             guard.status.announce = interactive;
             guard.status.can_apply = false;
             guard.status.can_open_installer = false;
-            guard.status.clone()
-        };
-        let _ = app.emit("update-status", &status);
+        }
+        let _ = app.emit("update-status", &self.snapshot());
         true
     }
 
@@ -172,6 +252,21 @@ impl Updater {
         status.detail = err.to_string();
         status.announce = interactive;
         self.emit(app, status);
+    }
+
+    /// An installer runs when this app has quit, so the next one tells how it
+    /// went (TD-5583).
+    fn tell_failure(&self, app: &AppHandle, failure: Option<stage::Failure>) {
+        let current = self.snapshot().current;
+        let Some(failure) = failure
+            .filter(|f| plan::compare_versions(&current, &f.version) == std::cmp::Ordering::Less)
+        else {
+            return;
+        };
+        let detail = plan::install_failed_detail(&failure.version, &current, &failure.why);
+        log::warn!("{detail}");
+        self.lock().failed = Some(failure);
+        self.fail(app, true, &detail);
     }
 
     /// The window shows only what is emitted, so a refused install says why
@@ -186,7 +281,8 @@ impl Updater {
         }
     }
 
-    pub async fn restart(&self, app: &AppHandle) -> Result<UpdateStatus, String> {
+    /// *now*: also in the middle of an agent's step.
+    async fn restart(&self, app: &AppHandle, now: bool) -> Result<UpdateStatus, String> {
         let staged = self
             .lock()
             .staged
@@ -196,6 +292,21 @@ impl Updater {
             return Err("this update opens in the system installer".into());
         }
         self.allow_install(app, &staged.version)?;
+        let update = Update {
+            updater: self.clone(),
+            app: app.clone(),
+            staged,
+        };
+        restart::restart(&update, now).await?;
+        Ok(self.snapshot())
+    }
+
+    async fn install_and_quit(
+        &self,
+        app: &AppHandle,
+        staged: Staged,
+        arguments: &[&str],
+    ) -> Result<(), String> {
         let payload = staged.payload.clone();
         let expected = staged.sha256.clone();
         let actual = tokio::task::spawn_blocking(move || file_sha256(&payload))
@@ -214,10 +325,12 @@ impl Updater {
             &stage,
             &staged.prepared,
             staged.dest.as_deref(),
+            app.state::<DaemonHandle>().child_pid(),
+            arguments,
         )?;
         stage::note_installer(&stage, installer);
         crate::request_quit(app);
-        Ok(self.snapshot())
+        Ok(())
     }
 
     pub fn open_installer(&self, app: &AppHandle) -> Result<(), String> {
@@ -256,12 +369,6 @@ impl Updater {
     }
 }
 
-impl From<Arc<Mutex<Inner>>> for Updater {
-    fn from(inner: Arc<Mutex<Inner>>) -> Self {
-        Self { inner }
-    }
-}
-
 /// The user's stored choice, unless the machine policy decides.
 fn effective_automatic(managed: &Managed) -> bool {
     managed.automatic(load_automatic(&crate::daemon::data_dir()))
@@ -273,26 +380,8 @@ pub fn install(app: &AppHandle) {
         .version
         .clone()
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
-    let status = UpdateStatus {
-        phase: "idle".into(),
-        current,
-        latest: None,
-        release_url: None,
-        detail: String::new(),
-        automatic: effective_automatic(&managed::read()),
-        can_apply: false,
-        can_open_installer: false,
-        announce: false,
-    };
-    app.manage(Updater {
-        inner: Arc::new(Mutex::new(Inner {
-            busy: false,
-            status,
-            pending: None,
-            staged: None,
-            held: None,
-        })),
-    });
+    let automatic = effective_automatic(&managed::read());
+    app.manage(Updater::new(current, automatic));
 }
 
 pub fn start(app: &AppHandle) {
@@ -306,6 +395,7 @@ pub fn start(app: &AppHandle) {
         let current = Updater::from_app(app).snapshot().current;
         stage::note_opened(&data_dir, &PathBuf::from(appimage), &current);
     }
+    Updater::from_app(app).tell_failure(app, stage::take_failure(&data_dir));
     if cfg!(debug_assertions) {
         return;
     }
@@ -335,7 +425,7 @@ pub fn on_menu(app: &AppHandle) {
         let updater = Updater::from_app(&app);
         let snap = updater.snapshot();
         if snap.phase == "ready" && snap.can_apply {
-            let _ = updater.restart(&app).await;
+            let _ = updater.restart(&app, false).await;
         } else {
             let _ = updater.check(&app, true).await;
         }
@@ -360,8 +450,16 @@ pub async fn download_update(app: AppHandle) -> Result<UpdateStatus, String> {
 }
 
 #[tauri::command]
-pub async fn restart_to_update(app: AppHandle) -> Result<UpdateStatus, String> {
-    Updater::from_app(&app).restart(&app).await
+pub async fn restart_to_update(app: AppHandle, now: bool) -> Result<UpdateStatus, String> {
+    Updater::from_app(&app).restart(&app, now).await
+}
+
+/// "Later", while the update waits for a step.
+#[tauri::command]
+pub fn update_later(app: AppHandle) -> UpdateStatus {
+    let updater = Updater::from_app(&app);
+    updater.wait.end(false);
+    updater.snapshot()
 }
 
 #[tauri::command]

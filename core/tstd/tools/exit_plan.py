@@ -74,11 +74,14 @@ def register_exit_plan_tool(registry: ToolRegistry) -> None:
 async def exit_plan_mode(*, session: object, tool_call_id: str = "", plan: str) -> str:
     """Park the turn on *plan* and return the person's review."""
     # Imported here: plan_review -> session -> tools would cycle.
-    from ..plan_review import UNREVIEWED, format_reply, review
+    from ..held_asks import HELD_CODE, PLAN_HELD, hold_plan
+    from ..plan_review import UNREVIEWED, format_reply, review, reviewed_before
     from ..session import Session
 
     if not isinstance(session, Session) or session.router is None:
         raise HandlerRefusal("exit_plan_unavailable", _UNAVAILABLE)
+    if (before := reviewed_before(session, tool_call_id)) is not None:
+        return format_reply(before, still_planning=session.router.plan_mode)
     if not session.router.plan_mode:
         raise HandlerRefusal("plan_mode_off", _APPROVED if session.plan_open else _NOT_PLANNING)
     if session.autonomy or session.delegate_depth > 0 or denies_every_ask(session):
@@ -86,6 +89,9 @@ async def exit_plan_mode(*, session: object, tool_call_id: str = "", plan: str) 
     text = plan.strip()
     if not text:
         raise HandlerRefusal("invalid_plan", "The plan is empty. Write it out and try again.")
+    if session.asks_at_end:
+        await hold_plan(session, tool_call_id, text)
+        raise HandlerRefusal(HELD_CODE, PLAN_HELD)
     reply = await review(session, tool_call_id, text)
     if reply.outcome in UNREVIEWED:
         code, message = UNREVIEWED[reply.outcome]

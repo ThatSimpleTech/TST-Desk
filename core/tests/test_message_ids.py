@@ -21,7 +21,7 @@ import pytest
 from websockets.asyncio.client import ClientConnection
 
 from tests.machine_helpers import FakeKeychain, Fleet, ask, recv_until, window
-from tests.test_queued_restart import SID, _restored, _row, _stop, paused_session
+from tests.test_queued_restart import SID, _restored, _row, _stop, paused_session, stuck_after
 from tests.test_queued_restart import _same_read as same_read
 from tests.test_two_daemons import VIEWER, _for, _open, _pair, _until
 from tstd import attachments, data_version
@@ -138,13 +138,13 @@ async def test_the_same_id_after_a_restart_makes_no_second_turn(
 
 
 async def test_a_message_the_restart_held_is_not_doubled(tmp_path: Path) -> None:
-    """Killed after the queue file was written, before anything else was."""
+    """It waits for Send: killed after the queue file was written, before anything else was."""
     held, ran = str(uuid.uuid4()), str(uuid.uuid4())
     events = [
         UserTurn(session_id=SID, turn_id=ran, content="ran", seq=1),
         TurnComplete(session_id=SID, tokens=1, cost=0, tier="brain", duration=1, seq=2),
     ]
-    daemon = await _restored(tmp_path, [_row(held, "wait")], events)
+    daemon = await _restored(tmp_path, [{**_row(held, "wait"), "held": True}], events)
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None
@@ -182,9 +182,10 @@ async def test_a_waiting_or_steering_message_is_queued_once(tmp_path: Path, flee
 
 
 async def test_a_copy_of_a_message_a_stuck_chat_took_up_is_not_read_twice(
-    tmp_path: Path, fleet: Fleet
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A message gets a chat paused as stuck going again, so its copy finds the queue empty."""
+    stuck_after(monkeypatch)
     work = tmp_path / "ws"
     work.mkdir()
     daemon = await fleet.start(tmp_path / "d", provider=same_read(work))

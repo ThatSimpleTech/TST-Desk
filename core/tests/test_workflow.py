@@ -209,9 +209,10 @@ async def test_never_more_than_max_parallel_at_once(tmp_path: Path) -> None:
 
     out = await handle_workflow(parent, _research("a1", "a2", "a3", "a4", "a5"))
 
-    # Workers and their checks share the slots.
+    # Workers and their checks share the slots. Each research worker gets one comparison (TD-5604);
+    # the validator checkers do not.
     assert provider.peak == 2
-    assert provider.models().count("test-worker") == 5
+    assert provider.models().count("test-worker") == 10
     assert provider.models().count("test-validator") == 5
     assert "5 done" in out.text
 
@@ -220,9 +221,13 @@ async def test_results_come_back_in_task_order(tmp_path: Path) -> None:
     delays = {"alpha": 0.3, "beta": 0.15, "gamma": 0.0}
 
     def delay(request: ChatCompletionRequest) -> float:
+        if len(request.messages) > 2:
+            return 0.0
         return next(d for name, d in delays.items() if name in _task_of(request))
 
     def answer(request: ChatCompletionRequest) -> Script:
+        if len(request.messages) > 2:
+            return _text("Goal: met")
         name = next(n for n in delays if n in _task_of(request))
         return _text(f"summary of {name}")
 
@@ -239,7 +244,9 @@ async def test_results_come_back_in_task_order(tmp_path: Path) -> None:
         check=False,
     )
 
-    finished = [next(n for n in delays if n in text) for text in provider.finished]
+    finished = list(
+        dict.fromkeys(next(n for n in delays if n in text) for text in provider.finished)
+    )
     assert finished == ["gamma", "beta", "alpha"]
     assert _sections(out) == [
         "## 1. First  [done]",
@@ -381,8 +388,12 @@ async def test_childrens_call_ids_are_prefixed_so_approvals_do_not_collide(
         return ApprovalOutcome(False, "denied in the test")
 
     def worker(request: ChatCompletionRequest) -> Script:
-        if _answered(request):
-            return _text("Could not run it.")
+        if any(m.role == "tool" for m in request.messages):
+            return (
+                _text("Goal: met")
+                if request.messages[-1].role == "user"
+                else _text("Could not run it.")
+            )
         return Script(kind="tool_call", tool_name="shell", tool_arguments='{"command": "make"}')
 
     provider = _Provider(worker)

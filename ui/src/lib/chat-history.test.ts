@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from "vitest";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
-import { noticeCopy } from "./chat-history";
+import { noticeCopy, recoveredCopy } from "./chat-history";
 import type { ConversationHistory, DaemonEventUnion, HistoryMessage } from "./protocol";
 
 const SID = "older";
@@ -90,6 +90,14 @@ describe("a replay that starts past the chat's start (TD-5201)", () => {
     expect(state.messages).toHaveLength(1);
     expect(state.messages[0]).toMatchObject({ role: "notice", notice: "trimmed" });
     expect(noticeCopy(state.messages[0])).toBe("Earlier messages in this chat can't be shown.");
+  });
+
+  it("says beside a hidden value in an early message that the model did read it (TD-5605)", () => {
+    const { store, state } = boundStore();
+    store.applyEvent(trimmed());
+    const hidden = { ...user("use [REDACTED]", 0), masked: true };
+    store.applyEvent(history([hidden, reply("Done."), user("[REDACTED] is the word", 1)], 2));
+    expect(state.messages.map((m) => m.masked)).toEqual([true, undefined, undefined]);
   });
 
   it("puts the saved conversation ahead of the replay, in place of that line", () => {
@@ -341,5 +349,75 @@ describe("numbers a restored chat's turns the daemon's way (TD-5201)", () => {
       "user: T6",
       "user: T7",
     ]);
+  });
+
+  it("shows what the engine kept of a chat it could not line up", () => {
+    // TD-5574: the person's own messages are not lost with the numbering.
+    const { store, state } = boundStore();
+    store.applyEvent(trimmed());
+    store.applyEvent(history([{ ...user("Q0", 0), user_index: null }, reply("A0")], null, true));
+    store.applyEvent(userTurn("Q7", "t7", 500));
+    expect(rows(state)).toEqual(["notice:truncated: ", "user: Q0", "assistant: A0", "user: Q7"]);
+    expect(numbers(state)).toEqual([undefined, undefined]);
+  });
+
+  it("says where a window that fell behind misses something", () => {
+    // TD-5574: the log let go of events this window had yet to be sent.
+    const { store, state } = boundStore();
+    store.applyEvent(userTurn("Q0", "t0", 1));
+    store.applyEvent(delta("A0 begins", 2));
+    store.applyEvent({ ...trimmed(), requested_from_seq: 3 } as DaemonEventUnion);
+    store.applyEvent(history([user("Q0", 0)], 4));
+    store.applyEvent(delta("the end of A3", 500));
+    store.applyEvent(userTurn("Q4", "t4", 501));
+    expect(rows(state)).toEqual([
+      "user: Q0",
+      "assistant: A0 begins",
+      "notice:gap: ",
+      "assistant: the end of A3",
+      "user: Q4",
+    ]);
+    // Q4 is not the chat's second message, and Edit goes by the number.
+    expect(numbers(state)).toEqual([0, undefined]);
+    // The same word once more, and the one to a chat opened anew, add nothing.
+    store.applyEvent(trimmed());
+    expect(state.messages.filter((m) => m.role === "notice")).toHaveLength(1);
+  });
+
+  it.each([
+    ["a change of the model", { type: "assistant_model", response_id: "r2", tier: "worker", model: "m2" }],
+    ["the word that a chat goes on from one of its files", { type: "chat_recovered", lost: "conversation", kept_as: "" }],
+  ])("says so after %s too, which is a line and no message (TD-5605)", (_, last) => {
+    const { store, state } = boundStore();
+    store.applyEvent(userTurn("Q0", "t0", 1));
+    store.applyEvent({ type: "assistant_model", session_id: SID, ts: 0, seq: 2, response_id: "r", tier: "brain", model: "m" } as DaemonEventUnion);
+    store.applyEvent({ ...last, session_id: SID, ts: 0, seq: 3 } as DaemonEventUnion);
+    expect(state.messages.at(-1)?.role).toBe("notice");
+    const behind = { ...trimmed(), requested_from_seq: 4 } as DaemonEventUnion;
+    store.applyEvent(behind);
+    store.applyEvent(behind);
+    store.applyEvent(userTurn("Q9", "t9", 500));
+    expect(state.messages.filter((m) => m.notice === "gap")).toHaveLength(1);
+    // Edit and Retry go by the number: 1 is not this question's.
+    expect(numbers(state)).toEqual([0, undefined]);
+  });
+
+  it("says that a chat goes on from one of its two files", () => {
+    // TD-5574: the other one was damaged or gone.
+    const { store, state } = boundStore();
+    const told = { type: "chat_recovered", session_id: SID, ts: 0 };
+    store.applyEvent(userTurn("Q0", "t0", 1));
+    store.applyEvent({ ...told, seq: 2, lost: "conversation", kept_as: "c.damaged-1" } as DaemonEventUnion);
+    store.applyEvent({ ...told, seq: 3, lost: "conversation", kept_as: "" } as DaemonEventUnion);
+    store.applyEvent({ ...told, seq: 4, lost: "log", kept_as: "" } as DaemonEventUnion);
+    store.applyEvent({ ...told, seq: 5, session_id: "other", lost: "log" } as DaemonEventUnion);
+    const [, kept, gone, log, ...rest] = state.messages;
+    expect(rest).toEqual([]);
+    expect(noticeCopy(kept)).toMatch(/made again from the record.*kept as c\.damaged-1\./);
+    expect(noticeCopy(gone)).not.toContain("kept as");
+    expect(noticeCopy(gone)).not.toContain("before an edit");
+    expect(recoveredCopy({ lost: "conversation", kept_as: "", gaps: true })).toContain("before an edit may be missing");
+    expect(noticeCopy(log)).toContain("shown from the agent's memory");
+    expect(numbers(state)[0]).toBe(0);
   });
 });

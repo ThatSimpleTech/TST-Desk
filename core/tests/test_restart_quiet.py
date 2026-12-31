@@ -24,6 +24,7 @@ from typing import Any
 
 from websockets.asyncio.client import connect
 
+from tests.platform_helpers import listening
 from tstd.daemon import Daemon, _session_model_config
 from tstd.local_worker import tier_state_event
 from tstd.mock import MockProvider, Script
@@ -61,8 +62,13 @@ async def _seed(
     await store._persist()
     persist = SessionPersist(data_dir)
     persist.prepare(sid)
+    # Without its conversation a chat goes on from its log (TD-5574): one that is
+    # only read has nothing in the log to go on from either.
+    first: DaemonEvent = AssistantDelta(session_id=sid, delta="oh ", seq=1)
+    if conversation:
+        first = UserTurn(session_id=sid, turn_id="t1", content=f"hello {sid}", seq=1)
     turn: list[DaemonEvent] = [
-        UserTurn(session_id=sid, turn_id="t1", content=f"hello {sid}", seq=1),
+        first,
         AssistantDelta(session_id=sid, delta="hi", seq=2),
         TurnComplete(session_id=sid, tokens=1, cost=0, tier="brain", duration=0.1, seq=3),
     ]
@@ -154,10 +160,7 @@ async def test_a_restart_adds_only_the_start_and_the_stop(tmp_path: Path) -> Non
 
 async def _replay(daemon: Daemon, sid: str) -> list[dict[str, Any]]:
     """Attach from the start and take the whole window."""
-    for _ in range(100):
-        if daemon.ws_server.port:
-            break
-        await asyncio.sleep(0.05)
+    await listening(daemon)
     # Chats revive in the background once the port is open (0.5.7).
     await asyncio.wait_for(daemon._restore_done.wait(), 10)
     # PERF-02: a chat revives when first used; this is that use.

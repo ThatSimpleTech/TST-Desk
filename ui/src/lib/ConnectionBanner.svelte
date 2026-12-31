@@ -1,7 +1,15 @@
 <script lang="ts">
 	import { ws, daemon, pairAgain, remoteAttach } from './connection-status.svelte.js';
-	import { bannerLabel, bannerOffersPairAgain, bannerTone } from './connection-banner';
+	import {
+		bannerLabel,
+		bannerOffersEngineStart,
+		bannerOffersPairAgain,
+		bannerTone,
+		SHARED_IS_QUIET,
+	} from './connection-banner';
+	import { engine, startEngineAgain } from './engine-watch.svelte.js';
 	import { isTauri } from './open-file';
+	import { states } from './looks/parts';
 
 	// Presentational only: both values come straight from the store, which
 	// reads them from the host event and the real socket (AGENTS §6 — the UI
@@ -13,11 +21,14 @@
 	let remote = $derived(
 		phone ? { unreachable: remoteAttach.unreachable, note: remoteAttach.note } : {},
 	);
+	// TD-5583: an engine on this computer that is silent or does not stay up.
+	let here = $derived(phone ? {} : { restart: daemon.restart, quiet: engine.quiet, shared: daemon.shared });
 	let label = $derived(
-		bannerLabel(ws.state, daemon.state, phone ? remoteAttach.desktopName : null, remote),
+		bannerLabel(ws.state, daemon.state, phone ? remoteAttach.desktopName : null, remote, here),
 	);
-	let tone = $derived(bannerTone(ws.state, daemon.state, remote));
+	let tone = $derived(bannerTone(ws.state, daemon.state, remote, here));
 	let offerPairAgain = $derived(phone && bannerOffersPairAgain(ws.state, remote));
+	let offerEngineStart = $derived(bannerOffersEngineStart(daemon.state, here));
 
 	// Connected is the normal state and shows nothing at all: a healthy
 	// socket is not news, and a permanent green dot only teaches the eye to
@@ -25,33 +36,41 @@
 	// this same spot, so the header changes exactly when something is wrong.
 	// The live region stays mounted either way, so assistive tech hears the
 	// transition in both directions.
-	let quiet = $derived(ws.state === 'connected');
+	let quiet = $derived(ws.state === 'connected' && !engine.quiet);
 
 	let hint = $derived(
 		daemon.state === 'crashed' && daemon.restart > 0
 			? `${label} · restarted ${daemon.restart}×`
 			: label === 'Couldn’t start the daemon'
 				? 'The daemon started but the window never attached. Quit and reopen the app.'
-				: label,
+				: label === SHARED_IS_QUIET
+					? 'Two TST Desks are open and share one engine. Start it again in the one opened first: agents may be working in it.'
+					: label,
 	);
 </script>
 
-<span class="status" class:visually-hidden={quiet} role="status">
+<span class="status" data-part="connection" class:visually-hidden={quiet} role="status">
 	{#if quiet}
 		{label}
 	{:else}
 		<span
 			class="banner banner--{tone}"
+			data-part="connection-pill"
 			class:banner--note={phone && remoteAttach.note !== null}
+			data-state={states({ [tone]: true, note: phone && remoteAttach.note !== null })}
 			title={hint}
 		>
-			<span class="dot" aria-hidden="true"></span>
-			<span class="label">{label}</span>
+			<span class="dot" data-part="connection-dot dot" aria-hidden="true"></span>
+			<span class="label" data-part="connection-label">{label}</span>
 		</span>
 	{/if}
 </span>
 {#if offerPairAgain}
-	<button class="pair-again" type="button" onclick={pairAgain}>Pair again</button>
+	<button class="pair-again" data-part="connection-pair-again link-button" type="button" onclick={pairAgain}>Pair again</button>
+{/if}
+{#if offerEngineStart}
+	<!-- The same part as "Pair again": the looks place and draw both alike. -->
+	<button class="pair-again" data-part="connection-pair-again link-button" type="button" onclick={startEngineAgain}>Start the engine again</button>
 {/if}
 
 <style>
@@ -85,16 +104,16 @@
 		color: var(--color-ink);
 		background: var(--color-sunken);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: default;
 		animation: rise var(--dur-enter) var(--ease-out);
 	}
 
 	.dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		background: var(--color-ink-muted);
 		flex-shrink: 0;
 	}
@@ -104,7 +123,7 @@
 	}
 
 	.banner--info .dot {
-		background: var(--color-accent);
+		background: var(--color-live);
 	}
 
 	.label {
@@ -124,10 +143,10 @@
 		margin-left: var(--space-2);
 		font-size: var(--text-xs);
 		font-weight: var(--weight-medium);
-		color: var(--color-accent);
+		color: var(--color-link);
 		background: transparent;
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}

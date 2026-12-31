@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .data_version import read_only
-from .logging import get_logger
+from .logging import get_logger, redact_secrets
 from .store_recovery import (
     Recovery,
     apply_meta,
@@ -51,15 +51,19 @@ def _now_iso() -> str:
 def title_from_user_message(content: str) -> str | None:
     """One-line title from a user message, or None if there is no text.
 
-    First line only, whitespace collapsed, then length-capped. Empty,
-    whitespace-only, and attachment-only (no text) stay untitled so the
-    rail keeps "New chat".
+    First line only, whitespace collapsed, length-capped, and keys hidden.
+    Empty, whitespace-only, and attachment-only (no text) stay untitled so
+    the rail keeps "New chat".
     """
     first = content.splitlines()[0] if content else ""
     collapsed = " ".join(first.split())
     if not collapsed:
         return None
-    return collapsed[:SESSION_TITLE_MAX_LEN]
+    title = redact_secrets(collapsed[:SESSION_TITLE_MAX_LEN])
+    # What the cut leaves of a key may have no known shape any more, and the
+    # title goes to the disk as it is (TD-5568): hide first, then cut.
+    whole = redact_secrets(collapsed)
+    return title if whole.startswith(title) else whole[:SESSION_TITLE_MAX_LEN]
 
 
 @dataclass
@@ -112,6 +116,10 @@ class SessionRecord:
     # "ultracode" means Max with the switch on. None on a row written before
     # the field (revive then uses the configured defaults).
     effort: str | None = None
+    # Whether the chat asks before it acts (TD-5586): "ask", "free", or a word
+    # of a newer build, kept as it is and read as "ask"
+    # (chat_permissions.read_permissions). None on a row from before the field.
+    permissions: str | None = None
     # How the last turn ended when nobody has opened the chat since
     # (TD-5523): "failed", "cut_off" or "needs_you", the marks a restart has to keep.
     # None: nothing to tell.
@@ -119,12 +127,17 @@ class SessionRecord:
     # The same, kept after the chat was opened, until it runs again (TD-5522):
     # "failed", "cut_off", "needs_you" or "stopped". None: it ended well.
     ended: str | None = None
+    # The title of the card it ended with (TD-5607), as ``ended`` until it runs again.
+    card: str | None = None
     # The turn waits for its model server (ServerWait.kept), so a restart
     # goes on with it. None: it does not.
     server_wait: dict[str, Any] | None = None
     # The finished steps that fell short (TurnGoalSteps.kept), so a restart
     # does not forget them. None: there are none.
     goal_steps: dict[str, Any] | None = None
+    # The real folders the chat has worked in, for its undo (TD-5585): a row of
+    # undo_calls.Folder each. None on a row from before the field.
+    undo_folders: list[Any] | None = None
     # Keys this build does not know, from a newer build (UPGRADE-01): kept
     # and written back as they were, so running an older build once never
     # drops a row or the field. Not a field of the stored row itself.
@@ -222,8 +235,10 @@ class SessionStore:
             plan_mode=existing.plan_mode if existing else False,
             model_calls=existing.model_calls if existing else None,
             effort=existing.effort if existing else None,
+            permissions=existing.permissions if existing else None,
             attention=existing.attention if existing else None,
             ended=existing.ended if existing else None,
+            card=existing.card if existing else None,
             server_wait=existing.server_wait if existing else None,
             goal_steps=existing.goal_steps if existing else None,
         )
@@ -364,6 +379,19 @@ class SessionStore:
         await self._persist()
         return True
 
+    async def set_permissions(self, session_id: str, permissions: str) -> bool:
+        """Record whether this chat asks before it acts (TD-5586).
+
+        Returns False when the id is unknown.
+        """
+        record = self._records.get(session_id)
+        if record is None:
+            return False
+        if record.permissions != permissions:
+            record.permissions = permissions
+            await self._persist()
+        return True
+
     async def set_attention(self, session_id: str, attention: str | None) -> bool:
         """Set or clear the mark on a failed or cut-off chat (TD-5523).
 
@@ -377,12 +405,13 @@ class SessionStore:
         await self._persist()
         return True
 
-    async def set_ended(self, session_id: str, ended: str | None) -> bool:
-        """Record how the last turn ended (TD-5522); True when it changed."""
+    async def set_ended(self, session_id: str, ended: str | None, card: str | None = None) -> bool:
+        """Record how the last turn ended (TD-5522), and the title of its card (TD-5607);
+        True when it changed."""
         record = self._records.get(session_id)
-        if record is None or record.ended == ended:
+        if record is None or (record.ended, record.card) == (ended, card):
             return False
-        record.ended = ended
+        record.ended, record.card = ended, card
         await self._persist()
         return True
 
@@ -401,6 +430,15 @@ class SessionStore:
         if record is None or record.goal_steps == steps:
             return False
         record.goal_steps = steps
+        await self._persist()
+        return True
+
+    async def set_undo_folders(self, session_id: str, folders: list[Any]) -> bool:
+        """Keep where the chat works, so that its undo finds the folder again (TD-5585)."""
+        record = self._records.get(session_id)
+        if record is None or record.undo_folders == folders:
+            return False
+        record.undo_folders = folders
         await self._persist()
         return True
 
@@ -446,11 +484,22 @@ class SessionStore:
         await self._keep_meta(record)
         return True
 
+    @property
+    def data_dir(self) -> Path:
+        return self._path.parent
+
+    async def save(self) -> None:
+        """Write the list as it is; the ``.bak`` is then the one before."""
+        await self._persist()
+
     async def remove(self, session_id: str) -> None:
         """Drop a session from the store and persist."""
         self._meta.pop(session_id, None)
         if session_id in self._records:
             del self._records[session_id]
+            await self._persist()
+            # Once more: the .bak is one save behind, and would keep the
+            # deleted chat's name, the first words said in it (TD-5568).
             await self._persist()
 
     async def _keep_meta(self, record: SessionRecord) -> None:
@@ -488,15 +537,18 @@ class SessionStore:
     def _load(self) -> None:
         """Load existing records from disk (called once at construction).
 
-        A missing or corrupt store is non-fatal: the daemon starts with an
-        empty list rather than crashing on a bad snapshot.
+        A missing or corrupt store is non-fatal: the daemon starts with what
+        the backup and the chats' folders still say (TD-5568: a missing one
+        too), and a new data folder with an empty list.
         """
+        self._drop_unfinished()
         if not self._path.exists():
+            self._recover("the file is missing")
             return
         error = ""
         try:
             raw = json.loads(self._path.read_text())
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             error = str(e)
             raw = None
         if not isinstance(raw, list):
@@ -504,9 +556,22 @@ class SessionStore:
             return
         self._load_rows(raw)
 
+    def _drop_unfinished(self) -> None:
+        """Delete the temp file of a save that a hard stop cut short (TD-5568).
+
+        One daemon at a time holds the data folder, so none here is being
+        written. The save it was for never landed; the list is the one before.
+        """
+        if read_only() is not None:  # UPGRADE-02: a newer version's folder
+            return
+        for left in self._path.parent.glob(f".{_STORE_FILE}.*.tmp"):
+            with contextlib.suppress(OSError):
+                left.unlink()
+
     def _recover(self, error: str) -> None:
         """ERR2B-04: keep the unreadable file, then load the backup and the folders."""
-        kept = set_aside(self._path)
+        missing = not self._path.exists()
+        kept = None if missing else set_aside(self._path)
         backup = read_backup(self._path)
         from_backup = 0
         if isinstance(backup, list):
@@ -525,6 +590,8 @@ class SessionStore:
         for row in rebuilt:
             record = SessionRecord.from_row(row)
             self._records[record.session_id] = record
+        if missing and not self._records:
+            return  # a new data folder: nothing was lost, so nothing is said
         # Written back at once (review of TD-5387): kept only in memory, a
         # stop before the next save left no list at all, and the start after
         # that found nothing to recover from.
@@ -532,7 +599,7 @@ class SessionStore:
             self._persist_sync([r.to_row() for r in self._records.values()])
         self.recovery = Recovery(
             store="sessions",
-            kept_as=kept.name if kept is not None else self._path.name,
+            kept_as="" if missing else (kept.name if kept is not None else self._path.name),
             from_backup=from_backup,
             rebuilt=len(rebuilt),
             error=error,

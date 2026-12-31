@@ -14,7 +14,7 @@
 // vitest's node environment with a fake transport, and in the webview with
 // the browser's WebSocket. No Tauri APIs are imported here.
 
-import type { ClientMessageUnion, DaemonEventUnion, EffortLevel, HelloAck } from "./protocol";
+import type { ChatPermissions, ClientMessageUnion, DaemonEventUnion, EffortLevel, HelloAck, ReplayEvents } from "./protocol";
 import { daemonWsUrl } from "./remote-connect";
 
 /**
@@ -22,13 +22,14 @@ import { daemonWsUrl } from "./remote-connect";
  * not in any session's log, so they never touch the replay cursor:
  * design_hit (TD-3403), transcript (TD-4701), artifact_list and artifact
  * (TD-3201), artifact_chunk (TD-5143), files_restore_preview (TD-5125),
+ * result_file and turn_changes (TD-5601),
  * attachment_extracted (TD-5131), conversation_history (TD-5201),
  * folder_trust_local (TD-5401: sent after the replay, seq 1, so taken as
  * sequenced it was always dropped and the window never had the card's own
  * text, packaged check of 0.5.13), session_job_source and autonomy_start
  * (TD-5416: the same, found in review of that fix), replay_done
  * (TD-5411), whose seq is the last one replayed: already seen,
- * user_message_accepted (TD-5508), and hooks_state (TD-5536: the Hooks page
+ * user_message_accepted (TD-5508), history_part (TD-5597), and hooks_state (TD-5536: the Hooks page
  * said "No hooks loaded" in every chat with any history).
  *
  * core/tests/test_connection_scoped.py walks every event the daemon sends
@@ -41,13 +42,17 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "artifact",
   "artifact_chunk",
   "files_restore_preview",
+  "result_file",
+  "turn_changes",
   "attachment_extracted",
   "conversation_history",
   "folder_trust_local",
+  "server_reached", // TD-5592
   "session_job_source",
   "autonomy_start",
   "replay_done",
   "user_message_accepted",
+  "history_part",
   "hooks_state",
 ]);
 
@@ -58,11 +63,12 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
  * mirrors `DaemonEventUnion` explicitly and must be kept in sync with it.
  */
 const KNOWN_EVENT_TYPES = new Set([
-  "ready",
   "session_state",
   "conversation_reset",
   "files_restore_preview", // TD-5125
   "files_restored", // TD-5125
+  "result_file", // TD-5601
+  "turn_changes", // TD-5601
   "attachment_extracted", // TD-5131
   "user_turn",
   "queued_messages",
@@ -75,6 +81,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "shell_output",
   "tool_progress", // TD-5105
   "approval_request",
+  "approval_answered", // TD-5611
   "question_request",
   "question_answered",
   "plan_review", // TD-5123
@@ -88,8 +95,12 @@ const KNOWN_EVENT_TYPES = new Set([
   "boundary_update",
   "turn_complete",
   "turn_retried", // TD-5530
+  "turn_resumed", // TD-5587
   "provider_retry", // TD-5530
+  "turn_wait", // TD-5602
   "tier_state",
+  "chat_permissions", // TD-5586
+  "asks_waiting", // TD-5593
   "context_compacted",
   "context_usage",
   "task_list", // TD-5122
@@ -103,6 +114,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "session_goal", // TD-5124
   "steering_reloaded",
   "rule_activated",
+  "steering_written", // TD-5579
   "tier_switched",
   "model_fallback", // TD-5120
   "instruction_stack",
@@ -115,6 +127,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "autonomy_start",
   "autonomy_summary", // TD-4303
   "memory_proposal",
+  "memory_proposal_decision", // TD-5574, TD-5581
   "steering_proposal", // TD-5140
   "steering_decision", // TD-5140
   "session_list",
@@ -125,6 +138,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "phone_change", // TD-5279
   "store_recovered", // ERR2B-04
   "event_unreadable", // ERR2B-05
+  "chat_recovered", // TD-5574
   "phone_permission_lapsed", // TD-5302
   "schedule_proposal", // TD-5263
   "schedule_proposal_decision",
@@ -145,9 +159,12 @@ const KNOWN_EVENT_TYPES = new Set([
   "usage_report", // TD-1706: was missing; the usage panel never loaded
   "folder_trust_local", // TD-5401
   "replay_done", // TD-5411
+  "replay_events", // TD-5578
   "user_message_accepted", // TD-5508
   "data_backup_plan", // TD-5399
   "data_backup_done", // TD-5399
+  "undo_size", // TD-5585
+  "server_reached", // TD-5592
   "usage_exported", // TD-1706
   "audit_rows", // TD-5421
   "audit_exported", // TD-5421
@@ -155,6 +172,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "support_bundle_saved", // TD-5425
   "log_trimmed", // TD-2901: attach from a rotated seq
   "conversation_history", // TD-5201: what that rotated prefix held
+  "history_part", // TD-5597: what that had no room for
   "artifact_ready", // TD-3201
   "artifact_list", // TD-3201
   "artifact", // TD-3201
@@ -163,6 +181,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "screen_frame", // TD-1710
   "cu_kill_state", // TD-3402 / TD-3404
   "cu_session", // TD-3407: Screen-pane glow; was missing and the gate dropped it
+  "agent_browser_first_use", // TD-5591: one line, once on this computer
   "focus_window", // TD-4832: raise the window when the last CU episode closes
   "design_hit", // TD-3403
   "cu_permissions", // TD-3302
@@ -252,7 +271,7 @@ export interface ClientOptions {
  *  session_list and sends machine_list. `"history"` (TD-5201) asks attach for
  *  an older chat's earlier messages when its log no longer reaches them. An
  *  older daemon ignores both. */
-export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card", "replay_done", "code_feed_delta"];
+export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card", "replay_done", "code_feed_delta", "replay_events"];
 
 /** Sink for all events including connection-state transitions. */
 export interface ClientSink {
@@ -304,7 +323,7 @@ export class ProtocolClient {
   // Read-only after construction, through the `unknownEventCount` getter.
   private unknownEventsDropped = 0;
   // Epoch ms of the last frame this socket delivered — any frame, event or
-  // ping. Read only by `resume()` (TD-1716); 0 until the socket opens.
+  // ping. Read by `resume()` (TD-1716) and `heardAt`; 0 until the socket opens.
   private lastFrameAt = 0;
   // Bumped by every open() and by stop(): an open() whose daemon-info await
   // was overtaken by either must not create a socket (TD-5015).
@@ -318,6 +337,11 @@ export class ProtocolClient {
   /** Current connection state. */
   get connectionState(): ConnectionState {
     return this.state;
+  }
+
+  /** When the engine was last heard, in epoch ms; 0 before the first socket. */
+  get heardAt(): number {
+    return this.lastFrameAt;
   }
 
   /** Highest accepted seq for a session (or 0 if unattached). */
@@ -402,6 +426,11 @@ export class ProtocolClient {
   /** Turn plan mode (brain lock) on or off (TD-4603). Acked with tier_state. */
   setPlan(sessionId: string, on: boolean): void {
     this.send({ type: "set_plan", session_id: sessionId, on });
+  }
+
+  /** Let one chat work without asking, or ask again (TD-5586). Acked with chat_permissions. */
+  setPermissions(sessionId: string, permissions: ChatPermissions): boolean {
+    return this.send({ type: "set_permissions", session_id: sessionId, permissions });
   }
 
   /** Turn the model's Fast mode on or off (TD-5176). Acked with tier_state. */
@@ -524,6 +553,19 @@ export class ProtocolClient {
     }
   }
 
+  /**
+   * The host has the engine (TD-5568): connect now, not at the end of a wait
+   * that doubles with every try. A start spent 0.4 s in it, at times 2 s,
+   * beside an engine that was ready. A try under way asks the host anew.
+   */
+  wake(): void {
+    if (this.stopped || this.state === "connected") return;
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.reconnectAttempt = 0;
+    void this.open();
+  }
+
   private sendAttach(sessionId: string, fromSeq: number): void {
     // Only meaningful on an open, handshaken socket.
     this.send({ type: "attach", session_id: sessionId, from_seq: fromSeq });
@@ -579,7 +621,7 @@ export class ProtocolClient {
     socket.onopen = () => {
       if (this.socket !== socket) return;
       this.lastFrameAt = Date.now();
-      // hello carries the auth token; the daemon replies hello_ack then ready.
+      // hello carries the auth token; the daemon replies hello_ack.
       socket.send(
         JSON.stringify({ type: "hello", token: info!.token, version: this.opts.protocolVersion ?? 1, features }),
       );
@@ -670,11 +712,34 @@ export class ProtocolClient {
     // could reduce. Its whole payload was the timestamp taken above.
     if (type === "ping") return;
 
+    // A stretch of a replay in one frame (TD-5578): each event in it as if it
+    // had come by itself, standing for every number after the one before it.
+    if (type === "replay_events") {
+      const { first_seq, events } = msg as ReplayEvents;
+      const socket = this.socket;
+      let first = first_seq;
+      for (const event of events as { type: string; seq: number }[]) {
+        this.receive(event, first);
+        if (this.socket !== socket) return; // a gap: the rest is asked for again
+        first = event.seq + 1;
+      }
+      return;
+    }
+
+    this.receive(msg as { type: string });
+  }
+
+  /** One event. `from` is the first number it stands for when that is not its
+   *  own: a replay joins the pieces of a text that follow each other. */
+  private receive(msg: { type: string }, from?: number): void {
+    const type = msg.type;
+
     // Sequenced daemon events carry `seq` and (for session-scoped events) a
     // session_id. Accept returns false for a duplicate or an out-of-order
     // (gapped) seq; those are dropped and must not reach the sink.
     const seq = typeof (msg as Record<string, unknown>).seq === "number" ? ((msg as Record<string, unknown>).seq as number) : undefined;
     const sessionId = (msg as Record<string, unknown>).session_id as string | undefined;
+    const first = from ?? seq;
 
     // TD-1204: get_instruction_stack answers with a snapshot stamped
     // seq=1 that is not in the session log. After attach has advanced
@@ -740,7 +805,7 @@ export class ProtocolClient {
     // replay ends the wait: its log_trimmed, or its first event. The old
     // replay's head, should it come first, is the same log, so it may.
     if (sessionId !== undefined && seq !== undefined && this.awaitingReplay.has(sessionId)) {
-      if (type !== "log_trimmed" && seq !== this.lastSeq(sessionId) + 1) {
+      if (type !== "log_trimmed" && first !== this.lastSeq(sessionId) + 1) {
         this.sink.onLeftover?.();
         return;
       }
@@ -764,7 +829,7 @@ export class ProtocolClient {
     }
 
     if (seq !== undefined) {
-      if (sessionId !== undefined && !this.acceptSequenced(sessionId, seq)) {
+      if (sessionId !== undefined && !this.acceptSequenced(sessionId, seq, first)) {
         return;
       }
     }
@@ -778,15 +843,17 @@ export class ProtocolClient {
    *   - seq <= lastSeq  -> duplicate already seen, drop.
    *   - seq > lastSeq+1 -> we missed events; re-attach with from_seq=last+1
    *     so the daemon replays the gap, then we reconnect for a fresh stream.
+   * An event that stands for several numbers begins at `first`; one that was
+   * seen in part cannot be taken in part, so that is a gap, too.
    */
-  private acceptSequenced(sessionId: string, seq: number): boolean {
+  private acceptSequenced(sessionId: string, seq: number, first = seq): boolean {
     const last = this.lastSeq(sessionId);
     if (seq <= last) {
       console.warn(`[tstd client] dropped duplicate/old seq ${seq} for ${sessionId} (last ${last})`);
       return false; // do not forward — already seen.
     }
-    if (seq > last + 1) {
-      console.warn(`[tstd client] gap detected for ${sessionId}: expected ${last + 1}, got ${seq}; re-attaching`);
+    if (first !== last + 1) {
+      console.warn(`[tstd client] gap detected for ${sessionId}: expected ${last + 1}, got ${first}; re-attaching`);
       this.reconnectAttempt = 0; // force an immediate, fresh attach
       void this.forceReconnect();
       return false; // do not forward the out-of-order event.

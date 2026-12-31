@@ -5,12 +5,18 @@
 	// Skip (or Esc) tells the model the person chose not to answer. The
 	// phone shows this same card, so every option is a full-size tap target.
 	import { onMount, untrack } from 'svelte';
+	import { cardAnswer } from '../card-answers';
 	import { composing } from '../ime';
 	import Icon from './Icon.svelte';
-	import { ANSWER_TEXT_MAX, canSend, emptyDrafts, sendsOnTap, toggle, type Draft } from '../question';
+	import { ANSWER_TEXT_MAX, canSend, emptyDrafts, isAnswered, sendsOnTap, toggle, type Draft } from '../question';
 	import { answer, canAnswer, decline, type QuestionCard } from '../question-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
 	import { machineNameFor } from '../machines.svelte.js';
+	import { KeyHints } from '../key-hints.svelte.js';
+	import { look } from '../looks/store.svelte.js';
+	import { isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
+	import CardSign from './CardSign.svelte';
+	import ProposalLine from './ProposalLine.svelte';
 
 	interface Props {
 		card: QuestionCard;
@@ -19,12 +25,27 @@
 	let { card }: Props = $props();
 
 	// The bar keys each card by its tool call id, so one instance is one
-	// question set: its picks start empty once and live here.
-	let drafts = $state<Draft[]>(untrack(() => emptyDrafts(card)));
+	// question set. Its picks are kept: the card goes with its chat (TD-5611).
+	const kept = untrack(() =>
+		cardAnswer(card.sessionId, `question:${card.toolCallId}`, card.questions, emptyDrafts(card)),
+	);
+	let drafts = $state<Draft[]>(untrack(() => kept.was ?? emptyDrafts(card)));
+	$effect(() => kept.keep(drafts.some(isAnswered) ? drafts : null));
 
 	let waiting = $derived(canAnswer(card) ? null : approvalWaitCopy(machineNameFor(card.sessionId) ?? ''));
 	let locked = $derived(card.sent || waiting !== null);
 	let ready = $derived(canSend(drafts));
+
+	// Several cards share one place: this one may be a line for now.
+	let el: HTMLElement | undefined = $state();
+	untrack(() =>
+		takePlace({ kind: 'question', id: card.toolCallId, card: () => el, touched: () => drafts.some(isAnswered) }),
+	);
+	let folded = $derived(isFolded(card.toolCallId));
+
+	const keys = new KeyHints();
+	let skipNamed = $derived(keys.named && (look.current === 'classic' || !locked));
+
 	let title = $derived(
 		card.questions.length === 1 ? 'The agent has a question' : `The agent has ${card.questions.length} questions`
 	);
@@ -64,7 +85,8 @@
 	}
 
 	function onKeydown(event: KeyboardEvent): void {
-		if (event.defaultPrevented) return;
+		// A line has no answers, and no key for one.
+		if (event.defaultPrevented || folded) return;
 		if (event.key === 'Escape') {
 			// Esc is Skip here, and stops short of the shell's global handler,
 			// which would cancel the turn behind the question.
@@ -86,66 +108,85 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <article
 	class="card"
+	data-part="question-card card card-box"
+	data-state={folded ? 'folded' : undefined}
 	tabindex="-1"
 	data-question-card={card.toolCallId}
 	aria-label={title}
+	bind:this={el}
 	onkeydown={onKeydown}
+	onfocusin={keys.focusin}
+	onfocusout={keys.focusout}
 >
-	<p class="announce" role="status">{#if announced}{title}{/if}</p>
-	<header class="head">
-		<span class="head-icon" aria-hidden="true"><Icon name="message-square" size={16} /></span>
-		<span class="title">{title}</span>
-	</header>
+	<p class="announce" data-part="question-announce" role="status">{#if announced}{title}{/if}</p>
+	{#if folded}
+		<ProposalLine
+			{title}
+			about={card.questions.map((question) => question.question).join(' ')}
+			icon="message-square"
+			onopen={() => unfold(card.toolCallId, el)}
+		/>
+	{:else}
+		<header class="head" data-part="question-head card-head">
+			<CardSign name="ask" />
+			<span class="head-icon" data-part="question-head-icon" aria-hidden="true"><Icon name="message-square" size={16} /></span>
+			<span class="title" data-part="question-title card-title title">{title}</span>
+		</header>
 
-	{#each card.questions as question, index (index)}
-		<fieldset class="question" disabled={locked}>
-			<legend class="ask">
-				{#if question.header}<span class="chip">{question.header}</span>{/if}
-				<span class="text">{question.question}</span>
-				{#if question.multi_select}<span class="hint">Pick any that apply</span>{/if}
-			</legend>
-			<div class="options">
-				{#each question.options as option (option.label)}
-					{@const chosen = drafts[index]?.selected.includes(option.label) ?? false}
-					<button
-						type="button"
-						class="option"
-						class:option--chosen={chosen}
-						aria-pressed={chosen}
-						onclick={() => pick(index, option.label)}
-					>
-						<span class="label">{option.label}</span>
-						{#if option.description}<span class="detail">{option.description}</span>{/if}
-					</button>
-				{/each}
+		{#each card.questions as question, index (index)}
+			<fieldset class="question" data-part="question" data-state={question.multi_select ? 'several' : undefined} disabled={locked}>
+				<legend class="ask" data-part="question-ask">
+					{#if question.header}<span class="chip" data-part="question-chip chip">{question.header}</span>{/if}
+					<span class="text" data-part="question-text">{question.question}</span>
+					{#if question.multi_select}<span class="hint" data-part="question-hint hint">Pick any that apply</span>{/if}
+				</legend>
+				<div class="options" data-part="question-options">
+					{#each question.options as option (option.label)}
+						{@const chosen = drafts[index]?.selected.includes(option.label) ?? false}
+						<button
+							type="button"
+							class="option"
+							data-part="question-option option"
+							class:option--chosen={chosen}
+							data-state={chosen ? 'active' : undefined}
+							aria-pressed={chosen}
+							onclick={() => pick(index, option.label)}
+						>
+							<span class="label" data-part="question-label">{option.label}</span>
+							{#if option.description}<span class="detail" data-part="question-detail">{option.description}</span>{/if}
+						</button>
+					{/each}
+				</div>
+				<input
+					class="own"
+					data-part="question-own field"
+					class:own--used={ownWords(index).trim() !== ''}
+					data-state={ownWords(index).trim() !== '' ? 'active' : undefined}
+					type="text"
+					placeholder="Or type your own answer"
+					maxlength={ANSWER_TEXT_MAX}
+					aria-label={`Your own answer to: ${question.question}`}
+					value={ownWords(index)}
+					oninput={(event) => setText(index, event.currentTarget.value)}
+					onkeydown={onTextKeydown}
+				/>
+			</fieldset>
+		{/each}
+
+		<footer class="actions" data-part="question-actions card-actions actions">
+			{#if card.notice !== null}<p class="notice" data-part="question-notice notice" role="alert">{card.notice}</p>{/if}
+			{#if waiting !== null}<p class="waiting" data-part="question-waiting" role="status">{waiting}</p>{/if}
+			{#if card.sent}<p class="waiting" data-part="question-waiting" role="status">Sending your answer…</p>{/if}
+			<div class="buttons" data-part="question-buttons actions">
+				<button class="btn btn--skip" data-part="question-skip button button-quiet" type="button" disabled={locked} onclick={() => decline(card)}>
+					Skip {#if skipNamed}<kbd data-part="kbd" aria-hidden="true">Esc</kbd>{/if}
+				</button>
+				<button class="btn btn--send" data-part="question-send button button-primary" type="button" disabled={locked || !ready} onclick={submit}>
+					Send answer
+				</button>
 			</div>
-			<input
-				class="own"
-				class:own--used={ownWords(index).trim() !== ''}
-				type="text"
-				placeholder="Or type your own answer"
-				maxlength={ANSWER_TEXT_MAX}
-				aria-label={`Your own answer to: ${question.question}`}
-				value={ownWords(index)}
-				oninput={(event) => setText(index, event.currentTarget.value)}
-				onkeydown={onTextKeydown}
-			/>
-		</fieldset>
-	{/each}
-
-	<footer class="actions">
-		{#if card.notice !== null}<p class="notice" role="alert">{card.notice}</p>{/if}
-		{#if waiting !== null}<p class="waiting" role="status">{waiting}</p>{/if}
-		{#if card.sent}<p class="waiting" role="status">Sending your answer…</p>{/if}
-		<div class="buttons">
-			<button class="btn btn--skip" type="button" disabled={locked} onclick={() => decline(card)}>
-				Skip <kbd aria-hidden="true">Esc</kbd>
-			</button>
-			<button class="btn btn--send" type="button" disabled={locked || !ready} onclick={submit}>
-				Send answer
-			</button>
-		</div>
-	</footer>
+		</footer>
+	{/if}
 </article>
 
 <style>
@@ -156,14 +197,14 @@
 		padding: var(--space-4);
 		background: var(--color-lifted);
 		border: var(--border-width) solid var(--color-hairline);
-		border-left: var(--space-1) solid var(--color-accent);
+		border-left: var(--space-1) solid var(--color-ask);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-md);
 		animation: rise var(--dur-enter) var(--ease-out);
 	}
 
 	.card:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 2px;
 	}
 
@@ -175,7 +216,7 @@
 
 	.head-icon {
 		display: inline-flex;
-		color: var(--color-accent);
+		color: var(--color-ask-ink);
 		flex-shrink: 0;
 	}
 
@@ -207,9 +248,9 @@
 	.chip {
 		font-size: var(--text-xs);
 		font-weight: var(--weight-medium);
-		color: var(--color-accent);
-		border: var(--border-width) solid var(--color-accent);
-		border-radius: var(--radius-full);
+		color: var(--color-ask-ink);
+		border: var(--border-width) solid var(--color-ask-ink);
+		border-radius: var(--radius-pill);
 		padding: 0 var(--space-2);
 		line-height: var(--leading-relaxed);
 	}
@@ -251,13 +292,13 @@
 	}
 
 	.option:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.option--chosen {
-		border-color: var(--color-accent);
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		border-color: var(--color-selected);
+		background: var(--color-selected);
+		color: var(--color-on-selected);
 	}
 
 	.option:disabled {
@@ -285,7 +326,7 @@
 	}
 
 	.own--used {
-		border-color: var(--color-accent);
+		border-color: var(--color-selected);
 	}
 
 	.own::placeholder {
@@ -344,12 +385,12 @@
 	}
 
 	.btn--send {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--send:hover:not(:disabled) {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.btn--skip {

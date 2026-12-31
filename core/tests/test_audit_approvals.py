@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from tests.audit_chain_helpers import as_build, fill, kept_files, raw
+from tstd.approval_record import APPROVER_KINDS, ApprovalDecision, Approver
 from tstd.audit import MIGRATIONS, AuditStore, audit_db_path
 from tstd.audit_chain import LATE_TABLES, V9_TABLES
 from tstd.audit_doctor import audit_doctor_row
@@ -254,3 +255,59 @@ def test_the_cli_sends_the_approver_and_the_allow_list_entry_apart(tmp_path: Pat
         ]
     )
     assert export_frame(args)["filters"] == {"approver": "phone", "allowed_by": "git"}
+
+
+def _v12_log(db: Path, *, rows: int) -> None:
+    """A log of the last release, its approvals chained and signed as it did."""
+    with as_build(12):
+        store = AuditStore(db)
+        store.append_session("s1", "/ws", 1000.0)
+        for n in range(rows):
+            call = f"c{n}"
+            asked = ApprovalDecision(call, "approved", Approver("phone", "Pixel"), None, 1001.0 + n)
+            store.append_tool_call(
+                "s1", call, "shell", {}, "B", "success", None, 1002.0 + n, approvals=[asked]
+            )
+        store.close()
+
+
+@pytest.mark.parametrize("rows", [0, 3])
+def test_a_log_from_before_telegram_was_named_goes_on(tmp_path: Path, rows: int) -> None:
+    """TD-5599: the table is made anew, and its rows keep their ids and their place in the chain."""
+    db = audit_db_path(tmp_path)
+    _v12_log(db, rows=rows)
+    conn = sqlite3.connect(db)
+    before = conn.execute("SELECT * FROM approvals ORDER BY id").fetchall()
+    conn.close()
+    assert len(before) == rows
+    store = AuditStore(db)
+    try:
+        assert kept_files(db) == [] and store.schema_version == len(MIGRATIONS)
+        assert store._conn.execute("SELECT * FROM approvals ORDER BY id").fetchall() == before
+        report = store.verify_chain()
+        assert report.ok and report.first_bad is None, report
+        store.append_approval("s1", "c9", "approved", "telegram", None, None, ts=1100.0)
+        assert store._conn.execute("SELECT MAX(id) FROM approvals").fetchone() == (rows + 1,)
+        after = store.verify_chain()
+        assert after.ok and after.first_bad is None, after
+    finally:
+        store.close()
+    conn = sqlite3.connect(db)
+    try:
+        assert structure_problem(conn) is None and read_master(conn) == expected_master()
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        conn.close()
+
+
+def test_the_log_names_every_kind_of_approver(tmp_path: Path) -> None:
+    store = AuditStore(audit_db_path(tmp_path))
+    try:
+        store.append_session("s1", "/ws", 1000.0)
+        for n, kind in enumerate(APPROVER_KINDS):
+            store.append_approval("s1", f"c{n}", "approved", kind, None, None, ts=1001.0 + n)
+        kinds = store._conn.execute("SELECT approver_kind FROM approvals ORDER BY id").fetchall()
+        assert [kind for (kind,) in kinds] == list(APPROVER_KINDS)
+    finally:
+        store.close()

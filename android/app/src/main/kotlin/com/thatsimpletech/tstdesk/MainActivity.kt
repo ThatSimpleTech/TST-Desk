@@ -33,8 +33,14 @@ class MainActivity : Activity(), PairingHost {
     private var shellPort = -1
     private val pendingLink = PendingPairLink()
     private val scanning = AtomicBoolean(false)
+    /** The switch "Alerts from this computer", and the chat a notice was tapped for until the page has it (TD-5599). */
+    private val alerts = AlertSwitch(this) { json -> callPage(ALERTS_CALLBACK, json) {} }
+    private var chatToShow: String? = null
     private val filesKey = FilesKey()
     private var fileWork: ExecutorService? = null
+    /** The colours of the phone's bars, and the frame that shows them (TD-5567). */
+    private var bars: BarsState? = null
+    private var frame: BarsFrame? = null
     /** The page's file input waiting for a picker result (TD-5026). One at a time. */
     private var pendingChooser: ValueCallback<Array<Uri>>? = null
     /** The getUserMedia request waiting on an OS runtime-permission answer. One at a time. */
@@ -46,10 +52,16 @@ class MainActivity : Activity(), PairingHost {
         // TD-5014: a link the page had not taken yet when a configuration
         // change recreated the activity. Held in memory only, so a Recents
         // launch after the process died never brings one back.
-        pendingLink.offer(lastNonConfigurationInstance as? String)
+        (lastNonConfigurationInstance as? Kept)?.let { kept ->
+            pendingLink.offer(kept.pairLink)
+            chatToShow = kept.chat
+        }
         // A fresh launch from a tstdesk://pair link. A restored or Recents
         // launch re-delivers the old intent, whose code is spent.
-        if (savedInstanceState == null) acceptPairIntent(intent)
+        if (savedInstanceState == null) {
+            acceptPairIntent(intent)
+            acceptChatIntent(intent)
+        }
         val started = AssetServer(ports = PrefsPortMemory(this)) { path -> readAsset(path) }
         started.start()
         server = started
@@ -71,9 +83,10 @@ class MainActivity : Activity(), PairingHost {
         // TD-5005: the saved daemon address and token, sealed with a Keystore
         // key. Only the bundled shell page loads here, so only it can call this.
         view.addJavascriptInterface(
-            AttachBridge(AttachVault(KeystoreSealer(), PrefsBlobStore(this)), this),
+            AttachBridge(AttachVault(KeystoreSealer(), PrefsBlobStore(this), ::computerChanged), this),
             "TstDeskNative",
         )
+        view.addJavascriptInterface(AlertsBridge { runOnUiThread { askForAlerts() } }, "TstDeskAlerts")
         // TD-5145: files the agent sent. Hashing and copying share one worker,
         // which first clears out stale downloads.
         val files = receivedFilesFor(this)
@@ -85,6 +98,7 @@ class MainActivity : Activity(), PairingHost {
             FileBridge(filesKey, files, actions) { runOnUiThread { pushFilesKey() } },
             "TstDeskFiles",
         )
+        view.addJavascriptInterface(BarsBridge { runOnUiThread { askForBars() } }, "TstDeskBars")
         val port = started.port
         shellPort = port
         view.webViewClient = object : WebViewClient() {
@@ -147,12 +161,10 @@ class MainActivity : Activity(), PairingHost {
                 requestPermissions(missing.toTypedArray(), WEB_PERMISSION_REQUEST)
             }
         }
-        val ink = getColor(R.color.ink)
-        view.setBackgroundColor(ink)
         // WebView draws through its own padding, so the inset has to be a
         // parent. Target 35 lays the window out under the status bar.
-        val root = FrameLayout(this)
-        root.setBackgroundColor(ink)
+        val root = BarsFrame(this)
+        frame = root
         root.addView(
             view,
             FrameLayout.LayoutParams(
@@ -162,6 +174,10 @@ class MainActivity : Activity(), PairingHost {
         )
         applySystemBarInsets(root)
         setContentView(root)
+        // TD-5567: the last look's colours, until this start's page has answered.
+        val ink = getColor(R.color.ink)
+        bars = BarsState(PrefsBarsMemory(this), BarColors(ink, ink, ink))
+        showBars()
         root.requestApplyInsets()
         // `/` is the app route. `/index.html` is only the file, and the
         // client router turns that pathname into its 404 page.
@@ -172,6 +188,7 @@ class MainActivity : Activity(), PairingHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (acceptChatIntent(intent)) return showChat()
         val link = acceptPairIntent(intent) ?: return
         callPage(PAIR_LINK_CALLBACK, JSONObject.quote(link)) { delivered ->
             // Not delivered: the page is still starting and takes it with takePairLink().
@@ -180,7 +197,17 @@ class MainActivity : Activity(), PairingHost {
     }
 
     /** Moves an untaken link to the next instance; the old page can no longer take it. */
-    override fun onRetainNonConfigurationInstance(): Any? = pendingLink.take()
+    override fun onRetainNonConfigurationInstance(): Any = Kept(pendingLink.take(), chatToShow)
+
+    override fun onResume() {
+        super.onResume()
+        alerts.shown()
+    }
+
+    override fun onPause() {
+        alerts.hidden()
+        super.onPause()
+    }
 
     /**
      * Open the system picker for a `<input type=file>` (TD-5026). `ACTION_GET_CONTENT`
@@ -250,6 +277,7 @@ class MainActivity : Activity(), PairingHost {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == AlertSwitch.NOTICES_REQUEST) alerts.answered()
         if (requestCode != WEB_PERMISSION_REQUEST) return
         val request = pendingWebPermission
         pendingWebPermission = null
@@ -261,6 +289,7 @@ class MainActivity : Activity(), PairingHost {
     override fun onDestroy() {
         webView?.destroy()
         webView = null
+        frame = null
         fileWork?.shutdown()
         fileWork = null
         server?.stop()
@@ -306,6 +335,7 @@ class MainActivity : Activity(), PairingHost {
             finishChooser(requestCode, data)
             return
         }
+        if (requestCode == AlertSwitch.BACKGROUND_REQUEST) alerts.answeredBackground()
         if (requestCode != SCAN_REQUEST) return
         val text = if (resultCode == RESULT_OK) data?.getStringExtra(ScanActivity.EXTRA_TEXT) else null
         finishScan(scanResultJson(text, data?.getStringExtra(ScanActivity.EXTRA_REASON))) { delivered ->
@@ -326,6 +356,36 @@ class MainActivity : Activity(), PairingHost {
         return pendingLink.offer(intent.dataString)
     }
 
+    /** A tapped notice (TD-5599). Without a chat in it, it only opens the app. */
+    private fun acceptChatIntent(intent: Intent?): Boolean {
+        if (intent == null || intent.action != Intent.ACTION_VIEW) return false
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+        chatToShow = chatToOpen(intent.dataString) ?: return false
+        return true
+    }
+
+    private fun showChat() {
+        val chat = chatToShow ?: return
+        callPage(OPEN_CHAT_CALLBACK, JSONObject.quote(chat)) { delivered ->
+            // Not delivered: the page is still starting and asks once it can.
+            if (delivered && chatToShow == chat) chatToShow = null
+        }
+    }
+
+    /** The page is there, or the person pressed something under the switch. */
+    private fun askForAlerts() {
+        val view = webView ?: return
+        if (!isShellPage(view.url ?: "", shellPort)) return
+        view.evaluateJavascript(pageAlertsScript()) { result -> alerts.want(alertWant(result)) }
+        showChat()
+    }
+
+    /** Called on the bridge thread. */
+    private fun computerChanged(sealed: String?) {
+        AlertSwitch.computerChanged(this, sealed)
+        runOnUiThread { alerts.tell() }
+    }
+
     /**
      * Calls a fixed page callback with a JSON value, on the UI thread, and
      * only while the WebView shows the shell page (TD-5014).
@@ -341,6 +401,23 @@ class MainActivity : Activity(), PairingHost {
             return
         }
         view.evaluateJavascript(script) { result -> done(result == "true") }
+    }
+
+    /** The page said its look or theme changed (TD-5567). */
+    private fun askForBars() {
+        val view = webView ?: return
+        if (!isShellPage(view.url ?: "", shellPort)) return
+        view.evaluateJavascript(pageBarsScript()) { result ->
+            if (bars?.take(barsAnswer(result)) == true) showBars()
+        }
+    }
+
+    private fun showBars() {
+        val colors = bars?.colors ?: return
+        frame?.paint(colors)
+        webView?.setBackgroundColor(colors.page)
+        colorSystemBars(this, colors)
+        chooseStartScreen(this, colors)
     }
 
     /** Back closes what is open in the page, one layer per press, and leaves the app only from the bare chat (TD-5535). */
@@ -364,6 +441,9 @@ class MainActivity : Activity(), PairingHost {
             null
         }
     }
+
+    /** What the page has not taken yet when Android makes this activity anew. */
+    private class Kept(val pairLink: String?, val chat: String?)
 
     private companion object {
         const val SCAN_REQUEST = 5014

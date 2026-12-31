@@ -7,7 +7,8 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import pkg from "../../package.json";
-import type { DaemonEventUnion } from "./protocol";
+import { noteHandshake } from "./hub.svelte.js";
+import type { DaemonEventUnion, HelloAck } from "./protocol";
 import { checkpointNoticeCopy, sessionStateCopy, turnFailureCopy } from "./error-copy";
 import { redact } from "./redact";
 import {
@@ -198,8 +199,8 @@ describe("error copy", () => {
     const spec = sessionStateCopy("paused", "progress guard: 12 tool calls without a reply");
     expect(spec?.severity).toBe("banner");
     expect(spec?.title).toBe("Turn paused");
-    expect(spec?.body).toContain("progress guard:");
     expect(spec?.body).toContain("Resume");
+    expect(spec?.body).not.toMatch(/progress|repeated|without a reply/);
   });
 
   it("transport and parse failures get tailored toasts, not the fallback", () => {
@@ -279,7 +280,8 @@ describe("notification routing", () => {
   it("daemon errors become toasts carrying the code", () => {
     notifyEvent({ type: "error", code: "bad_request", message: "unknown message type", seq: 3 } as DaemonEventUnion);
     expect(toasts).toHaveLength(1);
-    expect(toasts[0].title).toContain("bad_request");
+    expect(toasts[0].title).toBe("That didn't work");
+    expect(toasts[0].code).toBe("bad_request");
     expect(toasts[0].body).toBe("unknown message type");
   });
 
@@ -322,6 +324,15 @@ describe("notification routing", () => {
     expect(toasts).toHaveLength(1);
     expect(toasts[0].title).toBe("Turn cut off by a restart");
     expect(toasts[0].body).not.toContain("unrecognised");
+  });
+
+  it("a cut Grok turn toast says plainly that Grok can't go on by itself (TD-5604)", () => {
+    ingestEvent({ type: "session_state", session_id: "s1", state: "running", engine: "grok", seq: 1 } as DaemonEventUnion);
+    notifyEvent(turnComplete("interrupted_by_restart"));
+    expect(banners).toHaveLength(0);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].title).toBe("Turn cut off by a restart");
+    expect(toasts[0].body.toLowerCase()).toContain("grok can't go on by itself");
   });
 
   it("a send the daemon could not save is a readable toast (TD-5158)", () => {
@@ -441,14 +452,13 @@ describe("diagnostics", () => {
 
   it("buildDiagnostics redacts paths and content but keeps state and events", () => {
     const running = sessionState("running");
-    notifyEvent({ type: "ready", version: "0.3.1", protocol_version: 1, seq: 0 } as DaemonEventUnion);
+    noteHandshake({ type: "hello_ack", version: 1 } as HelloAck);
     // The real sink feeds both reducers; drive the session store directly.
     ingestEvent(running);
     notifyEvent(running);
     notifyEvent(turnComplete("auth_failed"));
     const report = buildDiagnostics({ ws: "connected", daemonState: "connected", daemonRestart: 0 });
 
-    expect(report).toContain("daemon 0.3.1");
     expect(report).toContain("protocol 1");
     expect(report).toContain("ws connected");
     expect(report).toContain("session: running");
@@ -459,7 +469,6 @@ describe("diagnostics", () => {
   });
 
   it("copyDiagnostics writes the report through the clipboard", async () => {
-    notifyEvent({ type: "ready", version: "0.3.1", protocol_version: 1, seq: 0 } as DaemonEventUnion);
     const written: string[] = [];
     const ok = await copyDiagnostics(
       { ws: "connected", daemonState: "connected", daemonRestart: 0 },
@@ -479,6 +488,19 @@ describe("diagnostics", () => {
     const failing = { writeText: () => Promise.reject(new Error("denied")) };
     const ok = await copyDiagnostics({ ws: "connected", daemonState: "connected", daemonRestart: 0 }, failing);
     expect(ok).toBe(false);
+  });
+});
+
+describe("the agent's first page in the person's own browser (TD-5591)", () => {
+  it("is told in one line that stays until it is dismissed", () => {
+    const event = { type: "agent_browser_first_use", seq: 1, name: "Google Chrome" } as DaemonEventUnion;
+    notifyEvent(event);
+    notifyEvent(event);
+    expect(toasts).toEqual([]);
+    expect(banners).toHaveLength(1);
+    expect(banners[0].body).toBe(
+      "It opens pages in Google Chrome, out of sight and with an empty profile, and acts there without asking. computer_use.browser_asks in config.yaml makes it ask.",
+    );
   });
 });
 
@@ -531,6 +553,14 @@ describe("checkpoint notices", () => {
     expect(toasts.map((t) => t.body)).toEqual(["no git here", "you have uncommitted changes"]);
   });
 
+  it("leaves what holds for the whole chat to the chat (TD-5585)", () => {
+    notifyEvent(notice("undo_slow", "This folder takes too long to look through."));
+    notifyEvent(notice("undo_off", "Undo is off here."));
+    expect(toasts).toEqual([]);
+    notifyEvent(notice("undo_copying", "Keeping a copy of the project first."));
+    expect(toasts.map((t) => t.title)).toEqual(["Keeping a copy first"]);
+  });
+
   it("is a toast for every known code — none of them block work", () => {
     for (const code of [
       "no_git",
@@ -538,6 +568,7 @@ describe("checkpoint notices", () => {
       "rebase_in_progress",
       "git_error",
       "memory_no_git",
+      "undo_copying",
     ]) {
       expect(checkpointNoticeCopy(code, "x").severity).toBe("toast");
       expect(checkpointNoticeCopy(code, "x").title).not.toBe("Checkpoint notice");

@@ -3,7 +3,7 @@
 	// Layout-only: positions two children side by side. Divider persistence is
 	// this component's concern; the math lives in ../splitpane for testability.
 	//
-	// Uses design tokens (--space-1) exclusively — no hardcoded spacing.
+	// Uses design tokens (--split-gap) exclusively — no hardcoded spacing.
 	// The right pane is a pixel width; the left pane takes the leftover.
 	import {
 		DEFAULT_RIGHT_PX,
@@ -98,18 +98,21 @@
 	bind:this={container}
 	bind:clientWidth={containerWidth}
 	class="splitpane"
+	data-part="split"
 	class:dragging
+	data-state={dragging ? 'dragging' : undefined}
 	data-dragging={dragging ? "true" : "false"}
 	data-right-px={rightPx}
-	style={`grid-template-columns: minmax(0, 1fr) var(--space-1) ${rightPx}px; --divider-hit: ${DIVIDER_HIT_MIN_PX}px;`}
+	style={`grid-template-columns: minmax(0, 1fr) var(--split-gap) ${rightPx}px; --divider-hit: ${DIVIDER_HIT_MIN_PX}px;`}
 >
-	<div class="pane left">{@render left()}</div>
+	<div class="pane left" data-part="split-pane">{@render left()}</div>
 	<!-- ARIA window-splitter pattern: a focusable, keyboard-operable
 	     separator is the canonical role for a movable pane divider, so the
 	     generic noninteractive-element a11y rules do not apply here. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		class="divider"
+		data-part="split-divider"
 		role="separator"
 		tabindex="0"
 		aria-orientation="vertical"
@@ -120,7 +123,7 @@
 		onpointerdown={onDividerDown}
 		onkeydown={onDividerKeydown}
 	></div>
-	<div class="pane right">{@render right()}</div>
+	<div class="pane right" data-part="split-pane">{@render right()}</div>
 </div>
 
 <style>
@@ -149,7 +152,7 @@
 		touch-action: none;
 	}
 
-	/* Painted rule stays the grid track (`--space-1` = 4px). The hit
+	/* Painted rule stays the grid track (`--split-gap` = 4px). The hit
 	   target is at least 8px without widening the line (TD-1011). */
 	.divider::before {
 		content: "";
@@ -164,6 +167,6 @@
 	.divider:hover,
 	.divider:focus-visible,
 	.splitpane.dragging .divider {
-		background: var(--color-accent);
+		background: var(--color-active-mark);
 	}
 </style>

@@ -17,13 +17,15 @@
 		type AutoScroll,
 	} from "../../autoscroll.svelte";
 	import type { ChatMessage } from "../../chat-store";
-	import type { ProviderWait } from "../../protocol";
+	import type { ProviderWait, TurnWaitsFor } from "../../protocol";
 	import FailureCard from "./FailureCard.svelte";
 	import MessageBubble from "./MessageBubble.svelte";
+	import AgentWaitCard from "./AgentWaitCard.svelte";
 	import ServerWaitCard from "./ServerWaitCard.svelte";
 	import { openFailure } from "../../chat-failure";
 	import Icon from "../Icon.svelte";
 	import { chatJump } from "../../chat-jump.svelte.js";
+	import { look } from "../../looks/store.svelte.js";
 	import { registerTranscript, scrollBy, transcriptKey } from "../../transcript-keys";
 
 	/** Beyond the height of any chat, in px. */
@@ -38,6 +40,7 @@
 		messages,
 		turnLive = false,
 		serverWait = null,
+		agentWait = null,
 		onretry,
 	}: {
 		messages: ChatMessage[];
@@ -45,6 +48,8 @@
 		turnLive?: boolean;
 		/** The turn waits for its model server: a card under the last row. */
 		serverWait?: ProviderWait | null;
+		/** What the agent waits for before it goes on (TD-5602). */
+		agentWait?: TurnWaitsFor | null;
 		onretry?: () => void;
 	} = $props();
 
@@ -216,6 +221,21 @@
 		return () => clearTimeout(timer);
 	});
 
+	// Older messages came in front of the first one (TD-5597): the reader stays
+	// at that one, and scrolls up into what came.
+	let firstId: string | undefined;
+	$effect(() => {
+		const before = firstId;
+		firstId = messages.find((message) => message.notice !== "truncated")?.id;
+		if (before === undefined || before === firstId) return;
+		untrack(() => {
+			const index = messages.findIndex((message) => message.id === before);
+			if (index <= 0) return;
+			auto?.leaveFor($virtualizer.getOffsetForIndex(index, "start")?.[0] ?? 0);
+			$virtualizer.scrollToIndex(index, { align: "start" });
+		});
+	});
+
 	$effect(() => registerTranscript(scrollEl, (top) => auto?.keyTo(top)));
 
 	// The focused transcript scrolls itself (TD-5410): WebKit on macOS and
@@ -228,8 +248,8 @@
 		if (action !== null && scrollBy(action, scrollEl)) event.preventDefault();
 	}
 
-	function speaker(role: ChatMessage["role"]): string {
-		if (role === "user") return "You";
+	function speaker({ role, fromApp }: ChatMessage): string {
+		if (role === "user" && !fromApp) return "You";
 		if (role === "assistant") return "Agent";
 		return "Notice";
 	}
@@ -248,12 +268,13 @@
 	}
 </script>
 
-<div class="list-wrap">
+<div class="list-wrap" data-part="chat-list">
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions
 	     -- a scroll region is focusable, and scrolls on its keys, so the
 	     keyboard can read it (WCAG 2.1.1, TD-5410). -->
 	<div
 		class="scroll"
+		data-part="chat-scroll"
 		bind:this={scrollEl}
 		role="region"
 		aria-label="Conversation"
@@ -265,6 +286,7 @@
 		     DOM, so the count comes from here (TD-5411, A11Y-05). -->
 		<div
 			class="sizer"
+			data-part="chat-turns"
 			class:sizer--placing={!placed}
 			bind:this={sizerEl}
 			role="feed"
@@ -276,11 +298,15 @@
 			     above re-counts the virtualizer, so for one render it can still
 			     hand back rows past the end, and a bubble with no message threw. -->
 			{#each $virtualizer.getVirtualItems().filter((row) => row.index < messages.length) as row (row.key)}
+				<!-- No `data-part` here: with one, each row that scrolls in would
+				     make the browser weigh every part of the chat anew
+				     (looks/modern.css, at the top). -->
 				<div
 					class="row"
 					class:row--target={row.key === targetId}
+					data-state={row.key === targetId ? 'target' : undefined}
 					role="article"
-					aria-label={speaker(messages[row.index].role)}
+					aria-label={speaker(messages[row.index])}
 					aria-posinset={row.index + 1}
 					aria-setsize={messages.length}
 					data-index={row.index}
@@ -300,13 +326,22 @@
 					{/if}
 					{#if serverWait !== null && row.index === messages.length - 1}
 						<ServerWaitCard waiting={serverWait} />
+					{:else if agentWait !== null && row.index === messages.length - 1}
+						<AgentWaitCard waiting={agentWait} />
 					{/if}
 				</div>
 			{/each}
 		</div>
 	</div>
 	{#if auto !== null && !auto.pinned}
-		<button class="jump" type="button" onclick={() => auto?.jumpToLatest()}>
+		<!-- TD-5567: Modern keeps notices off it too (see chat-status in ChatPane). -->
+		<button
+			class="jump"
+			data-part="chat-jump button button-primary"
+			data-toasts-above={look.current === "modern" ? "" : undefined}
+			type="button"
+			onclick={() => auto?.jumpToLatest()}
+		>
 			<Icon name="chevron-down" size={14} /> Jump to latest
 		</button>
 	{/if}
@@ -355,7 +390,7 @@
 		content: "";
 		position: absolute;
 		inset: 0 0 var(--space-3) 0;
-		border: 2px solid var(--color-accent);
+		border: 2px solid var(--color-active-mark);
 		border-radius: var(--radius-lg);
 		pointer-events: none;
 		animation: settle var(--dur-enter) var(--ease-out);
@@ -383,17 +418,17 @@
 		padding: var(--space-2) var(--space-4);
 		font-size: var(--text-sm);
 		font-weight: var(--weight-medium);
-		color: var(--color-on-accent);
-		background: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		box-shadow: var(--shadow-md);
 		cursor: pointer;
 		transition: background var(--transition-fast);
 	}
 
 	.jump:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	/* A phone on its side: every line counts. */

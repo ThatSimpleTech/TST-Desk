@@ -39,6 +39,9 @@ PHONE_OPT_IN: dict[str, str] = {
     # call, Class C included. A phone can already approve call by call;
     # this is the same power with nobody looking at each call.
     "set_skip_all_approvals": APPROVAL_SWITCHES,
+    # TD-5586: the same for one chat, and for one outside tool in a project.
+    "set_permissions": APPROVAL_SWITCHES,
+    "always_allow_tool": APPROVAL_SWITCHES,
     # TD-5296: a new model entry names a host the conversation goes to, and
     # a key or a key's host decides where that key is sent. Choosing among
     # the models already on the computer (the picker, TD-5242) stays open,
@@ -54,9 +57,11 @@ PHONE_OPT_IN: dict[str, str] = {
     "set_cu_indicators": COMPUTER_USE,
     # TD-5298: a run nobody watches. An autonomy run works to its charter
     # with nobody there; Run now starts a job's turn at once; a saved job
-    # runs later, in a session nobody opened. Pausing a job only tightens,
+    # runs later, in a session nobody opened; saving a charter writes
+    # CHARTER.md for unattended runs. Pausing a job alone only tightens,
     # and deleting one stays open.
     "start_autonomy": UNATTENDED_RUNS,
+    "save_charter": UNATTENDED_RUNS,
     "run_job": UNATTENDED_RUNS,
     # Like Resume: the job is back on its schedule (TD-5533).
     "restore_job": UNATTENDED_RUNS,
@@ -89,9 +94,11 @@ PHONE_OPT_IN: dict[str, str] = {
 # ``remove_remote_device``); being here only means the policy passes them on.
 PHONE_OPEN: frozenset[str] = frozenset(
     {
+        "alert_seen",
         "add_grok_preset",
         "add_pin",
         "always_allow",
+        "answer_held_asks",
         "answer_question",
         "approve",
         "approve_grok_plan",
@@ -115,7 +122,9 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "detach",
         "dismiss_schedule_proposal",
         "duplicate_preset",
+        "edit_rule",
         "end_session",
+        "end_wait",
         "export_usage",
         "extract_attachment",
         "fork_from",
@@ -145,6 +154,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "list_pins",
         "list_policy_rules",
         "list_sessions",
+        "load_history",
         "memory_accept",
         "memory_edit",
         "memory_reject",
@@ -154,6 +164,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "new_session",
         "open_artifact",
         "open_in_terminal",
+        "open_result",
         "open_workspace",
         "parse_job",
         "preview_restore_files",
@@ -163,6 +174,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "remove_pin",
         "remove_queued",
         "remove_remote_device",
+        "remove_rule",
         "rename_session",
         "reset_cu_permissions",
         "restore_files",
@@ -174,12 +186,12 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "run_diagnostics",
         "run_grok_command",
         "run_verify",
-        "save_charter",
         "save_job_template",
         "save_memory",
         "search_sessions",
         "send_queued",
         "set_branch",
+        "set_awake_on_battery",
         "set_coworker",
         "set_cu_kill",
         "set_effort",
@@ -205,6 +217,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "set_ultracode",
         "set_voice",
         "set_workspace_pin",
+        "show_turn_changes",
         "shutdown",
         "start_pairing",
         "steering_reject",
@@ -227,20 +240,38 @@ PHONE_OPEN: frozenset[str] = frozenset(
 HANDSHAKE_FRAMES: frozenset[str] = frozenset({"hello", "pair"})
 
 
+_PURE_PAUSE_FIELDS = frozenset({"type", "id", "paused"})
+
+
+def is_pure_pause(msg: ClientMessage) -> bool:
+    """Whether *msg* only pauses an existing scheduled job and changes no other field (W3A-13)."""
+    if (
+        msg.type != "save_job"
+        or getattr(msg, "id", None) is None
+        or getattr(msg, "paused", False) is not True
+    ):
+        return False
+    return all(
+        getattr(msg, name, None) is None
+        for name in type(msg).model_fields
+        if name not in _PURE_PAUSE_FIELDS
+    )
+
+
 def _only_tightens(msg: ClientMessage) -> bool:
     """A message that can only narrow what runs needs no permission.
 
     Read off the message's own fields, so the rule stays in this pure
     table. Turning skip-all *off* brings the approval prompts back;
     turning computer use off stops it; every indicator on shows more;
-    pausing a job stops its runs.
+    pausing a job alone stops its runs without editing any other field.
     """
     if msg.type in ("set_skip_all_approvals", "set_cu_policy"):
         return getattr(msg, "enabled", True) is False
+    if msg.type == "set_permissions":
+        return getattr(msg, "permissions", "free") != "free"
     if msg.type == "save_job":
-        # Pausing an existing job. Other fields sent with the pause take
-        # effect only when someone resumes it, which needs the permission.
-        return getattr(msg, "id", None) is not None and getattr(msg, "paused", False) is True
+        return is_pure_pause(msg)
     if msg.type == "set_cu_indicators":
         return all(
             getattr(msg, name, False) is True
@@ -270,3 +301,20 @@ def required_capability(msg: ClientMessage) -> str | None:
     if capability is None or _only_tightens(msg):
         return None
     return capability
+
+
+def required_capabilities(msg: ClientMessage) -> tuple[str, ...]:
+    """Every phone permission *msg* needs: its verb's, and what its fields ask for.
+
+    A job saved to work freely is an approval switch too (TD-5586), also in a
+    save that pauses it: the job would run that way once someone resumed it.
+    So is the tick of a job the agent proposed (``allow_skip_all``), which lets
+    the switch for all chats hold for it.
+    """
+    own = required_capability(msg)
+    needs = [own] if own is not None else []
+    if msg.type == "save_job" and (
+        getattr(msg, "permissions", None) == "free" or getattr(msg, "allow_skip_all", None) is True
+    ):
+        needs.append(APPROVAL_SWITCHES)
+    return tuple(needs)

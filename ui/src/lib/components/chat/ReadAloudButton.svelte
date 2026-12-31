@@ -14,7 +14,9 @@
 
 <button
 	class="speaker"
+	data-part="read-aloud-button icon-button"
 	class:waiting={active && !readAloud.speaking}
+	data-state={(active && !readAloud.speaking) ? 'waiting' : undefined}
 	type="button"
 	title={label}
 	aria-label={label}
@@ -38,7 +40,7 @@
 	}
 
 	.speaker[aria-pressed="true"] {
-		color: var(--color-accent);
+		color: var(--color-active-ink);
 	}
 
 	.speaker:hover {
@@ -47,18 +49,25 @@
 	}
 
 	.speaker:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
 	.waiting {
-		animation: waiting 1.2s ease-in-out infinite;
+		animation: waiting 1.2s step-end infinite;
 	}
 
+	/* Held steps, not a curve: see dot-pulse in app.css. */
 	@keyframes waiting {
-		50% {
-			opacity: 0.35;
-		}
+		0%, 100% { opacity: 1; }
+		6.25%, 93.75% { opacity: 0.98; }
+		12.5%, 87.5% { opacity: 0.916; }
+		18.75%, 81.25% { opacity: 0.81; }
+		25%, 75% { opacity: 0.675; }
+		31.25%, 68.75% { opacity: 0.54; }
+		37.5%, 62.5% { opacity: 0.434; }
+		43.75%, 56.25% { opacity: 0.37; }
+		50% { opacity: 0.35; }
 	}
 
 	@media (prefers-reduced-motion: reduce) {

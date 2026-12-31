@@ -349,6 +349,48 @@ class TestTurnEventOrdering:
         assert len(tool_results) == 0
         assert isinstance(tc, TurnComplete)
 
+    async def test_no_dispatcher_skips_ask_for_answer_even_with_no_reply_card(
+        self, tmp_path: Path
+    ) -> None:
+        """W5B-5: unanswered tool_calls never trigger ask_for_answer even when card.line is
+        NO_REPLY."""
+        from tstd.config import LoopConfig
+        from tstd.protocol import TaskListItem, WorkGoal
+        from tstd.session import QueuedUserMessage
+
+        session = Session(str(tmp_path))
+        session.work_goal = WorkGoal(request="Write app.py", quality="Works", check="pytest")
+        session.task_list = [TaskListItem(content="Write app.py", status="done")]
+        session.autonomy = True
+        session.autonomy_review_rounds = 1
+        router = TierRouter()
+        config = make_config()
+        config.loop = LoopConfig(enforcement="enforce", review="basic", review_rounds=1)
+        mock = MockProvider(
+            sequences={
+                "test-brain": [
+                    Script(
+                        kind="tool_call",
+                        tool_name="fs_read",
+                        tool_arguments='{"path": "a.py"}',
+                    ),
+                    Script(kind="text", content="Unexpected second call"),
+                ]
+            }
+        )
+
+        runner = await start_loop(session, router, mock, config)
+        await session.add_user_message(
+            QueuedUserMessage(display="Continue", provider="Continue", autonomy_step=True)
+        )
+        tc = await wait_for_turn(session, 1)
+        await runner.cancel()
+
+        assert isinstance(tc, TurnComplete)
+        assert len(mock.calls) == 1
+        tool_calls = [e for e in session.event_log.all_events if isinstance(e, ToolCallEvent)]
+        assert len(tool_calls) == 1
+
     async def test_seq_is_monotonic_and_contiguous(self) -> None:
         """Every event carries a strictly increasing, gap-free seq."""
         session = Session("/tmp/ws")
@@ -676,18 +718,20 @@ class TestCancellation:
                 s, router, factory, config, tool_registry=registry, tool_dispatcher=dispatcher
             ),
         )
+        # Cancel the moment the tool call is announced, before the tool executes
+        cancelled = asyncio.Event()
+
+        async def on_event(event: object, _log: object) -> None:
+            if isinstance(event, ToolCallEvent):
+                tasks.append(asyncio.create_task(runner.cancel()))
+                cancelled.set()
+
+        tasks: list[asyncio.Task[None]] = []
+        session.event_log.subscribe(on_event)
         await runner.start()
         await session.add_user_message("Run slow tool")
-
-        # Wait for the tool call event to be emitted
-        for _ in range(50):
-            tool_events = [e for e in session.event_log.all_events if isinstance(e, ToolCallEvent)]
-            if tool_events:
-                break
-            await asyncio.sleep(0.02)
-
-        # Cancel before the tool executes
-        await runner.cancel()
+        await asyncio.wait_for(cancelled.wait(), timeout=3)
+        await asyncio.gather(*tasks)
         assert session.state == "cancelled"
 
         # The tool handler should not have been called
@@ -702,7 +746,7 @@ class TestCancellation:
 
         runner = await start_loop(session, router, mock, config)
         await session.add_user_message("Hi")
-        await asyncio.sleep(0.05)
+        await wait_for_turn(session, 1)
         await runner.cancel()
 
         # The session's runner task should be done

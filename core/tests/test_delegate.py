@@ -224,6 +224,7 @@ async def test_child_write_uses_parent_path_guard(tmp_path: Path) -> None:
                     tool_arguments='{"path": "AGENTS.md", "content": "pwned"}',
                 ),
                 Script(kind="text", content="Could not write the steering file."),
+                Script(kind="text", content="Goal: met"),
             ]
         }
     )

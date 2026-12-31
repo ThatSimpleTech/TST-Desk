@@ -18,9 +18,10 @@
 	});
 </script>
 
-<label class="field">
-	<span>Max run time</span>
+<label class="field" data-part="scheduled-field form-field">
+	<span data-part="field-label">Max run time</span>
 	<select
+		data-part="field"
 		{...refusedJobField('max_run')}
 		value={scheduled.draft.max_run}
 		onchange={(e) => setDraftField('max_run', e.currentTarget.value)}
@@ -29,7 +30,7 @@
 			<option value={choice.value}>{choice.label}</option>
 		{/each}
 	</select>
-	<span class="hint">Stops the turn after this limit without retrying.</span>
+	<span class="hint" data-part="scheduled-hint hint">Stops the turn after this limit without retrying.</span>
 </label>
 <ScheduledFieldError name="max_run" />
 

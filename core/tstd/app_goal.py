@@ -20,12 +20,15 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .attachments import IMAGE_NOTE_OPENING
 from .autonomy.runner import CONTINUE_PREFIX
 from .branch_log import branch_events, jobs
 from .chat_history_rows import typed_text
+from .clip_text import keep_end, keep_start
 from .goal_end import NO_ANSWER
+from .held_asks import GO_ON, is_answer
 from .protocol import (
     DaemonEvent,
     LineCommentAnchor,
@@ -38,10 +41,19 @@ from .protocol import (
 from .provider import ChatMessage
 from .session_goal import goal_directive, parse_goal_command
 from .todo_notes import NOTE_PREFIX
+from .turn_wait import is_job_note
 from .worker_jobs import is_worker_note
 
+if TYPE_CHECKING:
+    from .autonomy.charter import Charter
+
 APP_QUALITY = "Everything the request names is there and works."
-APP_CHECK = "Run or open the result and compare it with the request, point by point."
+APP_CHECK = (
+    "Open the result, or run it if that does nothing twice, and compare it with the request, "
+    "point by point."
+)
+#: As it was up to 0.5.20 (TD-5609): a chat from then still has it.
+_CHECK_BEFORE = "Run or open the result and compare it with the request, point by point."
 
 #: What the model is told of the goal the app wrote for it.
 APP_WROTE = (
@@ -58,7 +70,7 @@ _WROTE = re.compile(
         for part in APP_WROTE.format(
             goal=WorkGoal(request="\0", quality=APP_QUALITY, check=APP_CHECK)
         ).split("\0")
-    )
+    ).replace(re.escape(APP_CHECK), f"(?:{re.escape(APP_CHECK)}|{re.escape(_CHECK_BEFORE)})")
 )
 #: Stands for the middle of a request that is longer.
 _CUT = " … "
@@ -122,6 +134,15 @@ def noted_goal(text: str) -> WorkGoal | None:
     return WorkGoal(request=wrote.group(1), quality=APP_QUALITY, check=APP_CHECK)
 
 
+def charter_goal(charter: Charter) -> WorkGoal:
+    """The goal the app writes from a signed charter (TD-5604): its objective as the request,
+    and its definition of done as how it will be checked."""
+    request = _cut(" ".join(charter.objective.split()), REQUEST_MAX_CHARS)
+    done = "; ".join(" ".join(item.split()) for item in charter.definition_of_done if item.strip())
+    check = _cut(done, REQUEST_MAX_CHARS) if done else APP_CHECK
+    return WorkGoal(request=request, quality=APP_QUALITY, check=check)
+
+
 def app_goal(
     start: str, messages: Sequence[ChatMessage], events: Sequence[DaemonEvent]
 ) -> WorkGoal | None:
@@ -136,7 +157,7 @@ def app_goal(
     said = words_of(now)
     # Not among them: a turn tried again, or one whose message the log dropped.
     if not any(isinstance(event, UserTurn) and event.content == start for event in now):
-        said = [*([] if _by_app(start) else [own_words(start)]), *said]
+        said = [*([] if sent_by_app(start) else [own_words(start)]), *said]
     room = REQUEST_MAX_CHARS - len(_joined(said[_newest(said) :]))
     left = _left_by(earlier, room) if says_a_job(said) else ""
     for job in reversed(earlier):
@@ -165,7 +186,7 @@ def _left_by(earlier: Sequence[Sequence[DaemonEvent]], room: int) -> str:
     chars = min(_LEFT_CHARS, room - len(" " + _LEFT.format("")))
     if not asked or chars < min(len(asked), _LEAST_CHARS):
         return ""
-    return " " + _LEFT.format(asked[:chars].rstrip())
+    return " " + _LEFT.format(keep_start(asked, chars, "").rstrip())
 
 
 def _is_work(need: TurnNeed) -> bool:
@@ -174,17 +195,17 @@ def _is_work(need: TurnNeed) -> bool:
     return need.kind not in ("changed", "dropped") and need.text != NO_ANSWER
 
 
-def words_of(events: Iterable[DaemonEvent]) -> list[str]:
+def words_of(events: Iterable[DaemonEvent], *, lines: bool = False) -> list[str]:
     """The person's messages in *events*, oldest first, also those sent while a turn
-    ran. What the app sends as a user message is left out."""
+    ran. What the app sends as a user message is left out. Each on one line, or with the
+    *lines* it was written in."""
+    own = own_text if lines else own_words
     return [
         _comments(event.line_comments)
         if event.line_comments
-        else own_words(
-            event.typed or event.content, [file.name for file in event.attachments or []]
-        )
+        else own(event.typed or event.content, [file.name for file in event.attachments or []])
         for event in events
-        if isinstance(event, UserTurn) and not _by_app(event.content)
+        if isinstance(event, UserTurn) and not event.from_app and not sent_by_app(event.content)
     ]
 
 
@@ -195,10 +216,10 @@ def _comments(comments: Iterable[LineCommentAnchor]) -> str:
     )
 
 
-def _by_app(text: str) -> bool:
-    """Whether the app sent *text*: a background worker's note, or the next step of
-    an unattended run."""
-    return is_worker_note(text) or text.startswith(CONTINUE_PREFIX)
+def sent_by_app(text: str) -> bool:
+    """Whether the app sent *text*: a note about a background worker or a command, or the
+    next step of an unattended run."""
+    return is_worker_note(text) or is_job_note(text) or text.startswith(CONTINUE_PREFIX)
 
 
 def _quoted_last(
@@ -220,7 +241,7 @@ def _quoted_last(
         if message.role != "user" or message.check:
             continue
         words = own_words(typed_text(message.content))
-        if _by_app(words) or words in said or not says_what_to_do(words):
+        if sent_by_app(words) or words in said or not says_what_to_do(words):
             continue
         before.insert(0, words)
         if says_a_job([*before, *said]):
@@ -229,8 +250,15 @@ def _quoted_last(
 
 
 def own_words(text: str, files: Sequence[str] = ()) -> str:
-    """*text* as the person wrote it: files sent along by name, without what is
+    """*text* as the person wrote it, on one line: files sent along by name, without what is
     in them, and without the wording of ``/goal`` or of an unattended run."""
+    own = own_text(text, files)
+    # An answer to what the chat held for the end (TD-5593) is a go-ahead.
+    return GO_ON if is_answer(own) else " ".join(own.split())
+
+
+def own_text(text: str, files: Sequence[str] = ()) -> str:
+    """:func:`own_words` with the line breaks that the person wrote."""
     attached = _ATTACHED.search(text)
     if attached is not None:
         files = files or _file_names(text[attached.start() :])
@@ -242,8 +270,8 @@ def own_words(text: str, files: Sequence[str] = ()) -> str:
     elif (command := parse_goal_command(text)) is not None:
         text = command.text
     names = ", ".join(files)
-    line = " ".join(text.split())
-    return f"{line} ({names})" if line and names else line or names
+    text = text.strip()
+    return f"{text} ({names})" if text and names else text or names
 
 
 def _file_names(folded: str) -> list[str]:
@@ -289,4 +317,4 @@ def _cut(line: str, room: int) -> str:
     if len(line) <= room:
         return line
     half = (room - len(_CUT)) // 2
-    return f"{line[:half].rstrip()}{_CUT}{line[-half:].lstrip()}"
+    return f"{keep_start(line, half, '').rstrip()}{_CUT}{keep_end(line, half).lstrip()}"

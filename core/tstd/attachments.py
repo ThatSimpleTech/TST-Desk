@@ -56,6 +56,7 @@ MAX_DOCUMENT_FILE_BYTES = 10_000_000
 MAX_MESSAGE_FILE_BYTES = 12_000_000
 
 
+#: @always max_file_bytes, max_total_bytes, max_count
 class AttachmentLimits(BaseModel):
     """Caps on what one message may carry (`.tst/config.yaml` ``attachments``).
 
@@ -134,6 +135,12 @@ def format_bytes(count: int) -> str:
     return f"{count / 1_000_000:.1f} MB"
 
 
+def _over(size: int, limit: int) -> str:
+    """*size*, over *limit*, so that the two do not read the same (TD-5581)."""
+    shown = format_bytes(size)
+    return f"a little over {shown}" if shown == format_bytes(limit) else shown
+
+
 def _safe_name(raw: str) -> str:
     """The basename, with anything that could forge a delimiter refused."""
     name = raw.replace("\\", "/").rsplit("/", 1)[-1].strip()
@@ -188,7 +195,8 @@ def _decode_text(name: str, raw: bytes) -> str:
 
 
 _REFRESH = "press Refresh from servers in Settings → Models"
-_SET_TRUE = "set vision: true on that tier in config.yaml"
+# Saving there reaches the open chats too (TD-5581).
+_SET_TRUE = "set vision: true on that tier in Settings → Configuration (it counts in this chat too)"
 
 
 def no_vision_words(source: str) -> tuple[str, str]:
@@ -201,7 +209,8 @@ def no_vision_words(source: str) -> tuple[str, str]:
     if source == "config":
         return (
             "the active model's tier sets vision: false in config.yaml",
-            "Set it to true if the model reads images, or switch to a vision-capable preset",
+            "Set it to true in Settings → Configuration if the model reads images (it counts in "
+            "this chat too), or switch to a vision-capable preset",
         )
     if source == "checking":
         return (
@@ -290,7 +299,7 @@ def decode_attachments(
         if len(raw) > limits.max_file_bytes:
             raise AttachmentError(
                 "attachment_too_large",
-                f"{name} is {format_bytes(len(raw))}; this workspace allows "
+                f"{name} is {_over(len(raw), limits.max_file_bytes)}; this workspace allows "
                 f"{format_bytes(limits.max_file_bytes)} per file. Attach a "
                 "smaller file, or raise max_file_bytes under attachments: in "
                 ".tst/config.yaml. Nothing was sent.",
@@ -337,7 +346,7 @@ def _check_document_file(name: str, size: int) -> None:
     if size > MAX_DOCUMENT_FILE_BYTES:
         raise AttachmentError(
             "attachment_too_large",
-            f"{name} is {format_bytes(size)}; a document can be at most "
+            f"{name} is {_over(size, MAX_DOCUMENT_FILE_BYTES)}; a document can be at most "
             f"{format_bytes(MAX_DOCUMENT_FILE_BYTES)} to attach. Split it, or "
             "save its text as a text file and attach that. Nothing was sent.",
         )

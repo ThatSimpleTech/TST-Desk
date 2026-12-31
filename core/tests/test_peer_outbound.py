@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import connect
 
-from tests.platform_helpers import stop_daemon_gracefully
+from tests.platform_helpers import listening, stop_daemon_gracefully
 from tstd import daemon as daemon_module
 from tstd.daemon import Daemon
 from tstd.peer_policy import (
@@ -162,10 +162,7 @@ async def test_attach_replay_and_live_stream(
     daemon = Daemon(data_dir=data_dir)
     task = asyncio.create_task(daemon.run())
     try:
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
         ws = await _hello(f"ws://127.0.0.1:{daemon.ws_server.port}", daemon.ws_server.token)
         await ws.send(json.dumps({"type": "open_workspace", "path": str(workspace)}))
         session_id = json.loads(await ws.recv())["session_id"]

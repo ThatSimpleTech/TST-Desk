@@ -38,9 +38,19 @@ from typing import TYPE_CHECKING, Any
 from .autonomy.dod import shell_exit_code
 from .check_commands import CheckLine, CheckName, read_line
 from .file_changes import FileChanges
+from .line_codes import read_run
 from .look_only import looks_only
 from .shell_edits import shell_edits
-from .work_checks import WorkChecks, changed_files, is_check, own_code, took_effect
+from .work_checks import (
+    ShellChecks,
+    WorkChecks,
+    changed_files,
+    is_check,
+    named_files,
+    own_code,
+    shown_file,
+    took_effect,
+)
 
 if TYPE_CHECKING:
     from .session import Session
@@ -50,6 +60,11 @@ if TYPE_CHECKING:
 LOOKS = frozenset({"fs_read", "fs_list", "fs_grep"})
 _NOT_THERE = frozenset({"read_failed", "list_failed", "search_failed"})
 _NOTHING = ("(no matches)", "(no lines in range)")
+#: How git writes a name with other letters than those of English ("p\303\241gina.html"),
+#: and a path too long for ``git diff --stat`` (".../pages/index.html").
+_QUOTED_BY_GIT = re.compile(r'"((?:[^"\\\n]|\\.)*\\[0-3][0-7]{2}(?:[^"\\\n]|\\.)*)"')
+_OCTAL = re.compile(r"\\([0-3][0-7]{2})")
+_CUT_BY_GIT = re.compile(r"^\s*\.\.\./(\S.*?)\s+\|", re.MULTILINE)
 #: What git says of a folder in which nothing changed.
 _CLEAN = "working tree clean"
 
@@ -63,6 +78,8 @@ _UNREADABLE = re.compile(r"[$`{]")
 _BETWEEN = re.compile(r"\s(?:\||->|=>)\s")
 _BEGINS = re.compile(r"^\s*|[\s\"']+")
 _LONGEST_PATH = 4096
+#: How much of a note names the edited files.
+_FILES_CHARS = 120
 #: Files up to this size are read to see whether an edit changed them.
 _READ_BYTES = 1_000_000
 
@@ -87,6 +104,8 @@ class StepChecks(WorkChecks):
         self.passes = 0
         #: A check, and not only a look, was among the calls tracked last.
         self.ran_check = False
+        #: Among them all so far was looked at, and only files that are new came after that.
+        self.went_on = False
         self._root: Path | None = None
         # What the call being taken in edits, and whether that is all of it; then what
         # was edited since the last check, None when nobody knows, and the folders
@@ -102,6 +121,11 @@ class StepChecks(WorkChecks):
         # last change of the files ended.
         self._held: dict[str, str] = {}
         self._passed: dict[CheckName, bool] = {}
+        # The looks begun in the background since the last edit, with their commands, and what
+        # those printed that still ran when they were read.
+        self._looks = ShellChecks(session)
+        self._look_commands: dict[str, str] = {}
+        self._still_ran: dict[str, ToolResult] = {}
 
     def go_on_from(self, before: StepChecks) -> None:
         """Take over from an earlier turn what has changed so far, and which files it edited."""
@@ -134,17 +158,27 @@ class StepChecks(WorkChecks):
         self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]], root: Path | None
     ) -> bool:
         """Take in the calls that *ran*; True when one of them ends the wait for a check."""
-        self._root, self.ran_check, seen = root, False, False
+        self._root, self.ran_check = root, False
+        seen, looked, self.went_on = self.late_looks(), False, False
+        ran = [*self.unread_ends(ran, root), *ran]
         for call in (_without_echo(*each, root) for each in ran):
+            had = frozenset(self._held)
             if took_effect(call[2]):
                 self._take_edits(call[0], call[1])
-            edits = self.edits
-            if super().track([call], root):
-                self.ran_check = True
+            edits, open_before = self.edits, self.unchecked
+            checked = self._take_in(call, root)
+            if self.edits != edits:
+                self._looks.forget()  # they show the work as it was
+                self._still_ran.clear()
+                new = self._known and had.isdisjoint(self._call_files)
+                self.went_on = new and (self.went_on or (looked and not open_before))
+            if checked:
+                self.ran_check = looked = True
                 continue
             if self._call_files and took_effect(call[2]) and self.edits == edits:
                 self._needs_a_look()  # it was to edit them, and they are as they were
-            seen = self._look(*call) or seen
+            if self._look(*call):
+                seen = looked = True
         return seen or self.ran_check
 
     def _take_edits(self, name: str, arguments: Mapping[str, Any]) -> None:
@@ -190,10 +224,10 @@ class StepChecks(WorkChecks):
         untouched: frozenset[CheckName] = frozenset(),
     ) -> None:
         self._touch()
-        fell = self.shortfall, self.last, self.last_command
+        fell = self.shortfall, self.last, self.last_command, self.last_line
         super()._edit(file, names, untouched)
         if self._seen and fell[1] == "failed":  # what failed still does: a look won't do
-            self.shortfall, self.last, self.last_command = fell
+            self.shortfall, self.last, self.last_command, self.last_line = fell
 
     def _written_again(self, file: Path) -> None:
         self._needs_a_look()
@@ -225,12 +259,18 @@ class StepChecks(WorkChecks):
         return False  # it is one of the looks
 
     def _checked(self, code: int | None, command: str) -> None:
-        read_as, code = own_code(command, code, self._output)
-        super()._checked(code, command)
-        line = read_line(read_as, self._root) if code is not None else None
-        if line is not None and code is not None:  # `date` and `mkdir` say nothing of the work
-            self.passes += bool(line.read(code).passed)
-            self.changes += self._news(code, line)
+        line, code = read_run(command, code, self._output, self._root)
+        if line is None or code is None:  # `date` and `mkdir` say nothing of the work
+            super()._checked(code, command)
+            return
+        said, ended = line.read(code), code
+        if said.failed:  # behind a pipe, on a line that ended with 0
+            ended = said.failed_with(code)
+        elif line.told is not None and said.passed >= line.plain:
+            ended = 0  # `npm test | tail; grep -c TODO a.js`, whose code is `grep`'s
+        super()._checked(ended, command)
+        self.passes += bool(said.passed)
+        self.changes += self._news(code, line)
 
     def _news(self, code: int, line: CheckLine) -> bool:
         """Whether a check ended differently than its last run.
@@ -251,11 +291,24 @@ class StepChecks(WorkChecks):
         self._passed |= ended
         return news
 
-    def _waits(self) -> bool:
+    @property
+    def names_since(self) -> str | None:
+        """Those files as a person knows them."""
+        root = self._root.resolve() if self._root is not None else None
+        files = sorted(shown_file(file, root) for file in self._since or ())
+        return named_files(files, _FILES_CHARS)
+
+    @property
+    def waits(self) -> bool:
         """Whether a test or a build begun in the background since the last edit still runs,
         or ended and nobody read how."""
-        lines = [read_line(self._commands.get(job, ""), self._root) for job in self._shell.unread()]
+        lines = [read_line(command, self._root) for command in self.unread]
         return any(line is not None and line.plain for line in lines)
+
+    @property
+    def unread(self) -> list[str]:
+        """The commands begun in the background since then whose end nobody read."""
+        return [self._commands.get(job, "") for job in self._shell.unread()]
 
     def _look(self, name: str, arguments: Mapping[str, Any], result: ToolResult) -> bool:
         """Take in a call that may look at the work; True when it ends the wait."""
@@ -266,16 +319,27 @@ class StepChecks(WorkChecks):
             if not took_effect(result) and os.path.exists(self._full(places[0])):
                 return False  # it is there, and could not be read
         elif name == "shell" and took_effect(result):
-            edits = shell_edits(str(arguments.get("command") or ""), self._root)
-            places, code = edits.looks, shell_exit_code(result.output)
+            command, code = str(arguments.get("command") or ""), self._looks.exit_code(result)
             if code is None:
+                if job := self._looks.started(result):
+                    self._look_commands[job] = command
                 return False  # it goes on
+        elif took_effect(result) and self._looks.reads(name, arguments):
+            # It went to the background, and this is what it printed (TD-5580).
+            job = str(arguments["job_id"])
+            command, code = self._look_commands[job], self._looks.job_exit_code(arguments, result)
+            if code is None:
+                self._still_ran[job] = result
+                return False
+        else:
+            return False
+        if not by_tool:
+            edits = shell_edits(command, self._root)
+            places = edits.looks
             if self._since is None and edits.looked:
                 places = places or (".",)
             printed = _PRINTED_NOTHING.search(result.output) is None
             found = code == 0 and (printed or edits.quiet)
-        else:
-            return False
         named = [path for place in places for path in _paths(self._full(place))]
         there = [
             path
@@ -285,12 +349,19 @@ class StepChecks(WorkChecks):
         at = [path for path in there if self._was_edited(path)]
         if not named or (there and not at):
             return False
-        if self.unchecked and self.last != "failed" and not self._waits():
+        if self.unchecked and self.last != "failed" and not self.waits:
             if found and any(self._shows(path, result.output) for path in at):
                 self.unchecked, self.shortfall = False, None
             else:
                 self.shortfall = self.shortfall or SHOWED_NOTHING
         return True
+
+    def late_looks(self) -> bool:
+        """Take in the looks that were read while they still ran, and have ended since."""
+        read, self._still_ran = self._still_ran, {}
+        return any(
+            [self._look("shell_job_output", {"job_id": job}, had) for job, had in read.items()]
+        )
 
     def _shows(self, path: str, output: str) -> bool:
         """Whether a look at *path* that printed *output* shows something of what was
@@ -298,6 +369,10 @@ class StepChecks(WorkChecks):
         if self._since is None or path not in self._above:
             return True
         within = partial(_within, path, {path, os.path.realpath(self._root or path)})
+        output = _QUOTED_BY_GIT.sub(_as_written, output)
+        cut = _CUT_BY_GIT.findall(output)
+        if any(file.endswith(f"/{end}") for end in cut for file in self._since):
+            return True
         named = {file for line in set(output.splitlines()) for file in _named(line, within)}
         return any(map(self._was_edited, named)) if named else _CLEAN not in output
 
@@ -346,6 +421,12 @@ def _named(line: str, within: Callable[[str], list[str]]) -> list[str]:
         ends = (said[begin.end() :] for begin in _BEGINS.finditer(said))
         found += next(filter(None, (within(end) for end in ends if " " in end)), [])
     return found or [path for word in line.split() for path in within(word)]
+
+
+def _as_written(quoted: re.Match[str]) -> str:
+    """The name that git put in quotes, with its letters again."""
+    letters = _OCTAL.sub(lambda code: chr(int(code[1], 8)), quoted[1])
+    return letters.encode("latin-1", "replace").decode("utf-8", "replace")
 
 
 def _within(folder: str, bases: Set[str], name: str) -> list[str]:

@@ -1,8 +1,8 @@
 """TD-5155: a message the daemon accepted outlives a restart, held for the person.
 
-2026-10-19: a message sent while the progress guard had paused the turn sat
-in the session's in-memory queue, and the restart for a deploy dropped it.
-(That pause goes on with the message now; one at a cap still keeps it waiting.)
+2026-10-19: a message sent while the turn was paused sat in the session's
+in-memory queue, and the restart for a deploy dropped it. (A pause because the
+turn is stuck goes on with the message; one at a cap keeps it waiting.)
 Real daemons on loopback (the machine helpers' fleet) and the mock provider
 for the restart; seeded data folders for the restore rules.
 """
@@ -20,8 +20,10 @@ from websockets.asyncio.client import ClientConnection
 
 from tests.machine_helpers import Fleet, ask, recv_until, window
 from tests.test_loop import make_config, start_loop, wait_for_turn
+from tstd import loop
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
+from tstd.progress_guard import ProgressGuard
 from tstd.protocol import QueuedMessages, TurnComplete, UserTurn
 from tstd.queued_messages import (
     dropped_note,
@@ -33,7 +35,6 @@ from tstd.router import TierRouter
 from tstd.session import QueuedUserMessage, Session
 from tstd.session_persist import SessionPersist
 from tstd.session_store import SessionStore
-from tstd.turn_seal import INTERRUPTED_BY_RESTART
 
 
 @pytest.fixture
@@ -46,7 +47,7 @@ async def fleet(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Fleet]:
 
 
 def _same_read(work: Path) -> MockProvider:
-    """Every call reads the same file: the progress guard warns, then pauses."""
+    """Every call reads the same file, and none is the last."""
     (work / "a.txt").write_text("a\n", encoding="utf-8")
     arguments = json.dumps({"path": str(work / "a.txt")})
     return MockProvider(
@@ -54,11 +55,26 @@ def _same_read(work: Path) -> MockProvider:
     )
 
 
+#: How the one pause begins that the app makes itself (TD-5587).
+STUCK = "TST Desk crashed twice"
+
+
+def stuck_after(monkeypatch: pytest.MonkeyPatch, batches: int = 2) -> None:
+    """Stands in for that pause: the turn stands still once it has made the same call
+    *batches* times, and again after as many more, with no crash in between."""
+
+    async def pause(guard: ProgressGuard, session: Session, _messages: list[Any]) -> None:
+        if guard.identical_streak and guard.identical_streak % batches == 0:
+            await loop._pause_as_stuck(session, f"{STUCK} in the same step")
+
+    monkeypatch.setattr(loop, "_tell_of_repeats", pause)
+
+
 async def _send(ws: ClientConnection, sid: str, content: str) -> None:
     await ws.send(json.dumps({"type": "user_message", "session_id": sid, "content": content}))
 
 
-async def paused_session(ws: ClientConnection, work: Path, reason: str = "progress guard:") -> str:
+async def paused_session(ws: ClientConnection, work: Path, reason: str = STUCK) -> str:
     """Open *work*, send a turn, and wait for the pause that *reason* begins."""
     opened = await ask(ws, {"type": "open_workspace", "path": str(work)}, "session_state")
     sid = str(opened["session_id"])
@@ -78,7 +94,7 @@ def _frames(kind: str, frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def test_a_message_sent_while_paused_survives_a_restart(tmp_path: Path, fleet: Fleet) -> None:
-    """Paused at a cap: the guard's pause goes on with the message instead."""
+    """Paused at a cap: a stuck one goes on with the message instead."""
     work = tmp_path / "ws"
     (work / ".tst").mkdir(parents=True)
     (work / ".tst" / "config.yaml").write_text("caps:\n  max_iterations: 2\n", encoding="utf-8")
@@ -107,15 +123,20 @@ async def test_a_message_sent_while_paused_survives_a_restart(tmp_path: Path, fl
         assert [m["content"] for m in held["messages"]] == ["also check b.txt"]
         assert held["messages"][0]["images_dropped"] == 0
         queued_id = held["messages"][0]["queued_id"]
-        # Held, not sent: the cut turn is sealed and nothing asks the model.
+        # Held, not sent: the turn waits at the limit again (TD-5587), and nothing asks
+        # the model.
         sess = second.session_registry.get(sid)
         assert sess is not None
-        assert any(
-            isinstance(e, TurnComplete) and e.error_code == INTERRUPTED_BY_RESTART
-            for e in sess.event_log.all_events
-        )
+        for _ in range(1000):
+            if sess.state == "paused":
+                break
+            await asyncio.sleep(0.01)
+        assert sess.state == "paused"
         await asyncio.sleep(0.3)
         assert mock.calls == []
+        assert not any(isinstance(e, TurnComplete) for e in sess.event_log.all_events)
+        await ws.send(json.dumps({"type": "stop_turn", "session_id": sid}))
+        await recv_until(ws, lambda f: f.get("type") == "turn_complete", within=10)
 
         await ws.send(
             json.dumps({"type": "send_queued", "session_id": sid, "queued_id": queued_id})
@@ -151,6 +172,11 @@ def _row(ident: str, text: str) -> dict[str, Any]:
     return {"id": ident, "display": text, "provider": text, "images_dropped": 0}
 
 
+def _held(ident: str, text: str) -> dict[str, Any]:
+    """One that waits for Send: a message between two turns begins by itself (TD-5587)."""
+    return {**_row(ident, text), "held": True}
+
+
 async def _restored(tmp_path: Path, rows: list[dict[str, Any]], events: list[Any]) -> Daemon:
     data_dir = tmp_path / "data"
     workspace = tmp_path / "ws"
@@ -179,7 +205,7 @@ async def test_a_message_whose_turn_started_is_not_held_again(tmp_path: Path) ->
         UserTurn(session_id=SID, turn_id="q-ran", content="ran", seq=1),
         TurnComplete(session_id=SID, tokens=1, cost=0, tier="brain", duration=1, seq=2),
     ]
-    daemon = await _restored(tmp_path, [_row("q-ran", "ran"), _row("q-wait", "wait")], events)
+    daemon = await _restored(tmp_path, [_row("q-ran", "ran"), _held("q-wait", "wait")], events)
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None
@@ -192,7 +218,7 @@ async def test_a_message_whose_turn_started_is_not_held_again(tmp_path: Path) ->
 
 
 async def test_remove_queued_drops_it_for_good(tmp_path: Path) -> None:
-    daemon = await _restored(tmp_path, [_row("q-1", "first"), _row("q-2", "second")], [])
+    daemon = await _restored(tmp_path, [_held("q-1", "first"), _held("q-2", "second")], [])
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None
@@ -210,7 +236,7 @@ async def test_remove_queued_drops_it_for_good(tmp_path: Path) -> None:
 
 
 async def test_send_queued_waits_out_a_drain_hold(tmp_path: Path) -> None:
-    daemon = await _restored(tmp_path, [_row("q-1", "first")], [])
+    daemon = await _restored(tmp_path, [_held("q-1", "first")], [])
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None
@@ -237,14 +263,17 @@ async def test_a_restart_with_nothing_queued_logs_no_list(tmp_path: Path) -> Non
         await _stop(daemon)
 
 
-async def test_a_stale_list_in_the_log_is_cleared(tmp_path: Path) -> None:
+@pytest.mark.parametrize("where", ["messages", "following"])
+async def test_a_stale_list_in_the_log_is_cleared(tmp_path: Path, where: str) -> None:
     """The log's last list named a message the queue file no longer has."""
-    stale = QueuedMessages(session_id=SID, messages=[{"queued_id": "q-x", "content": "x"}], seq=1)
+    gone = {where: [{"queued_id": "q-x", "content": "x"}]}
+    stale = QueuedMessages.model_validate({"session_id": SID, "seq": 1, **gone})
     daemon = await _restored(tmp_path, [], [stale])
     try:
         sess = daemon.session_registry.get(SID)
         assert sess is not None
-        assert _lists(sess)[-1].messages == []
+        assert _lists(sess)[-1] is not stale
+        assert _lists(sess)[-1].messages == _lists(sess)[-1].following == []
     finally:
         await _stop(daemon)
 
@@ -252,7 +281,7 @@ async def test_a_stale_list_in_the_log_is_cleared(tmp_path: Path) -> None:
 # ── The queue file itself ────────────────────────────────────────────
 
 
-def test_images_are_not_kept_and_the_model_is_told() -> None:
+def test_images_that_are_gone_are_counted_and_the_model_is_told() -> None:
     parts: list[dict[str, Any]] = [
         {"type": "text", "text": "what is in this?"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
@@ -261,6 +290,10 @@ def test_images_are_not_kept_and_the_model_is_told() -> None:
         display="what is in this?\n\n[Images attached: a.png]", provider=parts
     )
     (row,) = queue_rows([message])
+    # TD-5587: with its pictures it comes back as it was, and is written the same again.
+    (whole,) = messages_from_rows([row])
+    assert whole == message and queue_rows([whole]) == [row]
+    assert row.pop("parts") == parts  # in a file of their own (``save_queue``)
     assert "base64" not in json.dumps(row)
     assert row["images_dropped"] == 1
     assert row["provider"] == f"what is in this?\n\n{dropped_note(1)}"
@@ -310,6 +343,17 @@ async def test_held_messages_trimmed_from_the_log_are_logged_again(tmp_path: Pat
     lists = _lists(session)
     assert len(lists) == 1
     assert [m.content for m in lists[0].messages] == ["kept"]
+
+
+async def test_so_are_messages_that_wait_for_their_turn(tmp_path: Path) -> None:
+    session, message = Session(str(tmp_path)), QueuedUserMessage.plain("next")
+    await session.restore_queue([], [message])
+    session.follow_turn([message])
+    await keep_held_visible(session)
+    (told,) = _lists(session)
+    assert [m.content for m in told.following] == ["next"] and told.messages == []
+    assert await session.wait_for_user_message() == message
+    assert session.following_messages == []
 
 
 # ── Review notes (TD-5158) ──────────────────────────────────────────────

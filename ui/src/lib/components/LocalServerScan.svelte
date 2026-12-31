@@ -20,30 +20,30 @@
 	const looked = $derived(form.scan ? form.scan.checked.map(port).join(', ') : '');
 </script>
 
-<div class="scan">
-	<button class="btn" type="button" disabled={form.scanning} onclick={scanLocalServers}>
+<div class="scan" data-part="server-scan">
+	<button class="btn" data-part="server-scan-button button" type="button" disabled={form.scanning} onclick={scanLocalServers}>
 		{form.scan ? 'Scan again' : 'Scan local servers'}
 	</button>
 	{#if form.scanning}
-		<p class="verdict" role="status">Scanning local servers…</p>
+		<p class="verdict" data-part="server-scan-verdict" role="status">Scanning local servers…</p>
 	{:else if form.scan && form.scan.servers.length > 0}
-		<div class="preset-list" role="group" aria-label="Local model servers">
+		<div class="preset-list" data-part="server-scan-preset-list" role="group" aria-label="Local model servers">
 			{#each form.scan.servers as server (server.base_url)}
-				<button class="preset" type="button" onclick={() => chooseLocalServer(server)}>
-					<span class="preset-name">{server.name}</span>
-					<span class="preset-meta">
+				<button class="preset" data-part="server-scan-preset row-button" type="button" onclick={() => chooseLocalServer(server)}>
+					<span class="preset-name" data-part="server-scan-preset-name">{server.name}</span>
+					<span class="preset-meta" data-part="server-scan-preset-meta">
 						{server.models.length} model{server.models.length === 1 ? '' : 's'} ·
-						<span class="mono">{server.base_url}</span>
+						<span class="mono" data-part="server-scan-mono">{server.base_url}</span>
 					</span>
 				</button>
 			{/each}
 		</div>
 	{:else if form.scan && form.scan.checked.length === 0}
-		<p class="verdict" role="status">
+		<p class="verdict" data-part="server-scan-verdict" role="status">
 			No local servers configured.
 		</p>
 	{:else if form.scan}
-		<p class="verdict" role="status">
+		<p class="verdict" data-part="server-scan-verdict" role="status">
 			No local servers found (ports {looked}). Start a server and try again.
 		</p>
 	{/if}

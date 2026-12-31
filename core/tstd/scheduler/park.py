@@ -5,7 +5,8 @@ timeout. That string is transient, so the next try opened another
 session onto the same card. Parking returns as soon as the session is
 ``awaiting_approval``, advances the slot the way a finished fire does,
 and lets one background watch settle the same history line when the
-user answers — or a restart, if the process is gone first. A budget
+user answers. After a restart the turn goes on, the card is open again and the
+run stays parked; a turn that cannot go on fails the run. A budget
 that does expire is a max-run stop: the runner cancels the turn and
 does not retry it.
 
@@ -25,9 +26,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..data_writes import write_off_loop
+from ..in_time import in_time
 from ..logging import get_logger
+from ..named_secrets import without_named_secrets
 from ..protocol import (
     ApprovalRequest,
+    CardState,
     QuestionRequest,
     SessionState,
     ToolResult,
@@ -35,7 +39,9 @@ from ..protocol import (
     TurnOutcome,
 )
 from ..questions import question_text
-from ..session import SHUTDOWN_REASON, Session
+from ..session import Session
+from ..turn_place import CRASHED_TWICE
+from ..turn_seal import SHUTDOWN_REASON
 from .email_delivery import deliver_job
 from .grace import _clock
 from .history import RunTrigger, append_run, close_waiting_run
@@ -64,7 +70,7 @@ class _Disk:
     deliver: bool
     channel: DeliverTo | None
     summary: str
-    outcome: TurnOutcome | None
+    card: CardState | None
 
 
 def pending_tool_summary(session: Session) -> str:
@@ -73,8 +79,10 @@ def pending_tool_summary(session: Session) -> str:
     The newest approval card's summary, or, when the newest thing parked
     is an ``ask_user`` question (TD-5161), :data:`QUESTION_PREFIX` and the
     question, so the channel never calls a question an approval or names
-    an older card.
+    an older card. A turn that waits as such says why.
     """
+    if (why := _paused_after_crashes(session)) is not None:
+        return _safe_summary(why)
     found = ""
     for event in session.event_log.all_events:
         if isinstance(event, ApprovalRequest):
@@ -96,20 +104,25 @@ async def await_turn_or_approval(session: Session, budget: float) -> bool:
     max-run stop, which is not a transient retry. A turn that never
     asks for approval still uses that budget.
     """
-    deadline = time.monotonic() + budget
+    looked = time.monotonic()
+    deadline = looked + budget
     seen = session.event_log.last_seq
     while True:
+        now = time.monotonic()
+        if session.held_between_steps:  # for an update (TD-5603): that is not its time
+            deadline += now - looked
+        looked = now
         # A turn that already finished is not parked, even if it passed
         # through an approval the poll did not see in time.
         if _turn_done(session) or chat_ended(session):
             return False
-        if session.state == "awaiting_approval":
+        if _waits_for_person(session):
             return True
-        if time.monotonic() >= deadline:
-            break
         remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         try:
-            seen = await asyncio.wait_for(
+            seen = await in_time(
                 session.event_log.wait_for_new_event(seen),
                 timeout=min(max(remaining, 0.0), 0.25),
             )
@@ -117,9 +130,21 @@ async def await_turn_or_approval(session: Session, budget: float) -> bool:
             continue
     if _turn_done(session):
         return False
-    if session.state == "awaiting_approval":
+    if _waits_for_person(session):
         return True
     raise TimeoutError("timed out waiting for turn_complete")
+
+
+def _waits_for_person(session: Session) -> bool:
+    return session.state == "awaiting_approval" or _paused_after_crashes(session) is not None
+
+
+def _paused_after_crashes(session: Session) -> str | None:
+    """Why the turn waits for the person to let it go on (turn_place.py), or None."""
+    place = session.turn_place
+    if session.state != "paused" or place is None or place.file.waiting is None:
+        return None
+    return str(place.file.waiting.get("why") or "")
 
 
 def chat_ended(session: Session) -> bool:
@@ -141,7 +166,12 @@ def waiting_line(timezone: str | None, slot: str | None, summary: str) -> str:
 
     The clock matches a skipped slot (``7:45 AM``). Run now has no slot.
     """
-    what = summary if summary.startswith(QUESTION_PREFIX) else f"your approval: {summary}"
+    summary = without_named_secrets(summary)
+    what = f"your approval: {summary}"
+    if summary.startswith(QUESTION_PREFIX):
+        what = summary
+    elif summary.startswith(CRASHED_TWICE):
+        what = f"you: {summary}"
     if slot is None:
         return f"This job is waiting for {what}"
     clock = _clock(parse_next_run(slot), timezone)
@@ -186,6 +216,8 @@ async def park_run(
                 "last_run": stamp,
                 "parked_session_id": session_id,
                 "parked_started_at": stamp,
+                "run_open": current.run_open and not advance,
+                "running": None,
             }
         )
 
@@ -289,15 +321,17 @@ async def follow_parked(
     await wait_for_parked_turn(session)
     status, summary = parked_outcome(session)
     # Local import: the runner imports this module to park.
-    from .runner import job_ending
+    from .runner import JobEnding, job_ending
 
+    ending = job_ending(session) if status == "ok" else JobEnding()
     return await _settle(
         data_dir,
         job_id,
         session_id=session.id,
         started_at=started_at,
         status=status,
-        outcome=job_ending(session)[0] if status == "ok" else None,
+        outcome=ending.outcome,
+        card=ending.card,
         summary=summary,
         deliver=deliver,
         trigger="schedule",
@@ -326,11 +360,18 @@ async def drop_parked(
     )
 
 
-async def revive_parked(data_dir: Path, deliver: SlotDeliver) -> int:
-    """Fail every park this process did not open. Returns how many closed.
+async def revive_parked(
+    data_dir: Path,
+    deliver: SlotDeliver,
+    *,
+    goes_on: Callable[[str], bool] = lambda _session_id: False,
+    on_parked: ParkHook | None = None,
+) -> int:
+    """Fail every park whose turn did not come back. Returns how many closed.
 
-    Called once, before the first tick. A session restored by session
-    revive is not reattached: the approval was never answered here.
+    Called once, before the first tick, when the parked chats are back. A turn that
+    *goes_on* there opens its card anew and stays parked: *on_parked* follows it, and
+    nobody is told again (TD-5587). The approval of any other was never answered here.
     Idempotent: a line that is no longer waiting is not rewritten, and
     a job with no park link is skipped.
     """
@@ -341,6 +382,9 @@ async def revive_parked(data_dir: Path, deliver: SlotDeliver) -> int:
         if not session_id:
             continue
         started = job.parked_started_at or job.last_run or ""
+        if on_parked is not None and goes_on(session_id):
+            on_parked(job.id, session_id, started)
+            continue
         if await _settle(
             data_dir,
             job.id,
@@ -424,6 +468,7 @@ async def _settle(
     trigger: RunTrigger,
     scheduled_for: str | None,
     outcome: TurnOutcome | None = None,
+    card: CardState | None = None,
 ) -> bool:
     """History first, then the job, then one delivery if we still own it.
 
@@ -440,6 +485,7 @@ async def _settle(
         started_at=started_at,
         status=status,
         outcome=outcome,
+        card=card,
         summary=summary,
         trigger=trigger,
         scheduled_for=scheduled_for,
@@ -453,7 +499,7 @@ async def _settle(
             disk.summary,
             datetime.now(UTC),
             body=disk.summary,
-            outcome=disk.outcome,
+            card=disk.card,
             started_at=started_at,
             job_id=job_id,
         )
@@ -471,6 +517,7 @@ def _close_and_save(
     trigger: RunTrigger,
     scheduled_for: str | None,
     outcome: TurnOutcome | None,
+    card: CardState | None,
 ) -> _Disk:
     closed = close_waiting_run(
         data_dir,
@@ -479,6 +526,7 @@ def _close_and_save(
         session_id=session_id,
         status=status,
         outcome=outcome,
+        card=card,
         summary=summary,
         trigger=trigger,
         scheduled_for=scheduled_for,
@@ -496,6 +544,7 @@ def _close_and_save(
         if current.last_status == "waiting" and current.last_session_id == session_id:
             updates["last_status"] = final_status
             updates["last_outcome"] = closed.outcome
+            updates["last_card"] = closed.card
             updates["last_summary"] = normalize_summary(final_summary)
         return current.model_copy(update=updates)
 
@@ -505,5 +554,5 @@ def _close_and_save(
         deliver=saved is not None and closed.flipped,
         channel=None if saved is None else saved.deliver_to,
         summary=final_summary,
-        outcome=closed.outcome,
+        card=closed.card,
     )

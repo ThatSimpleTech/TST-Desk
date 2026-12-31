@@ -38,20 +38,21 @@
 	}
 </script>
 
-<div class="overlay" role="presentation">
-	<div class="card" role="dialog" aria-label="Quick entry">
+<div class="overlay" data-part="quick-overlay overlay" role="presentation">
+	<div class="card" data-part="quick dialog" role="dialog" aria-label="Quick entry">
 		{#if quickEntry.phase === 'connecting' || ws.state !== 'connected'}
-			<p class="hint">Connecting…</p>
+			<p class="hint" data-part="quick-hint hint">Connecting…</p>
 		{:else if quickEntry.phase === 'error'}
-			<p class="error">{quickEntry.error ?? 'Quick entry is unavailable.'}</p>
-			<button class="btn" type="button" onclick={() => dismissQuickEntry()}>Dismiss</button>
+			<p class="error" data-part="quick-error error">{quickEntry.error ?? 'Quick entry is unavailable.'}</p>
+			<button class="btn" data-part="quick-button button" type="button" onclick={() => dismissQuickEntry()}>Dismiss</button>
 		{:else}
-			<p class="target">
+			<p class="target" data-part="quick-target">
 				{quickEntry.workspacePath !== null
 					? workspaceName(quickEntry.workspacePath)
 					: 'Workspace'}
 			</p>
 			<textarea
+				data-part="field"
 				bind:this={textarea}
 				bind:value={quickEntry.draft}
 				rows="2"
@@ -59,7 +60,7 @@
 				aria-label="Quick entry message"
 				onkeydown={handleKeydown}
 			></textarea>
-			<p class="hint">Enter to send · Esc to dismiss · ⌘⇧.</p>
+			<p class="hint" data-part="quick-hint hint">Enter to send · Esc to dismiss · ⌘⇧.</p>
 		{/if}
 	</div>
 </div>
@@ -105,7 +106,7 @@
 	}
 
 	textarea:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 

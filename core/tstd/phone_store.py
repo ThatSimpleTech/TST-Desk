@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import phone_permissions as perms
+from .clip_text import keep_start
 from .logging import get_logger
 from .protocol import DiagnosticCheck, PhonePermissionState
 
@@ -27,7 +28,7 @@ _QUOTE_LIMIT = 200
 
 
 def _clip(text: str) -> str:
-    return text if len(text) <= _QUOTE_LIMIT else text[: _QUOTE_LIMIT - 1] + "…"
+    return keep_start(text, _QUOTE_LIMIT)
 
 
 def server_saved_summary(server_id: str, command: Sequence[str], url: str, *, existed: bool) -> str:
@@ -47,6 +48,8 @@ def value_summary(server_id: str, target: str, name: str, *, stored: bool) -> st
 class PhoneStore:
     def __init__(self, data_dir: str | Path) -> None:
         self._data_dir = Path(data_dir)
+        perms.keep_if_damaged(perms.permissions_path(self._data_dir), "grants")
+        perms.keep_if_damaged(perms.origins_path(self._data_dir), "servers")
         self._grants = perms.load_grants(self._data_dir)
         self._origins = perms.load_origins(self._data_dir)
 

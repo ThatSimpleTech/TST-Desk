@@ -28,7 +28,7 @@ export function showCloseIsNotQuitNotice(payload: {
 export async function startCloseHint(): Promise<() => void> {
 	try {
 		const { listen } = await import("@tauri-apps/api/event");
-		return listen<{ title?: string; body?: string }>(CLOSE_IS_NOT_QUIT_EVENT, (ev) => {
+		return await listen<{ title?: string; body?: string }>(CLOSE_IS_NOT_QUIT_EVENT, (ev) => {
 			showCloseIsNotQuitNotice(ev.payload);
 		});
 	} catch {

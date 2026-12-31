@@ -12,8 +12,12 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
+from .late_model import BaseModel
+
+#: TD-5421: the Audit view. Every row kind in one flat shape; what only one kind has is
+#: in ``detail``. TD-5423 adds ``worker_id`` and ``parent_call_id``.
 AuditKind = Literal[
     "tool_call", "approval", "decision", "judgment", "hook_run", "network_egress", "model_call"
 ]
@@ -56,6 +60,8 @@ class AuditFilters(BaseModel):
     until: float | None = None
 
 
+#: @always tool, decision_class, decision, allowed_by, approval_outcome, approver_kind,
+#: approver, approval_ts, tool_call_id, detail
 class AuditRow(BaseModel):
     """One audit record, of any kind, and the file it was read from."""
 
@@ -78,7 +84,7 @@ class AuditRow(BaseModel):
     #: own: approved, denied, always_allowed, skip_all, stopped, timed_out.
     approval_outcome: str | None = None
     #: The approver's device kind: window, os_notification, cli, phone,
-    #: paired_computer, remote_token, tst_desk.
+    #: paired_computer, remote_token, tst_desk, telegram.
     approver_kind: str | None = None
     #: The device's display name or id, where the kind does not say it all.
     approver: str | None = None
@@ -121,6 +127,8 @@ ROW_COLUMNS: tuple[str, ...] = (
 )
 
 
+#: @always first_bad, rows_checked, unsigned, unchecked, set_aside, checked_sources,
+#: unchecked_sources
 class AuditChainCheck(BaseModel):
     """What the hash chain check (TD-5420) found, for the view and an export's header.
 

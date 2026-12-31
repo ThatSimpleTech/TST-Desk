@@ -34,7 +34,7 @@ from tstd.protocol import (
     UserTurn,
 )
 from tstd.provider import content_as_text
-from tstd.session import QueuedUserMessage, Session
+from tstd.session import QueuedUserMessage, Session, SessionEventLog
 from tstd.session_persist import AppendResult
 from tstd.turn_seal import CUT_BY_RESTART, INTERRUPTED_BY_RESTART
 
@@ -231,7 +231,7 @@ async def test_the_row_says_that_it_waits_while_the_chat_is_taken_up(
 
         monkeypatch.setattr(Daemon, name, look)
 
-    for step in ("_restore_record", "_goes_on_waiting", "_attach_session_runtime"):
+    for step in ("_restore_record", "_goes_on", "_attach_session_runtime"):
         looks(step)
     async with _daemon(data) as (daemon, _):
         said.append((await _row(daemon, first.id))["waiting_for_server"])
@@ -289,9 +289,75 @@ async def test_a_turn_that_waited_for_a_helper_goes_on(
         session = _again(daemon, first.id)
         assert not (await _ended(session, 1)).failed
         told = content_as_text(mock.calls[0].messages[-1].content)
-        assert told == (
+        assert told.startswith(
             CUT_BY_RESTART if ending == "crash" else "Stopped before finishing: parent cancelled."
         )
+
+
+def _busy_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a call came to takes a moment to be written, as on a busy computer."""
+    real = SessionEventLog.add
+
+    async def add(self: SessionEventLog, event: DaemonEvent) -> Any:
+        if event.type == "tool_result":
+            await asyncio.sleep(0.2)
+        return await real(self, event)
+
+    monkeypatch.setattr(SessionEventLog, "add", add)
+
+
+def _helper_that_found_something() -> list[Script]:
+    look = _call("fs_list", path=".")
+    look.narration = "It says 42."
+    return [_call("delegate", task="read a.txt"), look, DOWN]
+
+
+async def test_what_a_helper_had_found_comes_over_a_quit(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when the disk is busy: the turn has the time to write down what came of its call."""
+    _busy_disk(monkeypatch)
+    config = make_config()
+    config.presets["test"].worker.slug = "test-brain"
+    async with _daemon(tmp_path / "d", *_helper_that_found_something(), config=config) as (
+        daemon,
+        _,
+    ):
+        first = await _asked(daemon, work, "look")
+        await _until(lambda: first.server_down is not None)
+    async with _daemon(tmp_path / "d", _say("It says 42.")) as (daemon, mock):
+        assert not (await _ended(_again(daemon, first.id), 1)).failed
+        told = content_as_text(mock.calls[0].messages[-1].content)
+    assert told.startswith("Stopped before finishing: parent cancelled. What it had:")
+    assert "It says 42." in told
+
+
+@pytest.mark.parametrize("quits", [False, True], ids=["alone", "and-quit"])
+async def test_a_stop_while_a_helper_waits_holds(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, quits: bool
+) -> None:
+    """Nothing is asked after it, also when the app quits before the turn has ended."""
+    _busy_disk(monkeypatch)
+    config = make_config()
+    config.presets["test"].worker.slug = "test-brain"
+    data = tmp_path / "d"
+    async with _daemon(data, *_helper_that_found_something(), config=config) as (daemon, mock):
+        first = await _asked(daemon, work, "look")
+        await _until(lambda: first.server_down is not None)
+        asked = len(mock.calls)
+        await first.stop_turn()
+        if not quits:
+            await _ended(first, 1)
+            await asyncio.sleep(0.1)
+            assert not first.turn_in_flight
+    assert len(mock.calls) == asked
+    async with _daemon(data) as (daemon, mock):
+        row = await _row(daemon, first.id)
+        assert not row["waiting_for_server"] and not row["busy"]
+        assert daemon.session_registry.get(first.id) is None, "nothing takes it up"
+        await daemon._ensure_restored(first.id)
+        await asyncio.sleep(0.1)
+        assert not _again(daemon, first.id).turn_in_flight and not mock.calls
 
 
 async def test_every_window_hears_that_a_chat_waits_and_that_it_is_over(
@@ -316,7 +382,7 @@ async def test_every_window_hears_that_a_chat_waits_and_that_it_is_over(
         await recv_until(ws, says(session.id, False))
 
 
-# ── a turn that is cut off, as before ────────────────────────────────────
+# ── a turn that does not wait on ─────────────────────────────────────────
 
 
 async def _cut_off(daemon: Daemon, session_id: str) -> None:
@@ -330,8 +396,9 @@ async def _cut_off(daemon: Daemon, session_id: str) -> None:
     assert not session.turn_in_flight
 
 
-async def test_a_turn_at_work_again_is_cut_off(tmp_path: Path, work: Path) -> None:
-    """The server answered, and the restart came in the middle of its reply."""
+async def test_a_turn_at_work_again_goes_on_and_does_not_wait(tmp_path: Path, work: Path) -> None:
+    """The server answered, and the restart came in the middle of its reply: it is asked
+    again at once."""
     data = tmp_path / "d"
     slow = Script(kind="stream", content="one two three four five", chunk_delay=0.5)
     async with _daemon(data, DOWN, slow) as (daemon, _):
@@ -341,28 +408,34 @@ async def test_a_turn_at_work_again_is_cut_off(tmp_path: Path, work: Path) -> No
         await _until(lambda: any(e.type == "assistant_delta" for e in first.event_log.all_events))
         assert first.server_down is None
         assert not (await _row(daemon, first.id))["waiting_for_server"]
-    async with _daemon(data) as (daemon, _):
-        await _cut_off(daemon, first.id)
+    async with _daemon(data, _say("Hi.")) as (daemon, mock):
+        session = _again(daemon, first.id)
+        assert not (await _ended(session, 1)).failed
+        assert len(mock.calls) == 1 and session.server_down is None
 
 
 async def test_retries_turned_off_end_the_wait_at_the_next_start(
     tmp_path: Path, work: Path
 ) -> None:
+    """The server is asked once more, and what it says ends the turn (TD-5587)."""
     data = tmp_path / "d"
     async with _daemon(data, DOWN) as (daemon, _):
         first = await _asked(daemon, work, "hello")
         await _until(lambda: bool(_waits(first)))
     config = make_config()
     config.provider_retry.max_retries = 0
-    async with _daemon(data, config=config) as (daemon, _):
-        await _cut_off(daemon, first.id)
+    async with _daemon(data, DOWN, config=config) as (daemon, mock):
+        session = _again(daemon, first.id)
+        assert (await _ended(session, 1)).error_code == "service_unavailable"
+        assert len(mock.calls) == 1 and session.server_down is None
 
 
 @pytest.mark.parametrize("kind", ["scheduled_run", "autonomy"])
-async def test_a_job_and_an_autonomous_run_are_not_taken_up(
+async def test_the_turn_of_a_job_or_a_run_that_is_gone_is_not_taken_up(
     tmp_path: Path, work: Path, kind: str
 ) -> None:
-    """A job runs again by itself, and a charter does not survive a restart."""
+    """Nothing on the disk says who sent it. With its job or its charter the turn goes on
+    (test_job_goes_on.py, test_run_goes_on.py)."""
     data = tmp_path / "d"
     async with _daemon(data, DOWN) as (daemon, _):
         raw = await daemon._start_session(str(work))

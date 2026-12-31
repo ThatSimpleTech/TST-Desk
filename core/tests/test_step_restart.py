@@ -78,6 +78,10 @@ class _Chat:
         rows = json.loads((self.data / "sessions.json").read_text(encoding="utf-8"))
         return next(row for row in rows if row["session_id"] == self.id).get("goal_steps")
 
+    def forget_place(self) -> None:
+        """Take away what the open turn would go on from."""
+        (self.data / "sessions" / self.id / "turn.json").unlink()
+
 
 async def _turn(session: Session, message: str, turn: int) -> Any:
     await session.add_user_message(message)
@@ -192,6 +196,8 @@ async def test_a_turn_that_is_cut_off_keeps_what_its_steps_fell_short_in(tmp_pat
         await session.add_user_message("Write the page and send it.")
         await _until(lambda: "sleep" in str(_last_call(session)), 20.0)
         assert _fates(session) == ["back", "left"]
+    # As an older version leaves the turn, or a disk that was full (TD-5587).
+    chat.forget_place()
     again = [_marks((STEP, "in_progress"), OPEN), _marks((STEP, "done"), OPEN), _say(NO)]
     over = _marks((STEP, "done"), (NEXT, "blocked", "needs a key"))
     async with chat.runs(*again, *again, over, *[_say("I need the key.")] * 6) as session:

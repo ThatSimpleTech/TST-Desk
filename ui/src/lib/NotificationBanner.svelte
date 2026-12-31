@@ -34,28 +34,30 @@
 </script>
 
 {#if banners.length > 0}
-	<div class="banner-strip" role="alert">
+	<div class="banner-strip" data-part="banners" role="alert">
 		{#each banners as banner (banner.id)}
-			<div class="nb">
-				<span class="dot" aria-hidden="true"></span>
-				<div class="nb-text">
-					<span class="nb-title">{banner.title}</span>
-					<span class="nb-body">{banner.body}</span>
+			<div class="nb" data-part="banner card" data-state={banner.key.startsWith('paused:') ? 'paused' : undefined}>
+				<span class="dot" data-part="banner-dot dot" aria-hidden="true"></span>
+				<div class="nb-text" data-part="banner-text">
+					<span class="nb-title" data-part="banner-title">{banner.title}</span>
+					<span class="nb-body" data-part="banner-body">{banner.body}</span>
 				</div>
-				<div class="nb-actions">
+				<div class="nb-actions" data-part="banner-actions actions">
 					{#if session.state === 'paused' && session.sessionId}
 						<button
 							class="nb-action"
+							data-part="banner-action banner-resume button"
 							type="button"
 							onclick={() => resumePausedSession(session.sessionId, session.state, sendToDaemon)}
 							>Resume</button
 						>
 					{/if}
-					<button class="nb-action" type="button" onclick={() => copyFor(banner.id)}>
+					<button class="nb-action" data-part="banner-action button" type="button" onclick={() => copyFor(banner.id)}>
 						{copiedId === banner.id ? 'Copied' : 'Copy diagnostics'}
 					</button>
 					<button
 						class="nb-close"
+						data-part="banner-close icon-button"
 						type="button"
 						aria-label="Dismiss {banner.title}"
 						onclick={() => dismiss(banner.id)}>&times;</button
@@ -86,9 +88,9 @@
 	}
 
 	.dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		background: var(--color-err);
 		margin-top: var(--space-1);
 		flex-shrink: 0;
@@ -125,17 +127,17 @@
 	.nb-action {
 		font-size: var(--text-xs);
 		font-weight: var(--weight-medium);
-		color: var(--color-accent);
+		color: var(--color-link);
 		background: transparent;
-		border: var(--border-width) solid var(--color-accent);
+		border: var(--border-width) solid var(--color-link);
 		border-radius: var(--radius-md);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
 
 	.nb-action:hover {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.nb-close {
