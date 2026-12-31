@@ -889,3 +889,15 @@ async def test_the_older_click_is_a_tap_on_a_phone(bench: Bench, tab: ChromeTab)
     await look(tab, sizes=[size_from("800x600")])
     await tab.click(5, 6)
     assert len(bench.asked("Input.dispatchTouchEvent")) == 2
+
+
+async def test_pause_raises_immediately_when_page_already_crashed() -> None:
+    from tstd.browser.chrome_page import ChromePage, PageGone
+
+    run = SimpleNamespace(pipe=SimpleNamespace(give_up=lambda *_a, **_k: None))
+    page = ChromePage(run, {})  # type: ignore[arg-type]
+    page.on_gone("The page crashed.")
+    began = time.monotonic()
+    with pytest.raises(PageGone, match=r"The page crashed\."):
+        await page.pause(5.0)
+    assert time.monotonic() - began < 0.5

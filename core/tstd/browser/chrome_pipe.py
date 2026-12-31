@@ -210,13 +210,27 @@ def spawn_posix(
         # child could overwrite the second one's source.
         for low in (their_read, their_write):
             theirs.append(fcntl.fcntl(low, fcntl.F_DUPFD_CLOEXEC, 10))
-        actions = [
+        actions: list[tuple[Any, ...]] = [
             (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
             (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0),
             (os.POSIX_SPAWN_OPEN, 2, str(words), os.O_WRONLY | os.O_CREAT, 0o600),
             (os.POSIX_SPAWN_DUP2, theirs[0], CHROME_READS),
             (os.POSIX_SPAWN_DUP2, theirs[1], CHROME_WRITES),
         ]
+        # Close any inheritable descriptors above 4 so Chrome does not inherit
+        # descriptors left open by a parent runner or shell (TD-5591).
+        fd_dir = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+        keep = set(theirs)
+        with contextlib.suppress(OSError):
+            for entry in os.listdir(fd_dir):
+                with contextlib.suppress(ValueError, OSError):
+                    fd = int(entry)
+                    if (
+                        fd > CHROME_WRITES
+                        and fd not in keep
+                        and (fcntl.fcntl(fd, fcntl.F_GETFD) & fcntl.FD_CLOEXEC) == 0
+                    ):
+                        actions.append((os.POSIX_SPAWN_CLOSE, fd))
         start = (command[0], list(command), dict(env))
         try:
             pid = os.posix_spawn(*start, file_actions=actions, setsid=True)

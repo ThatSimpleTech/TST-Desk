@@ -199,8 +199,15 @@ class ChromePage:
     # -- in front, at a size, away -----------------------------------------
 
     async def to_front(self) -> None:
+        if self.gone:
+            raise PageGone(self.gone)
         self.front = self.target
-        await self.run.pipe.ask("Target.activateTarget", {"targetId": self.target})
+        try:
+            await self.run.pipe.ask("Target.activateTarget", {"targetId": self.target})
+        except Refused as exc:
+            if self.gone:
+                raise PageGone(self.gone) from exc
+            raise
 
     def cover(self) -> None:
         """Put the empty tab in front, which ends the page's drawing but not its scripts.
@@ -297,6 +304,8 @@ class ChromePage:
         Raises:
             PageGone: That was its end.
         """
+        if self.gone:
+            raise PageGone(self.gone)
         self.changed.clear()
         await self.changed.wait()
         if self.gone:

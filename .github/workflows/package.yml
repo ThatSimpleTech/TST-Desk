@@ -18,6 +18,9 @@ on:
         options: [all, macos-arm64, macos-x86_64, linux-x86_64, linux-aarch64, windows-x86_64]
   workflow_call: # TD-1303 release.yml reuses this matrix (always all of it)
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   # NOT cancel-in-progress: a bundle takes ~30-40 minutes, so on an active
@@ -91,6 +94,16 @@ jobs:
       - name: Install UI dependencies
         run: npm ci
         working-directory: ui
+
+      - name: Install Chromium for ARM64 sidecar page-check
+        if: runner.os == 'Linux' && runner.arch == 'ARM64'
+        working-directory: ui
+        run: |
+          npx playwright install --with-deps chromium
+          CHROME=$(find "$HOME/.cache/ms-playwright" -path '*/chromium-*/*/chrome' -type f -executable | head -n 1)
+          test -x "$CHROME"
+          sudo ln -sf "$CHROME" /usr/local/bin/chromium
+          chromium --version
 
       # beforeBuildCommand builds the sidecar (core/scripts/build_sidecar.py,
       # which also smoke-launches it) and the UI; bundle.externalBin in

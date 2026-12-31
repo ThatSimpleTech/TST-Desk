@@ -50,8 +50,11 @@ async def with_submodule(tmp_path: Path) -> tuple[SessionWorktree, Path]:
     git(repo, "commit", "-qm", "sub")
     wt = await opened(repo, tmp_path)
     git(Path(wt.path), *allow, "update", "--init", "-q")
+    lib = Path(wt.path) / "lib"
+    git(lib, "config", "user.email", "test@example.com")
+    git(lib, "config", "user.name", "Test")
     await note_given(wt, sanitized_env())
-    return wt, Path(wt.path) / "lib"
+    return wt, lib
 
 
 # ---- work that goes with the folder ----------------------------------------

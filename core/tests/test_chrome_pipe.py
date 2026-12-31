@@ -257,3 +257,25 @@ def test_windows_is_told_the_two_handles(tmp_path: Path, monkeypatch: pytest.Mon
     for handle in handles:
         with pytest.raises(OSError):
             os.fstat(handle - 1000)
+
+
+@posix
+async def test_inheritable_descriptors_do_not_leak_to_child(tmp_path: Path) -> None:
+    leaked_fds: list[int] = []
+    try:
+        for _ in range(5):
+            r, w = os.pipe()
+            os.close(w)
+            os.set_inheritable(r, True)
+            leaked_fds.append(r)
+        pipe = await start(tmp_path)
+        try:
+            answer = await pipe.ask("echo", {"ok": True})
+            child_fds = set(answer["fds"])
+            assert len(child_fds) <= 6
+            assert not (child_fds & set(leaked_fds))
+        finally:
+            await pipe.end()
+    finally:
+        for fd in leaked_fds:
+            os.close(fd)
