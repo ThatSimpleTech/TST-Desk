@@ -42,6 +42,10 @@ ECHO = """
                 sys.exit(1)
             elif do == "event":
                 tell(method="Something.happened", params=given, sessionId=asked["sessionId"])
+            elif do == "rlimit_core":
+                import resource
+                limits = list(resource.getrlimit(resource.RLIMIT_CORE))
+                tell(id=asked["id"], result={"core": limits})
             elif do != "silence":
                 tell(id=asked["id"], result={"got": given, "fds": sorted(
                     int(fd) for fd in os.listdir("/dev/fd") if os.path.exists("/dev/fd/" + fd)
@@ -279,3 +283,27 @@ async def test_inheritable_descriptors_do_not_leak_to_child(tmp_path: Path) -> N
     finally:
         for fd in leaked_fds:
             os.close(fd)
+
+
+@posix
+async def test_child_gets_zero_core_dump_limit(tmp_path: Path) -> None:
+    import resource
+
+    orig_soft, orig_hard = resource.getrlimit(resource.RLIMIT_CORE)
+    if orig_hard == 0:
+        pytest.skip("hard RLIMIT_CORE is 0; cannot raise soft limit")
+    raised = min(1024 * 1024, orig_hard) if orig_hard > 0 else 1024 * 1024
+    resource.setrlimit(resource.RLIMIT_CORE, (raised, orig_hard))
+    try:
+        pipe = await start(tmp_path)
+        try:
+            answer = await pipe.ask("rlimit_core")
+            assert answer["core"][0] == 0
+        finally:
+            await pipe.end()
+        assert resource.getrlimit(resource.RLIMIT_CORE) == (raised, orig_hard)
+        with pytest.raises(OSError):
+            await ChromePipe.start([str(tmp_path / "none")], {}, tmp_path / "said-missing.txt")
+        assert resource.getrlimit(resource.RLIMIT_CORE) == (raised, orig_hard)
+    finally:
+        resource.setrlimit(resource.RLIMIT_CORE, (orig_soft, orig_hard))

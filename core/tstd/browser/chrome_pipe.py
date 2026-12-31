@@ -61,6 +61,8 @@ OnEvent = Callable[[str | None, str, dict[str, Any]], None]
 _LOG_LINE = re.compile(r"\[[\d:/.]+:([A-Z]+\d*):([^\]]*)\]\s*(.*)")
 #: The answer to a request for a picture, up to the picture itself.
 _PICTURE = re.compile(rb'\{"id":\d+,"result":\{"data":"')
+#: Serializes the brief soft RLIMIT_CORE drop around posix_spawn.
+_SPAWN_LOCK = threading.Lock()
 
 
 class PipeClosed(Exception):
@@ -201,6 +203,7 @@ def spawn_posix(
     which isn't safe in an engine with threads.
     """
     import fcntl
+    import resource
 
     their_read, our_write = os.pipe()
     our_read, their_write = os.pipe()
@@ -232,11 +235,25 @@ def spawn_posix(
                     ):
                         actions.append((os.POSIX_SPAWN_CLOSE, fd))
         start = (command[0], list(command), dict(env))
-        try:
-            pid = os.posix_spawn(*start, file_actions=actions, setsid=True)
-        except NotImplementedError:
-            # An older macOS: a group of its own is all the kill needs.
-            pid = os.posix_spawn(*start, file_actions=actions, setpgroup=0)
+        # Don't let crashed headless Chrome renderers trigger multi-GB core dumps
+        # (e.g., systemd-coredump holding do_exit for minutes when ulimit -c is unlimited).
+        with _SPAWN_LOCK:
+            saved_core: tuple[int, int] | None = None
+            with contextlib.suppress(OSError, ValueError):
+                soft, hard = resource.getrlimit(resource.RLIMIT_CORE)
+                if soft != 0:
+                    resource.setrlimit(resource.RLIMIT_CORE, (0, hard))
+                    saved_core = (soft, hard)
+            try:
+                try:
+                    pid = os.posix_spawn(*start, file_actions=actions, setsid=True)
+                except NotImplementedError:
+                    # An older macOS: a group of its own is all the kill needs.
+                    pid = os.posix_spawn(*start, file_actions=actions, setpgroup=0)
+            finally:
+                if saved_core is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        resource.setrlimit(resource.RLIMIT_CORE, saved_core)
     except BaseException:
         os.close(our_write)
         os.close(our_read)
