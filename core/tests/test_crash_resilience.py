@@ -186,7 +186,7 @@ class TestDaemonRestart:
             d2_task = asyncio.create_task(d2.run())
             await listening(d2)
             h = d2.health()
-            assert h["version"] == "0.5.20"
+            assert h["version"] == "0.5.21"
             assert h["active_sessions"] == 0
             assert h["ws_port"] == d2.ws_server.port
 
