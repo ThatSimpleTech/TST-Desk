@@ -29,6 +29,7 @@
     "category": "DeveloperTool",
     "externalBin": ["binaries/tstd"],
     "macOS": {
+      "minimumSystemVersion": "13.3",
       "signingIdentity": "tst-desk-dev",
       "entitlements": "./macos-entitlements.plist",
       "infoPlist": "./macos-info.plist"
